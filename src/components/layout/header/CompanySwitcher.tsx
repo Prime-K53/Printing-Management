@@ -7,6 +7,9 @@ import { DropdownPanel } from './DropdownPanel';
 interface CompanySwitcherProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Mobile top bar: show only the first two words so the name fits without
+   *  mid-word truncation. The full name stays in title/aria-label/details. */
+  compactName?: boolean;
 }
 
 /**
@@ -16,7 +19,7 @@ interface CompanySwitcherProps {
  * they belong to several. Financial-year selection sits beside it via
  * FinancialYearSwitcher, under the same open-menu discipline in AppHeader.
  */
-export const CompanySwitcher: React.FC<CompanySwitcherProps> = ({ open, onOpenChange }) => {
+export const CompanySwitcher: React.FC<CompanySwitcherProps> = ({ open, onOpenChange, compactName = false }) => {
   const { activeCompany, companies, switchCompany } = useAuth();
   const companyIdentity = useCompanyIdentity(activeCompany?.id);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -31,9 +34,11 @@ export const CompanySwitcher: React.FC<CompanySwitcherProps> = ({ open, onOpenCh
   const canSwitch = companies.length > 1 && typeof switchCompany === 'function';
   const details = [displayName, meta].filter(Boolean).join(' · ');
 
+  const visibleName = compactName ? displayName.trim().split(/\s+/).slice(0, 2).join(' ') : displayName;
+
   const copy = (
     <span className="hdr-company-copy">
-      <span className="hdr-company-name">{displayName}</span>
+      <span className="hdr-company-name">{visibleName}</span>
     </span>
   );
 

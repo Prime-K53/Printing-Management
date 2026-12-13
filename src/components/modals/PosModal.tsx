@@ -89,6 +89,7 @@ export const PosModal: React.FC = () => {
 
   // Cart & Customer State
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [variantPickerItem, setVariantPickerItem] = useState<ApiPosCatalog['items'][number] | null>(null);
   const [customerId, setCustomerId] = useState<string>('');
   const [walkInName, setWalkInName] = useState('Walk-In Cash Customer');
   const [walkInPhone, setWalkInPhone] = useState('');
@@ -1436,48 +1437,18 @@ export const PosModal: React.FC = () => {
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 gap-2.5 min-[390px]:grid-cols-2 xl:grid-cols-3">
-                        {filteredItems.map(item =>
-                          item.variants.length > 0 ? (
-                            <div
-                              key={item.id}
-                              className="surface flex min-h-[94px] flex-col justify-between p-3"
-                            >
-                              <div className="min-w-0">
-                                <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                                  {item.name}
-                                </div>
-                                <div className="mt-0.5 truncate font-mono text-2xs text-slate-500 dark:text-slate-400">
-                                  {item.sku} ·{' '}
-                                  {item.availableQty !== null
-                                    ? `${item.availableQty} ${item.unitLabel} in stock`
-                                    : item.itemType.replace(/_/g, ' ')}
-                                </div>
-                              </div>
-                              <div className="mt-2.5">
-                                <div className="mb-2 font-mono text-sm font-bold tabular-nums text-brand-700 dark:text-brand-300">
-                                  {itemPriceLabel(item)}
-                                </div>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {item.variants.map(v => (
-                                    <button
-                                      key={v.id}
-                                      type="button"
-                                      onClick={() => addItemToCart(item, v)}
-                                      className="rounded-md border border-slate-200 bg-slate-50/60 px-2 py-1 text-2xs font-medium text-slate-700 transition-colors hover:border-brand-500 hover:text-brand-700 dark:border-white/[0.12] dark:bg-white/[0.03] dark:text-slate-200 dark:hover:border-brand-400 dark:hover:text-brand-200"
-                                    >
-                                      {v.variantName} ·{' '}
-                                      <span className="font-mono tabular-nums">{formatCurrency(v.salesPrice, currency)}</span>
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            </div>
-                          ) : (
+                        {filteredItems.map(item => (
                             <button
                               key={item.id}
                               type="button"
-                              onClick={() => addItemToCart(item)}
-                              aria-label={`Add ${item.name} to ticket`}
+                              onClick={() =>
+                                item.variants.length > 0 ? setVariantPickerItem(item) : addItemToCart(item)
+                              }
+                              aria-label={
+                                item.variants.length > 0
+                                  ? `Select variant for ${item.name}`
+                                  : `Add ${item.name} to ticket`
+                              }
                               className="surface flex min-h-[94px] flex-col justify-between p-3 text-left transition-colors hover:border-brand-500 hover:bg-brand-50/30 focus-visible:outline-2 focus-visible:outline-brand-600 dark:hover:border-brand-400 dark:hover:bg-brand-500/10"
                             >
                               <span className="min-w-0">
@@ -1495,8 +1466,7 @@ export const PosModal: React.FC = () => {
                                 {itemPriceLabel(item)}
                               </span>
                             </button>
-                          )
-                        )}
+                        ))}
                       </div>
                     )}
 
@@ -1968,6 +1938,62 @@ export const PosModal: React.FC = () => {
         </>
       )}
     </ModalShell>
+
+    {variantPickerItem && (
+      <ModalShell
+        open
+        onClose={() => setVariantPickerItem(null)}
+        size="sm"
+        titleId="pos-variant-picker-title"
+        overlayZIndex={60}
+      >
+        <ModalHeader
+          titleId="pos-variant-picker-title"
+          title={`Choose variant — ${variantPickerItem.name}`}
+          subtitle="Select a variant to add it to the ticket"
+          icon={<ShoppingCart className="h-4 w-4" />}
+          tone="brand"
+          onClose={() => setVariantPickerItem(null)}
+        />
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+          {variantPickerItem.variants.map(v => (
+            <button
+              key={v.id}
+              type="button"
+              onClick={() => {
+                addItemToCart(variantPickerItem, v);
+                setVariantPickerItem(null);
+              }}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-3 text-left transition-colors hover:border-brand-500 hover:bg-brand-50/60 focus-visible:outline-2 focus-visible:outline-brand-600 dark:border-white/10 dark:hover:border-brand-400 dark:hover:bg-brand-500/10"
+              aria-label={`Add variant ${v.variantName} to ticket`}
+            >
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
+                  {v.variantName}
+                </span>
+                <span className="block truncate font-mono text-2xs text-slate-500 dark:text-slate-400">
+                  {v.sku}
+                  {v.onHand ? ` · ${v.onHand} in stock` : ''}
+                </span>
+              </span>
+              <span className="shrink-0 font-mono text-sm font-bold tabular-nums text-brand-700 dark:text-brand-300">
+                {formatCurrency(v.salesPrice, currency)}
+              </span>
+            </button>
+          ))}
+        </div>
+        <footer className="modal-foot">
+          <span className="modal-status">Choose a variant to continue</span>
+          <button
+            type="button"
+            onClick={() => setVariantPickerItem(null)}
+            className="btn btn-secondary modal-btn-secondary"
+          >
+            Cancel
+          </button>
+        </footer>
+      </ModalShell>
+    )}
 
     <QuickPrintJobModal
       open={isPosModalOpen && showQuickPrint}

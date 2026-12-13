@@ -148,7 +148,8 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
     const rows = await db.withCompanyDb(auth.companyId, async tx => {
       const r = await tx.query(
         `WITH item_base AS (
-           SELECT i.id, i.company_id, i.sku, i.name, i.item_type, i.description,
+           SELECT i.id, i.company_id, i.sku, i.name, i.item_type,
+                  COALESCE(i.is_stock_managed, FALSE) AS is_stock_managed, i.description,
                   COALESCE(i.purchase_unit_cost, 0)::text AS purchase_unit_cost,
                   i.unit_cost::text, i.avg_cost::text, i.sales_price::text,
                   i.on_hand::text, COALESCE(i.reserved_qty, 0)::text AS reserved_qty,
@@ -163,18 +164,46 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
                   END AS calc_usage_unit_cost,
                   (SELECT COUNT(*)::int FROM item_bom_components b
                     WHERE b.company_id = i.company_id AND b.parent_item_id = i.id AND b.parent_variant_id IS NULL) AS bom_component_count,
-                  (SELECT COALESCE(ROUND(SUM(
-                      (CASE
-                        WHEN r.avg_cost > 0 THEN r.avg_cost
-                        WHEN r.purchase_unit_cost > 0 AND r.conversion_factor > 0
-                          THEN r.purchase_unit_cost / r.conversion_factor
-                        ELSE r.unit_cost
-                      END) * b.quantity_per_unit
-                    ), 4), 0)
-                     FROM item_bom_components b
-                     JOIN inventory_items r
-                       ON r.company_id = b.company_id AND r.id = b.raw_material_item_id
-                    WHERE b.company_id = i.company_id AND b.parent_item_id = i.id AND b.parent_variant_id IS NULL) AS calc_bom_unit_cost,
+                  CASE
+                    WHEN EXISTS (
+                      SELECT 1 FROM item_bom_components b
+                       WHERE b.company_id = i.company_id AND b.parent_item_id = i.id AND b.parent_variant_id IS NULL
+                    ) THEN (
+                      SELECT COALESCE(ROUND(SUM(
+                        (CASE
+                          WHEN r.avg_cost > 0 THEN r.avg_cost
+                          WHEN r.purchase_unit_cost > 0 AND r.conversion_factor > 0
+                            THEN r.purchase_unit_cost / r.conversion_factor
+                          ELSE r.unit_cost
+                        END) * b.quantity_per_unit
+                      ), 4), 0)
+                        FROM item_bom_components b
+                        JOIN inventory_items r
+                          ON r.company_id = b.company_id AND r.id = b.raw_material_item_id
+                       WHERE b.company_id = i.company_id AND b.parent_item_id = i.id AND b.parent_variant_id IS NULL
+                    )
+                    WHEN i.item_type = 'printed_product' THEN COALESCE((
+                      SELECT MIN(vc.var_bom_cost)
+                        FROM (
+                          SELECT ROUND(SUM(
+                            (CASE
+                              WHEN vr.avg_cost > 0 THEN vr.avg_cost
+                              WHEN vr.purchase_unit_cost > 0 AND vr.conversion_factor > 0
+                                THEN vr.purchase_unit_cost / vr.conversion_factor
+                              ELSE vr.unit_cost
+                            END) * vb.quantity_per_unit
+                          ), 4) AS var_bom_cost
+                            FROM item_variants iv
+                            JOIN item_bom_components vb
+                              ON vb.company_id = iv.company_id AND vb.parent_item_id = iv.item_id AND vb.parent_variant_id = iv.id
+                            JOIN inventory_items vr
+                              ON vr.company_id = vb.company_id AND vr.id = vb.raw_material_item_id
+                           WHERE iv.company_id = i.company_id AND iv.item_id = i.id AND iv.is_active = TRUE
+                           GROUP BY iv.id
+                        ) vc
+                    ), 0)
+                    ELSE 0
+                  END AS calc_bom_unit_cost,
                   (SELECT COALESCE(json_agg(json_build_object(
                       'id', v.id,
                       'sku', v.sku,
@@ -196,6 +225,23 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
                           JOIN inventory_items vr
                             ON vr.company_id = vb.company_id AND vr.id = vb.raw_material_item_id
                           WHERE vb.company_id = v.company_id AND vb.parent_item_id = v.item_id AND vb.parent_variant_id = v.id
+                        )
+                        WHEN i.item_type = 'printed_product' AND EXISTS (
+                          SELECT 1 FROM item_bom_components pb
+                           WHERE pb.company_id = v.company_id AND pb.parent_item_id = v.item_id AND pb.parent_variant_id IS NULL
+                        ) THEN (
+                          SELECT COALESCE(ROUND(SUM(
+                            (CASE
+                              WHEN pr.avg_cost > 0 THEN pr.avg_cost
+                              WHEN pr.purchase_unit_cost > 0 AND pr.conversion_factor > 0
+                                THEN pr.purchase_unit_cost / pr.conversion_factor
+                              ELSE pr.unit_cost
+                            END) * pb.quantity_per_unit
+                          ), 4), 0)::text
+                          FROM item_bom_components pb
+                          JOIN inventory_items pr
+                            ON pr.company_id = pb.company_id AND pr.id = pb.raw_material_item_id
+                          WHERE pb.company_id = v.company_id AND pb.parent_item_id = v.item_id AND pb.parent_variant_id IS NULL
                         )
                         ELSE v.unit_cost::text
                       END,
@@ -220,7 +266,7 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
              FROM inventory_items i
             WHERE i.is_active = TRUE
          )
-         SELECT id, company_id, sku, name, item_type, description,
+         SELECT id, company_id, sku, name, item_type, is_stock_managed, description,
                 purchase_unit_cost, unit_cost, avg_cost, sales_price,
                 on_hand, reserved_qty, reorder_point, purchase_unit, usage_unit,
                 conversion_factor, costing_method, paper_spec_id,

@@ -238,6 +238,7 @@ export const NewInvoiceModal: React.FC<{
   const [invoiceCurrency, setInvoiceCurrency] = useState('');
 
   const [lines, setLines] = useState<Line[]>([]);
+  const [variantPickerItem, setVariantPickerItem] = useState<SearchItem | null>(null);
   // Keep the user's in-progress number separately from the persisted line
   // value. Coercing on every keystroke makes it impossible to clear or type a
   // multi-digit value reliably in controlled number inputs.
@@ -499,13 +500,12 @@ export const NewInvoiceModal: React.FC<{
     setMode('manual');
   };
 
-  const addItem = (item: SearchItem) => {
-    const firstVar = item.variants && item.variants.length > 0 ? item.variants[0] : null;
+  const addItem = (item: SearchItem, variant: SearchItemVariant | null = null) => {
     setLines(prev => {
       const existing = prev.find(
         l =>
           l.itemId === String(item.id) &&
-          (firstVar ? Number(l.variantId) === firstVar.id : !l.variantId)
+          (variant ? Number(l.variantId) === variant.id : !l.variantId)
       );
       if (existing) {
         return prev.map(l => (l.id === existing.id ? { ...l, quantity: l.quantity + 1 } : l));
@@ -513,18 +513,29 @@ export const NewInvoiceModal: React.FC<{
       return [
         ...prev,
         {
-          id: `l-${Date.now()}-${item.id}-${firstVar ? firstVar.id : 'base'}`,
+          id: `l-${Date.now()}-${item.id}-${variant ? variant.id : 'base'}`,
           itemId: String(item.id),
-          variantId: firstVar ? firstVar.id : null,
-          variantName: firstVar ? firstVar.variantName : null,
-          description: firstVar ? `${item.name} — ${firstVar.variantName}` : item.name,
+          variantId: variant ? variant.id : null,
+          variantName: variant ? variant.variantName : null,
+          description: variant ? `${item.name} — ${variant.variantName}` : item.name,
           quantity: 1,
-          rate: firstVar && firstVar.salesPrice > 0 ? firstVar.salesPrice : item.price,
-          unitCost: firstVar ? firstVar.cost : item.unitCost,
+          rate: variant && variant.salesPrice > 0 ? variant.salesPrice : item.price,
+          unitCost: variant ? variant.cost : item.unitCost,
         },
       ];
     });
     setLastAdded(item);
+  };
+
+  // Products with variants always go through the picker popup first; the
+  // chosen variant then goes straight into the lines table (no per-line
+  // variant dropdown).
+  const handlePickItem = (item: SearchItem) => {
+    if (item.variants && item.variants.length > 0) {
+      setVariantPickerItem(item);
+    } else {
+      addItem(item);
+    }
   };
 
   const addQuickPrintJob = (draft: QuickPrintJobDraft) => {
@@ -1292,9 +1303,9 @@ export const NewInvoiceModal: React.FC<{
           )}
 
           <div className="relative z-20 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <SearchDropdown label="Item" placeholder="Search inventory…" items={itemCatalog} onPick={addItem} formatMoney={fmt} />
-            <SearchDropdown label="Services" placeholder="Search services…" items={serviceCatalog} onPick={addItem} formatMoney={fmt} />
-            <SearchDropdown label="Exams" placeholder="Search examinations…" items={examCatalog as any} onPick={addItem} formatMoney={fmt} />
+            <SearchDropdown label="Item" placeholder="Search inventory…" items={itemCatalog} onPick={handlePickItem} formatMoney={fmt} />
+            <SearchDropdown label="Services" placeholder="Search services…" items={serviceCatalog} onPick={handlePickItem} formatMoney={fmt} />
+            <SearchDropdown label="Exams" placeholder="Search examinations…" items={examCatalog as any} onPick={handlePickItem} formatMoney={fmt} />
           </div>
 
           <div className="flex items-center gap-2.5 text-caption text-slate-500 dark:text-slate-400">
@@ -1307,8 +1318,6 @@ export const NewInvoiceModal: React.FC<{
             {isMobileLayout ? (
               <div className="divide-y divide-slate-200/80 dark:divide-white/[0.08]">
                 {lines.map((line, idx) => {
-                  const catItem = line.itemId ? catalog.find(c => c.id === line.itemId) : undefined;
-                  const variants = catItem?.variants || [];
                   return (
                     <div key={line.id} className="space-y-2.5 p-3">
                       <div className="flex items-start justify-between gap-2">
@@ -1332,30 +1341,6 @@ export const NewInvoiceModal: React.FC<{
                         readOnly={!!line.quickPrint}
                         className="app-input"
                       />
-                      {!line.quickPrint && variants.length > 0 && (
-                        <select
-                          aria-label={`Variant for line ${idx + 1}`}
-                          value={line.variantId ? String(line.variantId) : ''}
-                          onChange={e => {
-                            const picked = variants.find(v => String(v.id) === e.target.value);
-                            if (!picked || !catItem) return;
-                            updateLine(line.id, {
-                              variantId: picked.id,
-                              variantName: picked.variantName,
-                              description: `${catItem.name} — ${picked.variantName}`,
-                              rate: picked.salesPrice > 0 ? picked.salesPrice : catItem.price,
-                              unitCost: picked.cost,
-                            });
-                          }}
-                          className="app-input"
-                        >
-                          {variants.map(v => (
-                            <option key={v.id} value={String(v.id)}>
-                              {v.variantName} ({fmt(v.salesPrice > 0 ? v.salesPrice : catItem?.price ?? 0)})
-                            </option>
-                          ))}
-                        </select>
-                      )}
                       <div className="grid grid-cols-3 gap-2 items-end">
                         <div>
                           <label className="mb-1 block text-2xs font-medium text-slate-500 dark:text-slate-400">Qty</label>
@@ -1436,37 +1421,6 @@ export const NewInvoiceModal: React.FC<{
                         readOnly={!!line.quickPrint}
                         className="w-full rounded border-0 bg-transparent px-1.5 py-1 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
                       />
-                      {!line.quickPrint && (() => {
-                        const catItem = line.itemId ? catalog.find(c => c.id === line.itemId) : undefined;
-                        const variants = catItem?.variants || [];
-                        if (variants.length === 0) return null;
-                        return (
-                          <div className="px-1.5 pb-1">
-                            <select
-                              aria-label={`Variant for line ${idx + 1}`}
-                              value={line.variantId ? String(line.variantId) : ''}
-                              onChange={e => {
-                                const picked = variants.find(v => String(v.id) === e.target.value);
-                                if (!picked || !catItem) return;
-                                updateLine(line.id, {
-                                  variantId: picked.id,
-                                  variantName: picked.variantName,
-                                  description: `${catItem.name} — ${picked.variantName}`,
-                                  rate: picked.salesPrice > 0 ? picked.salesPrice : catItem.price,
-                                  unitCost: picked.cost,
-                                });
-                              }}
-                              className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-2xs font-medium text-slate-700 outline-none focus:border-brand-500 dark:border-white/10 dark:bg-slate-800 dark:text-slate-200"
-                            >
-                              {variants.map(v => (
-                                <option key={v.id} value={String(v.id)}>
-                                  {v.variantName} ({fmt(v.salesPrice > 0 ? v.salesPrice : catItem?.price ?? 0)})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        );
-                      })()}
                     </td>
                     <td className="w-24 text-right numeric-cell">
                       <input
@@ -1743,6 +1697,62 @@ export const NewInvoiceModal: React.FC<{
         </div>
       </footer>
     </ModalShell>
+
+    {variantPickerItem && (
+      <ModalShell
+        open
+        onClose={() => setVariantPickerItem(null)}
+        size="sm"
+        titleId="invoice-variant-picker-title"
+        overlayZIndex={60}
+      >
+        <ModalHeader
+          titleId="invoice-variant-picker-title"
+          title={`Choose variant — ${variantPickerItem.name}`}
+          subtitle="Select a variant to add it to the invoice"
+          icon={<FileText className="h-4 w-4" />}
+          tone="brand"
+          onClose={() => setVariantPickerItem(null)}
+        />
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+          {(variantPickerItem.variants || []).map(v => (
+            <button
+              key={v.id}
+              type="button"
+              onClick={() => {
+                addItem(variantPickerItem, v);
+                setVariantPickerItem(null);
+              }}
+              className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-3 text-left transition-colors hover:border-brand-500 hover:bg-brand-50/60 focus-visible:outline-2 focus-visible:outline-brand-600 dark:border-white/10 dark:hover:border-brand-400 dark:hover:bg-brand-500/10"
+              aria-label={`Add variant ${v.variantName} to invoice`}
+            >
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
+                  {v.variantName}
+                </span>
+                <span className="block truncate font-mono text-2xs text-slate-500 dark:text-slate-400">
+                  {v.sku}
+                  {v.onHand ? ` · ${v.onHand} in stock` : ''}
+                </span>
+              </span>
+              <span className="shrink-0 font-mono text-sm font-bold tabular-nums text-brand-700 dark:text-brand-300">
+                {fmt(v.salesPrice > 0 ? v.salesPrice : variantPickerItem.price)}
+              </span>
+            </button>
+          ))}
+        </div>
+        <footer className="modal-foot">
+          <span className="modal-status">Choose a variant to continue</span>
+          <button
+            type="button"
+            onClick={() => setVariantPickerItem(null)}
+            className="btn btn-secondary modal-btn-secondary"
+          >
+            Cancel
+          </button>
+        </footer>
+      </ModalShell>
+    )}
 
     <QuickPrintJobModal
       open={open && quickPrintOpen}

@@ -5,7 +5,6 @@ import { commercialApi, ApiInvoice, ApiCustomer } from '../../services/commercia
 import { accountingApi, ApiAccount } from '../../services/accountingApi';
 import { CheckCircle2, Save, Receipt, CreditCard, Landmark, X, Banknote, Smartphone } from 'lucide-react';
 import { ModalHeader, ModalShell, InlineAlert } from '../common/ui';
-import { AiAssistPanel } from '../ai/AiAssistPanel';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
 
 export const ReceivePaymentModal: React.FC = () => {
@@ -430,7 +429,6 @@ export const ReceivePaymentModal: React.FC = () => {
                 <input type="text" value={memo} onChange={e => setMemo(e.target.value)} placeholder="Optional note for this receipt" className="app-input" />
               </div>
 
-              <AiAssistPanel context={`Customer: ${selectedCustomer?.companyName || '—'} · Allocated: ${formatCurrency(totalAllocated, displayCurrency)}`} suggestions={['How much does this customer owe?', 'Is this invoice overdue?']} />
             </div>
 
             <div className="modal-paper space-y-2.5 p-3.5 text-caption min-[900px]:sticky min-[900px]:top-0 min-[900px]:self-start">

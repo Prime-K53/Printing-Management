@@ -1,4 +1,7 @@
 import { Transaction } from '@electric-sql/pglite';
+import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
+import { parseDecimal6 } from './commercialHelpers.ts';
+import { getFifoSubledgerValuation } from './fifoLotService.ts';
 
 export interface SalesTrend {
   period: string;
@@ -503,15 +506,41 @@ export async function getStockValuation(tx: Transaction, companyId: number): Pro
       ORDER BY ii.name`,
     [companyId]
   );
-  return res.rows.map((r: any) => ({
-    itemId: Number(r.id),
-    sku: r.sku,
-    name: r.name,
-    itemType: r.item_type,
-    onHand: r.on_hand,
-    unitCost: r.unit_cost,
-    totalValue: r.total_value,
-  }));
+  // Canonical valuation is FIFO (same subledger as /reports/inventory-valuation);
+  // the SQL avg/BOM cost above is only the fallback for items without lots.
+  const fifo = await getFifoSubledgerValuation(tx, companyId);
+  const fifoByItem = new Map(fifo.items.map(it => [it.itemId, it]));
+  return res.rows.map((r: any) => {
+    const itemId = Number(r.id);
+    const fifoItem = fifoByItem.get(itemId);
+    const fifoValue4 = fifoItem ? parseDecimal4(fifoItem.fifoTotalValue) : 0n;
+    if (fifoItem && fifoValue4 !== 0n) {
+      return {
+        itemId,
+        sku: r.sku,
+        name: r.name,
+        itemType: r.item_type,
+        onHand: r.on_hand,
+        unitCost: fifoItem.fifoWeightedAvgUnitCostBase,
+        totalValue: fifoItem.fifoTotalValue,
+      };
+    }
+    // Printed products previously valued at 0: value at the SQL-derived
+    // unit cost (BOM roll-up / avg cost) when no FIFO lots exist.
+    const totalValue =
+      r.item_type === 'printed_product'
+        ? formatDecimal4((parseDecimal6(r.on_hand) * parseDecimal6(r.unit_cost) + 50000000n) / 100000000n)
+        : r.total_value;
+    return {
+      itemId,
+      sku: r.sku,
+      name: r.name,
+      itemType: r.item_type,
+      onHand: r.on_hand,
+      unitCost: r.unit_cost,
+      totalValue,
+    };
+  });
 }
 
 // ─── Printing job efficiency ──────────────────────────────────────────────
@@ -530,17 +559,32 @@ export async function getPrintingJobEfficiency(
   tx: Transaction,
   companyId: number
 ): Promise<PrintingJobEfficiency[]> {
+  // Same basis as the Printing Job Profitability report: invoiced revenue
+  // (fallback quoted price) less actual material/waste/labour/machine cost
+  // (fallback booked total_cost).
   const res = await tx.query<any>(
-    `SELECT pj.id, pj.job_number, pj.status,
-            COALESCE(pj.total_cost, 0)::text AS total_cost,
-            COALESCE(pj.manual_selling_price, 0)::text AS total_revenue,
-            COALESCE(pj.profit, 0)::text AS margin,
-            CASE WHEN COALESCE(pj.manual_selling_price, 0) > 0
-                 THEN (pj.profit / pj.manual_selling_price * 100)::text
+    `WITH base AS (
+       SELECT pj.id, pj.job_number, pj.status,
+              COALESCE(inv.total, pj.manual_selling_price, 0) AS total_revenue,
+              CASE WHEN (COALESCE(pj.actual_material_cost, 0) + COALESCE(pj.actual_waste_cost, 0)
+                         + COALESCE(pj.actual_labour_cost, 0) + COALESCE(pj.actual_machine_cost, 0)) > 0
+                   THEN (COALESCE(pj.actual_material_cost, 0) + COALESCE(pj.actual_waste_cost, 0)
+                         + COALESCE(pj.actual_labour_cost, 0) + COALESCE(pj.actual_machine_cost, 0))
+                   ELSE COALESCE(pj.total_cost, 0) END AS total_cost
+         FROM printing_jobs pj
+         LEFT JOIN invoices inv
+           ON inv.company_id = pj.company_id AND inv.id = pj.invoice_id
+        WHERE pj.company_id = $1
+     )
+     SELECT id, job_number, status,
+            total_cost::NUMERIC(19,4)::text AS total_cost,
+            total_revenue::NUMERIC(19,4)::text AS total_revenue,
+            (total_revenue - total_cost)::NUMERIC(19,4)::text AS margin,
+            CASE WHEN total_revenue > 0
+                 THEN ((total_revenue - total_cost) / total_revenue * 100)::text
                  ELSE '0' END AS margin_pct
-       FROM printing_jobs pj
-      WHERE pj.company_id = $1
-      ORDER BY pj.created_at DESC
+       FROM base
+      ORDER BY id DESC
       LIMIT 200`,
     [companyId]
   );

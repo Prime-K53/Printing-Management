@@ -201,7 +201,7 @@ export const financeControlsApi = {
   async runDueSchedules(): Promise<{ results: Array<{ scheduleId: number; status: string }> }> {
     return requestJson('/api/report-schedules/run-due', { method: 'POST', body: '{}' });
   },
-  async getReport(key: string): Promise<any> {
+  async getReport(key: string, range?: { startDate?: string; endDate?: string }): Promise<any> {
     const map: Record<string, string> = {
       jobProfitability: '/api/reports/printing-job-profitability',
       wipAging: '/api/reports/wip-aging',
@@ -212,7 +212,11 @@ export const financeControlsApi = {
     };
     const url = map[key];
     if (!url) throw new Error(`Unknown report ${key}`);
-    const data = await requestJson<{ report: any }>(url);
+    const params = new URLSearchParams();
+    if (range?.startDate) params.set('startDate', range.startDate);
+    if (range?.endDate) params.set('endDate', range.endDate);
+    const qs = params.toString();
+    const data = await requestJson<{ report: any }>(qs ? `${url}?${qs}` : url);
     return data.report;
   },
 };

@@ -10,6 +10,7 @@ import { aiApi, AiProposedAction } from '../../services/v2Api';
 import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModal';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import { isStockManagedItem } from '../../shared/itemCapabilities';
 
 type PrintSpec = {
   paper?: string;
@@ -44,13 +45,14 @@ type SearchItemVariant = {
   sku: string;
   cost: number;
   salesPrice: number;
-  onHand: number;
+  onHand: number | null;
 };
 
 type SearchItem = {
   id: string;
   name: string;
   price: number;
+  isStockManaged: boolean;
   onHand: number | null;
   unitCost: number | null;
   itemType: string;
@@ -236,14 +238,13 @@ export const NewQuoteModal: React.FC<{
 
   const catalog: SearchItem[] = useMemo(
     () =>
-      items.map(i => ({
-        id: String(i.id),
-        name: i.name || i.sku || 'Item',
-        price: Number(i.sales_price ?? i.salesPrice ?? 0),
-        onHand:
-          i.on_hand != null ? Number(i.on_hand) : i.onHand != null ? Number(i.onHand) : null,
-        unitCost:
-          i.bom_component_count != null && Number(i.bom_component_count) > 0 && i.bom_unit_cost != null
+      items.map(i => {
+        const itemType = String(i.item_type || i.type || '');
+        const stocked = isStockManagedItem(itemType, i.is_stock_managed ?? i.isStockManaged);
+        const parentUnitCost =
+          i.effective_unit_cost != null
+            ? Number(i.effective_unit_cost)
+            : i.bom_component_count != null && Number(i.bom_component_count) > 0 && i.bom_unit_cost != null
             ? Number(i.bom_unit_cost)
             : i.unit_cost != null
             ? Number(i.unit_cost)
@@ -251,26 +252,52 @@ export const NewQuoteModal: React.FC<{
             ? Number(i.unitCost)
             : i.cost != null
             ? Number(i.cost)
+            : null;
+        return {
+          id: String(i.id),
+          name: i.name || i.sku || 'Item',
+          price: Number(i.sales_price ?? i.salesPrice ?? 0),
+          isStockManaged: stocked,
+          onHand: stocked
+            ? i.on_hand != null
+              ? Number(i.on_hand)
+              : i.onHand != null
+              ? Number(i.onHand)
+              : 0
             : null,
-        itemType: String(i.item_type || i.type || ''),
-        variants: Array.isArray(i.variants)
-          ? i.variants.map((v: any) => ({
-              id: Number(v.id),
-              variantName: String(v.variant_name || v.name || ''),
-              sku: String(v.sku || ''),
-              cost: Number(v.unit_cost ?? v.cost ?? 0),
-              salesPrice: Number(v.sales_price ?? v.salesPrice ?? 0),
-              onHand: Number(v.on_hand ?? v.onHand ?? 0),
-            }))
-          : [],
-      })),
+          unitCost: parentUnitCost,
+          itemType,
+          variants: Array.isArray(i.variants)
+            ? i.variants.map((v: any) => {
+                const rawVCost = v.unit_cost ?? v.cost;
+                const vCostNum = rawVCost != null ? Number(rawVCost) : null;
+                const hasVarBom = Number(v.bomComponentCount ?? v.bom_component_count ?? 0) > 0;
+                const resolvedVarCost =
+                  !hasVarBom && itemType === 'printed_product' && (vCostNum == null || vCostNum === 0)
+                    ? (parentUnitCost ?? 0)
+                    : (vCostNum ?? 0);
+                return {
+                  id: Number(v.id),
+                  variantName: String(v.variant_name || v.name || ''),
+                  sku: String(v.sku || ''),
+                  cost: resolvedVarCost,
+                  salesPrice: Number(v.sales_price ?? v.salesPrice ?? 0),
+                  onHand: stocked ? Number(v.on_hand ?? v.onHand ?? 0) : null,
+                };
+              })
+            : [],
+        };
+      }),
     [items]
   );
 
-  const itemCatalog = useMemo(() => catalog.filter(c => !c.itemType.includes('service')), [catalog]);
+  const itemCatalog = useMemo(
+    () => catalog.filter(c => !c.itemType.includes('service') && !c.itemType.includes('raw_material')),
+    [catalog]
+  );
   const serviceCatalog = useMemo(() => {
     const svc = catalog.filter(c => c.itemType.includes('service'));
-    return svc.length ? svc : catalog;
+    return svc.length ? svc : catalog.filter(c => !c.itemType.includes('raw_material'));
   }, [catalog]);
 
   const examCatalog = useMemo(
@@ -513,10 +540,19 @@ export const NewQuoteModal: React.FC<{
   const totalQty = lines.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
   const validLineCount = lines.filter(l => l.description.trim().length > 0).length;
   const unitsLeft = (() => {
-    if (!lastAdded || lastAdded.onHand == null) return null;
-    const inQuote = lines
-      .filter(l => l.itemId === lastAdded.id)
-      .reduce((s, l) => s + l.quantity, 0);
+    if (!lastAdded || !lastAdded.isStockManaged || lastAdded.onHand == null) return null;
+    const itemLines = lines.filter(l => l.itemId === lastAdded.id);
+    const activeLine = [...itemLines].reverse().find(l => l.variantId != null);
+    if (activeLine && lastAdded.variants && lastAdded.variants.length > 0) {
+      const matchedVar = lastAdded.variants.find(v => v.id === Number(activeLine.variantId));
+      if (matchedVar && matchedVar.onHand != null) {
+        const inQuote = itemLines
+          .filter(l => Number(l.variantId) === matchedVar.id)
+          .reduce((s, l) => s + l.quantity, 0);
+        return Math.max(0, matchedVar.onHand - inQuote);
+      }
+    }
+    const inQuote = itemLines.reduce((s, l) => s + l.quantity, 0);
     return Math.max(0, lastAdded.onHand - inQuote);
   })();
 
@@ -866,7 +902,18 @@ export const NewQuoteModal: React.FC<{
           </div>
 
           <div className="flex items-center gap-2.5 text-caption text-slate-500 dark:text-slate-400">
-            <span>Units left: <span className="font-mono font-medium text-slate-700 dark:text-slate-200">{unitsLeft == null ? '—' : unitsLeft}</span></span>
+            <span>
+              Units left:{' '}
+              <span className="font-mono font-medium text-slate-700 dark:text-slate-200">
+                {lastAdded && !lastAdded.isStockManaged
+                  ? lastAdded.itemType === 'printed_product'
+                    ? 'Non-stock (Made to order)'
+                    : 'Non-stock (Service)'
+                  : unitsLeft == null
+                  ? '—'
+                  : unitsLeft}
+              </span>
+            </span>
             <span className="text-slate-300 dark:text-slate-700">|</span>
             <span className="text-brand-600 dark:text-brand-400">Pricing is indicative until the quote is accepted</span>
           </div>
@@ -918,6 +965,7 @@ export const NewQuoteModal: React.FC<{
                             rate: picked.salesPrice > 0 ? picked.salesPrice : catItem.price,
                             unitCost: picked.cost,
                           });
+                          setLastAdded(catItem);
                         }}
                         className="app-input text-xs"
                       >
@@ -1114,6 +1162,7 @@ export const NewQuoteModal: React.FC<{
                                         rate: picked.salesPrice > 0 ? picked.salesPrice : catItem.price,
                                         unitCost: picked.cost,
                                       });
+                                      setLastAdded(catItem);
                                     }}
                                     className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-2xs font-medium text-slate-700 outline-none focus:border-brand-500 dark:border-white/10 dark:bg-slate-800 dark:text-slate-200"
                                   >
@@ -1410,6 +1459,11 @@ export const NewQuoteModal: React.FC<{
               {!costKnown && (
                 <p className="text-2xs text-slate-500 dark:text-slate-400">
                   Cost unavailable for one or more lines; profit is shown once authoritative costing is known.
+                </p>
+              )}
+              {costKnown && grossProfit != null && grossProfit < 0 && (
+                <p className="text-2xs font-medium text-rose-600 dark:text-rose-400">
+                  Cost of sales exceeds net revenue — review BOM material quantities/costs or selling price.
                 </p>
               )}
               <div className="flex justify-between gap-2">

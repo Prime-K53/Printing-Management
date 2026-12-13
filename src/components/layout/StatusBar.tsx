@@ -179,22 +179,33 @@ export const StatusBar: React.FC = () => {
 
         {state === 'ready' && (
           <>
-            <div className="hidden md:flex items-center gap-1 tabular-nums whitespace-nowrap">
-              <span className="text-slate-400">Cash:</span>
+            {/* GL control balances from the trial balance — labelled as such
+                because aging reports (dashboard A/R panel) can differ. */}
+            <div
+              className="hidden md:flex items-center gap-1 tabular-nums whitespace-nowrap"
+              title="GL bank control balance (trial balance)"
+            >
+              <span className="text-slate-400">GL Cash:</span>
               <span className="font-semibold text-slate-900 dark:text-slate-100">
                 {formatCurrency(cash, currency)}
               </span>
             </div>
 
-            <div className="hidden lg:flex items-center gap-1 tabular-nums whitespace-nowrap">
-              <span className="text-slate-400">A/R:</span>
-              <span className="font-semibold text-blue-600 dark:text-blue-400">
+            <div
+              className="hidden lg:flex items-center gap-1 tabular-nums whitespace-nowrap"
+              title="GL receivables control balance (trial balance); aging detail may differ"
+            >
+              <span className="text-slate-400">GL A/R:</span>
+              <span className="font-semibold text-brand-700 dark:text-brand-300">
                 {formatCurrency(ar, currency)}
               </span>
             </div>
 
-            <div className="hidden lg:flex items-center gap-1 tabular-nums whitespace-nowrap">
-              <span className="text-slate-400">A/P:</span>
+            <div
+              className="hidden lg:flex items-center gap-1 tabular-nums whitespace-nowrap"
+              title="GL payables control balance (trial balance); aging detail may differ"
+            >
+              <span className="text-slate-400">GL A/P:</span>
               <span className="font-semibold text-rose-600 dark:text-rose-400">
                 {formatCurrency(ap, currency)}
               </span>

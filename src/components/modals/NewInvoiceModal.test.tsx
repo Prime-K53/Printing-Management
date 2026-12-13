@@ -91,6 +91,40 @@ beforeEach(() => {
 });
 
 describe('NewInvoiceModal', () => {
+  it('variant product: popup picker first, chosen variant goes straight to the line (no dropdown)', async () => {
+    (commercialApi.listInventory as any).mockResolvedValue([
+      {
+        ...item,
+        variants: [
+          { id: 31, variant_name: 'A4 80gsm', sku: 'STF-A4-80', unit_cost: 18, sales_price: 55, on_hand: 40 },
+          { id: 32, variant_name: 'A4 100gsm', sku: 'STF-A4-100', unit_cost: 24, sales_price: 65, on_hand: 12 },
+        ],
+      },
+    ]);
+    (commercialApi.createInvoice as any).mockResolvedValue({ id: 2, invoiceNumber: 'INV-2', total: 65 });
+    await openAndLoad();
+
+    fireEvent.change(screen.getByLabelText('Item'), { target: { value: 'A4' } });
+    fireEvent.mouseDown(await screen.findByText('A4 Paper'));
+
+    // Popup appears (in front of the main modal) and nothing is added yet
+    expect(await screen.findByText('Choose variant — A4 Paper')).toBeInTheDocument();
+    const dialogs = screen.getAllByRole('dialog');
+    expect(dialogs[dialogs.length - 1].parentElement?.style.zIndex).toBe('60');
+    expect(screen.queryByDisplayValue('A4 Paper — A4 80gsm')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add variant A4 100gsm to invoice' }));
+
+    expect(await screen.findByDisplayValue('A4 Paper — A4 100gsm')).toBeInTheDocument();
+    // No per-line variant dropdown in the table
+    expect(screen.queryByLabelText('Variant for line 1')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save & Finalise' }));
+    await waitFor(() => expect(commercialApi.createInvoice).toHaveBeenCalledTimes(1));
+    const payload = (commercialApi.createInvoice as any).mock.calls[0][0];
+    expect(payload.lines[0].variantId).toBe(32);
+    expect(Number(payload.lines[0].rate)).toBe(65);
+  });
   it('tax-exempt customer: zero tax in preview and isTaxExempt:true in payload', async () => {
     (commercialApi.listCustomers as any).mockResolvedValue([customer({ isTaxExempt: true })]);
     (commercialApi.createInvoice as any).mockResolvedValue({ id: 1, invoiceNumber: 'INV-1', total: 50 });

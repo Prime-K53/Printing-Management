@@ -111,7 +111,8 @@ export async function getPosCatalogAndOrders(tx: Transaction, companyId: number)
         [companyId]
       ),
       tx.query<any>(
-        `SELECT id, sku, name, item_type, description, unit_cost::text, avg_cost::text,
+        `SELECT id, sku, name, item_type, COALESCE(is_stock_managed, FALSE) AS is_stock_managed,
+                description, unit_cost::text, avg_cost::text,
                 sales_price::text, on_hand::text, COALESCE(reserved_qty, 0)::text AS reserved_qty,
                 usage_unit, is_taxable, income_account_id, barcode
            FROM inventory_items
@@ -141,11 +142,30 @@ export async function getPosCatalogAndOrders(tx: Transaction, companyId: number)
                       ON vr.company_id = vb.company_id AND vr.id = vb.raw_material_item_id
                     WHERE vb.company_id = v.company_id AND vb.parent_item_id = v.item_id AND vb.parent_variant_id = v.id
                   )
+                  WHEN pi.item_type = 'printed_product' AND EXISTS (
+                    SELECT 1 FROM item_bom_components pb
+                     WHERE pb.company_id = v.company_id AND pb.parent_item_id = v.item_id AND pb.parent_variant_id IS NULL
+                  ) THEN (
+                    SELECT COALESCE(ROUND(SUM(
+                      (CASE
+                        WHEN pr.avg_cost > 0 THEN pr.avg_cost
+                        WHEN pr.purchase_unit_cost > 0 AND pr.conversion_factor > 0
+                          THEN pr.purchase_unit_cost / pr.conversion_factor
+                        ELSE pr.unit_cost
+                      END) * pb.quantity_per_unit
+                    ), 4), 0)::text
+                    FROM item_bom_components pb
+                    JOIN inventory_items pr
+                      ON pr.company_id = pb.company_id AND pr.id = pb.raw_material_item_id
+                    WHERE pb.company_id = v.company_id AND pb.parent_item_id = v.item_id AND pb.parent_variant_id IS NULL
+                  )
                   ELSE v.unit_cost::text
                 END AS unit_cost,
                 v.sales_price::text,
                 v.on_hand::text, COALESCE(v.reserved_qty, 0)::text AS reserved_qty
            FROM item_variants v
+           JOIN inventory_items pi
+             ON pi.company_id = v.company_id AND pi.id = v.item_id
           WHERE v.company_id = $1 AND v.is_active = TRUE
           ORDER BY v.variant_name ASC`,
         [companyId]

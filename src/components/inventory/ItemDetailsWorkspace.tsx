@@ -73,7 +73,7 @@ export interface ItemDetailsWorkspaceProps {
   onAdjustStock?: () => void;
   onTransferStock?: () => void;
   onRecordDamage?: () => void;
-  onManageBom?: () => void;
+  onManageBom?: (target?: 'base' | number) => void;
   onManageVariants?: () => void;
   onCreatePO?: () => void;
   onCreateQuote?: () => void;
@@ -161,6 +161,19 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
     [currencyCode]
   );
 
+  const fmtMoneyRange = useCallback(
+    (minVal: string | number | null | undefined, maxVal: string | number | null | undefined): string => {
+      if (minVal === null || minVal === undefined || minVal === '') return '—';
+      if (maxVal === null || maxVal === undefined || maxVal === '') return fmtMoney(minVal);
+      const minN = Number(minVal);
+      const maxN = Number(maxVal);
+      if (!Number.isFinite(minN) || !Number.isFinite(maxN)) return fmtMoney(minVal);
+      if (Math.abs(maxN - minN) < 0.0001) return fmtMoney(minN);
+      return `${fmtMoney(minN)} – ${fmtMoney(maxN)}`;
+    },
+    [fmtMoney]
+  );
+
   const item = workspace?.item ?? null;
   const capabilities: ItemCapabilities | null = workspace?.capabilities ?? null;
   const permissions = workspace?.permissions ?? {};
@@ -181,6 +194,10 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
   const [salesSubTab, setSalesSubTab] = useState<'invoices' | 'quotes'>('invoices');
   const [sendModalOpen, setSendModalOpen] = useState(false);
   const [selectedBomTarget, setSelectedBomTarget] = useState<'base' | number>('base');
+
+  useEffect(() => {
+    setSelectedBomTarget('base');
+  }, [item?.id]);
 
   const availableTabs = useMemo<TabOption<WorkspaceTabId>[]>(() => {
     if (!capabilities) return [];
@@ -395,9 +412,139 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
   const showConversion =
     (capabilities.itemType === 'raw_material' || capabilities.itemType === 'stationery') &&
     (item.purchaseUnit !== item.usageUnit || conversionNum !== 1);
-  const hasAnyVariantBom = variants.some(
+  const baseBomCount = bom?.components?.length ?? 0;
+  const hasBaseBom = baseBomCount > 0;
+  const variantsWithBom = variants.filter(
     (v: any) => Number(v.bomComponentCount ?? v.bomLines?.length ?? 0) > 0
   );
+  const hasAnyVariantBom = variantsWithBom.length > 0;
+  const variantSummary = profitability?.variantSummary ?? null;
+  const selectedKpiVariant =
+    selectedBomTarget !== 'base'
+      ? variants.find((v: any) => Number(v.id) === Number(selectedBomTarget)) ?? null
+      : null;
+
+  const isVariantBomOnlyProduct =
+    capabilities.itemType === 'printed_product' && !hasBaseBom && hasAnyVariantBom;
+
+  // Resolve printed_product KPIs cleanly across Base Default, Variant-BOM-only overview, or inspected Edition.
+  const printedKpi = (() => {
+    if (selectedKpiVariant) {
+      const vCount = Number(selectedKpiVariant.bomComponentCount ?? selectedKpiVariant.bomLines?.length ?? 0);
+      const effPrice =
+        selectedKpiVariant.effectiveSalesPrice ??
+        (Number(selectedKpiVariant.salesPrice ?? 0) > 0 ? selectedKpiVariant.salesPrice : item.salesPrice);
+      const effCost = selectedKpiVariant.bomUnitCost ?? selectedKpiVariant.unitCost ?? item.bomUnitCost;
+      const effProfit =
+        selectedKpiVariant.expectedUnitProfit ??
+        (effPrice != null && effCost != null ? Number(effPrice) - Number(effCost) : null);
+      const effMargin =
+        selectedKpiVariant.expectedMarginPct ??
+        (effProfit != null && Number(effPrice) > 0
+          ? `${((Number(effProfit) / Number(effPrice)) * 100).toFixed(2)}%`
+          : '—');
+      const profitNum = effProfit != null ? Number(effProfit) : null;
+      return {
+        priceLabel: `Selling Price (${selectedKpiVariant.variantName})`,
+        priceValue: fmtMoney(effPrice),
+        priceSub: `Per ${item.usageUnit} · ${selectedKpiVariant.sku}`,
+        costLabel: `BOM Roll-Up Cost (${selectedKpiVariant.variantName})`,
+        costValue: canReadCosts ? fmtMoney(effCost) : 'Restricted',
+        costSub:
+          vCount > 0
+            ? `${vCount} variant BOM component${vCount === 1 ? '' : 's'}`
+            : hasBaseBom
+              ? 'Inherits Base Default BOM'
+              : '0 raw material components',
+        marginLabel: `Expected Unit Margin (${selectedKpiVariant.variantName})`,
+        marginValue: canReadCosts ? (effMargin || '—') : 'Restricted',
+        marginSub: canReadCosts ? `Profit: ${fmtMoney(effProfit)}` : 'Cost permission required',
+        marginTone: (
+          canReadCosts && profitNum != null && profitNum < 0 ? 'danger' : 'default'
+        ) as 'default' | 'warning' | 'danger',
+        sidebarPrice: fmtMoney(effPrice),
+        sidebarCost: fmtMoney(effCost),
+        sidebarProfit: fmtMoney(effProfit),
+        sidebarMargin: effMargin || '—',
+      };
+    }
+
+    if (isVariantBomOnlyProduct) {
+      const prices = variantsWithBom.map((v: any) =>
+        Number(v.effectiveSalesPrice ?? (Number(v.salesPrice ?? 0) > 0 ? v.salesPrice : item.salesPrice ?? 0))
+      );
+      const costs = variantsWithBom.map((v: any) => Number(v.bomUnitCost ?? v.unitCost ?? 0));
+      const profits = variantsWithBom.map((v: any, idx: number) =>
+        v.expectedUnitProfit != null ? Number(v.expectedUnitProfit) : prices[idx] - costs[idx]
+      );
+      const minPrice = variantSummary?.minSalesPrice ?? Math.min(...prices);
+      const maxPrice = variantSummary?.maxSalesPrice ?? Math.max(...prices);
+      const minCost = variantSummary?.minUnitCost ?? Math.min(...costs);
+      const maxCost = variantSummary?.maxUnitCost ?? Math.max(...costs);
+      const minProfit = variantSummary?.minUnitProfit ?? Math.min(...profits);
+      const maxProfit = variantSummary?.maxUnitProfit ?? Math.max(...profits);
+      const minProfitNum = Number(minProfit);
+      const maxProfitNum = Number(maxProfit);
+      const marginVals = variantsWithBom
+        .map((v: any, idx: number) => {
+          if (v.expectedMarginPct) return v.expectedMarginPct;
+          return prices[idx] > 0 ? `${((profits[idx] / prices[idx]) * 100).toFixed(2)}%` : null;
+        })
+        .filter(Boolean) as string[];
+      const minM = variantSummary?.minMarginPct ?? marginVals[0] ?? '—';
+      const maxM = variantSummary?.maxMarginPct ?? marginVals[marginVals.length - 1] ?? minM;
+      const marginRange = minM === maxM ? minM : `${minM} – ${maxM}`;
+      const priceRange = fmtMoneyRange(minPrice, maxPrice);
+      const costRange = fmtMoneyRange(minCost, maxCost);
+      const profitRange = fmtMoneyRange(minProfit, maxProfit);
+      return {
+        priceLabel: Number(minPrice) === Number(maxPrice) ? 'Standard Selling Price' : 'Edition Selling Price',
+        priceValue: priceRange,
+        priceSub: `Per ${item.usageUnit} · ${variantsWithBom.length} edition${variantsWithBom.length === 1 ? '' : 's'} · Made to Order`,
+        costLabel: 'BOM Roll-Up Cost',
+        costValue: canReadCosts ? costRange : 'Restricted',
+        costSub: `Variant-specific BOMs (${variantsWithBom.length} edition${variantsWithBom.length === 1 ? '' : 's'})`,
+        marginLabel: 'Expected Unit Margin',
+        marginValue: canReadCosts ? marginRange : 'Restricted',
+        marginSub: canReadCosts ? `Profit: ${profitRange}` : 'Cost permission required',
+        marginTone: (
+          !canReadCosts
+            ? 'default'
+            : maxProfitNum < 0
+              ? 'danger'
+              : minProfitNum < 0
+                ? 'warning'
+                : 'default'
+        ) as 'default' | 'warning' | 'danger',
+        sidebarPrice: priceRange,
+        sidebarCost: costRange,
+        sidebarProfit: profitRange,
+        sidebarMargin: marginRange,
+      };
+    }
+
+    const baseProfitNum = profitability?.expectedUnitProfit != null ? Number(profitability.expectedUnitProfit) : null;
+    return {
+      priceLabel: 'Standard Selling Price',
+      priceValue: fmtMoney(item.salesPrice),
+      priceSub: `Per ${item.usageUnit} · Made to Order`,
+      costLabel: 'BOM Roll-Up Cost',
+      costValue: canReadCosts ? fmtMoney(item.bomUnitCost) : 'Restricted',
+      costSub: hasBaseBom
+        ? `${baseBomCount} raw material component${baseBomCount === 1 ? '' : 's'}`
+        : '0 raw material components',
+      marginLabel: 'Expected Unit Margin',
+      marginValue: canReadCosts ? (profitability?.expectedMarginPct ?? '—') : 'Restricted',
+      marginSub: canReadCosts ? `Profit: ${fmtMoney(profitability?.expectedUnitProfit)}` : 'Cost permission required',
+      marginTone: (
+        canReadCosts && baseProfitNum != null && baseProfitNum < 0 ? 'danger' : 'default'
+      ) as 'default' | 'warning' | 'danger',
+      sidebarPrice: fmtMoney(item.salesPrice),
+      sidebarCost: fmtMoney(item.bomUnitCost),
+      sidebarProfit: fmtMoney(profitability?.expectedUnitProfit),
+      sidebarMargin: profitability?.expectedMarginPct ?? '—',
+    };
+  })();
 
   const sendSummaryLines = [
     `Item: ${item.name} (${item.sku})`,
@@ -513,7 +660,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
             )}
 
             {capabilities.bomEligible && permissions.canWrite && onManageBom && (
-              <Button size="sm" variant="secondary" onClick={onManageBom}>
+              <Button size="sm" variant="secondary" onClick={() => onManageBom('base')}>
                 <Layers className="h-3.5 w-3.5" />
                 {capabilities.bomMode === 'required' ? 'Manage BOM' : 'Optional BOM'}
               </Button>
@@ -599,26 +746,21 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
           {capabilities.itemType === 'printed_product' && (
             <>
               <KpiTile
-                label="Standard Selling Price"
-                value={fmtMoney(item.salesPrice)}
-                sub={`Per ${item.usageUnit} · Made to Order`}
+                label={printedKpi.priceLabel}
+                value={printedKpi.priceValue}
+                sub={printedKpi.priceSub}
               />
               <KpiTile
-                label="BOM Roll-Up Cost"
-                value={canReadCosts ? fmtMoney(item.bomUnitCost) : 'Restricted'}
-                sub={
-                  (bom?.components?.length ?? 0) > 0
-                    ? `${bom?.components?.length ?? 0} raw material component${(bom?.components?.length ?? 0) === 1 ? '' : 's'}`
-                    : hasAnyVariantBom
-                    ? `Variant-specific BOMs (${variants.filter((v: any) => Number(v.bomComponentCount ?? v.bomLines?.length ?? 0) > 0).length} editions)`
-                    : '0 raw material components'
-                }
+                label={printedKpi.costLabel}
+                value={printedKpi.costValue}
+                sub={printedKpi.costSub}
                 restricted={!canReadCosts}
               />
               <KpiTile
-                label="Expected Unit Margin"
-                value={canReadCosts ? (profitability?.expectedMarginPct ?? '—') : 'Restricted'}
-                sub={canReadCosts ? `Profit: ${fmtMoney(profitability?.expectedUnitProfit)}` : 'Cost permission required'}
+                label={printedKpi.marginLabel}
+                value={printedKpi.marginValue}
+                sub={printedKpi.marginSub}
+                tone={printedKpi.marginTone}
                 restricted={!canReadCosts}
               />
               <KpiTile
@@ -799,7 +941,11 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
 
             <dl className="divide-y divide-slate-100 text-xs dark:divide-white/[0.06]">
               {capabilities.directSaleEligible && (
-                <SpecRow label="Selling Price" value={fmtMoney(item.salesPrice)} strong />
+                <SpecRow
+                  label={selectedKpiVariant ? `Selling Price (${selectedKpiVariant.variantName})` : 'Selling Price'}
+                  value={capabilities.itemType === 'printed_product' ? printedKpi.sidebarPrice : fmtMoney(item.salesPrice)}
+                  strong
+                />
               )}
 
               {canReadCosts ? (
@@ -831,21 +977,24 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     </>
                   )}
                   {capabilities.bomEligible && (
-                    <SpecRow label="BOM Roll-Up Cost" value={fmtMoney(item.bomUnitCost)} />
+                    <SpecRow
+                      label={selectedKpiVariant ? `BOM Roll-Up Cost (${selectedKpiVariant.variantName})` : 'BOM Roll-Up Cost'}
+                      value={capabilities.itemType === 'printed_product' ? printedKpi.sidebarCost : fmtMoney(item.bomUnitCost)}
+                    />
                   )}
-                  {!capabilities.tracksInventory && !(capabilities.bomEligible && (bom?.components?.length ?? 0) > 0) && (
+                  {!capabilities.tracksInventory && !(capabilities.bomEligible && (hasBaseBom || hasAnyVariantBom)) && (
                     <SpecRow label="Standard Unit Cost" value={fmtMoney(item.unitCost)} />
                   )}
                   {capabilities.directSaleEligible && profitability && (
                     <>
                       <SpecRow
                         label="Expected Unit Profit"
-                        value={fmtMoney(profitability.expectedUnitProfit)}
+                        value={capabilities.itemType === 'printed_product' ? printedKpi.sidebarProfit : fmtMoney(profitability.expectedUnitProfit)}
                         strong
                       />
                       <SpecRow
                         label="Expected Gross Margin"
-                        value={profitability.expectedMarginPct ?? '—'}
+                        value={capabilities.itemType === 'printed_product' ? printedKpi.sidebarMargin : (profitability.expectedMarginPct ?? '—')}
                       />
                     </>
                   )}
@@ -945,67 +1094,105 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
           {/* Variants Card (if item has variants) */}
           {variants.length > 0 && (
             <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-white/[0.08] dark:bg-slate-900/70">
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <Boxes className="h-3.5 w-3.5" />
                   Variants ({variants.length})
                 </div>
-                {permissions.canWrite && onManageVariants && (
-                  <button
-                    type="button"
-                    onClick={onManageVariants}
-                    className="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
-                  >
-                    Manage
-                  </button>
-                )}
+                <div className="flex items-center gap-3">
+                  {selectedBomTarget !== 'base' && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBomTarget('base')}
+                      className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                    >
+                      All editions
+                    </button>
+                  )}
+                  {permissions.canWrite && onManageVariants && (
+                    <button
+                      type="button"
+                      onClick={onManageVariants}
+                      className="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      Manage
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="space-y-1.5">
-                {variants.map(v => (
-                  <div
-                    key={v.id}
-                    className="rounded-lg border border-slate-100 bg-slate-50/70 px-2.5 py-2 text-xs dark:border-white/[0.06] dark:bg-white/[0.03]"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="truncate font-semibold text-slate-800 dark:text-slate-100">
-                          {v.variantName}
+                {variants.map(v => {
+                  const vid = Number(v.id);
+                  const isSelectedVariant = selectedBomTarget !== 'base' && Number(selectedBomTarget) === vid;
+                  const effPrice =
+                    v.effectiveSalesPrice ??
+                    (Number(v.salesPrice ?? 0) > 0 ? v.salesPrice : item.salesPrice);
+                  const hasOwnPrice = Number(v.salesPrice ?? 0) > 0;
+                  const vProfit =
+                    v.expectedUnitProfit ??
+                    (v.unitCost != null && effPrice != null ? Number(effPrice) - Number(v.unitCost) : null);
+                  const vBomCount = Number(v.bomComponentCount ?? v.bomLines?.length ?? 0);
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => setSelectedBomTarget(prev => (Number(prev) === vid ? 'base' : vid))}
+                      className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                        isSelectedVariant
+                          ? 'border-blue-500/60 bg-blue-50/70 ring-1 ring-blue-500/30 dark:border-blue-400/50 dark:bg-blue-500/10'
+                          : 'border-slate-100 bg-slate-50/70 hover:border-slate-200 hover:bg-slate-100/70 dark:border-white/[0.06] dark:bg-white/[0.03] dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 truncate font-semibold text-slate-800 dark:text-slate-100">
+                            <span className="truncate">{v.variantName}</span>
+                            {isSelectedVariant && (
+                              <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+                                Inspecting
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500">{v.sku}</div>
                         </div>
-                        <div className="font-mono text-[11px] text-slate-500">{v.sku}</div>
+                        {capabilities.tracksInventory && (
+                          <div className="shrink-0 text-right font-mono text-[11px] font-semibold text-slate-900 dark:text-white">
+                            {fmtQty(v.onHand)} on hand
+                          </div>
+                        )}
                       </div>
-                      {capabilities.tracksInventory && (
-                        <div className="shrink-0 text-right font-mono text-[11px] font-semibold text-slate-900 dark:text-white">
-                          {fmtQty(v.onHand)} on hand
-                        </div>
-                      )}
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      {canReadCosts && v.unitCost != null && (
-                        <span>
-                          CP <span className="font-mono font-medium text-slate-700 dark:text-slate-200">{fmtMoney(v.unitCost)}</span>
-                        </span>
-                      )}
-                      {capabilities.directSaleEligible && v.salesPrice != null && (
-                        <span>
-                          SP <span className="font-mono font-medium text-slate-700 dark:text-slate-200">{fmtMoney(v.salesPrice)}</span>
-                        </span>
-                      )}
-                      {canReadCosts && capabilities.directSaleEligible && v.unitCost != null && v.salesPrice != null && (
-                        <span>
-                          Profit{' '}
-                          <span className={`font-mono font-medium ${Number(v.salesPrice) - Number(v.unitCost) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                            {fmtMoney(Number(v.salesPrice) - Number(v.unitCost))}
+                      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        {canReadCosts && v.unitCost != null && (
+                          <span>
+                            CP <span className="font-mono font-medium text-slate-700 dark:text-slate-200">{fmtMoney(v.unitCost)}</span>
                           </span>
-                        </span>
-                      )}
-                      {(Number(v.bomComponentCount ?? v.bomLines?.length ?? 0)) > 0 && (
-                        <span className="font-semibold text-indigo-600 dark:text-indigo-400">
-                          BOM ({Number(v.bomComponentCount ?? v.bomLines?.length ?? 0)})
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                        )}
+                        {capabilities.directSaleEligible && effPrice != null && (
+                          <span>
+                            SP{' '}
+                            <span className="font-mono font-medium text-slate-700 dark:text-slate-200">
+                              {fmtMoney(effPrice)}
+                            </span>
+                            {!hasOwnPrice && <span className="ml-0.5 text-[10px] text-slate-400">(Base)</span>}
+                          </span>
+                        )}
+                        {canReadCosts && capabilities.directSaleEligible && vProfit != null && (
+                          <span>
+                            Profit{' '}
+                            <span className={`font-mono font-medium ${Number(vProfit) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                              {fmtMoney(vProfit)}
+                            </span>
+                          </span>
+                        )}
+                        {vBomCount > 0 && (
+                          <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                            BOM ({vBomCount})
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1426,15 +1613,32 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
               selectedBomTarget !== 'base'
                 ? variants.find((v: any) => Number(v.id) === Number(selectedBomTarget)) ?? null
                 : null;
-            const displayedComponents: any[] = activeVariant
-              ? (activeVariant.bomLines || [])
+            const rawDisplayedComponents: any[] = activeVariant
+              ? (activeVariant.bomLines || activeVariant.bom_lines || activeVariant.bom || [])
               : (bom?.components || []);
+            const displayedComponents = rawDisplayedComponents.map((c: any) => ({
+              id: c.id,
+              rawMaterialId: c.rawMaterialId ?? c.raw_material_item_id,
+              rawMaterialName: c.rawMaterialName ?? c.raw_material_name ?? c.name ?? '',
+              rawMaterialSku: c.rawMaterialSku ?? c.raw_material_sku ?? c.sku ?? '',
+              quantityPerUnit: c.quantityPerUnit ?? c.quantity_per_unit,
+              usageUnit: c.usageUnit ?? c.usage_unit ?? c.raw_material_usage_unit ?? c.purchase_unit ?? 'Unit',
+              usageUnitCost:
+                c.usageUnitCost ??
+                c.raw_material_usage_unit_cost ??
+                c.raw_material_unit_cost ??
+                c.raw_material_avg_cost ??
+                null,
+              extendedUnitCost: c.extendedUnitCost ?? c.extended_unit_cost ?? null,
+            }));
             const displayedRollupCost = activeVariant
               ? (activeVariant.bomUnitCost ??
-                  displayedComponents.reduce(
-                    (sum: number, c: any) => sum + Number(c.extended_unit_cost ?? 0),
-                    0
-                  ))
+                  (canReadCosts
+                    ? displayedComponents.reduce(
+                        (sum: number, c: any) => sum + Number(c.extendedUnitCost ?? 0),
+                        0
+                      )
+                    : null))
               : bom?.computedUnitCost;
 
             return (
@@ -1446,7 +1650,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                       : 'Optional Bill of Materials for services that consume press materials.'}
                   </div>
                   {permissions.canWrite && onManageBom && (
-                    <Button size="sm" variant="secondary" onClick={onManageBom}>
+                    <Button size="sm" variant="secondary" onClick={() => onManageBom(selectedBomTarget)}>
                       <Layers className="h-3.5 w-3.5" />
                       Edit BOM
                     </Button>
@@ -1493,14 +1697,20 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     title={
                       activeVariant
                         ? `No variant-specific BOM for ${activeVariant.variantName}`
-                        : 'No BOM components defined'
+                        : isVariantBomOnlyProduct
+                          ? 'Variant-specific BOMs configured'
+                          : 'No BOM components defined'
                     }
                     description={
                       activeVariant
-                        ? 'This edition currently uses the Base Default BOM when produced or quoted. Click Edit BOM to give it its own quantities.'
-                        : capabilities.bomMode === 'required'
-                          ? 'Add raw materials (paper, toner, cover, binding) to compute authoritative roll-up costs.'
-                          : 'This service currently has no attached material components.'
+                        ? hasBaseBom
+                          ? 'This edition currently uses the Base Default BOM when produced or quoted. Click Edit BOM to give it its own quantities.'
+                          : 'This edition has no BOM components yet. Click Edit BOM to configure its raw materials.'
+                        : isVariantBomOnlyProduct
+                          ? `This printed product defines separate Bills of Materials across ${variantsWithBom.length} edition${variantsWithBom.length === 1 ? '' : 's'}. Select an edition tab above to view or edit its components.`
+                          : capabilities.bomMode === 'required'
+                            ? 'Add raw materials (paper, toner, cover, binding) to compute authoritative roll-up costs.'
+                            : 'This service currently has no attached material components.'
                     }
                   />
                 ) : isMobileLayout ? (
@@ -1508,15 +1718,15 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     <div className="record-card-list">
                       {displayedComponents.map((c: any) => (
                         <MobileRecordCard
-                          key={c.id ?? `${selectedBomTarget}-${c.raw_material_item_id}`}
-                          onClick={c.raw_material_item_id ? () => onSelectItem(Number(c.raw_material_item_id)) : undefined}
-                          title={c.raw_material_name || c.name}
-                          subtitle={c.raw_material_sku || c.sku}
-                          amount={canReadCosts ? fmtMoney(c.extended_unit_cost) : `${fmtQty(c.quantity_per_unit, 4)} ${c.usage_unit || c.raw_material_usage_unit || 'Unit'}`}
+                          key={c.id ?? `${selectedBomTarget}-${c.rawMaterialId}`}
+                          onClick={c.rawMaterialId ? () => onSelectItem(Number(c.rawMaterialId)) : undefined}
+                          title={c.rawMaterialName || '—'}
+                          subtitle={c.rawMaterialSku || '—'}
+                          amount={canReadCosts ? fmtMoney(c.extendedUnitCost) : `${fmtQty(c.quantityPerUnit, 4)} ${c.usageUnit}`}
                           amountLabel={canReadCosts ? 'Extended cost' : 'Qty / unit'}
                           fields={[
-                            { label: 'Qty / unit', value: `${fmtQty(c.quantity_per_unit, 4)} ${c.usage_unit || c.raw_material_usage_unit || c.purchase_unit || 'Unit'}`, mono: true },
-                            ...(canReadCosts ? [{ label: 'Unit cost', value: fmtMoney(c.raw_material_usage_unit_cost ?? c.raw_material_unit_cost ?? c.raw_material_avg_cost), mono: true }] : []),
+                            { label: 'Qty / unit', value: `${fmtQty(c.quantityPerUnit, 4)} ${c.usageUnit}`, mono: true },
+                            ...(canReadCosts ? [{ label: 'Unit cost', value: fmtMoney(c.usageUnitCost), mono: true }] : []),
                           ]}
                         />
                       ))}
@@ -1544,33 +1754,33 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                       <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
                         {displayedComponents.map((c: any) => (
                           <tr
-                            key={c.id ?? `${selectedBomTarget}-${c.raw_material_item_id}`}
-                            onClick={() => c.raw_material_item_id && onSelectItem(Number(c.raw_material_item_id))}
+                            key={c.id ?? `${selectedBomTarget}-${c.rawMaterialId}`}
+                            onClick={() => c.rawMaterialId && onSelectItem(Number(c.rawMaterialId))}
                             className="cursor-pointer transition-colors hover:bg-blue-50/50 dark:hover:bg-blue-500/10"
                           >
                             <td className="px-3 py-2.5 font-semibold text-blue-700 dark:text-blue-400">
                               <span className="inline-flex items-center gap-1">
-                                {c.raw_material_name || c.name}
+                                {c.rawMaterialName || '—'}
                                 <ArrowUpRight className="h-3 w-3" />
                               </span>
                             </td>
                             <td className="whitespace-nowrap px-3 py-2.5 font-mono text-slate-600 dark:text-slate-300">
-                              {c.raw_material_sku || c.sku}
+                              {c.rawMaterialSku || '—'}
                             </td>
                             <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold text-slate-900 dark:text-white">
-                              {fmtQty(c.quantity_per_unit, 4)}
+                              {fmtQty(c.quantityPerUnit, 4)}
                             </td>
                             <td className="whitespace-nowrap px-3 py-2.5 text-slate-500 dark:text-slate-400">
-                              {c.usage_unit || c.raw_material_usage_unit || c.purchase_unit || 'Unit'}
+                              {c.usageUnit}
                             </td>
                             {canReadCosts && (
                               <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-600 dark:text-slate-300">
-                                {fmtMoney(c.raw_material_usage_unit_cost ?? c.raw_material_unit_cost ?? c.raw_material_avg_cost)}
+                                {fmtMoney(c.usageUnitCost)}
                               </td>
                             )}
                             {canReadCosts && (
                               <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold text-slate-900 dark:text-white">
-                                {fmtMoney(c.extended_unit_cost)}
+                                {fmtMoney(c.extendedUnitCost)}
                               </td>
                             )}
                           </tr>
@@ -2211,22 +2421,48 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                 <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4 dark:border-white/[0.08] dark:bg-white/[0.02]">
                   <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
                     <TrendingUp className="h-3.5 w-3.5" />
-                    Unit Economics (Standard)
+                    {capabilities.itemType === 'printed_product' && selectedKpiVariant
+                      ? `Unit Economics (${selectedKpiVariant.variantName})`
+                      : isVariantBomOnlyProduct
+                        ? 'Unit Economics (Across Editions)'
+                        : 'Unit Economics (Standard)'}
                   </div>
                   <dl className="divide-y divide-slate-200/60 text-xs dark:divide-white/[0.06]">
-                    <SpecRow label="Standard Selling Price" value={fmtMoney(item.salesPrice)} strong />
+                    <SpecRow
+                      label={selectedKpiVariant ? `Selling Price (${selectedKpiVariant.variantName})` : 'Standard Selling Price'}
+                      value={capabilities.itemType === 'printed_product' ? printedKpi.sidebarPrice : fmtMoney(item.salesPrice)}
+                      strong
+                    />
                     <SpecRow
                       label="Authoritative Unit Cost"
-                      value={canReadCosts ? fmtMoney(item.effectiveUnitCost) : 'Restricted'}
+                      value={
+                        canReadCosts
+                          ? capabilities.itemType === 'printed_product'
+                            ? printedKpi.sidebarCost
+                            : fmtMoney(item.effectiveUnitCost)
+                          : 'Restricted'
+                      }
                     />
                     <SpecRow
                       label="Expected Unit Profit"
-                      value={canReadCosts ? fmtMoney(profitability.expectedUnitProfit) : 'Restricted'}
+                      value={
+                        canReadCosts
+                          ? capabilities.itemType === 'printed_product'
+                            ? printedKpi.sidebarProfit
+                            : fmtMoney(profitability.expectedUnitProfit)
+                          : 'Restricted'
+                      }
                       strong
                     />
                     <SpecRow
                       label="Expected Gross Margin"
-                      value={canReadCosts ? (profitability.expectedMarginPct ?? '—') : 'Restricted'}
+                      value={
+                        canReadCosts
+                          ? capabilities.itemType === 'printed_product'
+                            ? printedKpi.sidebarMargin
+                            : (profitability.expectedMarginPct ?? '—')
+                          : 'Restricted'
+                      }
                     />
                   </dl>
                 </div>
@@ -2255,6 +2491,161 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                   </dl>
                 </div>
               </div>
+
+              {variants.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <Boxes className="h-3.5 w-3.5" />
+                      Per-Edition Unit Economics ({variants.length})
+                    </div>
+                    {selectedBomTarget !== 'base' && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedBomTarget('base')}
+                        className="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                      >
+                        Reset to all editions
+                      </button>
+                    )}
+                  </div>
+
+                  {isMobileLayout ? (
+                    <div className="record-card-list">
+                      {variants.map((v: any) => {
+                        const vid = Number(v.id);
+                        const vBomCount = Number(v.bomComponentCount ?? v.bomLines?.length ?? 0);
+                        const effPrice =
+                          v.effectiveSalesPrice ??
+                          (Number(v.salesPrice ?? 0) > 0 ? v.salesPrice : item.salesPrice);
+                        const effCost = v.bomUnitCost ?? v.unitCost;
+                        const effProfit =
+                          v.expectedUnitProfit ??
+                          (effPrice != null && effCost != null ? Number(effPrice) - Number(effCost) : null);
+                        const effMargin =
+                          v.expectedMarginPct ??
+                          (effProfit != null && Number(effPrice) > 0
+                            ? `${((Number(effProfit) / Number(effPrice)) * 100).toFixed(2)}%`
+                            : '—');
+                        return (
+                          <MobileRecordCard
+                            key={v.id}
+                            onClick={() => setSelectedBomTarget(prev => (Number(prev) === vid ? 'base' : vid))}
+                            selected={Number(selectedBomTarget) === vid}
+                            title={v.variantName}
+                            subtitle={v.sku}
+                            badge={
+                              <StatusBadge tone={vBomCount > 0 ? 'info' : hasBaseBom ? 'neutral' : 'warning'}>
+                                {vBomCount > 0 ? `Variant BOM (${vBomCount})` : hasBaseBom ? 'Base Default BOM' : 'No BOM'}
+                              </StatusBadge>
+                            }
+                            amount={canReadCosts ? effMargin : 'Restricted'}
+                            amountLabel="Gross margin"
+                            fields={[
+                              { label: 'Selling price', value: fmtMoney(effPrice), mono: true },
+                              ...(canReadCosts ? [{ label: 'BOM / unit cost', value: fmtMoney(effCost), mono: true }] : []),
+                              ...(canReadCosts ? [{ label: 'Unit profit', value: fmtMoney(effProfit), mono: true }] : []),
+                            ]}
+                          />
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
+                          <tr>
+                            <th className="px-3 py-2.5">Edition</th>
+                            <th className="px-3 py-2.5">SKU</th>
+                            <th className="px-3 py-2.5">BOM Basis</th>
+                            <th className="px-3 py-2.5 text-right">Selling Price</th>
+                            {canReadCosts && <th className="px-3 py-2.5 text-right">BOM / Unit Cost</th>}
+                            {canReadCosts && <th className="px-3 py-2.5 text-right">Unit Profit</th>}
+                            {canReadCosts && <th className="px-3 py-2.5 text-right">Gross Margin</th>}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                          {variants.map((v: any) => {
+                            const vid = Number(v.id);
+                            const isSelected = selectedBomTarget !== 'base' && Number(selectedBomTarget) === vid;
+                            const vBomCount = Number(v.bomComponentCount ?? v.bomLines?.length ?? 0);
+                            const hasOwnPrice = Number(v.salesPrice ?? 0) > 0;
+                            const effPrice =
+                              v.effectiveSalesPrice ??
+                              (hasOwnPrice ? v.salesPrice : item.salesPrice);
+                            const effCost = v.bomUnitCost ?? v.unitCost;
+                            const effProfit =
+                              v.expectedUnitProfit ??
+                              (effPrice != null && effCost != null ? Number(effPrice) - Number(effCost) : null);
+                            const effMargin =
+                              v.expectedMarginPct ??
+                              (effProfit != null && Number(effPrice) > 0
+                                ? `${((Number(effProfit) / Number(effPrice)) * 100).toFixed(2)}%`
+                                : '—');
+                            const profitNum = effProfit != null ? Number(effProfit) : 0;
+                            return (
+                              <tr
+                                key={v.id}
+                                onClick={() => setSelectedBomTarget(prev => (Number(prev) === vid ? 'base' : vid))}
+                                className={`cursor-pointer transition-colors ${
+                                  isSelected
+                                    ? 'bg-blue-50/70 dark:bg-blue-500/10'
+                                    : 'hover:bg-slate-50/80 dark:hover:bg-white/[0.02]'
+                                }`}
+                              >
+                                <td className="px-3 py-2.5 font-semibold text-slate-900 dark:text-white">
+                                  {v.variantName}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5 font-mono text-slate-500 dark:text-slate-400">
+                                  {v.sku}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5">
+                                  <StatusBadge tone={vBomCount > 0 ? 'info' : hasBaseBom ? 'neutral' : 'warning'}>
+                                    {vBomCount > 0 ? `Variant BOM (${vBomCount})` : hasBaseBom ? 'Base Default' : 'No BOM'}
+                                  </StatusBadge>
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold text-slate-900 dark:text-white">
+                                  {fmtMoney(effPrice)}
+                                  {!hasOwnPrice && (
+                                    <span className="ml-1 text-[10px] font-normal text-slate-400">Base</span>
+                                  )}
+                                </td>
+                                {canReadCosts && (
+                                  <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-700 dark:text-slate-200">
+                                    {fmtMoney(effCost)}
+                                  </td>
+                                )}
+                                {canReadCosts && (
+                                  <td
+                                    className={`whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold ${
+                                      profitNum >= 0
+                                        ? 'text-emerald-700 dark:text-emerald-400'
+                                        : 'text-rose-700 dark:text-rose-400'
+                                    }`}
+                                  >
+                                    {fmtMoney(effProfit)}
+                                  </td>
+                                )}
+                                {canReadCosts && (
+                                  <td
+                                    className={`whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold ${
+                                      profitNum >= 0
+                                        ? 'text-slate-800 dark:text-slate-200'
+                                        : 'text-rose-700 dark:text-rose-400'
+                                    }`}
+                                  >
+                                    {effMargin}
+                                  </td>
+                                )}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {!canReadCosts && (
                 <InlineAlert tone="info">

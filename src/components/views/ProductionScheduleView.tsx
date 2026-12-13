@@ -46,6 +46,11 @@ import {
   type ProductionPlanningOverview,
   type ScheduleSlotRecord,
 } from '../production/planningTypes';
+import {
+  OPEN_JOB_EVENT,
+  consumePendingJobTarget,
+  type GenericRecordOpenTarget,
+} from '../../services/recordNavigation';
 
 /** Preferred left-to-right column order; any other statuses append in alpha order. */
 const STATUS_ORDER = [
@@ -124,6 +129,67 @@ export const ProductionScheduleView: React.FC = () => {
   const [profit, setProfit] = useState<any | null>(null);
   const [profitLoading, setProfitLoading] = useState(false);
   const [profitError, setProfitError] = useState<string | null>(null);
+  const [pendingJobTarget, setPendingJobTarget] = useState<GenericRecordOpenTarget | null>(() => consumePendingJobTarget());
+
+  useEffect(() => {
+    const onOpenJob = (e: Event) => {
+      const detail = (e as CustomEvent<GenericRecordOpenTarget>).detail;
+      if (detail) setPendingJobTarget(detail);
+    };
+    window.addEventListener(OPEN_JOB_EVENT, onOpenJob);
+    return () => window.removeEventListener(OPEN_JOB_EVENT, onOpenJob);
+  }, []);
+
+  // Dedicated operation capture (feeds WIP, profitability & spoilage reports)
+  const [opStage, setOpStage] = useState('press_run');
+  const [opMachineId, setOpMachineId] = useState('');
+  const [opGoodSheets, setOpGoodSheets] = useState('');
+  const [opSpoilageSheets, setOpSpoilageSheets] = useState('');
+  const [opProducedQty, setOpProducedQty] = useState('');
+  const [opHours, setOpHours] = useState('');
+  const [opLabourRate, setOpLabourRate] = useState('');
+  const [opImpressions, setOpImpressions] = useState('');
+  const [opDate, setOpDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [opSaving, setOpSaving] = useState(false);
+
+  useEffect(() => {
+    if (!selected) return;
+    setOpStage('press_run');
+    setOpMachineId('');
+    setOpGoodSheets('');
+    setOpSpoilageSheets('');
+    setOpProducedQty('');
+    setOpHours('');
+    setOpLabourRate('');
+    setOpImpressions('');
+    setOpDate(new Date().toISOString().slice(0, 10));
+  }, [selected?.id]);
+
+  const submitOperation = async () => {
+    if (!selected) return;
+    setOpSaving(true);
+    try {
+      await printingApi.recordJobOperation(selected.id, {
+        stage: opStage,
+        machineId: opMachineId ? Number(opMachineId) : undefined,
+        goodSheets: Number(opGoodSheets) || 0,
+        spoilageSheets: Number(opSpoilageSheets) || 0,
+        producedQtyAdded: Number(opProducedQty) || 0,
+        actualHours: opHours || 0,
+        labourRatePerHour: opLabourRate || 0,
+        impressionsRun: Number(opImpressions) || 0,
+        operationDate: opDate || undefined,
+      });
+      await appDialog.alert({ title: 'Operation Recorded', message: 'Production operation saved — WIP, profitability and spoilage figures updated.', tone: 'emerald' });
+      await load();
+      const fresh = await printingApi.getJobProfitability(selected.id).catch(() => null);
+      if (fresh) setProfit(fresh);
+    } catch (e: any) {
+      await appDialog.alert({ title: 'Operation Failed', message: e?.message || 'Failed to record operation. Approve the job budget first if required.', tone: 'rose' });
+    } finally {
+      setOpSaving(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -205,6 +271,21 @@ export const ProductionScheduleView: React.FC = () => {
       setProfitLoading(false);
     }
   };
+
+  // Deep-link: open the job targeted by record navigation (e.g. from
+  // Finance Controls operational reports) once the job list has loaded.
+  useEffect(() => {
+    if (!pendingJobTarget) return;
+    const match = jobs.find(
+      j =>
+        (pendingJobTarget.recordId != null && j.id === pendingJobTarget.recordId) ||
+        (pendingJobTarget.recordNumber != null && j.jobNumber === pendingJobTarget.recordNumber)
+    );
+    if (match) {
+      setPendingJobTarget(null);
+      void openJob(match);
+    }
+  }, [jobs, pendingJobTarget]);
 
   const columns = useMemo(() => {
     const standalone = jobs.filter(
@@ -982,21 +1063,167 @@ export const ProductionScheduleView: React.FC = () => {
               ) : profitError ? (
                 <div className="text-rose-600 dark:text-rose-400">{profitError}</div>
               ) : profit ? (
-                <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-2">
-                  {Object.entries(profit)
-                    .filter(([, v]) => typeof v === 'number' || typeof v === 'string')
-                    .map(([k, v]) => (
-                      <div key={k} className="flex items-center justify-between gap-2">
-                        <span className="truncate text-slate-600 dark:text-slate-500">{humanize(k)}</span>
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-2">
+                    {[
+                      ['Quoted revenue', profit.quotedRevenue],
+                      ['Invoiced revenue', profit.invoicedRevenue],
+                      ['Actual profit', profit.actualProfit],
+                      ['Budget variance', profit.budgetVariance],
+                    ].map(([label, v]) => (
+                      <div key={label} className="flex items-center justify-between gap-2">
+                        <span className="text-slate-600 dark:text-slate-500">{label}</span>
                         <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                          {typeof v === 'number' ? formatCurrency(v, currency) : String(v)}
+                          {formatCurrency(Number(v) || 0, currency)}
                         </span>
                       </div>
                     ))}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-600 dark:text-slate-500">Profit margin</span>
+                      <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                        {Number(profit.profitMarginPct || 0).toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-600 dark:text-slate-500">Status</span>
+                      <span className="font-semibold text-slate-900 dark:text-white">{String(profit.status || '')}</span>
+                    </div>
+                  </div>
+
+                  {profit.actualCosts && (
+                    <div>
+                      <div className="mb-1 text-2xs font-bold uppercase tracking-wide text-slate-400">Actual costs</div>
+                      <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-2">
+                        {[
+                          ['Material', profit.actualCosts.material],
+                          ['Labour', profit.actualCosts.labour],
+                          ['Machine', profit.actualCosts.machine],
+                          ['Waste (memo, incl. in material)', profit.actualCosts.wasteMemoIncludedInMaterial],
+                          ['Reprints', profit.actualCosts.reprintTotal],
+                          ['Combined total', profit.actualCosts.combinedTotal],
+                          ['Base job total', profit.actualCosts.baseJobTotal],
+                        ].map(([label, v]) => (
+                          <div key={label} className="flex items-center justify-between gap-2">
+                            <span className="text-slate-600 dark:text-slate-500">{label}</span>
+                            <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                              {formatCurrency(Number(v) || 0, currency)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {profit.approvedBudget && Number(profit.approvedBudget.total) > 0 && (
+                    <div>
+                      <div className="mb-1 text-2xs font-bold uppercase tracking-wide text-slate-400">Approved budget</div>
+                      <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-2">
+                        {[
+                          ['Material', profit.approvedBudget.material],
+                          ['Labour', profit.approvedBudget.labour],
+                          ['Machine', profit.approvedBudget.machine],
+                          ['Total', profit.approvedBudget.total],
+                        ].map(([label, v]) => (
+                          <div key={label} className="flex items-center justify-between gap-2">
+                            <span className="text-slate-600 dark:text-slate-500">{label}</span>
+                            <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                              {formatCurrency(Number(v) || 0, currency)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {Array.isArray(profit.reprints) && profit.reprints.length > 0 && (
+                    <div>
+                      <div className="mb-1 text-2xs font-bold uppercase tracking-wide text-slate-400">Reprints</div>
+                      <div className="space-y-1">
+                        {profit.reprints.map((r: any) => (
+                          <div key={r.id} className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-mono text-slate-700 dark:text-slate-200">
+                              {r.jobNumber}
+                              {r.reprintReason ? <span className="text-slate-500"> — {r.reprintReason}</span> : null}
+                            </span>
+                            <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                              {formatCurrency(Number(r.totalCost) || 0, currency)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="text-slate-600 dark:text-slate-500">No profitability data recorded yet.</div>
               )}
+            </div>
+
+            <div className="modal-paper p-3">
+              <div className="modal-section-title mb-2">
+                <span>
+                  <Wrench className="mr-1 inline h-3.5 w-3.5" /> Record Production Operation
+                </span>
+              </div>
+              <p className="mb-3 text-2xs text-slate-500 dark:text-slate-400">
+                Posts labour/machine cost to WIP and records good vs spoilage sheets for the spoilage report. The job budget must be approved first.
+              </p>
+              <div className="grid grid-cols-2 gap-2 min-[600px]:grid-cols-3">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Stage
+                  <select value={opStage} onChange={e => setOpStage(e.target.value)} className="app-input mt-1" aria-label="Operation stage">
+                    <option value="prepress">Prepress</option>
+                    <option value="typesetting">Typesetting</option>
+                    <option value="plate_making">Plate making</option>
+                    <option value="press_run">Press run</option>
+                    <option value="duplex_pass">Duplex pass</option>
+                  </select>
+                </label>
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Machine
+                  <select value={opMachineId} onChange={e => setOpMachineId(e.target.value)} className="app-input mt-1" aria-label="Operation machine">
+                    <option value="">Select machine…</option>
+                    {(overview?.machines || []).map(m => (
+                      <option key={m.machineId} value={m.machineId}>
+                        {m.name} ({m.machineCode})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Date
+                  <input type="date" value={opDate} onChange={e => setOpDate(e.target.value)} className="app-input mt-1" aria-label="Operation date" />
+                </label>
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Good sheets
+                  <input type="number" min="0" step="any" value={opGoodSheets} onChange={e => setOpGoodSheets(e.target.value)} className="app-input mt-1" aria-label="Good sheets" placeholder="0" />
+                </label>
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Spoilage sheets
+                  <input type="number" min="0" step="any" value={opSpoilageSheets} onChange={e => setOpSpoilageSheets(e.target.value)} className="app-input mt-1" aria-label="Spoilage sheets" placeholder="0" />
+                </label>
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Produced qty added
+                  <input type="number" min="0" step="any" value={opProducedQty} onChange={e => setOpProducedQty(e.target.value)} className="app-input mt-1" aria-label="Produced quantity added" placeholder="0" />
+                </label>
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Actual hours
+                  <input type="number" min="0" step="any" value={opHours} onChange={e => setOpHours(e.target.value)} className="app-input mt-1" aria-label="Actual hours" placeholder="0" />
+                </label>
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Labour rate / hour
+                  <input type="number" min="0" step="any" value={opLabourRate} onChange={e => setOpLabourRate(e.target.value)} className="app-input mt-1" aria-label="Labour rate per hour" placeholder="0" />
+                </label>
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Impressions run
+                  <input type="number" min="0" step="any" value={opImpressions} onChange={e => setOpImpressions(e.target.value)} className="app-input mt-1" aria-label="Impressions run" placeholder="0" />
+                </label>
+              </div>
+              <div className="mt-3 flex justify-end">
+                <Button variant="primary" size="sm" onClick={() => void submitOperation()} disabled={opSaving} icon={<Wrench className="h-3.5 w-3.5" />}>
+                  {opSaving ? 'Recording…' : 'Record operation'}
+                </Button>
+              </div>
             </div>
           </ModalBody>
 
@@ -1035,12 +1262,4 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
       <div className="text-slate-800 dark:text-slate-200 font-semibold mt-0.5">{value}</div>
     </div>
   );
-}
-
-function humanize(key: string): string {
-  return key
-    .replace(/([A-Z])/g, ' $1')
-    .replace(/[_-]+/g, ' ')
-    .replace(/^./, c => c.toUpperCase())
-    .trim();
 }

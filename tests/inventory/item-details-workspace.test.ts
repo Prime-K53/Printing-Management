@@ -215,6 +215,168 @@ async function main() {
     assert.equal(prodWs.item.bomUnitCost, '2.0000', '10 sheets * 0.20 = 2.0000');
     assert.equal(prodWs.profitability.expectedUnitProfit, '23.0000', '25 - 2 = 23.0000');
 
+    // 4B. Printed Product with variants (one custom BOM, one falling back to Base Default)
+    const varSetup = await req(
+      'PUT',
+      `/api/inventory/${prodId}/variants`,
+      {
+        variants: [
+          {
+            sku: 'WS-PP-BOOK-L',
+            name: 'L',
+            salesPrice: 40,
+            bomLines: [{ rawMaterialItemId: rawId, quantityPerUnit: 20, notes: 'Large sheets' }],
+          },
+          {
+            sku: 'WS-PP-BOOK-S',
+            name: 'S',
+            salesPrice: 20,
+          },
+        ],
+      },
+      cookie
+    );
+    assert.equal(varSetup.status, 200, `variant setup failed: ${JSON.stringify(varSetup.json)}`);
+
+    const catRes = await req('GET', '/api/inventory', undefined, cookie);
+    assert.equal(catRes.status, 200);
+    const catProd = catRes.json.items.find((x: any) => Number(x.id) === prodId);
+    const catStat = catRes.json.items.find((x: any) => Number(x.id) === statId);
+    assert.equal(catProd.is_stock_managed, false, 'printed_product should expose is_stock_managed=false');
+    assert.equal(catStat.is_stock_managed, true, 'stationery should expose is_stock_managed=true');
+    const catVarL = catProd.variants.find((v: any) => v.name === 'L');
+    const catVarS = catProd.variants.find((v: any) => v.name === 'S');
+    assert.equal(Number(catVarL.cost), 4, 'variant L custom BOM should cost 20 * 0.20 = 4');
+    assert.equal(Number(catVarS.cost), 2, 'variant S without custom BOM should fall back to parent BOM cost 2');
+
+    const detailVarRes = await req('GET', `/api/inventory/${prodId}`, undefined, cookie);
+    assert.equal(detailVarRes.status, 200);
+    const detVarL = detailVarRes.json.variants.find((v: any) => v.variant_name === 'L');
+    const detVarS = detailVarRes.json.variants.find((v: any) => v.variant_name === 'S');
+    assert.equal(detVarL.bomLines.length, 1, 'getInventoryItemDetail must expose bomLines on variants');
+    assert.equal(detVarL.bomLines[0].rawMaterialSku, 'WS-RM-80GSM');
+    assert.equal(detVarL.bomLines[0].raw_material_sku, 'WS-RM-80GSM');
+    assert.equal(Number(detVarS.unit_cost), 2, 'getInventoryItemDetail fallback variant cost should equal base BOM cost');
+
+    const varWsRes = await req('GET', `/api/inventory/${prodId}/workspace`, undefined, cookie);
+    assert.equal(varWsRes.status, 200);
+    const wsVarL = varWsRes.json.workspace.variants.find((v: any) => v.variantName === 'L');
+    const wsVarS = varWsRes.json.workspace.variants.find((v: any) => v.variantName === 'S');
+    assert.equal(wsVarL.bomLines.length, 1);
+    assert.equal(wsVarL.bomLines[0].rawMaterialName, 'Bond Paper 80gsm Ream');
+    assert.equal(wsVarL.bomLines[0].rawMaterialSku, 'WS-RM-80GSM');
+    assert.equal(wsVarL.bomLines[0].usageUnit, 'Sheet');
+    assert.equal(wsVarL.bomLines[0].usageUnitCost, '0.200000');
+    assert.equal(wsVarL.bomLines[0].extendedUnitCost, '4.0000');
+    assert.equal(wsVarS.unitCost, '2.0000', 'workspace fallback variant cost should match base BOM');
+
+    // 4C. Printed Product with ZERO base BOM rows and 3 variant-specific BOMs
+    const varOnlyProdRes = await req(
+      'POST',
+      '/api/inventory',
+      {
+        sku: 'WS-PP-EXBOOK',
+        name: 'Custom School Exercise Book',
+        itemType: 'printed_product',
+        description: 'Variant-BOM-only printed product',
+        salesPrice: 14,
+        usageUnit: 'Book',
+        isTaxable: true,
+      },
+      cookie
+    );
+    assert.equal(varOnlyProdRes.status, 201, `var-only create failed: ${JSON.stringify(varOnlyProdRes.json)}`);
+    const varOnlyProdId = Number(varOnlyProdRes.json.item.id);
+
+    const varOnlySetup = await req(
+      'PUT',
+      `/api/inventory/${varOnlyProdId}/variants`,
+      {
+        variants: [
+          {
+            sku: 'WS-PP-EXBOOK-S',
+            name: 'S',
+            salesPrice: 0, // falls back to parent K14.00
+            bomLines: [{ rawMaterialItemId: rawId, quantityPerUnit: 25, notes: 'S sheets' }], // 25 * 0.20 = 5.00
+          },
+          {
+            sku: 'WS-PP-EXBOOK-M',
+            name: 'M',
+            salesPrice: 18,
+            bomLines: [{ rawMaterialItemId: rawId, quantityPerUnit: 45, notes: 'M sheets' }], // 45 * 0.20 = 9.00
+          },
+          {
+            sku: 'WS-PP-EXBOOK-L',
+            name: 'L',
+            salesPrice: 14,
+            bomLines: [{ rawMaterialItemId: rawId, quantityPerUnit: 100, notes: 'L sheets' }], // 100 * 0.20 = 20.00 (negative margin)
+          },
+        ],
+      },
+      cookie
+    );
+    assert.equal(varOnlySetup.status, 200, `var-only setup failed: ${JSON.stringify(varOnlySetup.json)}`);
+
+    // Catalog must NOT return 0 BOM cost when variant BOMs exist
+    const catVarOnlyRes = await req('GET', '/api/inventory', undefined, cookie);
+    assert.equal(catVarOnlyRes.status, 200);
+    const catVarOnly = catVarOnlyRes.json.items.find((x: any) => Number(x.id) === varOnlyProdId);
+    assert.equal(Number(catVarOnly.bom_component_count), 0);
+    assert.equal(Number(catVarOnly.bom_unit_cost), 5, 'catalog bom_unit_cost must fall back to min variant BOM cost (5.00)');
+    assert.equal(Number(catVarOnly.effective_unit_cost), 5, 'catalog effective_unit_cost must not be 0.0000');
+
+    // Detail endpoint must NOT falsely report K0.00 cost / 100.00% margin
+    const detailVarOnlyRes = await req('GET', `/api/inventory/${varOnlyProdId}`, undefined, cookie);
+    assert.equal(detailVarOnlyRes.status, 200);
+    assert.equal(detailVarOnlyRes.json.item.bom_unit_cost, '5.0000');
+    assert.equal(detailVarOnlyRes.json.item.effective_unit_cost, '5.0000');
+    assert.equal(detailVarOnlyRes.json.item.expected_unit_profit, '9.0000');
+    assert.notEqual(detailVarOnlyRes.json.item.gross_margin_display, '100.00%');
+
+    // Workspace endpoint must derive accurate variantSummary & per-edition unit economics
+    const varOnlyWsRes = await req('GET', `/api/inventory/${varOnlyProdId}/workspace`, undefined, cookie);
+    assert.equal(varOnlyWsRes.status, 200);
+    const varOnlyWs = varOnlyWsRes.json.workspace;
+    assert.equal(varOnlyWs.bom.components.length, 0);
+    assert.equal(varOnlyWs.item.bomUnitCost, '5.0000', 'workspace bomUnitCost must not be 0.0000');
+    assert.equal(varOnlyWs.item.effectiveUnitCost, '5.0000');
+    assert.equal(varOnlyWs.profitability.expectedUnitProfit, '9.0000');
+    assert.equal(varOnlyWs.profitability.expectedMarginPct, '64.29%');
+    assert.equal(varOnlyWs.profitability.variantSummary.editionCount, 3);
+    assert.equal(varOnlyWs.profitability.variantSummary.variantBomCount, 3);
+    assert.equal(varOnlyWs.profitability.variantSummary.hasBaseBom, false);
+    assert.equal(varOnlyWs.profitability.variantSummary.minSalesPrice, '14.0000');
+    assert.equal(varOnlyWs.profitability.variantSummary.maxSalesPrice, '18.0000');
+    assert.equal(varOnlyWs.profitability.variantSummary.minUnitCost, '5.0000');
+    assert.equal(varOnlyWs.profitability.variantSummary.maxUnitCost, '20.0000');
+    assert.equal(varOnlyWs.profitability.variantSummary.minUnitProfit, '-6.0000');
+    assert.equal(varOnlyWs.profitability.variantSummary.maxUnitProfit, '9.0000');
+    assert.equal(varOnlyWs.profitability.variantSummary.minMarginPct, '-42.86%');
+    assert.equal(varOnlyWs.profitability.variantSummary.maxMarginPct, '64.29%');
+
+    const varOnlyL = varOnlyWs.variants.find((v: any) => v.variantName === 'L');
+    const varOnlyS = varOnlyWs.variants.find((v: any) => v.variantName === 'S');
+    assert.equal(varOnlyS.effectiveSalesPrice, '14.0000', '0 variant price should inherit parent price');
+    assert.equal(varOnlyS.expectedUnitProfit, '9.0000');
+    assert.equal(varOnlyS.expectedMarginPct, '64.29%');
+    assert.equal(varOnlyL.bomUnitCost, '20.0000');
+    assert.equal(varOnlyL.expectedUnitProfit, '-6.0000');
+    assert.equal(varOnlyL.expectedMarginPct, '-42.86%');
+
+    // Cost redaction must also redact variantSummary and per-variant cost/profit/margin fields
+    const companyIdForVarOnly = Number(login.json.companies?.[0]?.id || 1);
+    const varOnlyRedacted = await db.withCompanyDb(companyIdForVarOnly, async tx =>
+      getInventoryItemWorkspace(tx, companyIdForVarOnly, varOnlyProdId, { includeCosts: false })
+    );
+    assert.equal(varOnlyRedacted.item.bomUnitCost, null);
+    assert.equal(varOnlyRedacted.profitability?.variantSummary?.minUnitCost, null);
+    assert.equal(varOnlyRedacted.profitability?.variantSummary?.maxUnitCost, null);
+    assert.equal(varOnlyRedacted.profitability?.variantSummary?.minUnitProfit, null);
+    assert.equal(varOnlyRedacted.profitability?.variantSummary?.minMarginPct, null);
+    assert.equal(varOnlyRedacted.variants[0].unitCost, null);
+    assert.equal(varOnlyRedacted.variants[0].expectedUnitProfit, null);
+    assert.equal(varOnlyRedacted.variants[0].expectedMarginPct, null);
+
     // 5. Assert STATIONERY workspace (stocked finished good + sales history)
     const statWsRes = await req('GET', `/api/inventory/${statId}/workspace`, undefined, cookie);
     assert.equal(statWsRes.status, 200, `stat workspace failed: ${JSON.stringify(statWsRes.json)}`);

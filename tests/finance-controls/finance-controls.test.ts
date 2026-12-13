@@ -310,6 +310,43 @@ async function main() {
         assert.equal(res.status, 200, `${endpoint} failed: ${res.text}`);
         assert.ok(res.json.report && res.json.report[key], `${endpoint} missing report.${key}`);
       }
+
+      // Spoilage report exposes the GL 5100 write-off memo total.
+      const spoilage = await admin.request('GET', '/api/reports/printing-spoilage');
+      assert.ok('glSpoilageWriteOff5100' in spoilage.json.report.totals, 'spoilage totals missing glSpoilageWriteOff5100');
+      assert.ok('totalSpoilageCostIncludingWriteOff' in spoilage.json.report.totals, 'spoilage totals missing including-write-off total');
+
+      // COGS reconciliation splits 5100 spoilage from production/direct COGS.
+      const cogs = await admin.request('GET', '/api/reports/cogs-reconciliation');
+      assert.ok('glSpoilage5100' in cogs.json.report.totals, 'cogs totals missing glSpoilage5100');
+      assert.ok('subledgerDamageCogs' in cogs.json.report.totals, 'cogs totals missing subledgerDamageCogs');
+      assert.ok('differenceIncludingSpoilage' in cogs.json.report.totals, 'cogs totals missing differenceIncludingSpoilage');
+
+      // Estimate-vs-Actual must report real sales estimates (estimates table
+      // linked via sales_estimate_id), not only the legacy printing_estimates.
+      const cust = await admin.request('POST', '/api/customers', {
+        body: {
+          customerType: 'school',
+          name: 'Estimate Vs Actual School',
+          companyName: 'Estimate Vs Actual School Ltd',
+          email: 'estimates@example.com',
+        },
+      });
+      assert.equal(cust.status, 201, `estimate customer failed: ${cust.text}`);
+      const quote = await admin.request('POST', '/api/quotes', {
+        body: {
+          customerId: cust.json.customer.id,
+          title: 'Estimate Vs Actual Booklets',
+          taxRate: 0,
+          lines: [{ description: 'Booklets', quantity: 100, rate: 35, unitCost: 3.1, taxable: false }],
+        },
+      });
+      assert.equal(quote.status, 201, `quote creation failed: ${quote.text}`);
+      const eva = await admin.request('GET', '/api/reports/estimate-vs-actual?startDate=2020-01-01&endDate=2099-12-31');
+      assert.equal(eva.status, 200, `estimate-vs-actual failed: ${eva.text}`);
+      assert.ok(Array.isArray(eva.json.report.rows) && eva.json.report.rows.length >= 1, 'estimate-vs-actual returned no rows for a created estimate');
+      assert.ok(Number(eva.json.report.totals.estimatedCost) > 0, 'estimate-vs-actual estimatedCost should be > 0');
+
       return checks.map(([endpoint]) => endpoint).join(', ');
     });
 

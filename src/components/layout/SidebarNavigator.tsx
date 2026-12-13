@@ -514,7 +514,7 @@ export const SidebarNavigator: React.FC = () => {
         }
         aria-current={isActive ? 'page' : undefined}
         aria-label={ariaLabel}
-        title={variant === 'flyout' ? undefined : label}
+        title={variant === 'flyout' ? undefined : ariaLabel}
         className={className}
       >
         <span className="flex min-w-0 items-center gap-2.5">
@@ -574,7 +574,7 @@ export const SidebarNavigator: React.FC = () => {
       {/* Primary Scrollable Navigation */}
       <nav
         ref={surface === 'desktop' ? navScrollRef : undefined}
-        className="flex-1 space-y-1 overflow-y-auto px-2 py-2.5"
+        className="sidebar-nav-scroll flex-1 space-y-1 overflow-y-auto px-2 py-2.5"
         aria-label="Primary navigation"
       >
         {/* Pinned items (one click, no hub landing). Defaults are pinned by
@@ -674,6 +674,7 @@ export const SidebarNavigator: React.FC = () => {
                   }
                   aria-current={isHubLanding ? 'page' : undefined}
                   aria-label={hubAriaLabel}
+                  title={hubAriaLabel}
                   className={`nav-item${isHubLanding ? ' nav-item-active' : ''}`}
                 >
                   <span className="flex min-w-0 items-center gap-2.5">
@@ -776,6 +777,7 @@ export const SidebarNavigator: React.FC = () => {
                       }}
                       aria-current={isHubLanding ? 'page' : undefined}
                       aria-label={hubAriaLabel}
+                      title={hubAriaLabel}
                       className={`nav-item${isActive ? ' nav-item-active' : ''}`}
                     >
                       <span className="flex min-w-0 items-center gap-2.5">

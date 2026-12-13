@@ -17,6 +17,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
 import { QUICK_ACTIONS, type HeaderActionId, type HeaderMenuItem } from '../../config/navigation';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { CompanySwitcher } from './header/CompanySwitcher';
@@ -48,9 +49,11 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   isMobileNavOpen = false,
   onToggleMobileNav,
 }) => {
+  const { activeCompany } = useAuth();
   const {
     currentView,
     setCurrentView,
+    companyProfile,
     setIsNewInvoiceOpen,
     setIsEnterBillOpen,
     setIsPayBillsOpen,
@@ -251,11 +254,87 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         ? 'Expand sidebar'
         : 'Collapse sidebar';
 
+  const companyNameForMonogram = (activeCompany?.name || companyProfile.name || 'Prime Printing').trim();
+  const companyMonogram =
+    companyNameForMonogram
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map(part => part[0]?.toUpperCase() || '')
+      .join('') || 'PP';
+
   const toggleMenu = (id: string) => setOpenMenuId(prev => (prev === id ? null : id));
   const closeAndNavigate = (view: string) => {
     setOpenMenuId(null);
     setCurrentView(view);
   };
+
+  if (isPhone) {
+    return (
+      <header
+        className="app-topbar app-topbar-mobile no-print select-none"
+        data-header-tier={tier}
+        data-viewport-band={band}
+      >
+        <input
+          type="file"
+          ref={fileInputRef}
+          onChange={handleImportFile}
+          accept=".sbp,.json"
+          className="hidden"
+          aria-hidden="true"
+          tabIndex={-1}
+        />
+        <div className="app-topbar-mobile-row">
+          <div className="app-topbar-mobile-left">
+            <button
+              type="button"
+              className="hdr-mobile-monogram"
+              onClick={handleSidebarAvatarClick}
+              title={sidebarToggleLabel}
+              aria-label={sidebarToggleLabel}
+              aria-controls="mobile-navigation-overlay"
+              aria-expanded={isMobileNavOpen}
+            >
+              <span>{companyMonogram}</span>
+            </button>
+
+            <div className="app-topbar-mobile-identity">
+              <CompanySwitcher
+                open={openMenuId === 'company'}
+                onOpenChange={open => setOpenMenuId(open ? 'company' : null)}
+                compactName
+              />
+              <div className="app-topbar-mobile-period">
+                <FinancialYearSwitcher
+                  open={openMenuId === 'fy'}
+                  onOpenChange={open => setOpenMenuId(open ? 'fy' : null)}
+                  variant="header"
+                  placement="bottom"
+                  align="start"
+                  compact
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="app-topbar-mobile-right">
+            <GlobalSearch
+              tier="mobile"
+              onOpen={() => {
+                setOpenMenuId(null);
+                setIsCommandPaletteOpen(true);
+              }}
+            />
+            <NotificationsBell
+              open={openMenuId === 'bell'}
+              onOpenChange={open => setOpenMenuId(open ? 'bell' : null)}
+            />
+          </div>
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header className="app-topbar no-print select-none" data-header-tier={tier} data-viewport-band={band}>

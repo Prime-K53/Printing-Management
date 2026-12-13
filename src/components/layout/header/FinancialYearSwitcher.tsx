@@ -10,6 +10,7 @@ interface FinancialYearSwitcherProps {
   variant?: 'header' | 'statusbar' | 'sidebar';
   placement?: 'bottom' | 'top';
   align?: 'start' | 'end';
+  compact?: boolean;
 }
 
 /**
@@ -25,6 +26,7 @@ export const FinancialYearSwitcher: React.FC<FinancialYearSwitcherProps> = ({
   variant = 'header',
   placement = 'bottom',
   align,
+  compact = false,
 }) => {
   const {
     financialYears = [],
@@ -48,11 +50,17 @@ export const FinancialYearSwitcher: React.FC<FinancialYearSwitcherProps> = ({
   const isHistorical = Boolean(activeFinancialYear && !activeFinancialYear.isCurrent);
   const isAllYears = activeFinancialYearId === 'all';
 
-  const triggerLabel = isAllYears
-    ? 'All Years'
-    : activeFinancialYear
-      ? `Year ${activeFinancialYear.yearNumber} · ${activeFinancialYear.code}`
-      : 'Financial Year';
+  const triggerLabel = compact
+    ? isAllYears
+      ? 'All years'
+      : activeFinancialYear
+        ? `${activeFinancialYear.code}`
+        : 'All years'
+    : isAllYears
+      ? 'All Years'
+      : activeFinancialYear
+        ? `Year ${activeFinancialYear.yearNumber} · ${activeFinancialYear.code}`
+        : 'Financial Year';
 
   const handleSelect = (id: number | 'all') => {
     setActiveFinancialYearId(id);
@@ -81,7 +89,7 @@ export const FinancialYearSwitcher: React.FC<FinancialYearSwitcherProps> = ({
         ref={triggerRef}
         id={buttonId}
         type="button"
-        className={`hdr-fy-trigger ${isStatusbar ? 'hdr-fy-trigger-statusbar' : ''} ${isSidebar ? 'hdr-fy-trigger-sidebar' : ''} ${isHistorical ? 'hdr-fy-trigger-historical' : ''}`}
+        className={`hdr-fy-trigger ${isStatusbar ? 'hdr-fy-trigger-statusbar' : ''} ${isSidebar ? 'hdr-fy-trigger-sidebar' : ''} ${compact ? 'hdr-fy-trigger-mobile' : ''} ${isHistorical ? 'hdr-fy-trigger-historical' : ''}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={panelId}
@@ -94,13 +102,15 @@ export const FinancialYearSwitcher: React.FC<FinancialYearSwitcherProps> = ({
         }
         onClick={() => onOpenChange(!open)}
       >
-        {isHistorical ? (
-          <History className="hdr-fy-icon" aria-hidden="true" strokeWidth={1.9} />
-        ) : (
-          <Calendar className="hdr-fy-icon" aria-hidden="true" strokeWidth={1.9} />
+        {!compact && (
+          isHistorical ? (
+            <History className="hdr-fy-icon" aria-hidden="true" strokeWidth={1.9} />
+          ) : (
+            <Calendar className="hdr-fy-icon" aria-hidden="true" strokeWidth={1.9} />
+          )
         )}
         <span className="hdr-fy-label min-w-0 flex-1 truncate text-left">{triggerLabel}</span>
-        {isHistorical && !isStatusbar && !isSidebar && <span className="hdr-fy-tag">Historical</span>}
+        {!compact && isHistorical && !isStatusbar && !isSidebar && <span className="hdr-fy-tag">Historical</span>}
         <ChevronDown className="hdr-fy-chevron" aria-hidden="true" strokeWidth={1.9} />
       </button>
 

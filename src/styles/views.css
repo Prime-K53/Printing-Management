@@ -300,6 +300,15 @@
   box-shadow: var(--shadow-card-hover);
 }
 
+.kpi-card--clickable {
+  cursor: pointer;
+}
+
+.kpi-card--clickable:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
 .kpi-card--blue {
   border-top-color: color-mix(in srgb, var(--color-brand-primary) 58%, transparent);
 }
@@ -456,6 +465,12 @@
     grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
   }
 
+}
+
+/* Hero KPIs + trend chart sit side-by-side only on wide desktop; below that
+   the chart spans full width under the 2x2 KPI grid instead of squeezing
+   KPI cards to ~210px next to the persistent 248px sidebar. */
+@media (min-width: 1440px) {
   .dashboard-grid-hero {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
     align-items: stretch;
@@ -826,6 +841,15 @@
   padding: 6px 24px 20px;
 }
 
+/* Compact hero variant: tighter chrome so the chart sits shorter. */
+.sales-overview-panel.compact .dashboard-panel-header {
+  padding: 12px 16px 0;
+}
+
+.sales-overview-panel.compact .dashboard-panel-body {
+  padding: 2px 12px 10px;
+}
+
 .chart-legend {
   display: flex;
   flex-wrap: wrap;
@@ -875,11 +899,39 @@
 }
 
 .chart-legend-swatch.is-revenue {
+  width: 16px;
+  height: 3px;
+  border-radius: 999px;
   background: var(--color-success);
 }
 
 .chart-legend-swatch.is-cost {
-  background: var(--color-danger);
+  width: 16px;
+  height: 3px;
+  border-radius: 0;
+  /* Dashed expenses line swatch: series identity is never colour-only. */
+  background-image: repeating-linear-gradient(90deg, var(--color-danger) 0 5px, transparent 5px 8px);
+}
+
+.chart-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 0 2px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-totals .is-revenue { color: var(--color-success); }
+.chart-totals .is-cost { color: var(--color-danger); }
+
+.chart-partial-note {
+  padding: 6px 2px 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-3);
 }
 
 .chart-period-dropdown {

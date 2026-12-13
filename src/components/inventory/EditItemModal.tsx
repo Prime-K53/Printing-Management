@@ -145,17 +145,20 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
             }))
           );
           if (detail && Array.isArray(detail.variants)) {
-            const nextVariants = detail.variants.map((v: any) => ({
-              id: Number(v.id),
-              name: String(v.variant_name ?? v.variantName ?? v.name ?? ''),
-              sku: String(v.sku ?? ''),
-              bomLines: Array.isArray(v.bom_lines ?? v.bomLines)
-                ? (v.bom_lines ?? v.bomLines).map((b: any) => ({
-                    rawMaterialId: String(b.raw_material_item_id ?? b.rawMaterialId ?? ''),
-                    quantityPerUnit: Number(b.quantity_per_unit ?? b.quantityPerUnit ?? 0),
-                  }))
-                : [],
-            }));
+            const nextVariants = detail.variants.map((v: any) => {
+              const rawBom = v.bom_lines ?? v.bomLines ?? v.bom;
+              return {
+                id: Number(v.id),
+                name: String(v.variant_name ?? v.variantName ?? v.name ?? ''),
+                sku: String(v.sku ?? ''),
+                bomLines: Array.isArray(rawBom)
+                  ? rawBom.map((b: any) => ({
+                      rawMaterialId: String(b.raw_material_item_id ?? b.rawMaterialId ?? ''),
+                      quantityPerUnit: Number(b.quantity_per_unit ?? b.quantityPerUnit ?? 0),
+                    }))
+                  : [],
+              };
+            });
             setItemVariants(nextVariants);
             const map: Record<number, BomComponent[]> = {};
             for (const v of nextVariants) {

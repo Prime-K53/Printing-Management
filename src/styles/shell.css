@@ -102,6 +102,151 @@
   min-width: 0;
 }
 
+/* ---- Mobile top bar (<600px): monogram tile + stacked identity left,
+   44px tile icon buttons (search / notifications) right, on the canvas.
+   The app-topbar-mobile-* markup previously had no styles at all. ---- */
+@media (max-width: 599px) {
+  .app-topbar.app-topbar-mobile {
+    background: var(--color-canvas);
+    border-bottom: 0;
+    box-shadow: none;
+  }
+
+  .dark .app-topbar.app-topbar-mobile {
+    background: var(--color-canvas);
+  }
+
+  .app-topbar-mobile-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+    padding: calc(12px + var(--safe-top)) max(16px, var(--safe-right)) 8px max(16px, var(--safe-left));
+  }
+
+  .app-topbar-mobile-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .app-topbar .hdr-mobile-monogram {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    flex: 0 0 auto;
+    padding: 0;
+    border: 0;
+    border-radius: 13px;
+    background: linear-gradient(150deg, var(--color-brand-700), var(--color-brand-950));
+    color: var(--color-gold-300);
+    font-family: var(--font-display);
+    font-size: 17px;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+  }
+
+  .app-topbar-mobile-identity {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .app-topbar-mobile .hdr-company-wrap {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .app-topbar-mobile .hdr-company {
+    height: auto;
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+  }
+
+  .app-topbar-mobile .hdr-company-name {
+    max-width: 100%;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--color-fg-heading);
+  }
+
+  .app-topbar-mobile-period {
+    display: flex;
+    min-width: 0;
+  }
+
+  .app-topbar-mobile .hdr-fy-trigger-mobile {
+    height: auto;
+    min-height: 26px;
+    padding: 3px 10px;
+    border: 1px solid var(--color-line-strong);
+    border-radius: 10px;
+    background: var(--color-surface);
+    color: var(--color-brand-700);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .app-topbar-mobile .hdr-fy-trigger-mobile.hdr-fy-trigger-historical {
+    border-color: rgba(217, 154, 63, 0.55);
+    background: rgba(217, 154, 63, 0.1);
+    color: #92400e;
+  }
+
+  .dark .app-topbar-mobile .hdr-fy-trigger-mobile.hdr-fy-trigger-historical {
+    color: #fcd34d;
+  }
+
+  .app-topbar-mobile-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 0 0 auto;
+  }
+
+  .app-topbar-mobile-right .hdr-icon-btn {
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--color-line);
+    border-radius: 13px;
+    background: var(--color-surface);
+    color: var(--color-brand-900);
+    box-shadow: var(--shadow-card);
+  }
+
+  .app-topbar-mobile-right .hdr-icon-btn:hover,
+  .app-topbar-mobile-right .hdr-icon-btn[aria-expanded='true'] {
+    background: var(--color-surface);
+    color: var(--color-brand-700);
+  }
+
+  .dark .app-topbar-mobile-right .hdr-icon-btn {
+    color: var(--color-fg-heading);
+  }
+
+  .app-topbar-mobile .hdr-bell-badge {
+    top: -6px;
+    right: -6px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border: 2px solid var(--color-canvas);
+    font-size: 11px;
+    line-height: 16px;
+  }
+}
+
 .hdr-menu-wrap {
   position: relative;
   display: inline-flex;
@@ -312,6 +457,320 @@
   font-size: 12px;
   color: var(--text-3);
   text-align: center;
+}
+
+/* Tabbed panel: header/search stay fixed, only the list scrolls. */
+.hdr-menu-panel.hdr-bell-panel {
+  width: min(384px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: none;
+  overflow: visible;
+}
+
+.hdr-bell-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 2px 8px 8px;
+}
+
+.hdr-bell-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.hdr-bell-tab:hover {
+  color: var(--text-2);
+  background: var(--surface-inset);
+}
+
+.hdr-bell-tab[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--brand-tint);
+  color: var(--brand);
+}
+
+.hdr-bell-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brand) 16%, transparent);
+  color: var(--brand);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.hdr-bell-tab[aria-pressed='true'] .hdr-bell-tab-count,
+.hdr-bell-chip[aria-pressed='true'] .hdr-bell-tab-count {
+  background: var(--brand);
+  color: #ffffff;
+}
+
+.hdr-bell-search {
+  position: relative;
+  margin: 0 8px 8px;
+}
+
+.hdr-bell-search-icon {
+  position: absolute;
+  top: 50%;
+  left: 9px;
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.hdr-bell-search-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 30px 0 30px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-inset);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.hdr-bell-search-input:focus {
+  border-color: var(--brand);
+}
+
+.hdr-bell-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.hdr-bell-search-clear:hover {
+  background: var(--surface);
+  color: var(--text-2);
+}
+
+.hdr-bell-chiprow {
+  display: flex;
+  gap: 6px;
+  padding: 0 8px 6px;
+}
+
+.hdr-bell-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.hdr-bell-chip:hover {
+  color: var(--text-2);
+  background: var(--surface-inset);
+}
+
+.hdr-bell-chip[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--brand-tint);
+  color: var(--brand);
+}
+
+.hdr-bell-list {
+  max-height: min(46vh, 320px);
+  padding: 0 2px 2px;
+  margin: 0 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.hdr-bell-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 10px;
+}
+
+.hdr-bell-item:hover {
+  background: var(--surface-inset);
+}
+
+.hdr-bell-item.is-unread {
+  background: color-mix(in srgb, var(--brand) 6%, transparent);
+}
+
+.hdr-bell-item.is-unread:hover {
+  background: color-mix(in srgb, var(--brand) 10%, transparent);
+}
+
+.hdr-bell-main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hdr-bell-tile {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.hdr-bell-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.hdr-bell-title {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.hdr-bell-item:not(.is-unread) .hdr-bell-title {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.hdr-bell-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 999px;
+  background: var(--brand);
+  vertical-align: 2px;
+}
+
+.hdr-bell-message {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.hdr-bell-meta {
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.hdr-bell-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding-top: 2px;
+}
+
+.hdr-bell-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.hdr-bell-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+  color: var(--brand);
+}
+
+.hdr-bell-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.hdr-bell-loadmore {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: calc(100% - 12px);
+  min-height: 32px;
+  margin: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.hdr-bell-loadmore:hover:not(:disabled) {
+  background: var(--brand-tint);
+}
+
+.hdr-bell-loadmore:disabled {
+  opacity: 0.65;
+  cursor: default;
 }
 
 /* ---- Topbar context cluster (company + financial year, single source) ---- */
@@ -3006,6 +3465,23 @@
   background: var(--color-surface);
   border-top-color: var(--border);
   box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.36);
+}
+
+/* Desktop/tablet (>=600px) must never show the phone bottom bar. This rule
+   lives in the same unlayered sheet as the display:flex above, so it wins
+   over Tailwind's layered `min-[600px]:hidden` utility (which it outranked
+   and leaked the bar onto desktop widths). */
+@media (min-width: 600px) {
+  .mobile-bottom-nav {
+    display: none;
+  }
+}
+
+/* Sidebar scroll affordance: fade the last row into the footer so a clipped
+   item reads as "more below" rather than broken layout. */
+.sidebar-nav-scroll {
+  mask-image: linear-gradient(to bottom, black calc(100% - 26px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 26px), transparent 100%);
 }
 
 .mobile-bottom-nav-item {

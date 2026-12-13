@@ -27,6 +27,8 @@ export const REPORT_SCHEDULE_KEYS = [
   { key: 'tax_summary', label: 'Tax Summary' },
   { key: 'job_profitability', label: 'Printing Job Profitability' },
   { key: 'wip_aging', label: 'WIP Aging' },
+  { key: 'printing_spoilage', label: 'Printing Spoilage' },
+  { key: 'estimate_vs_actual', label: 'Estimate vs Actual' },
   { key: 'inventory_valuation', label: 'Inventory Valuation' },
   { key: 'cogs_reconciliation', label: 'COGS Reconciliation' },
 ] as const;
@@ -437,6 +439,10 @@ export async function generateReportSnapshot(
       return getPrintingJobProfitability(tx, companyId, { startDate, endDate });
     case 'wip_aging':
       return getWipAgingReport(tx, companyId);
+    case 'printing_spoilage':
+      return getPrintingSpoilageReport(tx, companyId, { startDate, endDate });
+    case 'estimate_vs_actual':
+      return getEstimateVsActualReport(tx, companyId, { startDate, endDate });
     case 'inventory_valuation':
       return getInventoryValuationReport(tx, companyId);
     case 'cogs_reconciliation':

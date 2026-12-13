@@ -7,18 +7,18 @@ import { financeControlsApi } from '../../services/financeControlsApi';
 import type { DashboardAlerts } from '../../services/financeControlsApi';
 import { ExpenseBreakdownDonut } from '../charts/FinancialCharts';
 import { SalesOverviewChart } from '../charts/SalesOverviewChart';
-import { Button, EmptyState, InlineAlert, PageHeader, PageShell, StatCard } from '../common/ui';
+import { Button, EmptyState, InlineAlert, MetricTile, PageHeader, PageShell, StatCard } from '../common/ui';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import { useNavigationBadges } from '../../hooks/useNavigationBadges';
 import {
   TrendingUp,
-  DollarSign,
+  Scale,
   FileText,
   Receipt,
   ArrowUpRight,
   ArrowDownRight,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   Landmark,
   BarChart3,
@@ -27,7 +27,21 @@ import {
   RefreshCw,
   History,
   Calendar,
+  Calculator,
+  Factory,
+  FileCheck2,
+  Printer,
 } from 'lucide-react';
+
+/** Compact mobile KPI money: K222.5k / K1.2M style (exact value stays in reports). */
+function formatCompactMoney(value: number, symbol: string): string {
+  const sign = value < 0 ? '-' : '';
+  const abs = Math.abs(value);
+  const trim = (s: string) => s.replace(/\.0$/, '');
+  if (abs >= 1_000_000) return `${sign}${symbol}${trim((abs / 1_000_000).toFixed(1))}M`;
+  if (abs >= 1_000) return `${sign}${symbol}${trim((abs / 1_000).toFixed(1))}k`;
+  return `${sign}${symbol}${Math.round(abs)}`;
+}
 
 export const DashboardView: React.FC = () => {
   const {
@@ -41,11 +55,25 @@ export const DashboardView: React.FC = () => {
     setActiveFinancialYearId,
     openSettingsDestination,
   } = useAccounting();
-  const { activeCompany, hasPermission } = useAuth();
+  const { activeCompany, hasPermission, user } = useAuth();
   const currency = getCurrencySymbol(companyProfile.currency);
   const canReadReports = hasPermission('reports:read');
+  const canCreateInvoice = hasPermission('invoices:write');
+  const canEnterBill = hasPermission('bills:write');
+  const greetingName = (user?.displayName?.trim().split(/\s+/)[0] || user?.username || 'Team').trim();
+
+  // Live clock so the greeting/date never go stale across hour boundaries.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const [overview, setOverview] = useState<any | null>(null);
+  // Badge counts for the mobile alert banner; refetched whenever the
+  // dashboard reloads (lastUpdated changes on every load).
+  const [lastUpdatedTick, setLastUpdatedTick] = useState<string | undefined>(undefined);
+  const navBadges = useNavigationBadges(lastUpdatedTick);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [recentBankTxns, setRecentBankTxns] = useState<ApiBankTransaction[]>([]);
   const [alerts, setAlerts] = useState<DashboardAlerts | null>(null);
@@ -53,7 +81,6 @@ export const DashboardView: React.FC = () => {
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const { isPhone } = useResponsiveHeader();
-  const [showMobileAnalytics, setShowMobileAnalytics] = useState(false);
 
   const fyStartDate =
     activeFinancialYearId === 'all'
@@ -83,6 +110,9 @@ export const DashboardView: React.FC = () => {
           : Promise.resolve(null),
       ]);
       if (ov) { setOverview(ov); setOverviewError(null); }
+      // One clock format everywhere on this page (matches the status bar).
+      setLastUpdated(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      setLastUpdatedTick(new Date().toISOString());
       const filteredTxns = activeFinancialYear
         ? txns.filter(
             (t: ApiBankTransaction) =>
@@ -91,7 +121,6 @@ export const DashboardView: React.FC = () => {
         : txns;
       setRecentBankTxns(filteredTxns.slice(0, 6));
       setAlerts(alertFeed);
-      setLastUpdated(new Date().toLocaleTimeString());
     } finally {
       setLoading(false);
     }
@@ -157,26 +186,186 @@ export const DashboardView: React.FC = () => {
   const topDebtors: Array<{ customerId: number; name: string; balance: number }> = overview?.topDebtors || [];
   const topCreditors: Array<{ vendorId: number; name: string; balance: number }> = overview?.topCreditors || [];
 
+  // GL monthly trend from the same overview payload as the KPIs, so the
+  // chart reconciles exactly: revenue = YTD revenue, expenses = COGS + OpEx.
+  const glTrends = (overview?.monthlyTrend || []).map((m: { month: string; revenue: number; expenses: number }) => ({
+    period: m.month.length === 7 ? `${m.month}-01` : m.month,
+    revenue: String(m.revenue),
+    cost: String(m.expenses),
+    margin: String(Number(m.revenue) - Number(m.expenses)),
+    invoiceCount: 0,
+  }));
+
+  const creditCardDebt = Number(kpis.creditCardDebt || 0);
+  // A margin beyond ±100% (tiny revenue vs huge expenses) is not meaningful
+  // as a percentage — show "n/m" and explain via the anomaly banner instead.
+  const marginMeaningful = totalIncome > 0 && Math.abs(netMargin) <= 100;
+  const opexMultiple = totalIncome > 0 ? totalExpenses / totalIncome : null;
+  const showExpenseAnomaly =
+    overview !== null &&
+    ((opexMultiple !== null && opexMultiple > 2 && totalExpenses > 0) || (totalIncome <= 0 && totalExpenses > 0));
+  const apMultiple = totalIncome > 0 ? totalAp / totalIncome : null;
+  const showApAnomaly = overview !== null && apMultiple !== null && apMultiple > 10 && totalAp > 0;
+
+  const pipeline = overview?.pipeline as { quoted: number; inProduction: number; delivered: number } | undefined;
+
+  // --- Mobile (<600px) dashboard design -------------------------------------
+  const grossMarginPct = totalIncome > 0 ? (grossProfit / totalIncome) * 100 : null;
+  const pctOfRevenue = (v: number) => (totalIncome > 0 ? (v / totalIncome) * 100 : 0);
+  const pctHint = (v: number) => {
+    const pct = pctOfRevenue(v);
+    if (pct > 100) return '>100% of revenue';
+    return `${pct.toFixed(1)}% of revenue`;
+  };
+  const overdueCount = navBadges.overdueInvoices ?? 0;
+  const lowStockCount = navBadges.lowStock ?? 0;
+  const alertBannerParts: string[] = [];
+  if (overdueCount > 0) alertBannerParts.push(`${overdueCount} overdue invoice${overdueCount === 1 ? '' : 's'}`);
+  if (lowStockCount > 0) alertBannerParts.push(`${lowStockCount} low-stock item${lowStockCount === 1 ? '' : 's'}`);
+  const alertBannerText =
+    alertBannerParts.join(' · ') ||
+    (alerts?.alerts.slice(0, 2).map(a => a.title).join(' · ') ?? '');
+
+
+  // Mobile KPI cards mirror the Examination Printing MetricTile design:
+  // horizontal tile with tone left bar, icon tile, label/value/hint column,
+  // and the progress bar as a secondary row underneath.
+  const mobileKpiCard = (
+    label: string,
+    value: number,
+    barPct: number,
+    hint: string,
+    tone: React.ComponentProps<typeof MetricTile>['tone'],
+    icon: React.ReactNode
+  ) => (
+    <button
+      type="button"
+      onClick={canReadReports ? () => setCurrentView('reports') : undefined}
+      className="block w-full text-left"
+      aria-label={`${label}: ${formatCurrency(value, currency)}`}
+    >
+      <MetricTile
+        label={label}
+        value={formatCompactMoney(value, currency)}
+        hint={hint}
+        icon={icon}
+        tone={tone}
+        compact
+        progressPct={barPct}
+      />
+    </button>
+  );
+
+
+  const mobileDashboard = (
+    <>
+      {/* Simple Revenue & Cost Trend chart (same GL series as desktop) */}
+      <SalesOverviewChart
+        compact
+        title={
+          activeFinancialYear
+            ? `Revenue & Cost Trend (${activeFinancialYear.code})`
+            : 'Revenue & Cost Trend'
+        }
+        subtitle="GL revenue vs COGS + operating expenses"
+        reportLabel="Open P&L Report →"
+        currency={currency}
+        startDate={fyStartDate}
+        endDate={fyEndDate}
+        fixedTrends={overview ? glTrends : overviewError ? [] : undefined}
+        fixedLoading={!overview && !overviewError}
+        onOpenReport={() => setCurrentView('reports')}
+      />
+
+      {/* Alert banner (overdue invoices / low stock, else top alert titles) */}
+      {alertBannerText && (
+        <button
+          type="button"
+          onClick={() => setCurrentView('finance-controls')}
+          className="flex w-full items-center gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3.5 text-left dark:border-amber-500/30 dark:bg-amber-500/15"
+          aria-label={`Operational alerts: ${alertBannerText}`}
+        >
+          <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+          <span className="min-w-0 text-[13px] font-semibold text-amber-900 dark:text-amber-100">
+            {alertBannerText}
+          </span>
+          <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+        </button>
+      )}
+
+      {/* Compact 2x2 KPI cards (Examination MetricTile design) */}
+      <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2">
+        {mobileKpiCard('Revenue', totalIncome, 100, 'Posted revenue', 'emerald', <TrendingUp className="h-4 w-4" />)}
+        {mobileKpiCard(
+          'Gross Profit',
+          grossProfit,
+          grossMarginPct ?? 0,
+          grossMarginPct !== null && Math.abs(grossMarginPct) <= 100 ? `${grossMarginPct.toFixed(1)}% of revenue` : 'of revenue',
+          'blue',
+          <Scale className="h-4 w-4" />
+        )}
+        {mobileKpiCard(
+          'Cost of Goods',
+          totalCogs,
+          pctOfRevenue(totalCogs),
+          pctOfRevenue(totalCogs) > 100 ? '>100% · BOM & materials' : `${pctOfRevenue(totalCogs).toFixed(1)}% · BOM & materials`,
+          'amber',
+          <Receipt className="h-4 w-4" />
+        )}
+        {mobileKpiCard('Operating Exp.', totalExpenses, pctOfRevenue(totalExpenses), pctHint(totalExpenses), 'neutral', <Calculator className="h-4 w-4" />)}
+      </div>
+
+    </>
+  );
+
   return (
     <PageShell>
       {/* View Header */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <BarChart3 className="h-4 w-4 text-brand-600 dark:text-brand-400" aria-hidden="true" />
-            <h1 className="section-title">
-              {`Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}, Chanda`}
-            </h1>
-          </div>
-          <p className="text-2xs font-medium text-slate-500 dark:text-slate-400">
-            {new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })} ·{' '}
-            {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
-          </p>
-          <p className="text-body text-slate-600 dark:text-slate-400">
-            Live operational exceptions, cash position and printing contract pipeline.
-          </p>
+          {isPhone ? (
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h1 className="text-[19px] font-bold tracking-tight text-slate-900 dark:text-white">
+                  {`Good ${now.getHours() < 12 ? 'morning' : now.getHours() < 17 ? 'afternoon' : 'evening'}, ${greetingName}`}
+                </h1>
+                <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {now.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} ·{' '}
+                  {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </p>
+              </div>
+              {overview && (
+                <span
+                  className={`mt-1 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                    overview.ledgerBalanced === false
+                      ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+                      : 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+                  }`}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  {overview.ledgerBalanced === false ? 'Ledger differs' : 'Ledger balanced'}
+                </span>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-2">
+                <BarChart3 className="h-4 w-4 text-brand-600 dark:text-brand-400" aria-hidden="true" />
+                <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+                  {`Good ${now.getHours() < 12 ? 'morning' : now.getHours() < 17 ? 'afternoon' : 'evening'}, ${greetingName}`}
+                </h1>
+              </div>
+              <p className="text-2xs font-medium text-slate-500 dark:text-slate-400">
+                {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ·{' '}
+                {now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}
+              </p>
+              <p className="text-body text-slate-600 dark:text-slate-400">
+                Live operational exceptions, cash position and printing contract pipeline.
+              </p>
+            </>
+          )}
         </div>
-        <div className="flex w-full min-[600px]:w-auto flex-wrap items-center gap-2">
+        <div className="hidden w-full flex-wrap items-center gap-2 min-[600px]:flex min-[600px]:w-auto">
           {lastUpdated && (
             <span className="hidden sm:inline text-2xs font-medium text-slate-600 dark:text-slate-400 font-mono tabular-nums">
               Updated {lastUpdated}
@@ -194,15 +383,33 @@ export const DashboardView: React.FC = () => {
           >
             Refresh
           </Button>
-          <Button variant="secondary" size="sm" className="flex-1 min-[600px]:flex-initial" onClick={() => setIsEnterBillOpen(true)}>
-            + Enter Bill
-          </Button>
-          <Button variant="secondary" size="sm" className="flex-1 min-[600px]:flex-initial" onClick={() => setIsNewInvoiceOpen(true)}>
-            + Create Invoice
-          </Button>
-          <Button variant="primary" size="sm" className="w-full min-[600px]:w-auto rounded-full px-4" onClick={() => setCurrentView('reports')}>
-            View Detailed Reports
-          </Button>
+          {canEnterBill && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="flex-1 min-[600px]:flex-initial"
+              icon={<Receipt className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />}
+              onClick={() => setIsEnterBillOpen(true)}
+            >
+              Enter Bill
+            </Button>
+          )}
+          {canCreateInvoice && (
+            <Button
+              variant="primary"
+              size="sm"
+              className="flex-1 min-[600px]:flex-initial"
+              icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />}
+              onClick={() => setIsNewInvoiceOpen(true)}
+            >
+              Create Invoice
+            </Button>
+          )}
+          {canReadReports && (
+            <Button variant="ghost" size="sm" className="w-full min-[600px]:w-auto" onClick={() => setCurrentView('reports')}>
+              View Detailed Reports
+            </Button>
+          )}
         </div>
       </div>
 
@@ -266,31 +473,93 @@ export const DashboardView: React.FC = () => {
         </div>
       )}
 
-      {/* PrimeERP Signature Hero Row: Single-column KPIs on mobile, 2x2 Grid + Trend Chart */}
+      {/* Load errors surface above the KPIs so zeros are never mistaken for data. */}
+      {overviewError && (
+        <InlineAlert
+          tone="error"
+          action={
+            <Button variant="secondary" size="sm" onClick={() => loadDashboard()} disabled={loading}>
+              Retry
+            </Button>
+          }
+        >
+          {overviewError} — the figures below are shown as zero rather than a partial total.
+        </InlineAlert>
+      )}
+
+      {alertsError && (
+        <InlineAlert
+          tone="warning"
+          action={
+            <Button variant="secondary" size="sm" onClick={() => loadDashboard()} disabled={loading}>
+              Retry
+            </Button>
+          }
+        >
+          {alertsError}
+        </InlineAlert>
+      )}
+
+      {(showExpenseAnomaly || showApAnomaly) && (
+        <InlineAlert
+          tone="warning"
+          action={
+            canReadReports ? (
+              <Button variant="secondary" size="sm" onClick={() => setCurrentView('reports')}>
+                Inspect P&amp;L
+              </Button>
+            ) : undefined
+          }
+        >
+          <strong>Figures need review:</strong>
+          {showExpenseAnomaly && (
+            <>
+              {' '}Operating expenses of {formatCurrency(totalExpenses, currency)}
+              {opexMultiple !== null && opexMultiple > 0
+                ? ` are ${Math.round(opexMultiple)}× revenue (${formatCurrency(totalIncome, currency)})`
+                : ' with no revenue recorded'}
+              {' '}— likely opening balances or miscoded journals. Check the largest expense accounts in the P&amp;L before relying on the net margin.
+            </>
+          )}
+          {showApAnomaly && (
+            <>
+              {' '}Open payables of {formatCurrency(totalAp, currency)} are {apMultiple !== null ? `${Math.round(apMultiple)}×` : 'many times'} revenue.
+            </>
+          )}
+        </InlineAlert>
+      )}
+
+      {/* Mobile (<600px) uses the compact dark-hero design; tablet/desktop
+          use the 2x2 KPI grid + trend chart hero below. */}
+      {isPhone ? (
+        mobileDashboard
+      ) : (
+      <>
+      {/* PrimeERP Signature Hero Row: 2x2 KPI Grid + Trend Chart */}
       <div className="dashboard-grid dashboard-grid-hero">
         <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 min-[600px]:gap-4">
           <StatCard
             variant="glass"
-            label={
-              activeFinancialYear
-                ? `Total Revenue (${activeFinancialYear.code})`
-                : activeFinancialYearId === 'all'
-                  ? 'Total Revenue (All Years)'
-                  : 'Total Revenue (YTD)'
-            }
+            label="Total Revenue"
             tone="emerald"
             icon={<TrendingUp className="w-4 h-4" />}
             loading={loading && !overview}
-            value={formatCurrency(totalIncome, currency)}
-            progressPct={totalIncome > 0 ? Math.max(0, Math.min(100, (grossProfit / totalIncome) * 100)) : 0}
-            trend={{
-              direction: grossProfit > 0 ? 'up' : 'neutral',
-              value: `${totalIncome > 0 ? ((grossProfit / totalIncome) * 100).toFixed(1) : '0.0'}% GM`,
-            }}
-            hint="Posted revenue"
+            value={
+              <span title={formatCurrency(totalIncome, currency)}>
+                {formatCurrency(totalIncome, currency, { decimals: 0 })}
+              </span>
+            }
+            onClick={canReadReports ? () => setCurrentView('reports') : undefined}
+            hint={
+              activeFinancialYear
+                ? `Posted revenue · ${activeFinancialYear.code}`
+                : activeFinancialYearId === 'all'
+                  ? 'Posted revenue · All Years'
+                  : 'Posted revenue · YTD'
+            }
             footer={
               <div className="kpi-meta-row">
-                <span>Gross Profit</span>
+                <span>Gross Profit{totalIncome > 0 ? ` (${((grossProfit / totalIncome) * 100).toFixed(1)}% margin)` : ''}</span>
                 <span className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100">
                   {formatCurrency(grossProfit, currency)}
                 </span>
@@ -304,8 +573,12 @@ export const DashboardView: React.FC = () => {
             tone="amber"
             icon={<Receipt className="w-4 h-4" />}
             loading={loading && !overview}
-            value={formatCurrency(totalCogs, currency)}
-            progressPct={totalIncome > 0 ? Math.max(0, Math.min(100, (totalCogs / totalIncome) * 100)) : 0}
+            value={
+              <span title={formatCurrency(totalCogs, currency)}>
+                {formatCurrency(totalCogs, currency, { decimals: 0 })}
+              </span>
+            }
+            onClick={canReadReports ? () => setCurrentView('reports') : undefined}
             hint="BOM & material cost"
             footer={
               <div className="kpi-meta-row">
@@ -321,15 +594,23 @@ export const DashboardView: React.FC = () => {
             variant="glass"
             label="Net Operating Income"
             tone={netIncome >= 0 ? 'blue' : 'rose'}
-            icon={<DollarSign className="w-4 h-4" />}
+            icon={<Scale className="w-4 h-4" />}
             loading={loading && !overview}
-            value={formatCurrency(netIncome, currency)}
-            progressPct={netIncome > 0 ? Math.max(0, Math.min(100, netMargin)) : 0}
-            trend={{
-              direction: netIncome > 0 ? 'up' : netIncome < 0 ? 'down' : 'neutral',
-              value: `${netMargin.toFixed(1)}% Net`,
-            }}
-            hint="After COGS & OpEx"
+            value={
+              <span title={formatCurrency(netIncome, currency)}>
+                {formatCurrency(netIncome, currency, { decimals: 0 })}
+              </span>
+            }
+            onClick={canReadReports ? () => setCurrentView('reports') : undefined}
+            trend={
+              marginMeaningful
+                ? {
+                    direction: netIncome > 0 ? 'up' : netIncome < 0 ? 'down' : 'neutral',
+                    value: `${netMargin.toFixed(1)}% margin`,
+                  }
+                : undefined
+            }
+            hint={marginMeaningful ? 'After COGS & OpEx' : 'After COGS & OpEx · margin n/m'}
             footer={
               <div className="kpi-meta-row">
                 <span>Total Outflows</span>
@@ -346,13 +627,18 @@ export const DashboardView: React.FC = () => {
             tone="neutral"
             icon={<Landmark className="w-4 h-4" />}
             loading={loading && !overview}
-            value={formatCurrency(totalCash, currency)}
+            value={
+              <span title={formatCurrency(totalCash, currency)}>
+                {formatCurrency(totalCash, currency, { decimals: 0 })}
+              </span>
+            }
+            onClick={() => setCurrentView('banking')}
             hint={`${(overview?.cashAccounts || []).length} active cash GLs`}
             footer={
               <div className="kpi-meta-row">
-                <span>Net Liquid Cash</span>
+                <span>Less: Card / Short-Term Debt</span>
                 <span className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100">
-                  {formatCurrency(kpis.netLiquidCash, currency)}
+                  {formatCurrency(creditCardDebt, currency)}
                 </span>
               </div>
             }
@@ -366,41 +652,73 @@ export const DashboardView: React.FC = () => {
                 ? `Revenue & Cost Trend (${activeFinancialYear.code})`
                 : 'Revenue & Cost Trend'
             }
+            subtitle="GL revenue vs COGS + operating expenses"
             reportLabel="Open P&L Report →"
             currency={currency}
             startDate={fyStartDate}
             endDate={fyEndDate}
+            fixedTrends={overview ? glTrends : overviewError ? [] : undefined}
+            fixedLoading={!overview && !overviewError}
             onOpenReport={() => setCurrentView('reports')}
             className="h-full"
           />
         )}
       </div>
-
-      {/* Operational alert feed from /api/dashboard/alerts */}
-      {alertsError && (
-        <InlineAlert
-          tone="warning"
-          action={
-            <Button variant="secondary" size="sm" onClick={() => loadDashboard()} disabled={loading}>
-              Retry
-            </Button>
-          }
-        >
-          {alertsError}
-        </InlineAlert>
+      </>
       )}
 
-      {overviewError && (
-        <InlineAlert
-          tone="error"
-          action={
-            <Button variant="secondary" size="sm" onClick={() => loadDashboard()} disabled={loading}>
-              Retry
-            </Button>
-          }
-        >
-          {overviewError} — the figures below are shown as zero rather than a partial total.
-        </InlineAlert>
+      {/* Printing pipeline strip (backend overview.pipeline) — desktop/tablet;
+          phones render the compact pipeline minis in mobileDashboard. */}
+      {pipeline && !isPhone && (
+        <section className="surface dashboard-panel" aria-label="Printing contract pipeline">
+          <div className="dashboard-panel-header">
+            <div className="flex items-center gap-2">
+              <Printer className="h-4 w-4 text-brand-600 dark:text-brand-400" aria-hidden="true" />
+              <h2 className="section-title">Printing Pipeline</h2>
+            </div>
+            <span className="dashboard-panel-meta font-mono">
+              {activeFinancialYear ? activeFinancialYear.code : 'Current period'}
+            </span>
+          </div>
+          <div className="dashboard-panel-body grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => setCurrentView('contracts')}
+              className="breakdown-tile text-left transition-shadow hover:shadow-card-hover"
+            >
+              <span className="breakdown-tile-label">
+                <FileText className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" aria-hidden="true" />
+                Open Quotes / Contracts
+              </span>
+              <span className="breakdown-tile-value">{pipeline.quoted}</span>
+              <span className="text-2xs text-slate-500 dark:text-slate-400">Draft, sent or accepted quotes</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrentView('production-schedule')}
+              className="breakdown-tile text-left transition-shadow hover:shadow-card-hover"
+            >
+              <span className="breakdown-tile-label">
+                <Factory className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" aria-hidden="true" />
+                In Production
+              </span>
+              <span className="breakdown-tile-value">{pipeline.inProduction}</span>
+              <span className="text-2xs text-slate-500 dark:text-slate-400">Work orders &amp; printing jobs in progress</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrentView('contracts')}
+              className="breakdown-tile text-left transition-shadow hover:shadow-card-hover"
+            >
+              <span className="breakdown-tile-label">
+                <FileCheck2 className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" aria-hidden="true" />
+                Delivered (Period)
+              </span>
+              <span className="breakdown-tile-value">{pipeline.delivered}</span>
+              <span className="text-2xs text-slate-500 dark:text-slate-400">Delivery notes delivered in period</span>
+            </button>
+          </div>
+        </section>
       )}
 
       {/* Alerts + Cost & Expense Mix Row */}
@@ -505,60 +823,9 @@ export const DashboardView: React.FC = () => {
         )}
       </div>
 
-      {/* Collapsible Secondary Analytics Drawer on Mobile (< 600px) */}
-      {isPhone && (
-        <section className="surface dashboard-panel" aria-label="Secondary analytics">
-          <button
-            type="button"
-            onClick={() => setShowMobileAnalytics(v => !v)}
-            aria-expanded={showMobileAnalytics}
-            className="dashboard-panel-header w-full text-left"
-          >
-            <div className="flex items-center gap-2">
-              <PieChart className="w-4 h-4 text-brand-600 dark:text-brand-400" aria-hidden="true" />
-              <div>
-                <h2 className="section-title">Charts &amp; Expense Analytics</h2>
-                <p className="text-2xs text-slate-500 dark:text-slate-400">
-                  {showMobileAnalytics ? 'Hide revenue trend and cost breakdown' : 'Expand revenue trend and expense mix'}
-                </p>
-              </div>
-            </div>
-            <ChevronDown
-              className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${showMobileAnalytics ? 'rotate-180' : ''}`}
-              aria-hidden="true"
-            />
-          </button>
-
-          {showMobileAnalytics && (
-            <div className="dashboard-panel-body space-y-4">
-              <SalesOverviewChart
-                title={
-                  activeFinancialYear
-                    ? `Revenue & Cost Trend (${activeFinancialYear.code})`
-                    : 'Revenue & Cost Trend'
-                }
-                reportLabel="Open P&L Report →"
-                currency={currency}
-                startDate={fyStartDate}
-                endDate={fyEndDate}
-                onOpenReport={() => setCurrentView('reports')}
-              />
-              <div className="surface p-3.5">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <h3 className="section-title">Cost &amp; Operating Expense Mix</h3>
-                  <span className="dashboard-panel-meta font-mono">
-                    {activeFinancialYear ? activeFinancialYear.code : activeFinancialYearId === 'all' ? 'ALL FY' : 'YTD GL'}
-                  </span>
-                </div>
-                <ExpenseBreakdownDonut slices={expenseSlices} currency={currency} />
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
       {/* Two-Column Operational Ledger Split */}
       <div className="grid grid-cols-1 min-[900px]:grid-cols-2 gap-4">
+        {!isPhone && (
         <section className="surface dashboard-panel">
           <div className="dashboard-panel-header">
             <div className="flex items-center gap-2">
@@ -657,6 +924,7 @@ export const DashboardView: React.FC = () => {
           </div>
           </div>
         </section>
+        )}
 
         {/* Right Column: Recent Bank Register Feed */}
         <section className="surface dashboard-panel flex flex-col justify-between">

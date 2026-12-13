@@ -591,7 +591,17 @@ export async function getFinancialAnalyticsDashboard(
   const rangeEnd = range.endDate && isoRe.test(range.endDate) ? range.endDate : today;
   const agingAsOf = rangeEnd < today ? rangeEnd : today;
 
-  const [pnl, arAging, apAging, cashAccounts, monthlyTrend, topCustomers, topVendors] = await Promise.all([
+  const [
+    pnl,
+    arAging,
+    apAging,
+    cashAccounts,
+    monthlyTrend,
+    topCustomers,
+    topVendors,
+    ledgerCheckRes,
+    pipelineRes,
+  ] = await Promise.all([
     getProfitAndLoss(tx, companyId, { startDate: yearStart, endDate: rangeEnd }),
     getArAgingReport(tx, companyId, agingAsOf),
     getApAgingReport(tx, companyId, agingAsOf),
@@ -626,6 +636,30 @@ export async function getFinancialAnalyticsDashboard(
       `SELECT id, company_name, balance::text FROM vendors WHERE company_id = $1 AND balance > 0 ORDER BY balance DESC LIMIT 5`,
       [companyId]
     ),
+    tx.query<{ total_debit: string; total_credit: string }>(
+      `SELECT COALESCE(SUM(l.debit), 0)::NUMERIC(19,4)::text AS total_debit,
+              COALESCE(SUM(l.credit), 0)::NUMERIC(19,4)::text AS total_credit
+         FROM journal_lines l
+         JOIN journal_transactions t ON t.company_id = l.company_id AND t.id = l.transaction_id
+        WHERE l.company_id = $1
+          AND t.is_posted = TRUE
+          AND l.basis IN ('both', 'accrual')`,
+      [companyId]
+    ).catch(() => ({ rows: [{ total_debit: '0', total_credit: '0' }] })),
+    tx.query<{ quoted: number; in_production: number; delivered: number }>(
+      `SELECT
+         (SELECT COUNT(*)::int FROM quotes
+           WHERE company_id = $1 AND status IN ('draft', 'sent', 'accepted')) AS quoted,
+         ((SELECT COUNT(*)::int FROM work_orders
+            WHERE company_id = $1 AND status IN ('pending', 'scheduled', 'in_production', 'qc', 'ready', 'partially_delivered'))
+          + (SELECT COUNT(*)::int FROM printing_jobs
+              WHERE company_id = $1 AND status IN ('queued', 'in_production', 'finishing', 'qc_pending'))) AS in_production,
+         (SELECT COUNT(*)::int FROM delivery_notes
+           WHERE company_id = $1 AND status = 'delivered'
+             AND COALESCE(delivered_at::DATE, dispatch_date) >= $2::DATE
+             AND COALESCE(delivered_at::DATE, dispatch_date) <= $3::DATE) AS delivered`,
+      [companyId, yearStart, rangeEnd]
+    ).catch(() => ({ rows: [{ quoted: 0, in_production: 0, delivered: 0 }] })),
   ]);
 
   let bankCash4 = 0n;
@@ -647,9 +681,24 @@ export async function getFinancialAnalyticsDashboard(
   const net4 = parseDecimal4(pnl.totals.netIncome);
   const netMarginPct = rev4 > 0n ? Number(((Number(net4) / Number(rev4)) * 100).toFixed(2)) : 0;
 
+  const glRow = ledgerCheckRes.rows[0];
+  const glDr4 = parseDecimal4(glRow?.total_debit ?? '0');
+  const glCr4 = parseDecimal4(glRow?.total_credit ?? '0');
+  const glDiff4 = glDr4 - glCr4;
+  const ledgerBalanced = glDiff4 === 0n;
+
+  const pipeRow = pipelineRes.rows[0] ?? { quoted: 0, in_production: 0, delivered: 0 };
+
   return {
     asOfDate: agingAsOf,
     period: { startDate: yearStart, endDate: rangeEnd },
+    ledgerBalanced,
+    ledgerVariance: toMoneyNumber(glDiff4),
+    pipeline: {
+      quoted: Number(pipeRow.quoted || 0),
+      inProduction: Number(pipeRow.in_production || 0),
+      delivered: Number(pipeRow.delivered || 0),
+    },
     kpis: {
       ytdRevenue: toMoneyNumber(rev4),
       ytdCogs: toMoneyNumber(parseDecimal4(pnl.totals.totalCogs)),

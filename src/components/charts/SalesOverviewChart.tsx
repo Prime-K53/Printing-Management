@@ -20,6 +20,8 @@ interface ChartDataPoint {
   cost: number;
   margin: number;
   invoiceCount: number;
+  /** True for the in-progress calendar month (values are month-to-date only). */
+  isPartialMonth?: boolean;
 }
 
 interface ScreenPoint {
@@ -44,6 +46,20 @@ export interface SalesOverviewChartProps {
   startDate?: string;
   /** Optional Financial Year end date (YYYY-MM-DD). */
   endDate?: string;
+  /**
+   * Authoritative series supplied by the caller (e.g. GL monthly trend from
+   * the analytics overview). When provided — including an empty array — the
+   * chart never fetches invoice BI trends, so chart totals reconcile with
+   * the caller's KPIs. The timeframe dropdown is hidden in this mode.
+   */
+  fixedTrends?: SalesTrend[];
+  /** Show the loading state while a caller-supplied series is in flight. */
+  fixedLoading?: boolean;
+  /**
+   * Compact hero variant: title + legend + short plot only (no subtitle,
+   * totals row, or partial-month note) with tighter panel padding.
+   */
+  compact?: boolean;
 }
 
 function toUtcMonthKey(date: Date): string {
@@ -124,7 +140,16 @@ function buildChartSeries(
         if (!Number.isNaN(s.getTime()) && !Number.isNaN(e.getTime()) && e >= s) {
           const months: ChartDataPoint[] = [];
           const cursor = new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth(), 1));
-          const limit = new Date(Date.UTC(e.getUTCFullYear(), e.getUTCMonth(), 1));
+          let limit = new Date(Date.UTC(e.getUTCFullYear(), e.getUTCMonth(), 1));
+          // Never plot future months of an in-progress financial year as
+          // zeros (that fabricates a collapse to zero at the right edge).
+          // Cap the axis at the current month when it falls inside the range;
+          // the current month itself is flagged partial (month-to-date).
+          const now = new Date();
+          const currentMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+          if (currentMonth >= cursor && currentMonth < limit) {
+            limit = currentMonth;
+          }
           const spansMultiYear = s.getUTCFullYear() !== e.getUTCFullYear();
           let guard = 0;
           while (cursor <= limit && guard < 24) {
@@ -137,6 +162,7 @@ function buildChartSeries(
               cost: match?.cost ?? 0,
               margin: match?.margin ?? 0,
               invoiceCount: match?.invoiceCount ?? 0,
+              isPartialMonth: cursor.getTime() === currentMonth.getTime(),
             });
             cursor.setUTCMonth(cursor.getUTCMonth() + 1);
             guard++;
@@ -200,18 +226,18 @@ function computeNiceScale(maxVal: number, tickCount = 4): { niceMax: number; tic
   return { niceMax, ticks };
 }
 
-function formatCompactTick(val: number): string {
-  if (val === 0) return '0';
+function formatCompactTick(val: number, symbolPrefix = ''): string {
+  if (val === 0) return `${symbolPrefix}0`;
   if (val >= 1000000) {
     const m = val / 1000000;
-    return `${m.toFixed(1)}M`;
+    return `${symbolPrefix}${m.toFixed(1)}M`;
   }
   if (val >= 1000) {
     const k = val / 1000;
     const formatted = Number.isInteger(k) ? String(k) : k.toFixed(1).replace(/\.0$/, '');
-    return `${formatted}k`;
+    return `${symbolPrefix}${formatted}k`;
   }
-  return String(Math.round(val));
+  return `${symbolPrefix}${Math.round(val)}`;
 }
 
 /**
@@ -292,7 +318,11 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
   className = '',
   startDate,
   endDate,
+  fixedTrends,
+  fixedLoading = false,
+  compact = false,
 }) => {
+  const isFixedSeries = fixedTrends !== undefined || fixedLoading;
   const chartId = useId().replace(/:/g, '');
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
@@ -330,8 +360,9 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
   }, [period, startDate, endDate]);
 
   useEffect(() => {
+    if (isFixedSeries) return;
     void load();
-  }, [load]);
+  }, [load, isFixedSeries]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -351,10 +382,23 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
     };
   }, [menuOpen]);
 
+  const effectiveTrends = fixedTrends ?? trends;
+  const effectiveLoading = fixedLoading || (!isFixedSeries && loading);
+  const effectiveError = isFixedSeries ? null : error;
+
   const data = useMemo(
-    () => buildChartSeries(trends, period, startDate, endDate),
-    [trends, period, startDate, endDate]
+    () => buildChartSeries(effectiveTrends, period, startDate, endDate),
+    [effectiveTrends, period, startDate, endDate]
   );
+
+  const totals = useMemo(
+    () => ({
+      revenue: data.reduce((sum, d) => sum + d.revenue, 0),
+      expenses: data.reduce((sum, d) => sum + d.cost, 0),
+    }),
+    [data]
+  );
+  const hasPartialMonth = data.some(d => d.isPartialMonth);
 
   const maxVal = useMemo(() => {
     if (data.length === 0) return 0;
@@ -368,12 +412,12 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
 
   const { niceMax, ticks } = useMemo(() => computeNiceScale(maxVal, 4), [maxVal]);
 
-  const chartHeight = isPhone ? 236 : 250;
+  const chartHeight = compact ? (isPhone ? 150 : 180) : isPhone ? 236 : 250;
   const chartWidth = isPhone ? 460 : 680;
   const padLeft = isPhone ? 44 : 50;
   const padRight = isPhone ? 12 : 18;
-  const padTop = 18;
-  const padBottom = 30;
+  const padTop = compact ? 12 : 18;
+  const padBottom = compact ? 26 : 30;
   const plotW = chartWidth - padLeft - padRight;
   const plotH = chartHeight - padTop - padBottom;
 
@@ -495,7 +539,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
 
   return (
     <section
-      className={`surface dashboard-panel sales-overview-panel ${className}`.trim()}
+      className={`surface dashboard-panel sales-overview-panel${compact ? ' compact' : ''} ${className}`.trim()}
       aria-label={title}
     >
       <div className="dashboard-panel-header flex-wrap">
@@ -503,9 +547,11 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
           <h2 className="text-base min-[600px]:text-[19px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
             {title}
           </h2>
-          <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
-            {subtitle}
-          </p>
+          {!compact && (
+            <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+              {subtitle}
+            </p>
+          )}
         </div>
 
         <div className="flex w-full min-[600px]:w-auto shrink-0 flex-wrap items-center justify-between min-[600px]:justify-end gap-2.5 min-[600px]:gap-4">
@@ -530,6 +576,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
             </button>
           </div>
 
+          {!isFixedSeries && (
           <div className="chart-period-dropdown" ref={dropdownRef}>
             <button
               type="button"
@@ -579,21 +626,22 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
               </div>
             )}
           </div>
+          )}
         </div>
       </div>
 
       <div className="dashboard-panel-body">
-        {loading && (
+        {effectiveLoading && (
           <div className="chart-empty-card flex-row gap-2">
             <Loader2 className="h-4 w-4 animate-spin text-brand-600 dark:text-brand-400" aria-hidden="true" />
             <span>Loading sales data…</span>
           </div>
         )}
 
-        {!loading && error && (
+        {!effectiveLoading && effectiveError && (
           <div className="chart-empty-card">
             <WifiOff className="h-4 w-4 text-rose-500" aria-hidden="true" />
-            <span>{error}</span>
+            <span>{effectiveError}</span>
             <button type="button" className="btn btn-secondary btn-sm mt-1" onClick={() => void load()}>
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               Retry
@@ -601,18 +649,31 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
           </div>
         )}
 
-        {!loading && !error && data.length === 0 && (
+        {!effectiveLoading && !effectiveError && data.length === 0 && (
           <div className="chart-empty-card">
             <span className="font-semibold text-slate-700 dark:text-slate-200">
-              No posted invoices in this period
+              {isFixedSeries ? 'No GL revenue or expenses in this period' : 'No posted invoices in this period'}
             </span>
             <span className="text-2xs text-slate-500 dark:text-slate-400">
-              Post a customer invoice or switch timeframe to inspect historical performance.
+              {isFixedSeries
+                ? 'Post revenue or expense journals for this financial year to see the trend.'
+                : 'Post a customer invoice or switch timeframe to inspect historical performance.'}
             </span>
           </div>
         )}
 
-        {!loading && !error && data.length > 0 && (
+        {!effectiveLoading && !effectiveError && data.length > 0 && (
+          <>
+          {!compact && (
+          <div className="chart-totals" aria-label="Chart totals for the plotted period">
+            <span>
+              Total income <span className="is-revenue">{formatCurrency(totals.revenue, currency)}</span>
+            </span>
+            <span>
+              Total expenses <span className="is-cost">{formatCurrency(totals.expenses, currency)}</span>
+            </span>
+          </div>
+          )}
           <div className="chart-canvas">
             {activeDatum && activePoint && (
               <div
@@ -623,12 +684,13 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
                 <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-slate-200/80 pb-1 dark:border-slate-700/80">
                   <span className="font-semibold text-slate-900 dark:text-white">
                     {activeDatum.label}
+                    {activeDatum.isPartialMonth ? ' (partial)' : ''}
                   </span>
                   <span className="inline-flex items-center gap-1 font-mono text-2xs text-slate-500 dark:text-slate-400 tabular-nums">
                     {pinnedIdx === activeIdx && (
                       <Pin className="h-3 w-3 text-brand-600 dark:text-brand-400" aria-hidden="true" />
                     )}
-                    {activeDatum.invoiceCount} inv
+                    {activeDatum.invoiceCount > 0 ? `${activeDatum.invoiceCount} inv` : ''}
                   </span>
                 </div>
                 <div className="space-y-1 font-mono tabular-nums">
@@ -673,7 +735,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
             <svg
               ref={svgRef}
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-              className="chart-svg-region h-52 min-[600px]:h-64 w-full select-none"
+              className={`chart-svg-region w-full select-none ${compact ? 'h-32' : 'h-52 min-[600px]:h-64'}`}
               role="img"
               tabIndex={0}
               aria-label={`${title}: Income versus expenses smooth area line graph across ${data.length} period${data.length === 1 ? '' : 's'}. Use left and right arrow keys to inspect periods.`}
@@ -715,7 +777,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
                       textAnchor="end"
                       className="fill-slate-400 dark:fill-slate-500 font-sans text-[11px] font-medium tabular-nums"
                     >
-                      {formatCompactTick(val)}
+                      {formatCompactTick(val, currency.length <= 2 ? currency : '')}
                     </text>
                   </g>
                 );
@@ -760,6 +822,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
                   fill="none"
                   stroke="var(--color-danger)"
                   strokeWidth="2.25"
+                  strokeDasharray="7 4"
                   strokeLinejoin="round"
                   strokeLinecap="round"
                   data-series="expenses"
@@ -841,6 +904,10 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
               })}
             </svg>
           </div>
+          {!compact && hasPartialMonth && (
+            <p className="chart-partial-note">Latest month is in progress — figures are month-to-date only.</p>
+          )}
+          </>
         )}
       </div>
     </section>

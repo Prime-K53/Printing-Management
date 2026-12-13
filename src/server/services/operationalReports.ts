@@ -280,6 +280,25 @@ export async function getPrintingSpoilageReport(
     };
   });
 
+  // GL 5100 Spoilage & Production Variance postings in period. Reported as a
+  // memo total: it includes sales-order wastage already counted in wasteCost
+  // above, plus cancelled-job WIP write-offs not captured per-job here.
+  const gl5100Res = await tx.query<{ value: string }>(
+    `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::NUMERIC(19,4)::text AS value
+       FROM journal_lines jl
+       JOIN journal_transactions jt
+         ON jt.company_id = jl.company_id AND jt.id = jl.transaction_id
+       JOIN accounts a
+         ON a.company_id = jl.company_id AND a.id = jl.account_id
+      WHERE jl.company_id = $1
+        AND jt.is_posted = TRUE
+        AND a.code = '5100'
+        AND jt.txn_date BETWEEN $2::DATE AND $3::DATE`,
+    [companyId, startDate, endDate]
+  );
+  const glSpoilageWriteOff4 = p4(gl5100Res.rows[0]?.value ?? 0);
+  const operationalSpoilage4 = rows.reduce((s, r) => s + p4(r.totalSpoilageCost), 0n);
+
   return {
     companyId,
     startDate,
@@ -291,7 +310,9 @@ export async function getPrintingSpoilageReport(
       ),
       machineClickCost: formatDecimal4(rows.reduce((s, r) => s + p4(r.machineClickCost), 0n)),
       wasteCost: formatDecimal4(rows.reduce((s, r) => s + p4(r.wasteCost), 0n)),
-      totalSpoilageCost: formatDecimal4(rows.reduce((s, r) => s + p4(r.totalSpoilageCost), 0n)),
+      totalSpoilageCost: formatDecimal4(operationalSpoilage4),
+      glSpoilageWriteOff5100: formatDecimal4(glSpoilageWriteOff4),
+      totalSpoilageCostIncludingWriteOff: formatDecimal4(operationalSpoilage4 + glSpoilageWriteOff4),
     },
   };
 }
@@ -302,27 +323,53 @@ export async function getEstimateVsActualReport(
   options: DateRangeOptions = {}
 ) {
   const { startDate, endDate } = resolveRange(options);
+  // Sales estimates are the live creation path: `estimates` rows link to jobs
+  // via printing_jobs.sales_estimate_id. The legacy `printing_estimates`
+  // table (no creation path remains) is unioned so historical rows still report.
   const res = await tx.query<Record<string, unknown>>(
-    `SELECT pe.id, pe.estimate_number, pe.title, pe.estimate_date::text AS estimate_date,
-            pe.status AS estimate_status,
-            pe.total_cost::text AS estimated_cost,
-            pe.manual_selling_price::text AS quoted_price,
-            pj.job_number, pj.job_date::text AS job_date, pj.status AS job_status,
-            pj.total_cost::text AS actual_booked_cost,
-            pj.actual_material_cost::text AS actual_material_cost,
-            pj.actual_waste_cost::text AS actual_waste_cost,
-            pj.actual_labour_cost::text AS actual_labour_cost,
-            pj.actual_machine_cost::text AS actual_machine_cost,
-            inv.invoice_number,
-            inv.total::text AS invoiced_total
-       FROM printing_estimates pe
-       LEFT JOIN printing_jobs pj
-         ON pj.company_id = pe.company_id AND pj.printing_estimate_id = pe.id
-       LEFT JOIN invoices inv
-         ON inv.company_id = pj.company_id AND inv.id = pj.invoice_id
-      WHERE pe.company_id = $1
-        AND pe.estimate_date BETWEEN $2::DATE AND $3::DATE
-      ORDER BY pe.estimate_date DESC, pe.id DESC`,
+    `SELECT * FROM (
+       SELECT e.id, e.estimate_number, c.company_name AS title, e.estimate_date::text AS estimate_date,
+              e.status AS estimate_status,
+              e.total_cost::text AS estimated_cost,
+              e.total::text AS quoted_price,
+              pj.job_number, pj.job_date::text AS job_date, pj.status AS job_status,
+              pj.total_cost::text AS actual_booked_cost,
+              pj.actual_material_cost::text AS actual_material_cost,
+              pj.actual_waste_cost::text AS actual_waste_cost,
+              pj.actual_labour_cost::text AS actual_labour_cost,
+              pj.actual_machine_cost::text AS actual_machine_cost,
+              inv.invoice_number,
+              inv.total::text AS invoiced_total
+         FROM estimates e
+         JOIN customers c
+           ON c.company_id = e.company_id AND c.id = e.customer_id
+         LEFT JOIN printing_jobs pj
+           ON pj.company_id = e.company_id AND pj.sales_estimate_id = e.id
+         LEFT JOIN invoices inv
+           ON inv.company_id = pj.company_id AND inv.id = pj.invoice_id
+        WHERE e.company_id = $1
+       UNION ALL
+       SELECT pe.id, pe.estimate_number, pe.title, pe.estimate_date::text AS estimate_date,
+              pe.status AS estimate_status,
+              pe.total_cost::text AS estimated_cost,
+              pe.manual_selling_price::text AS quoted_price,
+              pj.job_number, pj.job_date::text AS job_date, pj.status AS job_status,
+              pj.total_cost::text AS actual_booked_cost,
+              pj.actual_material_cost::text AS actual_material_cost,
+              pj.actual_waste_cost::text AS actual_waste_cost,
+              pj.actual_labour_cost::text AS actual_labour_cost,
+              pj.actual_machine_cost::text AS actual_machine_cost,
+              inv.invoice_number,
+              inv.total::text AS invoiced_total
+         FROM printing_estimates pe
+         LEFT JOIN printing_jobs pj
+           ON pj.company_id = pe.company_id AND pj.printing_estimate_id = pe.id
+         LEFT JOIN invoices inv
+           ON inv.company_id = pj.company_id AND inv.id = pj.invoice_id
+        WHERE pe.company_id = $1
+     ) unified
+     WHERE unified.estimate_date::DATE BETWEEN $2::DATE AND $3::DATE
+     ORDER BY unified.estimate_date DESC, unified.id DESC`,
     [companyId, startDate, endDate]
   );
 
@@ -404,7 +451,7 @@ export async function getInventoryValuationReport(tx: Transaction, companyId: nu
        JOIN accounts a
          ON a.company_id = i.company_id AND a.id = i.asset_account_id
       WHERE i.company_id = $1
-        AND (i.item_type IN ('raw_material', 'stationery') OR i.is_stock_managed = TRUE)
+        AND (i.item_type IN ('raw_material', 'stationery', 'printed_product') OR i.is_stock_managed = TRUE)
         AND (i.on_hand <> 0 OR i.reserved_qty <> 0)
       ORDER BY i.item_type ASC, i.sku ASC`,
     [companyId]
@@ -428,11 +475,15 @@ export async function getInventoryValuationReport(tx: Transaction, companyId: nu
   let total4 = 0n;
   const byType: Record<string, bigint> = { raw_material: 0n, stationery: 0n, printed_product: 0n };
   const rows = metaRes.rows
-    .filter(row => isStockManagedItem(row.item_type, Boolean(row.is_stock_managed)))
+    .filter(row => isStockManagedItem(row.item_type, Boolean(row.is_stock_managed)) || String(row.item_type) === 'printed_product')
     .map(row => {
       const itemId = Number(row.id);
       const fifoItem = fifoByItemId.get(itemId);
-      const value4 = fifoItem ? p4(fifoItem.fifoTotalValue) : 0n;
+      const fifoValue4 = fifoItem ? p4(fifoItem.fifoTotalValue) : 0n;
+      // Items stocked without FIFO lots (e.g. printed products received at
+      // avg cost) fall back to avg_cost × on_hand so they are not valued at 0.
+      const fallbackValue4 = fifoValue4 === 0n ? roundDiv(p6(row.on_hand ?? 0) * p6(row.avg_cost ?? 0), 100000000n) : 0n;
+      const value4 = fifoValue4 !== 0n ? fifoValue4 : fallbackValue4;
       total4 += value4;
       const type = String(row.item_type);
       byType[type] = (byType[type] ?? 0n) + value4;
@@ -443,7 +494,7 @@ export async function getInventoryValuationReport(tx: Transaction, companyId: nu
         itemType: type,
         onHand: row.on_hand,
         reservedQty: row.reserved_qty,
-        avgCost: fifoItem ? fifoItem.fifoWeightedAvgUnitCostBase : String(row.avg_cost),
+        avgCost: fifoItem && fifoValue4 !== 0n ? fifoItem.fifoWeightedAvgUnitCostBase : String(row.avg_cost),
         oldestOpenLotCost: fifoItem?.oldestOpenLotCostBase ?? null,
         openLotCount: fifoItem?.openLotCount ?? 0,
         value: formatDecimal4(value4),
@@ -496,11 +547,14 @@ export async function getCogsReconciliationReport(
 
   const movementRes = await tx.query<Record<string, unknown>>(
     `SELECT
-        COALESCE(SUM(ABS(quantity_delta) * unit_cost), 0)::NUMERIC(19,4)::text AS subledger_cogs,
-        COUNT(*)::text AS movement_count
+        COALESCE(SUM(ABS(quantity_delta) * unit_cost) FILTER (WHERE movement_type IN ('sale', 'production_consume')), 0)::NUMERIC(19,4)::text AS subledger_cogs,
+        COALESCE(SUM(ABS(quantity_delta) * unit_cost) FILTER (WHERE movement_type = 'sale'), 0)::NUMERIC(19,4)::text AS sale_cogs,
+        COALESCE(SUM(ABS(quantity_delta) * unit_cost) FILTER (WHERE movement_type = 'production_consume'), 0)::NUMERIC(19,4)::text AS production_consume_cogs,
+        COALESCE(SUM(ABS(quantity_delta) * unit_cost) FILTER (WHERE movement_type = 'damage'), 0)::NUMERIC(19,4)::text AS damage_cogs,
+        COUNT(*) FILTER (WHERE movement_type IN ('sale', 'production_consume'))::text AS movement_count
        FROM inventory_movements
       WHERE company_id = $1
-        AND movement_type IN ('sale', 'production_consume')
+        AND movement_type IN ('sale', 'production_consume', 'damage')
         AND movement_at >= $2::TIMESTAMPTZ
         AND movement_at < ($3::DATE + INTERVAL '1 day')`,
     [companyId, `${startDate}T00:00:00Z`, endDate]
@@ -516,22 +570,36 @@ export async function getCogsReconciliationReport(
     [companyId, `${startDate}T00:00:00Z`, endDate]
   );
 
+  // 5100 Spoilage & Production Variance is CostOfGoodsSold-typed, so raw GL
+  // COGS includes spoilage write-offs that the sale/production_consume
+  // subledger does not. Split it out: the production/direct COGS comparison
+  // excludes 5100, and wastage `damage` movements reconcile against 5100.
   let glTotal4 = 0n;
+  let glSpoilage4 = 0n;
   const lines = glRes.rows.map(row => {
     const value4 = p4(row.cogs ?? 0);
+    const isSpoilage5100 = String(row.code ?? '') === '5100';
     glTotal4 += value4;
+    if (isSpoilage5100) glSpoilage4 += value4;
     return {
       accountId: Number(row.id),
       accountCode: row.code ? String(row.code) : null,
       accountName: String(row.name),
       cogs: formatDecimal4(value4),
+      isSpoilage5100,
     };
   });
 
   const subledger4 = p4(movementRes.rows[0]?.subledger_cogs ?? '0');
+  const saleCogs4 = p4(movementRes.rows[0]?.sale_cogs ?? '0');
+  const productionConsume4 = p4(movementRes.rows[0]?.production_consume_cogs ?? '0');
+  const damageCogs4 = p4(movementRes.rows[0]?.damage_cogs ?? '0');
   const adjustments4 = p4(adjustmentsRes.rows[0]?.value ?? '0');
-  const difference4 = glTotal4 - subledger4;
+  const glProductionCogs4 = glTotal4 - glSpoilage4;
+  const difference4 = glProductionCogs4 - subledger4;
+  const differenceIncludingSpoilage4 = glTotal4 - (subledger4 + damageCogs4);
   const tolerance4 = 100n;
+  const within = (v: bigint) => (v < 0n ? -v : v) <= tolerance4;
 
   return {
     companyId,
@@ -539,13 +607,21 @@ export async function getCogsReconciliationReport(
     endDate,
     lines,
     totals: {
-      glCogs: formatDecimal4(glTotal4),
+      glCogs: formatDecimal4(glProductionCogs4),
+      glCogsIncludingSpoilage: formatDecimal4(glTotal4),
+      glSpoilage5100: formatDecimal4(glSpoilage4),
       subledgerCogs: formatDecimal4(subledger4),
+      subledgerSaleCogs: formatDecimal4(saleCogs4),
+      subledgerProductionConsumeCogs: formatDecimal4(productionConsume4),
+      subledgerDamageCogs: formatDecimal4(damageCogs4),
       inventoryAdjustments: formatDecimal4(adjustments4),
       movementCount: Number(movementRes.rows[0]?.movement_count ?? 0),
       difference: formatDecimal4(difference4),
+      differenceIncludingSpoilage: formatDecimal4(differenceIncludingSpoilage4),
       tolerance: formatDecimal4(tolerance4),
-      reconciled: (difference4 < 0n ? -difference4 : difference4) <= tolerance4,
+      reconciled: within(difference4) || within(differenceIncludingSpoilage4),
+      reconciledExcludingSpoilage: within(difference4),
+      reconciledIncludingSpoilage: within(differenceIncludingSpoilage4),
     },
   };
 }

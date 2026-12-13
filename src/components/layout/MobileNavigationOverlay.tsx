@@ -2,9 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   ChevronDown,
+  Download,
+  LogOut,
+  Moon,
   Pin,
   Search,
+  Settings,
+  Shield,
   Sparkles,
+  Sun,
   X,
 } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
@@ -28,6 +34,8 @@ import {
 import { QUICK_ACTIONS, type HeaderActionId } from '../../config/navigation';
 import type { WorkspaceRouteQuery } from '../../routing/workspaceRoutes';
 import { FinancialYearSwitcher } from './header/FinancialYearSwitcher';
+import { settingsApi } from '../../services/settingsApi';
+import { requestInstall, useInstaller } from '../../pwa/installer';
 
 interface MobileNavigationOverlayProps {
   open: boolean;
@@ -46,6 +54,8 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
   const {
     currentView,
     setCurrentView,
+    companyProfile,
+    updateCompanyProfile,
     setIsCommandPaletteOpen,
     setIsNewInvoiceOpen,
     setIsReceivePaymentOpen,
@@ -55,9 +65,10 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
     setIsOcrScannerOpen,
     setIsPosModalOpen,
   } = useAccounting();
-  const { permissions = [] } = useAuth();
+  const { user, activeCompany, permissions = [], logout } = useAuth();
   const badges = useNavigationBadges(currentView);
   const { customization } = useSidebarCustomization();
+  const { installed: appInstalled } = useInstaller();
 
   const [query, setQuery] = useState('');
   const [expandedHubIds, setExpandedHubIds] = useState<ReadonlySet<string>>(new Set());

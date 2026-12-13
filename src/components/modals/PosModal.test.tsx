@@ -24,7 +24,6 @@ vi.mock('../../context/AuthContext', () => ({
   }),
 }));
 
-vi.mock('../ai/AiAssistPanel', () => ({ AiAssistPanel: () => null }));
 vi.mock('../pos/OnlineStatusBanner', () => ({ OnlineStatusBanner: () => null }));
 vi.mock('./QuickPrintJobModal', () => ({ QuickPrintJobModal: () => null }));
 
@@ -146,5 +145,36 @@ describe('PosModal', () => {
     expect(previewArg.posMeta.items).toEqual([
       { desc: 'A4 Ream Counter Pack', qty: 1, price: 250, total: 250 },
     ]);
+  });
+
+  it('variant product: popup picker first, chosen variant goes straight to the ticket', async () => {
+    (smartOpsApi.getPosCatalog as any).mockResolvedValue({
+      ...catalogFixture,
+      items: [
+        {
+          ...catalogFixture.items[0],
+          variants: [
+            { id: 301, variantName: 'Pack of 5', sku: 'ST-A4-5', unitCost: 200, salesPrice: 900, onHand: 20 },
+            { id: 302, variantName: 'Pack of 10', sku: 'ST-A4-10', unitCost: 380, salesPrice: 1700, onHand: 8 },
+          ],
+        },
+      ],
+    });
+    render(<PosModal />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Select variant for A4 Ream Counter Pack' }));
+
+    expect(await screen.findByText('Choose variant — A4 Ream Counter Pack')).toBeInTheDocument();
+    const dialogs = screen.getAllByRole('dialog');
+    expect(dialogs[dialogs.length - 1].parentElement?.style.zIndex).toBe('60');
+    // Nothing added until a variant is chosen
+    expect(screen.queryByLabelText(/Decrease quantity for/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add variant Pack of 10 to ticket' }));
+
+    expect(await screen.findByLabelText('Decrease quantity for A4 Ream Counter Pack (Pack of 10)')).toBeInTheDocument();
+    await waitFor(() => expect(smartOpsApi.previewPos).toHaveBeenCalled());
+    const lastCall = (smartOpsApi.previewPos as any).mock.calls.at(-1)[0];
+    expect(lastCall.lines[0].variantId).toBe(302);
   });
 });

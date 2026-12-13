@@ -939,18 +939,27 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
               ? calcBomUnitCost(v.bomLines, itemsList)
               : v.cost,
         }));
+        const variantBomCosts = (updatedVariants || [])
+          .filter(v => (v.bomLines?.length ?? 0) > 0 || (v.bomComponentCount ?? 0) > 0)
+          .map(v => Number(v.cost || 0));
+        const hasBaseBom = (item.bomLines?.length ?? 0) > 0 || (item.bomComponentCount ?? 0) > 0;
         const nextParentCost =
           item.bomLines && item.bomLines.length > 0
             ? calcBomUnitCost(item.bomLines, itemsList)
             : item.bomUnitCost != null && (item.bomComponentCount ?? 0) > 0
             ? item.bomUnitCost
+            : item.type === 'printed_product' && variantBomCosts.length > 0
+            ? Math.min(...variantBomCosts)
             : updatedVariants && updatedVariants.length > 0
             ? updatedVariants[0].cost
             : item.cost;
         return {
           ...item,
           cost: round4(nextParentCost),
-          bomUnitCost: item.bomLines?.length ? round4(nextParentCost) : item.bomUnitCost,
+          bomUnitCost:
+            hasBaseBom || (item.type === 'printed_product' && variantBomCosts.length > 0)
+              ? round4(nextParentCost)
+              : item.bomUnitCost,
           effectiveUnitCost: round4(nextParentCost),
           onHand: 0,
           reorderPoint: 0,
@@ -1317,11 +1326,21 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         );
         const isNonStock = !isStockManaged;
         const bomComponentCount = Number(row.bom_component_count ?? 0);
+        const hasVariantBom =
+          Array.isArray(row.variants) &&
+          row.variants.some(
+            (v: any) =>
+              Number(
+                v.bomComponentCount ??
+                  v.bom_component_count ??
+                  (Array.isArray(v.bomLines) ? v.bomLines.length : 0)
+              ) > 0
+          );
         const conv = Number(row.conversion_factor ?? 1);
         const safeConv = Number.isFinite(conv) && conv > 0 ? conv : 1;
         // Prefer the server's live rolled-up BOM unit cost for non-stock BOM-backed items.
         const bomUnitCost =
-          isNonStock && bomComponentCount > 0 && row.bom_unit_cost != null
+          isNonStock && (bomComponentCount > 0 || (migratedType === 'printed_product' && hasVariantBom)) && row.bom_unit_cost != null
             ? Number(row.bom_unit_cost)
             : undefined;
         const avgCost = Number(row.avg_cost ?? 0);

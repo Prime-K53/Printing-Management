@@ -550,7 +550,7 @@ export const PageShell: React.FC<{
   children: React.ReactNode;
   className?: string;
 }> = ({ children, className = '' }) => (
-  <div className={`page-shell mx-auto w-full max-w-[1440px] space-y-4 min-[600px]:space-y-6 px-3 py-3 min-[600px]:px-5 min-[600px]:py-5 min-[1200px]:px-8 ${className}`}>
+  <div className={`page-shell mx-auto w-full space-y-4 min-[600px]:space-y-6 px-3 py-3 min-[600px]:px-5 min-[600px]:py-5 min-[1200px]:px-8 ${className}`}>
     {children}
   </div>
 );
@@ -725,7 +725,7 @@ export const MetricTile: React.FC<{
         <div className="kpi-progress-track" style={{ marginTop: 8 }} aria-hidden="true">
           <div
             className={`kpi-progress-fill ${TONE_FILL[tone]}`}
-            style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }}
+            style={{ width: `${Math.max(0, Math.min(100, progressPct))}%` }}
           />
         </div>
       )}
@@ -793,9 +793,10 @@ export const StatCard: React.FC<{
   sparkData?: number[];
   progressPct?: number;
   footer?: React.ReactNode;
+  onClick?: () => void;
   /** 'rounding' = PrimeERPsystem Rounding Analytics horizontal card (default); 'glass' = legacy frosted kpi-card (Dashboard). */
   variant?: 'rounding' | 'glass';
-}> = ({ label, value, hint, icon, tone = 'neutral', loading, trend, sparkData, progressPct, footer, variant = 'rounding' }) => {
+}> = ({ label, value, hint, icon, tone = 'neutral', loading, trend, sparkData, progressPct, footer, onClick, variant = 'rounding' }) => {
   const trendClass =
     trend && trend.direction !== 'neutral'
       ? trend.direction === 'up'
@@ -804,8 +805,22 @@ export const StatCard: React.FC<{
       : 'kpi-trend-pill is-neutral';
 
   if (variant === 'glass') {
+    const clickableProps = onClick
+      ? {
+          role: 'button' as const,
+          tabIndex: 0,
+          'aria-label': `${label} — open details`,
+          onClick,
+          onKeyDown: (e: React.KeyboardEvent) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onClick();
+            }
+          },
+        }
+      : {};
     return (
-      <div className={`kpi-card kpi-card--${tone}`}>
+      <div className={`kpi-card kpi-card--${tone}${onClick ? ' kpi-card--clickable' : ''}`} {...clickableProps}>
         <div className="flex items-center justify-between gap-3">
           <span className="kpi-card-label">{label}</span>
           {icon && (
@@ -828,7 +843,7 @@ export const StatCard: React.FC<{
           <div className="kpi-progress-track" aria-hidden="true">
             <div
               className={`kpi-progress-fill ${TONE_FILL[tone]}`}
-              style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }}
+              style={{ width: `${Math.max(0, Math.min(100, progressPct))}%` }}
             />
           </div>
         )}
@@ -906,7 +921,7 @@ export const StatCard: React.FC<{
         <div className="kpi-progress-track" style={{ marginTop: 8 }} aria-hidden="true">
           <div
             className={`kpi-progress-fill ${TONE_FILL[tone]}`}
-            style={{ width: `${Math.max(4, Math.min(100, progressPct))}%` }}
+            style={{ width: `${Math.max(0, Math.min(100, progressPct))}%` }}
           />
         </div>
       )}
@@ -1091,6 +1106,12 @@ interface ModalShellProps {
    * open (e.g. to prompt before discarding unsaved input).
    */
   beforeClose?: () => boolean | Promise<boolean>;
+  /**
+   * Overlay stacking order. Defaults to the shared z-50 layer; nested
+   * pickers/dialogs rendered over another modal should pass a higher value
+   * (e.g. 60) so they always appear in front instead of behind it.
+   */
+  overlayZIndex?: number;
 }
 
 export const ModalShell: React.FC<ModalShellProps> = ({
@@ -1102,6 +1123,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   className = '',
   beforeClose,
   variant = 'standard',
+  overlayZIndex,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -1197,6 +1219,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   return (
     <div
       data-modal-variant={variant}
+      style={overlayZIndex !== undefined ? { zIndex: overlayZIndex } : undefined}
       className={`fixed inset-0 z-50 flex justify-center overflow-y-auto bg-slate-950/60 backdrop-blur-sm ${backdropAlignClass}`}
       onMouseDown={e => {
         if (e.target === e.currentTarget) void requestCloseRef.current();

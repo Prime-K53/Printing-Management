@@ -61,6 +61,7 @@ vi.mock('../../services/commercialApi', () => ({
 }));
 
 import { ProductionScheduleView } from './ProductionScheduleView';
+import { openJobRecord } from '../../services/recordNavigation';
 
 const MOCK_OVERVIEW: ProductionPlanningOverview = {
   horizonDays: 7,
@@ -409,5 +410,49 @@ describe('ProductionScheduleView', () => {
     await waitFor(() => {
       expect(scheduleJobMock).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('opens a job via record navigation and renders the full profitability breakdown', async () => {
+    getJobProfitabilityMock.mockResolvedValue({
+      jobId: 1,
+      jobNumber: 'JOB-101',
+      title: 'Grade 12 Exam Pack',
+      status: 'queued',
+      quotedRevenue: 3500,
+      invoicedRevenue: 3500,
+      approvedBudget: { material: 300, labour: 200, machine: 50, total: 550 },
+      actualCosts: {
+        material: 420,
+        wasteMemoIncludedInMaterial: 40,
+        labour: 150,
+        machine: 30,
+        baseJobTotal: 600,
+        reprintTotal: 25,
+        combinedTotal: 625,
+      },
+      budgetVariance: 75,
+      actualProfit: 2875,
+      profitMarginPct: 82.142857,
+      reprints: [{ id: 9, jobNumber: 'JOB-109', reprintReason: 'Misprint', totalCost: 25 }],
+    });
+
+    openJobRecord({ recordId: 1 });
+    const { container } = render(<ProductionScheduleView />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Actual costs')).toBeInTheDocument();
+    });
+    expect(getJobProfitabilityMock).toHaveBeenCalledWith(1);
+    // Nested breakdowns that the old scalar-only renderer hid
+    expect(screen.getByText('Approved budget')).toBeInTheDocument();
+    expect(screen.getByText('JOB-109')).toBeInTheDocument();
+    expect(screen.getByText(/Misprint/)).toBeInTheDocument();
+    expect(container.textContent).toContain('K420.00');
+    // Margin is a percentage, not currency
+    expect(screen.getByText('82.1%')).toBeInTheDocument();
+    expect(container.textContent).not.toContain('K82.14');
+    // Dedicated operation capture (incl. spoilage sheets) is present
+    expect(screen.getByText('Record Production Operation')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Spoilage sheets/i)).toBeInTheDocument();
   });
 });

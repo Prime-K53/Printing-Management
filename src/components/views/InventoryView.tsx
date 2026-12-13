@@ -3,6 +3,8 @@ import { useAccounting } from '../../context/AccountingContext';
 import { downloadSafeCsv } from '../../utils/csv';
 import { useAuth } from '../../context/AuthContext';
 import { commercialApi } from '../../services/commercialApi';
+import { financeControlsApi } from '../../services/financeControlsApi';
+import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
 import {
   BomComponent,
   INVOICEABLE_ITEM_TYPES,
@@ -420,6 +422,7 @@ export const InventoryView: React.FC = () => {
   const [draftBomTarget, setDraftBomTarget] = useState<'base' | number>('base');
   const [draftBomMap, setDraftBomMap] = useState<Record<string, BomComponent[]>>({});
   const [draftSalesPrice, setDraftSalesPrice] = useState<number>(0);
+  const [draftVariantPrices, setDraftVariantPrices] = useState<Record<string, number>>({});
 
   // Raw Material & Stationery Conversion & Cost Editor
   const [rawEditItem, setRawEditItem] = useState<InventoryItem | null>(null);
@@ -455,7 +458,7 @@ export const InventoryView: React.FC = () => {
   });
 
   // Only raw_material and stationery hold physical stock valuation
-  const totalValuation = inventoryItems
+  const clientValuation = inventoryItems
     .filter(i => STOCKED_ITEM_TYPES.includes(i.type))
     .reduce((sum, i) => {
       if (i.type === 'stationery' && i.variants && i.variants.length > 0) {
@@ -463,6 +466,34 @@ export const InventoryView: React.FC = () => {
       }
       return sum + i.onHand * i.cost;
     }, 0);
+
+  // Canonical FIFO valuation from the backend (same figures as Finance
+  // Controls → Inventory Valuation); client calc is only a fallback when the
+  // user lacks reports:read or the request fails.
+  const [backendValuation, setBackendValuation] = useState<{ value: number; difference: number | null } | null>(null);
+  useEffect(() => {
+    if (!hasPermission('reports:read')) return;
+    let cancelled = false;
+    const loadValuation = () => {
+      financeControlsApi
+        .getReport('inventoryValuation')
+        .then(r => {
+          if (cancelled || !r?.totals) return;
+          setBackendValuation({
+            value: Number(r.totals.inventoryValue) || 0,
+            difference: r.totals.difference !== undefined ? Number(r.totals.difference) : null,
+          });
+        })
+        .catch(() => {});
+    };
+    loadValuation();
+    window.addEventListener(ACCOUNTING_UPDATED_EVENT, loadValuation);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(ACCOUNTING_UPDATED_EVENT, loadValuation);
+    };
+  }, [hasPermission]);
+  const totalValuation = backendValuation ? backendValuation.value : clientValuation;
 
   const lowStockItems = inventoryItems.filter(
     i => STOCKED_ITEM_TYPES.includes(i.type) && i.onHand <= i.reorderPoint
@@ -565,20 +596,34 @@ export const InventoryView: React.FC = () => {
       quantityPerUnit: Number(c.quantity_per_unit ?? c.quantityPerUnit ?? 0),
     }));
 
-  const openBomEditor = (item: InventoryItem) => {
+  const openBomEditor = (item: InventoryItem, initialTarget: 'base' | number = 'base') => {
     const baseLines = item.bomLines ? item.bomLines.map(b => ({ ...b })) : [];
     const initialMap: Record<string, BomComponent[]> = { base: baseLines };
+    const initialVarPrices: Record<string, number> = {};
     for (const v of item.variants || []) {
       const vid = Number(v.id);
-      if (Number.isInteger(vid) && vid > 0 && Array.isArray(v.bomLines)) {
-        initialMap[String(vid)] = v.bomLines.map(b => ({ ...b }));
+      if (Number.isInteger(vid) && vid > 0) {
+        initialVarPrices[String(vid)] = Number(v.salesPrice ?? 0);
+        if (Array.isArray(v.bomLines)) {
+          initialMap[String(vid)] = v.bomLines.map(b => ({ ...b }));
+        }
       }
     }
+    const safeTarget: 'base' | number =
+      initialTarget !== 'base' &&
+      (item.variants || []).some(v => Number(v.id) === Number(initialTarget))
+        ? Number(initialTarget)
+        : 'base';
     setBomEditItem(item);
-    setDraftBomTarget('base');
+    setDraftBomTarget(safeTarget);
     setDraftBomMap(initialMap);
-    setDraftBomLines(baseLines);
+    setDraftBomLines(
+      safeTarget === 'base'
+        ? baseLines
+        : (initialMap[String(safeTarget)] || []).map(b => ({ ...b }))
+    );
     setDraftSalesPrice(item.salesPrice);
+    setDraftVariantPrices(initialVarPrices);
 
     const bid = Number(item.id);
     if (Number.isInteger(bid) && bid > 0) {
@@ -587,31 +632,36 @@ export const InventoryView: React.FC = () => {
         .then(res => {
           const serverBase = mapApiBomRows(res?.bom || []);
           const nextMap: Record<string, BomComponent[]> = { base: serverBase };
+          const nextVarPrices: Record<string, number> = {};
           const serverVariants: ItemVariant[] = Array.isArray(res?.variants)
             ? res.variants.map((v: any) => {
                 const vid = Number(v.id);
-                const vBom = mapApiBomRows(v.bomLines || []);
+                const rawVBom = v.bomLines ?? v.bom_lines ?? v.bom ?? [];
+                const vBom = mapApiBomRows(rawVBom);
+                const vSalesPrice = Number(v.sales_price ?? v.salesPrice ?? 0);
                 if (Number.isInteger(vid) && vid > 0) {
                   nextMap[String(vid)] = vBom;
+                  nextVarPrices[String(vid)] = vSalesPrice;
                 }
                 return {
                   id: String(v.id),
                   name: v.variant_name || v.name || '',
                   sku: v.sku || '',
                   cost: Number(v.unit_cost ?? v.cost ?? 0),
-                  salesPrice: Number(v.sales_price ?? v.salesPrice ?? 0),
+                  salesPrice: vSalesPrice,
                   onHand: Number(v.on_hand ?? v.onHand ?? 0),
                   reorderPoint: Number(v.reorder_point ?? v.reorderPoint ?? 0),
-                  bomComponentCount: Number(v.bomComponentCount ?? vBom.length),
+                  bomComponentCount: Number(v.bomComponentCount ?? v.bom_component_count ?? vBom.length),
                   bomLines: vBom,
                 };
               })
             : item.variants || [];
           setBomEditItem(prev => (prev && Number(prev.id) === bid ? { ...prev, variants: serverVariants } : prev));
           setDraftBomMap(nextMap);
+          setDraftVariantPrices(nextVarPrices);
           setDraftBomTarget(curr => {
             const key = curr === 'base' ? 'base' : String(curr);
-            setDraftBomLines(nextMap[key] || serverBase);
+            setDraftBomLines((nextMap[key] || (curr === 'base' ? serverBase : [])).map(b => ({ ...b })));
             return curr;
           });
         })
@@ -621,7 +671,10 @@ export const InventoryView: React.FC = () => {
             .then(res => {
               const serverBase = mapApiBomRows(res.components || []);
               setDraftBomMap(prev => ({ ...prev, base: serverBase }));
-              setDraftBomLines(serverBase);
+              setDraftBomTarget(curr => {
+                if (curr === 'base') setDraftBomLines(serverBase);
+                return curr;
+              });
             })
             .catch(() => {});
         });
@@ -695,6 +748,37 @@ export const InventoryView: React.FC = () => {
               }))
             );
           }
+        }
+
+        const variantPriceChanged = bomEditItem.variants.some(v => {
+          const vid = Number(v.id);
+          return (
+            Number.isInteger(vid) &&
+            vid > 0 &&
+            draftVariantPrices[String(vid)] !== undefined &&
+            Number(draftVariantPrices[String(vid)]) !== Number(v.salesPrice)
+          );
+        });
+        if (variantPriceChanged) {
+          await commercialApi.setInventoryItemVariants(
+            backendId,
+            bomEditItem.variants.map(v => {
+              const vid = Number(v.id);
+              const nextPrice =
+                Number.isInteger(vid) && vid > 0 && draftVariantPrices[String(vid)] !== undefined
+                  ? Number(draftVariantPrices[String(vid)])
+                  : Number(v.salesPrice) || 0;
+              return {
+                id: Number.isInteger(vid) && vid > 0 ? vid : undefined,
+                sku: v.sku,
+                name: v.name,
+                unitCost: Number(v.cost) || 0,
+                salesPrice: nextPrice,
+                onHand: Number(v.onHand) || 0,
+                reorderPoint: Number(v.reorderPoint) || 0,
+              };
+            })
+          );
         }
       }
 
@@ -773,17 +857,21 @@ export const InventoryView: React.FC = () => {
         .then(res => {
           if (Array.isArray(res?.variants)) {
             setDraftVariants(
-              res.variants.map((v: any) => ({
-                id: String(v.id),
-                name: v.variant_name || v.name || '',
-                sku: v.sku || '',
-                cost: Number(v.unit_cost ?? v.cost ?? 0),
-                salesPrice: Number(v.sales_price ?? v.salesPrice ?? 0),
-                onHand: Number(v.on_hand ?? v.onHand ?? 0),
-                reorderPoint: Number(v.reorder_point ?? v.reorderPoint ?? 0),
-                bomComponentCount: Number(v.bomComponentCount ?? (v.bomLines || []).length),
-                bomLines: mapApiBomRows(v.bomLines || []),
-              }))
+              res.variants.map((v: any) => {
+                const rawVBom = v.bomLines ?? v.bom_lines ?? v.bom ?? [];
+                const vBom = mapApiBomRows(rawVBom);
+                return {
+                  id: String(v.id),
+                  name: v.variant_name || v.name || '',
+                  sku: v.sku || '',
+                  cost: Number(v.unit_cost ?? v.cost ?? 0),
+                  salesPrice: Number(v.sales_price ?? v.salesPrice ?? 0),
+                  onHand: Number(v.on_hand ?? v.onHand ?? 0),
+                  reorderPoint: Number(v.reorder_point ?? v.reorderPoint ?? 0),
+                  bomComponentCount: Number(v.bomComponentCount ?? v.bom_component_count ?? vBom.length),
+                  bomLines: vBom,
+                };
+              })
             );
           }
         })
@@ -1008,7 +1096,7 @@ export const InventoryView: React.FC = () => {
             activeWorkspaceInventoryItem ? () => setDamageItem(activeWorkspaceInventoryItem) : undefined
           }
           onManageBom={
-            activeWorkspaceInventoryItem ? () => openBomEditor(activeWorkspaceInventoryItem) : undefined
+            activeWorkspaceInventoryItem ? (target) => openBomEditor(activeWorkspaceInventoryItem, target ?? 'base') : undefined
           }
           onManageVariants={
             activeWorkspaceInventoryItem ? () => openVariantsEditor(activeWorkspaceInventoryItem) : undefined
@@ -1078,7 +1166,9 @@ export const InventoryView: React.FC = () => {
           {
             label: 'Stock Asset Valuation',
             value: formatCurrency(totalValuation, currency),
-            sub: 'Raw Materials & Stationary on hand',
+            sub: backendValuation
+              ? `FIFO subledger${backendValuation.difference !== null && backendValuation.difference !== 0 ? ` · GL variance ${formatCurrency(backendValuation.difference, currency)}` : ' · GL reconciled'}`
+              : 'Raw Materials & Stationery on hand (local estimate)',
             Icon: Package,
             borderColor: 'var(--color-brand-500)',
             iconBg: 'var(--color-brand-50)',
@@ -1209,14 +1299,31 @@ export const InventoryView: React.FC = () => {
               item.type === 'stationery' && item.variants?.length ? variantOnHandTotal : (Number(item.onHand) || 0);
             const isLow = isStocked && effectiveOnHand <= item.reorderPoint;
             const liveUnitCost = getItemUnitCost(item);
-            const variantPrices = (item.variants || [])
-              .map(v => Number(v.salesPrice))
-              .filter(n => Number.isFinite(n));
-            const uniqueVariantPrices = Array.from(new Set(variantPrices.map(n => n.toFixed(4))));
-            const hasVariantPriceRange = (item.variants?.length || 0) > 0 && uniqueVariantPrices.length > 1;
-            const minVariantPrice = variantPrices.length > 0 ? Math.min(...variantPrices) : (Number(item.salesPrice) || 0);
-            const unitProfit = isInvoiceable ? item.salesPrice - liveUnitCost : 0;
-            const unitMarginPct = isInvoiceable && item.salesPrice > 0 ? (unitProfit / item.salesPrice) * 100 : 0;
+            const variantEconomics = (item.variants || []).map(v => {
+              const vCost = getItemUnitCost(item, v.id);
+              const vPrice = Number(v.salesPrice) > 0 ? Number(v.salesPrice) : (Number(item.salesPrice) || 0);
+              const vProfit = vPrice - vCost;
+              const vMargin = vPrice > 0 ? (vProfit / vPrice) * 100 : 0;
+              return { vCost, vPrice, vProfit, vMargin };
+            });
+            const hasVariantEcon = variantEconomics.length > 0 && (item.type === 'printed_product' || item.variants!.some(v => Number(v.salesPrice) > 0 || (v.bomComponentCount ?? v.bomLines?.length ?? 0) > 0));
+            const effectivePrices = hasVariantEcon ? variantEconomics.map(e => e.vPrice) : [Number(item.salesPrice) || 0];
+            const effectiveCosts = hasVariantEcon ? variantEconomics.map(e => e.vCost) : [liveUnitCost];
+            const effectiveProfits = hasVariantEcon ? variantEconomics.map(e => e.vProfit) : [isInvoiceable ? (Number(item.salesPrice) || 0) - liveUnitCost : 0];
+            const effectiveMargins = hasVariantEcon ? variantEconomics.map(e => e.vMargin) : [isInvoiceable && Number(item.salesPrice) > 0 ? (((Number(item.salesPrice) || 0) - liveUnitCost) / Number(item.salesPrice)) * 100 : 0];
+            const minVariantPrice = Math.min(...effectivePrices);
+            const maxVariantPrice = Math.max(...effectivePrices);
+            const hasVariantPriceRange = hasVariantEcon && Math.abs(maxVariantPrice - minVariantPrice) >= 0.0001;
+            const minVariantCost = Math.min(...effectiveCosts);
+            const maxVariantCost = Math.max(...effectiveCosts);
+            const hasVariantCostRange = hasVariantEcon && Math.abs(maxVariantCost - minVariantCost) >= 0.0001;
+            const minVariantProfit = Math.min(...effectiveProfits);
+            const maxVariantProfit = Math.max(...effectiveProfits);
+            const hasVariantProfitRange = hasVariantEcon && Math.abs(maxVariantProfit - minVariantProfit) >= 0.0001;
+            const minVariantMargin = Math.min(...effectiveMargins);
+            const maxVariantMargin = Math.max(...effectiveMargins);
+            const unitProfit = effectiveProfits[0] ?? 0;
+            const unitMarginPct = effectiveMargins[0] ?? 0;
             const conv = item.conversionFactor && item.conversionFactor > 0 ? item.conversionFactor : 1;
             const isStationeryMultiUnit =
               item.type === 'stationery' &&
@@ -1271,14 +1378,19 @@ export const InventoryView: React.FC = () => {
                   isInvoiceable
                     ? hasVariantPriceRange
                       ? `From ${formatCurrency(minVariantPrice, currency)}`
-                      : formatCurrency(item.salesPrice, currency)
+                      : formatCurrency(minVariantPrice, currency)
                     : formatCurrency(usageCost, currency)
                 }
                 amountLabel={isInvoiceable ? 'Selling price' : `Cost / ${item.usageUnit || 'Unit'}`}
                 fields={[
                   {
                     label: 'Cost price',
-                    value: `${formatCurrency(item.type === 'raw_material' || isStationeryMultiUnit ? usageCost : liveUnitCost, currency)}`,
+                    value:
+                      item.type === 'raw_material' || isStationeryMultiUnit
+                        ? `${formatCurrency(usageCost, currency)}`
+                        : hasVariantCostRange
+                          ? `${formatCurrency(minVariantCost, currency)} – ${formatCurrency(maxVariantCost, currency)}`
+                          : `${formatCurrency(minVariantCost, currency)}`,
                     mono: true,
                   },
                   {
@@ -1290,7 +1402,9 @@ export const InventoryView: React.FC = () => {
                     ? [
                         {
                           label: 'Unit profit',
-                          value: `${formatCurrency(unitProfit, currency)} (${unitMarginPct.toFixed(1)}%)`,
+                          value: hasVariantProfitRange
+                            ? `${formatCurrency(minVariantProfit, currency)} – ${formatCurrency(maxVariantProfit, currency)}`
+                            : `${formatCurrency(unitProfit, currency)} (${unitMarginPct.toFixed(1)}%)`,
                           mono: true,
                         },
                       ]
@@ -1330,14 +1444,45 @@ export const InventoryView: React.FC = () => {
               item.type === 'stationery' && item.variants?.length ? variantOnHandTotal : (Number(item.onHand) || 0);
             const isLow = isStocked && effectiveOnHand <= item.reorderPoint;
             const liveUnitCost = getItemUnitCost(item);
-            const variantPrices = (item.variants || [])
-              .map(v => Number(v.salesPrice))
-              .filter(n => Number.isFinite(n));
-            const uniqueVariantPrices = Array.from(new Set(variantPrices.map(n => n.toFixed(4))));
-            const hasVariantPriceRange = (item.variants?.length || 0) > 0 && uniqueVariantPrices.length > 1;
-            const minVariantPrice = variantPrices.length > 0 ? Math.min(...variantPrices) : (Number(item.salesPrice) || 0);
-            const unitProfit = isInvoiceable ? item.salesPrice - liveUnitCost : 0;
-            const unitMarginPct = isInvoiceable && item.salesPrice > 0 ? (unitProfit / item.salesPrice) * 100 : 0;
+            const variantEconomics = (item.variants || []).map(v => {
+              const vCost = getItemUnitCost(item, v.id);
+              const vPrice = Number(v.salesPrice) > 0 ? Number(v.salesPrice) : (Number(item.salesPrice) || 0);
+              const vProfit = vPrice - vCost;
+              const vMargin = vPrice > 0 ? (vProfit / vPrice) * 100 : 0;
+              return { vCost, vPrice, vProfit, vMargin };
+            });
+            const hasVariantEcon =
+              variantEconomics.length > 0 &&
+              (item.type === 'printed_product' ||
+                item.variants!.some(
+                  v => Number(v.salesPrice) > 0 || (v.bomComponentCount ?? v.bomLines?.length ?? 0) > 0
+                ));
+            const effectivePrices = hasVariantEcon ? variantEconomics.map(e => e.vPrice) : [Number(item.salesPrice) || 0];
+            const effectiveCosts = hasVariantEcon ? variantEconomics.map(e => e.vCost) : [liveUnitCost];
+            const effectiveProfits = hasVariantEcon
+              ? variantEconomics.map(e => e.vProfit)
+              : [isInvoiceable ? (Number(item.salesPrice) || 0) - liveUnitCost : 0];
+            const effectiveMargins = hasVariantEcon
+              ? variantEconomics.map(e => e.vMargin)
+              : [
+                  isInvoiceable && Number(item.salesPrice) > 0
+                    ? (((Number(item.salesPrice) || 0) - liveUnitCost) / Number(item.salesPrice)) * 100
+                    : 0,
+                ];
+            const minVariantPrice = Math.min(...effectivePrices);
+            const maxVariantPrice = Math.max(...effectivePrices);
+            const hasVariantPriceRange = hasVariantEcon && Math.abs(maxVariantPrice - minVariantPrice) >= 0.0001;
+            const minVariantCost = Math.min(...effectiveCosts);
+            const maxVariantCost = Math.max(...effectiveCosts);
+            const hasVariantCostRange = hasVariantEcon && Math.abs(maxVariantCost - minVariantCost) >= 0.0001;
+            const minVariantProfit = Math.min(...effectiveProfits);
+            const maxVariantProfit = Math.max(...effectiveProfits);
+            const hasVariantProfitRange = hasVariantEcon && Math.abs(maxVariantProfit - minVariantProfit) >= 0.0001;
+            const minVariantMargin = Math.min(...effectiveMargins);
+            const maxVariantMargin = Math.max(...effectiveMargins);
+            const hasVariantMarginRange = hasVariantEcon && Math.abs(maxVariantMargin - minVariantMargin) >= 0.005;
+            const unitProfit = effectiveProfits[0] ?? 0;
+            const unitMarginPct = effectiveMargins[0] ?? 0;
             const conv = item.conversionFactor && item.conversionFactor > 0 ? item.conversionFactor : 1;
             const isStationeryMultiUnit =
               item.type === 'stationery' &&
@@ -1415,8 +1560,15 @@ export const InventoryView: React.FC = () => {
                         {formatCurrency(purchaseCost, currency)} / {item.purchaseUnit || (item.type === 'stationery' ? 'Box' : 'Unit')}
                       </div>
                     </div>
+                  ) : hasVariantCostRange ? (
+                    <div>
+                      <div className="font-medium text-slate-800 dark:text-slate-200">
+                        {formatCurrency(minVariantCost, currency)} – {formatCurrency(maxVariantCost, currency)}
+                      </div>
+                      <div className="text-2xs text-slate-400">Across editions</div>
+                    </div>
                   ) : (
-                    <div>{formatCurrency(liveUnitCost, currency)}</div>
+                    <div>{formatCurrency(hasVariantEcon ? minVariantCost : liveUnitCost, currency)}</div>
                   )}
                 </td>
                 <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-900 dark:text-white">
@@ -1427,16 +1579,29 @@ export const InventoryView: React.FC = () => {
                         <ChevronDown className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
                       </span>
                     ) : (
-                      formatCurrency(item.salesPrice, currency)
+                      formatCurrency(hasVariantEcon ? minVariantPrice : item.salesPrice, currency)
                     )
                   ) : '—'}
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums hidden min-[900px]:table-cell">
                   {isInvoiceable ? (
-                    <div>
-                      <div className={`font-bold ${unitProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatCurrency(unitProfit, currency)}</div>
-                      <div className="text-2xs text-slate-500">{unitMarginPct.toFixed(2)}%</div>
-                    </div>
+                    hasVariantProfitRange ? (
+                      <div>
+                        <div className={`font-bold ${maxVariantProfit < 0 ? 'text-rose-600 dark:text-rose-400' : minVariantProfit < 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                          {formatCurrency(minVariantProfit, currency)} – {formatCurrency(maxVariantProfit, currency)}
+                        </div>
+                        <div className="text-2xs text-slate-500">
+                          {hasVariantMarginRange
+                            ? `${minVariantMargin.toFixed(2)}% – ${maxVariantMargin.toFixed(2)}%`
+                            : `${minVariantMargin.toFixed(2)}%`}
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className={`font-bold ${unitProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatCurrency(unitProfit, currency)}</div>
+                        <div className="text-2xs text-slate-500">{unitMarginPct.toFixed(2)}%</div>
+                      </div>
+                    )
                   ) : (<span className="text-slate-400">—</span>)}
                 </td>
                 <td className="px-4 py-3 text-right font-bold text-slate-900 dark:text-white tabular-nums">
@@ -1917,7 +2082,9 @@ export const InventoryView: React.FC = () => {
                   draftBomTarget !== 'base'
                     ? bomEditItem.variants?.find(v => Number(v.id) === draftBomTarget)
                     : undefined;
-                const activePrice = selectedVariant ? selectedVariant.salesPrice : draftSalesPrice;
+                const activePrice = selectedVariant
+                  ? (draftVariantPrices[String(selectedVariant.id)] ?? selectedVariant.salesPrice)
+                  : draftSalesPrice;
                 const unitProfit = activePrice - bomCost;
                 const marginPct = activePrice > 0 ? (unitProfit / activePrice) * 100 : 0;
                 return (
@@ -1932,14 +2099,26 @@ export const InventoryView: React.FC = () => {
                     </div>
                     <div>
                       <label className="text-2xs font-bold uppercase text-slate-500 block">
-                        Manual Selling Price ({currencySymbol})
+                        {selectedVariant
+                          ? `${selectedVariant.name} Selling Price (${currencySymbol})`
+                          : `Manual Selling Price (${currencySymbol})`}
                       </label>
                       <input
                         type="number"
                         step="0.01"
                         min="0"
-                        value={draftSalesPrice}
-                        onChange={e => setDraftSalesPrice(parseFloat(e.target.value) || 0)}
+                        value={activePrice}
+                        onChange={e => {
+                          const val = parseFloat(e.target.value) || 0;
+                          if (selectedVariant) {
+                            setDraftVariantPrices(prev => ({
+                              ...prev,
+                              [String(selectedVariant.id)]: val,
+                            }));
+                          } else {
+                            setDraftSalesPrice(val);
+                          }
+                        }}
                         className="w-full mt-0.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 text-sm font-mono font-bold text-right outline-none"
                       />
                     </div>

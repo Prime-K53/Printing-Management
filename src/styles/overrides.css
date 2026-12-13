@@ -168,32 +168,33 @@
 }
 .dark .app-topbar { background: #0f172a; border-bottom-color: rgba(255,255,255,0.08); color: #e2e8f0; }
 
-/* Buttons � blue default/outline, red destructive, 8px radius */
+/* Buttons � Prime forest-teal brand primary/outline, semantic red destructive, 8px radius.
+   Brand tokens are the single source of truth (see tokens.css --color-brand-*). */
 .btn { border-radius: 8px; font-weight: 600; }
 .btn-primary,
 .btn.btn-primary {
-  background: #2563eb;
-  border-color: #2563eb;
+  background: var(--brand, var(--color-brand-600));
+  border-color: var(--brand, var(--color-brand-600));
   color: #ffffff;
 }
 .btn-primary:hover:not(:disabled),
-.btn.btn-primary:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; }
+.btn.btn-primary:hover:not(:disabled) { background: var(--brand-hover, var(--color-brand-700)); border-color: var(--brand-hover, var(--color-brand-700)); }
 .btn-secondary,
 .btn.btn-secondary {
-  background: #ffffff;
-  border: 1px solid #2563eb;
-  color: #2563eb;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-strong);
+  color: var(--brand, var(--color-brand-600));
 }
 .btn-secondary:hover:not(:disabled),
-.btn.btn-secondary:hover:not(:disabled) { background: #eff6ff; }
+.btn.btn-secondary:hover:not(:disabled) { background: var(--brand-tint, var(--color-brand-50)); }
 .btn-danger,
-.btn.btn-danger { background: #ef4444; border-color: #ef4444; color: #ffffff; }
+.btn.btn-danger { background: var(--color-danger); border-color: var(--color-danger); color: #ffffff; }
 .btn-danger:hover:not(:disabled),
-.btn.btn-danger:hover:not(:disabled) { background: #dc2626; border-color: #dc2626; }
+.btn.btn-danger:hover:not(:disabled) { background: var(--color-danger); border-color: var(--color-danger); }
 .btn-ghost,
-.btn.btn-ghost { color: #475569; }
+.btn.btn-ghost { color: var(--text-2); }
 .dark .btn-secondary,
-.dark .btn.btn-secondary { background: #0f172a; border-color: #3b82f6; color: #93c5fd; }
+.dark .btn.btn-secondary { background: transparent; border-color: var(--color-brand-400); color: var(--color-brand-300); }
 
 /* Modals � white, 16px radius, soft shadow */
 .modal-themed {

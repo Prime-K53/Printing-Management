@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SalesOverviewChart } from './SalesOverviewChart';
 import { biApi, type SalesTrend } from '../../services/v2Api';
 
@@ -20,6 +20,14 @@ const sampleTrends: SalesTrend[] = [
 describe('SalesOverviewChart', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Pin "today" inside FY-2026 so full-year axis expectations are
+    // independent of the date the suite runs on.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-12-13T12:00:00Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('renders clean header, Jan-Dec x-axis, and smooth Income & Expenses spline area paths', async () => {
@@ -137,5 +145,73 @@ describe('SalesOverviewChart', () => {
     expect(await screen.findByText('Network offline')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('No posted invoices in this period')).toBeInTheDocument();
+  });
+
+  it('uses caller-supplied fixed GL series without fetching invoice BI trends', async () => {
+    render(
+      <SalesOverviewChart
+        title="Revenue & Cost Trend (FY-2026)"
+        subtitle="GL revenue vs COGS + operating expenses"
+        currency="K"
+        startDate="2026-01-01"
+        endDate="2026-12-31"
+        fixedTrends={[
+          { period: '2026-11-01', revenue: '5400', cost: '1422600', margin: '-1417200', invoiceCount: 0 },
+        ]}
+      />
+    );
+
+    expect(biApi.salesTrends).not.toHaveBeenCalled();
+    expect(screen.getByText(/Total income/)).toBeInTheDocument();
+    expect(screen.getByText(/K5,400\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/K1,422,600\.00/)).toBeInTheDocument();
+    // Fixed GL series has no timeframe switching.
+    expect(screen.queryByRole('button', { name: /Timeframe:/ })).not.toBeInTheDocument();
+    // Pinned today is 13 Dec 2026: December is plotted but flagged partial.
+    expect(screen.getByText(/Latest month is in progress/)).toBeInTheDocument();
+  });
+
+  it('does not plot future months of an in-progress financial year', async () => {
+    vi.setSystemTime(new Date('2026-11-15T12:00:00Z'));
+
+    render(
+      <SalesOverviewChart
+        title="Revenue & Cost Trend (FY-2026)"
+        currency="K"
+        startDate="2026-01-01"
+        endDate="2026-12-31"
+        fixedTrends={[
+          { period: '2026-11-01', revenue: '5400', cost: '2150', margin: '3250', invoiceCount: 0 },
+        ]}
+      />
+    );
+
+    expect(screen.getByText('Nov')).toBeInTheDocument();
+    expect(screen.queryByText('Dec')).not.toBeInTheDocument();
+    expect(screen.getByText(/Latest month is in progress/)).toBeInTheDocument();
+  });
+
+  it('renders a short compact variant without subtitle, totals, or partial note', async () => {
+    const { container } = render(
+      <SalesOverviewChart
+        title="Revenue & Cost Trend (FY-2026)"
+        subtitle="GL revenue vs COGS + operating expenses"
+        currency="K"
+        startDate="2026-01-01"
+        endDate="2026-12-31"
+        compact
+        fixedTrends={[
+          { period: '2026-11-01', revenue: '5400', cost: '2150', margin: '3250', invoiceCount: 0 },
+        ]}
+      />
+    );
+
+    expect(biApi.salesTrends).not.toHaveBeenCalled();
+    expect(screen.getByText('Revenue & Cost Trend (FY-2026)')).toBeInTheDocument();
+    expect(screen.queryByText('GL revenue vs COGS + operating expenses')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Total income/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Latest month is in progress/)).not.toBeInTheDocument();
+    expect(container.querySelector('svg')?.getAttribute('class')).toContain('h-32');
+    expect(container.querySelector('section')?.getAttribute('class')).toContain('compact');
   });
 });

@@ -15,6 +15,7 @@ export const OPEN_CONTRACT_EVENT = 'pms:open-contract';
 export const OPEN_INVENTORY_EVENT = 'pms:open-inventory';
 export const OPEN_EXAM_EVENT = 'pms:open-exam';
 export const OPEN_JOURNAL_EVENT = 'pms:open-journal';
+export const OPEN_JOB_EVENT = 'pms:open-job';
 export const OPEN_VIEW_TAB_EVENT = 'pms:open-view-tab';
 
 export interface ViewTabTarget {
@@ -83,6 +84,7 @@ let pendingContractTarget: GenericRecordOpenTarget | null = null;
 let pendingInventoryTarget: GenericRecordOpenTarget | null = null;
 let pendingExamTarget: GenericRecordOpenTarget | null = null;
 let pendingJournalTarget: GenericRecordOpenTarget | null = null;
+let pendingJobTarget: GenericRecordOpenTarget | null = null;
 
 function toPositiveInt(value: unknown): number | null {
   const n = Number(value);
@@ -310,6 +312,26 @@ export function consumePendingJournalTarget(): GenericRecordOpenTarget | null {
   return next;
 }
 
+export function openJobRecord(target: number | string | GenericRecordOpenTarget): void {
+  const normalized: GenericRecordOpenTarget =
+    typeof target === 'number'
+      ? { recordId: toPositiveInt(target) ?? undefined }
+      : typeof target === 'string'
+      ? { recordNumber: target }
+      : { recordId: toPositiveInt(target.recordId) ?? undefined, recordNumber: target.recordNumber };
+  if (!normalized.recordId && !normalized.recordNumber) return;
+  pendingJobTarget = normalized;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OPEN_JOB_EVENT, { detail: normalized }));
+  }
+}
+
+export function consumePendingJobTarget(): GenericRecordOpenTarget | null {
+  const next = pendingJobTarget;
+  pendingJobTarget = null;
+  return next;
+}
+
 /**
  * Resolve any document/catalog reference (by explicit type or prefix pattern)
  * and navigate to its list view with automatic row highlight.
@@ -385,6 +407,11 @@ export function navigateByRecordReference(params: {
     params.setCurrentView('accounts');
     return;
   }
+  if (type === 'printing_job' || type === 'job') {
+    openJobRecord({ recordId: id, recordNumber: num || undefined });
+    params.setCurrentView('production-schedule');
+    return;
+  }
   if (type === 'sales_order' || type === 'sales order' || type === 'so') {
     params.setCurrentView('sales-orders');
     return;
@@ -423,6 +450,9 @@ export function navigateByRecordReference(params: {
     params.setCurrentView('invoices');
   } else if (/^SO[-#]/.test(upper)) {
     params.setCurrentView('sales-orders');
+  } else if (/^JOB[-#]/.test(upper)) {
+    openJobRecord({ recordId: id, recordNumber: num });
+    params.setCurrentView('production-schedule');
   } else if (/^WO[-#]/.test(upper)) {
     params.setCurrentView('work-orders');
   } else if (/^DN[-#]/.test(upper)) {

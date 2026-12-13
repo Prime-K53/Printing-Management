@@ -41,7 +41,7 @@ import { appDialog } from '../../design-system';
 import { printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
 import { Button, InlineAlert, PageHeader, PageShell, StatusBadge, Tabs } from '../common/ui';
 import { RecordNumberLink } from '../common/RecordNumberLink';
-import { openJournalRecord } from '../../services/recordNavigation';
+import { openJournalRecord, openViewTabTarget } from '../../services/recordNavigation';
 
 type ReportKey =
   | 'pnl'
@@ -538,6 +538,30 @@ export const ReportsView: React.FC = () => {
           </>
         }
       />
+
+      {/* Operational (print/production) reports live in Finance Controls */}
+      {hasPermission('reports:read') && (
+        <div className="surface p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="section-title">Operational Reports</h2>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Printing job profitability, WIP aging, spoilage, estimate vs actual, inventory valuation and COGS reconciliation — rendered in Finance Controls with date ranges.
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                openViewTabTarget({ view: 'finance-controls', tab: 'reports' });
+                setCurrentView('finance-controls');
+              }}
+            >
+              Open Operational Reports
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Reports Selection Strip */}
       <Tabs

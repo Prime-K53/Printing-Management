@@ -33,6 +33,7 @@ import {
   createLotOnReceipt,
   returnQtyToOriginatingLots,
 } from './fifoLotService.ts';
+import { getInventoryValuationReport as getFifoInventoryValuationReport } from './operationalReports.ts';
 import {
   calculatePhotocopyPaper,
   computePaperCostForSheets,
@@ -2833,62 +2834,26 @@ export async function getJobProfitabilityReport(tx: Transaction, companyId: numb
 }
 
 export async function getInventoryValuationReport(tx: Transaction, companyId: number) {
-  const itemsRes = await tx.query<{
-    id: number;
-    sku: string;
-    name: string;
-    item_type: string;
-    purchase_unit: string;
-    usage_unit: string;
-    conversion_factor: string;
-    on_hand: string;
-    reserved_qty: string;
-    purchase_unit_cost: string;
-    unit_cost: string;
-    avg_cost: string;
-  }>(
-    `SELECT id, sku, name, item_type, purchase_unit, usage_unit, conversion_factor::text,
-            on_hand::text, COALESCE(reserved_qty, 0)::text AS reserved_qty,
-            COALESCE(purchase_unit_cost, 0)::text AS purchase_unit_cost,
-            unit_cost::text, COALESCE(avg_cost, 0)::text AS avg_cost
-       FROM inventory_items
-      WHERE company_id = $1 AND is_active = TRUE AND item_type IN ('raw_material', 'stationery')
-      ORDER BY id ASC`,
-    [companyId]
-  );
-
-  let totalSubledgerValuation4 = 0n;
-  const items = itemsRes.rows.map(r => {
-    const onHand6 = parseDecimal6(r.on_hand);
-    const reserved6 = parseDecimal6(r.reserved_qty);
-    const available6 = onHand6 - reserved6;
-    const avg6 = parseDecimal6(r.avg_cost);
-    const unit6 = parseDecimal6(r.unit_cost);
-    const effCost6 =
-      r.item_type === 'raw_material'
-        ? getEffectiveUsageUnitCost6(r)
-        : avg6 > 0n
-        ? avg6
-        : unit6;
-    const valuation4 = divRoundBigInt(onHand6 * effCost6, 100000000n, 'HALF_EVEN');
-    totalSubledgerValuation4 += valuation4;
-    return {
-      id: Number(r.id),
-      sku: r.sku,
-      name: r.name,
-      itemType: r.item_type,
-      purchaseUnit: r.purchase_unit,
-      usageUnit: r.usage_unit,
-      conversionFactor: Number(r.conversion_factor),
-      onHand: Number(r.on_hand),
-      reservedQty: Number(r.reserved_qty),
-      availableQty: Number(formatDecimal6(available6)),
-      purchaseUnitCost: Number(r.purchase_unit_cost),
-      unitCost: Number(formatDecimal6(effCost6)),
-      avgCost: Number(formatDecimal6(avg6 > 0n ? avg6 : effCost6)),
-      valuationCost: toMoneyNumber(valuation4),
-    };
-  });
+  // Canonical FIFO valuation shared with /reports/inventory-valuation (was a
+  // divergent avg-cost computation). Response shape is unchanged.
+  const fifoReport = await getFifoInventoryValuationReport(tx, companyId);
+  const items = fifoReport.rows.map(r => ({
+    id: r.itemId,
+    sku: r.sku,
+    name: r.name,
+    itemType: r.itemType,
+    purchaseUnit: '',
+    usageUnit: '',
+    conversionFactor: 1,
+    onHand: Number(r.onHand),
+    reservedQty: Number(r.reservedQty),
+    availableQty: Number(r.onHand) - Number(r.reservedQty),
+    purchaseUnitCost: 0,
+    unitCost: Number(r.avgCost || 0),
+    avgCost: Number(r.avgCost || 0),
+    valuationCost: Number(r.value),
+  }));
+  const totalSubledgerValuation4 = parseDecimal4(fifoReport.totals.inventoryValue);
 
   const glRes = await tx.query<{ gl_balance: string }>(
     `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::NUMERIC(19,4)::text AS gl_balance

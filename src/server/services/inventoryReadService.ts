@@ -1,6 +1,7 @@
 import type { Transaction } from '@electric-sql/pglite';
 import { AccountingError } from './accountingEngine.ts';
-import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
+import { formatDecimal2, formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
+import { calcGrossMarginMetrics, divRoundBigInt } from '../../shared/costingMath.ts';
 import { deriveItemCategoryRole, getItemCapabilities, isStockManagedItem } from '../../shared/itemCapabilities.ts';
 import {
   resolveAuthoritativeBom,
@@ -118,18 +119,84 @@ export async function getInventoryItemDetail(
   const variantList = await Promise.all(
     variants.rows.map(async (v: any) => {
       if (!['printed_product', 'printing_service'].includes(String(item.item_type))) {
-        return { ...v, bom: [], bom_component_count: 0 };
+        return { ...v, bom: [], bomLines: [], bom_component_count: 0, bomComponentCount: 0 };
       }
       const vBom = await resolveAuthoritativeBom(tx, companyId, id, 'HALF_EVEN', Number(v.id));
+      const hasVariantBom = vBom.components.length > 0;
+      const fallbackCost =
+        item.item_type === 'printed_product' && bom.components.length > 0
+          ? bom.computedUnitCost
+          : v.unit_cost;
+      const formattedBomLines = vBom.components.map(c => ({
+        id: c.id,
+        parent_variant_id: c.parentVariantId ?? Number(v.id),
+        raw_material_item_id: c.rawMaterialItemId,
+        rawMaterialId: c.rawMaterialItemId,
+        quantity_per_unit: c.quantityPerUnit,
+        quantityPerUnit: c.quantityPerUnit,
+        notes: c.notes,
+        raw_material_sku: c.rawMaterialSku,
+        rawMaterialSku: c.rawMaterialSku,
+        raw_material_name: c.rawMaterialName,
+        rawMaterialName: c.rawMaterialName,
+        raw_material_usage_unit: c.rawMaterialUsageUnit,
+        usageUnit: c.rawMaterialUsageUnit,
+        raw_material_purchase_unit: c.rawMaterialPurchaseUnit,
+        raw_material_conversion_factor: c.rawMaterialConversionFactor,
+        raw_material_purchase_unit_cost: c.rawMaterialPurchaseUnitCost,
+        raw_material_avg_cost: c.rawMaterialAvgCost,
+        raw_material_unit_cost: c.rawMaterialUsageUnitCost,
+        raw_material_usage_unit_cost: c.rawMaterialUsageUnitCost,
+        usageUnitCost: c.rawMaterialUsageUnitCost,
+        raw_material_on_hand: c.rawMaterialOnHand,
+        extended_unit_cost: c.extendedUnitCost,
+        extendedUnitCost: c.extendedUnitCost,
+      }));
       return {
         ...v,
-        unit_cost: vBom.components.length > 0 ? vBom.totalBomCost : v.unit_cost,
-        bom_unit_cost: vBom.components.length > 0 ? vBom.totalBomCost : null,
+        unit_cost: hasVariantBom ? vBom.totalBomCost : fallbackCost,
+        bom_unit_cost: hasVariantBom ? vBom.totalBomCost : null,
         bom_component_count: vBom.components.length,
-        bom: vBom.components,
+        bomComponentCount: vBom.components.length,
+        bom: formattedBomLines,
+        bomLines: formattedBomLines,
       };
     })
   );
+
+  const variantsWithBomDetail = variantList.filter(v => Number(v.bom_component_count || 0) > 0);
+  const useVariantFallback =
+    String(item.item_type) === 'printed_product' &&
+    bom.components.length === 0 &&
+    variantsWithBomDetail.length > 0;
+
+  let effectiveDetailBomCost = authCost.bomUnitCost ?? '0.0000';
+  let effectiveDetailUnitCost = authCost.effectiveUnitCost;
+  let effectiveDetailProfit = authCost.expectedUnitProfit;
+  let effectiveDetailMarginPct = authCost.grossMarginPct;
+  let effectiveDetailMarginDisplay = authCost.grossMarginDisplay;
+
+  if (useVariantFallback) {
+    const repVariant = variantsWithBomDetail.reduce((best, cur) =>
+      parseDecimal4(cur.bom_unit_cost ?? cur.unit_cost) < parseDecimal4(best.bom_unit_cost ?? best.unit_cost)
+        ? cur
+        : best
+    );
+    const repCostStr = String(repVariant.bom_unit_cost ?? repVariant.unit_cost ?? '0.0000');
+    const repPrice4 = parseDecimal4(repVariant.sales_price);
+    const itemPrice4 = parseDecimal4(item.sales_price);
+    const repEffectivePriceStr = formatDecimal4(repPrice4 > 0n ? repPrice4 : itemPrice4);
+    const repMargin = calcGrossMarginMetrics({
+      sellingPrice: repEffectivePriceStr,
+      unitCost: repCostStr,
+      mode: 'HALF_EVEN',
+    });
+    effectiveDetailBomCost = repCostStr;
+    effectiveDetailUnitCost = repCostStr;
+    effectiveDetailProfit = formatDecimal4(repMargin.unitProfit4);
+    effectiveDetailMarginPct = repMargin.grossMarginPct2;
+    effectiveDetailMarginDisplay = repMargin.grossMarginDisplay;
+  }
 
   return {
     item: {
@@ -142,11 +209,11 @@ export async function getInventoryItemDetail(
       valuation: formatDecimal4(valuation4),
       is_stocked: isStockManagedItem(String(item.item_type), item.is_stock_managed),
       is_valued: isStockManagedItem(String(item.item_type), item.is_stock_managed) || VALUED_TYPES.includes(String(item.item_type)),
-      bom_unit_cost: authCost.bomUnitCost ?? '0.0000',
-      effective_unit_cost: authCost.effectiveUnitCost,
-      expected_unit_profit: authCost.expectedUnitProfit,
-      gross_margin_pct: authCost.grossMarginPct,
-      gross_margin_display: authCost.grossMarginDisplay,
+      bom_unit_cost: effectiveDetailBomCost,
+      effective_unit_cost: effectiveDetailUnitCost,
+      expected_unit_profit: effectiveDetailProfit,
+      gross_margin_pct: effectiveDetailMarginPct,
+      gross_margin_display: effectiveDetailMarginDisplay,
     },
     variants: variantList,
     bom: bom.components,
@@ -1094,10 +1161,149 @@ export async function getInventoryItemWorkspace(
     }));
   }
 
-  // Authoritative unit cost basis for margin/profitability
-  const effectiveUnitCost4 = parseDecimal4(authCost.effectiveUnitCost);
-  const expectedUnitProfit4 = parseDecimal4(authCost.expectedUnitProfit ?? '0');
-  const expectedMarginPct = authCost.grossMarginDisplay;
+  const hasBaseBom = (bom?.components.length ?? 0) > 0;
+  const resolvedVariantEntries = await Promise.all(
+    variantsRes.rows.map(async (v: any) => {
+      const vid = Number(v.id);
+      let variantBom: Awaited<ReturnType<typeof resolveAuthoritativeBom>> | null = null;
+      if (capabilities.bomEligible) {
+        variantBom = await resolveAuthoritativeBom(tx, companyId, id, 'HALF_EVEN', vid);
+      }
+      const hasVariantBom = (variantBom?.components.length ?? 0) > 0;
+      const rawUnitCost4 = parseDecimal4(v.unit_cost);
+      const effVarCostStr = hasVariantBom
+        ? variantBom!.totalBomCost
+        : capabilities.itemType === 'printed_product' && hasBaseBom
+          ? formatDecimal4(bomUnitCost4)
+          : formatDecimal4(rawUnitCost4);
+      const effVarCost4 = parseDecimal4(effVarCostStr);
+      const vSalesPriceRaw4 = parseDecimal4(v.sales_price);
+      const vEffSalesPrice4 = vSalesPriceRaw4 > 0n ? vSalesPriceRaw4 : salesPrice4;
+      const vMargin = capabilities.directSaleEligible
+        ? calcGrossMarginMetrics({
+            sellingPrice: formatDecimal4(vEffSalesPrice4),
+            unitCost: effVarCostStr,
+            mode: 'HALF_EVEN',
+          })
+        : null;
+
+      return {
+        hasVariantBom,
+        effVarCost4,
+        vEffSalesPrice4,
+        vMargin,
+        variant: {
+          id: vid,
+          variantName: v.variant_name,
+          sku: v.sku,
+          unitCost: includeCosts ? effVarCostStr : null,
+          bomUnitCost: includeCosts && hasVariantBom ? variantBom!.totalBomCost : null,
+          bomComponentCount: variantBom?.components.length ?? 0,
+          bomLines: (variantBom?.components ?? []).map(c => ({
+            id: c.id,
+            rawMaterialId: c.rawMaterialItemId,
+            rawMaterialSku: c.rawMaterialSku,
+            rawMaterialName: c.rawMaterialName,
+            quantityPerUnit: c.quantityPerUnit,
+            usageUnit: c.rawMaterialUsageUnit,
+            usageUnitCost: includeCosts ? c.rawMaterialUsageUnitCost : null,
+            extendedUnitCost: includeCosts ? c.extendedUnitCost : null,
+            notes: c.notes || '',
+          })),
+          salesPrice: capabilities.directSaleEligible ? formatDecimal4(vSalesPriceRaw4) : null,
+          effectiveSalesPrice: capabilities.directSaleEligible ? formatDecimal4(vEffSalesPrice4) : null,
+          expectedUnitProfit: includeCosts && vMargin ? formatDecimal4(vMargin.unitProfit4) : null,
+          expectedMarginPct: includeCosts && vMargin ? vMargin.grossMarginDisplay : null,
+          onHand: capabilities.tracksInventory ? formatDecimal4(parseDecimal4(v.on_hand)) : null,
+          reservedQty: capabilities.tracksInventory ? formatDecimal4(parseDecimal4(v.reserved_qty)) : null,
+          reorderPoint: capabilities.tracksInventory ? formatDecimal4(parseDecimal4(v.reorder_point)) : null,
+          isActive: Boolean(v.is_active),
+        },
+      };
+    })
+  );
+
+  const variantsPayload = resolvedVariantEntries.map(e => e.variant);
+  const variantsWithBomEntries = resolvedVariantEntries.filter(e => e.hasVariantBom);
+
+  // Authoritative unit cost basis for margin/profitability.
+  // When a printed_product defines variant-specific BOMs with zero base BOM rows,
+  // derive representative economics from the lowest-cost variant BOM instead of 0.00 / 100.00%.
+  let resolvedBomUnitCost4 = bomUnitCost4;
+  let effectiveUnitCost4 = parseDecimal4(authCost.effectiveUnitCost);
+  let expectedUnitProfit4 = parseDecimal4(authCost.expectedUnitProfit ?? '0');
+  let expectedMarginPct = authCost.grossMarginDisplay;
+
+  if (capabilities.itemType === 'printed_product' && !hasBaseBom && variantsWithBomEntries.length > 0) {
+    const rep = variantsWithBomEntries.reduce((best, cur) =>
+      cur.effVarCost4 < best.effVarCost4 ? cur : best
+    );
+    resolvedBomUnitCost4 = rep.effVarCost4;
+    effectiveUnitCost4 = rep.effVarCost4;
+    if (rep.vMargin) {
+      expectedUnitProfit4 = rep.vMargin.unitProfit4;
+      expectedMarginPct = rep.vMargin.grossMarginDisplay;
+    }
+  }
+
+  let variantSummary: {
+    editionCount: number;
+    variantBomCount: number;
+    hasBaseBom: boolean;
+    minSalesPrice: string;
+    maxSalesPrice: string;
+    minUnitCost: string | null;
+    maxUnitCost: string | null;
+    minUnitProfit: string | null;
+    maxUnitProfit: string | null;
+    minMarginPct: string | null;
+    maxMarginPct: string | null;
+  } | null = null;
+
+  if (capabilities.directSaleEligible && resolvedVariantEntries.length > 0) {
+    const summaryPool =
+      capabilities.itemType === 'printed_product' && !hasBaseBom && variantsWithBomEntries.length > 0
+        ? variantsWithBomEntries
+        : resolvedVariantEntries;
+
+    let minPrice4 = summaryPool[0].vEffSalesPrice4;
+    let maxPrice4 = summaryPool[0].vEffSalesPrice4;
+    let minCost4 = summaryPool[0].effVarCost4;
+    let maxCost4 = summaryPool[0].effVarCost4;
+    let minProfit4 = summaryPool[0].vMargin?.unitProfit4 ?? 0n;
+    let maxProfit4 = summaryPool[0].vMargin?.unitProfit4 ?? 0n;
+    let minPctScaled4: bigint | null = null;
+    let maxPctScaled4: bigint | null = null;
+
+    for (const entry of summaryPool) {
+      if (entry.vEffSalesPrice4 < minPrice4) minPrice4 = entry.vEffSalesPrice4;
+      if (entry.vEffSalesPrice4 > maxPrice4) maxPrice4 = entry.vEffSalesPrice4;
+      if (entry.effVarCost4 < minCost4) minCost4 = entry.effVarCost4;
+      if (entry.effVarCost4 > maxCost4) maxCost4 = entry.effVarCost4;
+      const prof4 = entry.vMargin?.unitProfit4 ?? 0n;
+      if (prof4 < minProfit4) minProfit4 = prof4;
+      if (prof4 > maxProfit4) maxProfit4 = prof4;
+      if (entry.vEffSalesPrice4 > 0n) {
+        const pctScaled4 = divRoundBigInt(prof4 * 100_0000n, entry.vEffSalesPrice4, 'HALF_EVEN');
+        if (minPctScaled4 === null || pctScaled4 < minPctScaled4) minPctScaled4 = pctScaled4;
+        if (maxPctScaled4 === null || pctScaled4 > maxPctScaled4) maxPctScaled4 = pctScaled4;
+      }
+    }
+
+    variantSummary = {
+      editionCount: resolvedVariantEntries.length,
+      variantBomCount: variantsWithBomEntries.length,
+      hasBaseBom,
+      minSalesPrice: formatDecimal4(minPrice4),
+      maxSalesPrice: formatDecimal4(maxPrice4),
+      minUnitCost: includeCosts ? formatDecimal4(minCost4) : null,
+      maxUnitCost: includeCosts ? formatDecimal4(maxCost4) : null,
+      minUnitProfit: includeCosts ? formatDecimal4(minProfit4) : null,
+      maxUnitProfit: includeCosts ? formatDecimal4(maxProfit4) : null,
+      minMarginPct: includeCosts && minPctScaled4 !== null ? `${formatDecimal2(minPctScaled4, 'HALF_EVEN')}%` : null,
+      maxMarginPct: includeCosts && maxPctScaled4 !== null ? `${formatDecimal2(maxPctScaled4, 'HALF_EVEN')}%` : null,
+    };
+  }
 
   const realizedProfit4 = realizedRevenue4 - realizedCost4;
   const realizedMarginPct =
@@ -1128,7 +1334,7 @@ export async function getInventoryItemWorkspace(
       avgCost: includeCosts ? formatDecimal4(avgCost4) : null,
       usageUnitCost: includeCosts ? formatDecimal4(usageUnitCost4) : null,
       effectiveUnitCost: includeCosts ? formatDecimal4(effectiveUnitCost4) : null,
-      bomUnitCost: includeCosts && capabilities.bomEligible ? formatDecimal4(bomUnitCost4) : null,
+      bomUnitCost: includeCosts && capabilities.bomEligible ? formatDecimal4(resolvedBomUnitCost4) : null,
       onHand: capabilities.tracksInventory ? formatDecimal4(onHand4) : null,
       onHandPurchaseEquivalent: capabilities.tracksInventory ? authCost.onHandPurchaseEquivalent : null,
       reservedQty: capabilities.tracksInventory ? formatDecimal4(reserved4) : null,
@@ -1148,44 +1354,7 @@ export async function getInventoryItemWorkspace(
       createdBy: raw.created_by_username || null,
     },
     capabilities,
-    variants: await Promise.all(
-      variantsRes.rows.map(async (v: any) => {
-        const vid = Number(v.id);
-        let variantBom: Awaited<ReturnType<typeof resolveAuthoritativeBom>> | null = null;
-        if (capabilities.bomEligible) {
-          variantBom = await resolveAuthoritativeBom(tx, companyId, id, 'HALF_EVEN', vid);
-        }
-        const hasVariantBom = (variantBom?.components.length ?? 0) > 0;
-        const rawUnitCost4 = parseDecimal4(v.unit_cost);
-        const effVarCostStr = hasVariantBom
-          ? variantBom!.totalBomCost
-          : formatDecimal4(rawUnitCost4);
-        return {
-          id: vid,
-          variantName: v.variant_name,
-          sku: v.sku,
-          unitCost: includeCosts ? effVarCostStr : null,
-          bomUnitCost: includeCosts && hasVariantBom ? variantBom!.totalBomCost : null,
-          bomComponentCount: variantBom?.components.length ?? 0,
-          bomLines: (variantBom?.components ?? []).map(c => ({
-            id: c.id,
-            rawMaterialId: c.rawMaterialItemId,
-            rawMaterialSku: c.rawMaterialSku,
-            rawMaterialName: c.rawMaterialName,
-            quantityPerUnit: c.quantityPerUnit,
-            usageUnit: c.rawMaterialUsageUnit,
-            usageUnitCost: includeCosts ? c.rawMaterialUsageUnitCost : null,
-            extendedUnitCost: includeCosts ? c.extendedUnitCost : null,
-            notes: c.notes || '',
-          })),
-          salesPrice: capabilities.directSaleEligible ? formatDecimal4(parseDecimal4(v.sales_price)) : null,
-          onHand: capabilities.tracksInventory ? formatDecimal4(parseDecimal4(v.on_hand)) : null,
-          reservedQty: capabilities.tracksInventory ? formatDecimal4(parseDecimal4(v.reserved_qty)) : null,
-          reorderPoint: capabilities.tracksInventory ? formatDecimal4(parseDecimal4(v.reorder_point)) : null,
-          isActive: Boolean(v.is_active),
-        };
-      })
-    ),
+    variants: variantsPayload,
     stock,
     fifoLots,
     bom,
@@ -1200,6 +1369,7 @@ export async function getInventoryItemWorkspace(
       ? {
           expectedUnitProfit: includeCosts ? formatDecimal4(expectedUnitProfit4) : null,
           expectedMarginPct: includeCosts ? expectedMarginPct : null,
+          variantSummary,
           realizedUnits: formatDecimal4(realizedUnits4),
           realizedRevenue: formatDecimal4(realizedRevenue4),
           realizedCost: includeCosts ? formatDecimal4(realizedCost4) : null,
