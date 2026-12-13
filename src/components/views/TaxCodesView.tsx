@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
-import { Button, InlineAlert, LoadingState, PageHeader, PageShell, Panel, StatusBadge } from '../common/ui';
+import { Button, InlineAlert, LoadingState, MobileRecordCard, PageHeader, PageShell, Panel, StatusBadge } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { taxApi, ApiTaxCode } from '../../services/taxApi';
 import { Percent, Settings } from 'lucide-react';
 
@@ -10,6 +11,8 @@ import { Percent, Settings } from 'lucide-react';
  * jurisdiction) and review the tax collected by jurisdiction for a period.
  */
 export const TaxCodesView: React.FC = () => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const { companyProfile, triggerShortcutNotice, openSettingsDestination } = useAccounting();
   const currency = companyProfile.currency || 'K';
 
@@ -88,7 +91,7 @@ export const TaxCodesView: React.FC = () => {
       )}
 
       {/* Create tax code */}
-      <form onSubmit={handleCreate} className="surface grid grid-cols-1 items-end gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
+      <form onSubmit={handleCreate} className="surface grid grid-cols-1 items-end gap-3 p-4 min-[600px]:grid-cols-2 min-[900px]:grid-cols-5">
         <label className="block">
           <span className="app-label">Code</span>
           <input value={code} onChange={e => setCode(e.target.value)} required className="app-input app-input-mono" />
@@ -105,7 +108,7 @@ export const TaxCodesView: React.FC = () => {
           <span className="app-label">Jurisdiction</span>
           <input value={jurisdiction} onChange={e => setJurisdiction(e.target.value)} placeholder="General" className="app-input" />
         </label>
-        <Button type="submit" variant="primary" loading={busy} loadingLabel="Adding…" icon={<Percent className="h-3.5 w-3.5" />}>
+        <Button type="submit" variant="primary" loading={busy} loadingLabel="Adding…" icon={<Percent className="h-3.5 w-3.5" />} className="w-full min-[900px]:w-auto">
           Add Code
         </Button>
       </form>
@@ -114,6 +117,27 @@ export const TaxCodesView: React.FC = () => {
       <div className="register-shell">
         {loading ? (
           <LoadingState label="Loading tax codes…" />
+        ) : isMobileLayout ? (
+          <div className="p-3 space-y-2.5">
+            {codes.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">No tax codes defined.</div>
+            ) : (
+              codes.map(c => (
+                <MobileRecordCard
+                  key={c.id}
+                  title={`${c.code} · ${c.name}`}
+                  subtitle={c.jurisdiction}
+                  badge={
+                    <StatusBadge tone={c.is_active ? 'success' : 'neutral'}>
+                      {c.is_active ? 'Active' : 'Inactive'}
+                    </StatusBadge>
+                  }
+                  amount={`${(Number(c.rate) || 0).toFixed(4)}%`}
+                  amountLabel="Tax Rate"
+                />
+              ))
+            )}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table">
@@ -159,64 +183,100 @@ export const TaxCodesView: React.FC = () => {
         title="Tax Collected by Jurisdiction"
         bodyClassName="p-0"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full min-[600px]:w-auto">
             <input
               type="date"
               aria-label="Tax summary start date"
               value={startDate}
               onChange={e => setStartDate(e.target.value)}
-              className="app-input w-auto"
+              className="app-input w-full min-[600px]:w-auto"
             />
             <input
               type="date"
               aria-label="Tax summary end date"
               value={endDate}
               onChange={e => setEndDate(e.target.value)}
-              className="app-input w-auto"
+              className="app-input w-full min-[600px]:w-auto"
             />
           </div>
         }
       >
-        <div className="overflow-x-auto">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Jurisdiction</th>
-                <th className="numeric-cell">Invoices</th>
-                <th className="numeric-cell">Taxable Sales</th>
-                <th className="numeric-cell">Tax Collected</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(summary?.rows || []).length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="py-8 text-center text-slate-400">
-                    No invoices in this period.
-                  </td>
-                </tr>
-              ) : (
-                (summary?.rows || []).map((r: any) => (
-                  <tr key={r.jurisdiction}>
-                    <td className="font-semibold">{r.jurisdiction}</td>
-                    <td className="numeric-cell font-mono">{r.invoiceCount}</td>
-                    <td className="numeric-cell font-mono">{formatCurrency(Number(r.taxableSales), currency)}</td>
-                    <td className="numeric-cell font-mono font-semibold">{formatCurrency(Number(r.taxCollected), currency)}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-            {summary?.totals && (
-              <tfoot className="bg-slate-50/70 font-bold dark:bg-white/[0.03]">
-                <tr>
-                  <td className="px-2.5 py-2">Total</td>
-                  <td className="numeric-cell px-2.5 py-2 font-mono">{summary.totals.invoiceCount}</td>
-                  <td className="numeric-cell px-2.5 py-2 font-mono">{formatCurrency(Number(summary.totals.taxableSales), currency)}</td>
-                  <td className="numeric-cell px-2.5 py-2 font-mono">{formatCurrency(Number(summary.totals.taxCollected), currency)}</td>
-                </tr>
-              </tfoot>
+        {isMobileLayout ? (
+          <div className="p-3 space-y-2.5">
+            {(summary?.rows || []).length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">No invoices in this period.</div>
+            ) : (
+              <>
+                {(summary?.rows || []).map((r: any) => (
+                  <MobileRecordCard
+                    key={r.jurisdiction}
+                    title={r.jurisdiction}
+                    subtitle={`${r.invoiceCount} invoice(s)`}
+                    amount={formatCurrency(Number(r.taxCollected), currency)}
+                    amountLabel="Tax Collected"
+                    fields={[
+                      { label: 'Taxable Sales', value: formatCurrency(Number(r.taxableSales), currency), mono: true },
+                    ]}
+                  />
+                ))}
+                {summary?.totals && (
+                  <div className="rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.03] p-3 text-xs space-y-1">
+                    <div className="font-bold text-slate-900 dark:text-white">Period Totals ({summary.totals.invoiceCount} invoices)</div>
+                    <div className="flex items-center justify-between font-mono tabular-nums">
+                      <span className="text-slate-500">Taxable Sales</span>
+                      <span>{formatCurrency(Number(summary.totals.taxableSales), currency)}</span>
+                    </div>
+                    <div className="flex items-center justify-between font-mono tabular-nums font-bold">
+                      <span className="text-slate-700 dark:text-slate-200">Tax Collected</span>
+                      <span>{formatCurrency(Number(summary.totals.taxCollected), currency)}</span>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
-          </table>
-        </div>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Jurisdiction</th>
+                  <th className="numeric-cell">Invoices</th>
+                  <th className="numeric-cell">Taxable Sales</th>
+                  <th className="numeric-cell">Tax Collected</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(summary?.rows || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-slate-400">
+                      No invoices in this period.
+                    </td>
+                  </tr>
+                ) : (
+                  (summary?.rows || []).map((r: any) => (
+                    <tr key={r.jurisdiction}>
+                      <td className="font-semibold">{r.jurisdiction}</td>
+                      <td className="numeric-cell font-mono">{r.invoiceCount}</td>
+                      <td className="numeric-cell font-mono">{formatCurrency(Number(r.taxableSales), currency)}</td>
+                      <td className="numeric-cell font-mono font-semibold">{formatCurrency(Number(r.taxCollected), currency)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+              {summary?.totals && (
+                <tfoot className="bg-slate-50/70 font-bold dark:bg-white/[0.03]">
+                  <tr>
+                    <td className="px-2.5 py-2">Total</td>
+                    <td className="numeric-cell px-2.5 py-2 font-mono">{summary.totals.invoiceCount}</td>
+                    <td className="numeric-cell px-2.5 py-2 font-mono">{formatCurrency(Number(summary.totals.taxableSales), currency)}</td>
+                    <td className="numeric-cell px-2.5 py-2 font-mono">{formatCurrency(Number(summary.totals.taxCollected), currency)}</td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        )}
       </Panel>
     </PageShell>
   );

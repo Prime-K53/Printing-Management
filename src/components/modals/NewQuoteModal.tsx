@@ -9,6 +9,7 @@ import { Sparkles, FileText, X, SlidersHorizontal, Copy } from 'lucide-react';
 import { aiApi, AiProposedAction } from '../../services/v2Api';
 import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModal';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 type PrintSpec = {
   paper?: string;
@@ -187,6 +188,8 @@ export const NewQuoteModal: React.FC<{
   onCreated?: (quote: ApiQuoteDetail) => void;
 }> = ({ initialCustomerId = null, open, onClose, onCreated }) => {
   const { companyProfile, examPapers, triggerShortcutNotice, showTransactionSuccess } = useAccounting();
+  const { width: viewportWidth } = useResponsiveHeader();
+  const isMobileLines = viewportWidth < 768;
 
   const [customers, setCustomers] = useState<ApiCustomer[]>([]);
   const [items, setItems] = useState<any[]>([]);
@@ -627,7 +630,7 @@ export const NewQuoteModal: React.FC<{
       beforeClose={beforeClose}
       size="4xl"
       titleId="quote-modal-title"
-      className="!max-w-[1040px]"
+      className="min-[600px]:max-w-[1040px]"
     >
       <ModalHeader
         title="New Quotation"
@@ -641,9 +644,9 @@ export const NewQuoteModal: React.FC<{
         titleId="quote-modal-title"
       />
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto min-[900px]:flex-row min-[900px]:overflow-hidden">
         {/* Sidebar */}
-        <aside className="space-y-4 border-b border-slate-200 bg-slate-50/70 p-4 text-body dark:border-white/[0.08] dark:bg-slate-900/50 lg:min-h-0 lg:w-[290px] lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
+        <aside className="space-y-4 border-b border-slate-200 bg-slate-50/70 p-4 text-body dark:border-white/[0.08] dark:bg-slate-900/50 min-[900px]:min-h-0 min-[900px]:w-[290px] min-[900px]:shrink-0 min-[900px]:overflow-y-auto min-[900px]:border-b-0 min-[900px]:border-r">
           <div className="space-y-2.5">
             <div className="flex items-center gap-2 text-2xs font-medium uppercase tracking-[0.1em] text-brand-600 dark:text-brand-400">
               <span>Customer</span>
@@ -776,7 +779,7 @@ export const NewQuoteModal: React.FC<{
         </aside>
 
         {/* Line items */}
-        <section className="min-w-0 space-y-3.5 p-4 sm:p-5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+        <section className="min-w-0 space-y-3.5 p-4 min-[600px]:p-5 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:overflow-y-auto">
           <div className="flex items-center gap-2 text-2xs font-medium uppercase tracking-[0.1em] text-brand-600 dark:text-brand-400">
             <span>Line items</span>
             <span className="h-px flex-1 bg-slate-200 dark:bg-white/[0.08]" />
@@ -868,218 +871,412 @@ export const NewQuoteModal: React.FC<{
             <span className="text-brand-600 dark:text-brand-400">Pricing is indicative until the quote is accepted</span>
           </div>
 
-          <div className="surface relative z-0 overflow-x-auto">
-            <table className="data-table min-w-[680px]">
-              <thead>
-                <tr>
-                  <th className="w-11 text-center">SN</th>
-                  <th>Description</th>
-                  <th className="w-24 text-right numeric-cell">Qty</th>
-                  <th className="w-28 text-right numeric-cell">Price</th>
-                  <th className="w-32 text-right numeric-cell">Amount</th>
-                  <th className="w-20" />
-                </tr>
-              </thead>
-              <tbody>
-                {lines.map((line, idx) => {
-                  const expanded = expandedLineId === line.id;
-                  const spec = line.printSpec || {};
-                  const specSummary = [spec.paper, spec.substrate, spec.dimensions, spec.sidesOrColors, spec.finishing, spec.artworkProofStatus]
-                    .filter(v => String(v ?? '').trim().length > 0)
-                    .join(' · ');
-                  return (
-                    <React.Fragment key={line.id}>
-                      <tr>
-                        <td className="w-11 text-center font-mono tabular-nums text-slate-500">{idx + 1}</td>
-                        <td>
-                          <input
-                            value={line.description}
-                            aria-label={`Description for line ${idx + 1}`}
-                            onChange={e => updateLine(line.id, { description: e.target.value })}
-                            placeholder="Description"
-                            className="w-full rounded border-0 bg-transparent px-1.5 py-1 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
-                          />
-                          {(() => {
-                            const catItem = line.itemId ? catalog.find(c => c.id === line.itemId) : undefined;
-                            const variants = catItem?.variants || [];
-                            if (variants.length === 0) return null;
-                            return (
-                              <div className="px-1.5 pb-1">
-                                <select
-                                  aria-label={`Variant for line ${idx + 1}`}
-                                  value={line.variantId ? String(line.variantId) : ''}
-                                  onChange={e => {
-                                    const picked = variants.find(v => String(v.id) === e.target.value);
-                                    if (!picked || !catItem) return;
-                                    updateLine(line.id, {
-                                      variantId: picked.id,
-                                      variantName: picked.variantName,
-                                      description: `${catItem.name} — ${picked.variantName}`,
-                                      rate: picked.salesPrice > 0 ? picked.salesPrice : catItem.price,
-                                      unitCost: picked.cost,
-                                    });
-                                  }}
-                                  className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-2xs font-medium text-slate-700 outline-none focus:border-brand-500 dark:border-white/10 dark:bg-slate-800 dark:text-slate-200"
-                                >
-                                  {variants.map(v => (
-                                    <option key={v.id} value={String(v.id)}>
-                                      {v.variantName} ({fmt(v.salesPrice > 0 ? v.salesPrice : catItem?.price ?? 0)})
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                            );
-                          })()}
-                          {(specSummary || Number(line.depositPercent || 0) > 0) && (
-                            <div className="flex flex-wrap items-center gap-1.5 px-1.5 pb-1 text-2xs text-slate-500 dark:text-slate-400">
-                              {specSummary && <span className="truncate">{specSummary}</span>}
-                              {Number(line.depositPercent || 0) > 0 && (
-                                <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
-                                  Deposit {line.depositPercent}%
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td className="w-24 text-right numeric-cell">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            pattern="[0-9]*"
-                            aria-label={`Quantity for line ${idx + 1}`}
-                            value={lineNumberDrafts[line.id]?.quantity ?? String(line.quantity)}
-                            onChange={e => {
-                              if (/^\d*$/.test(e.target.value)) {
-                                setLineNumberDraft(line.id, 'quantity', e.target.value);
-                              }
-                            }}
-                            onBlur={() => commitLineNumber(line.id, 'quantity', line.quantity)}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter') e.currentTarget.blur();
-                            }}
-                            className="w-full rounded border-0 bg-transparent px-0 py-1 text-right font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
-                          />
-                        </td>
-                        <td className="w-28 text-right numeric-cell">
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            pattern="[0-9]*[.]?[0-9]*"
-                            aria-label={`Price for line ${idx + 1}`}
-                            value={lineNumberDrafts[line.id]?.rate ?? String(line.rate)}
-                            onChange={e => {
-                              if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
-                                setLineNumberDraft(line.id, 'rate', e.target.value);
-                              }
-                            }}
-                            onBlur={() => commitLineNumber(line.id, 'rate', line.rate)}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter') e.currentTarget.blur();
-                            }}
-                            className="w-full rounded border-0 bg-transparent px-0 py-1 text-right font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
-                          />
-                        </td>
-                        <td className="w-32 text-right numeric-cell font-mono font-medium tabular-nums whitespace-nowrap text-slate-900 dark:text-white">
+          {isMobileLines ? (
+            <div className="space-y-2.5">
+              {lines.map((line, idx) => {
+                const expanded = expandedLineId === line.id;
+                const spec = line.printSpec || {};
+                const specSummary = [spec.paper, spec.substrate, spec.dimensions, spec.sidesOrColors, spec.finishing, spec.artworkProofStatus]
+                  .filter(v => String(v ?? '').trim().length > 0)
+                  .join(' · ');
+                const catItem = line.itemId ? catalog.find(c => c.id === line.itemId) : undefined;
+                const variants = catItem?.variants || [];
+                return (
+                  <div
+                    key={line.id}
+                    className="surface space-y-2.5 p-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="mt-1 font-mono text-2xs font-bold text-slate-400">#{idx + 1}</span>
+                      <input
+                        value={line.description}
+                        aria-label={`Description for line ${idx + 1}`}
+                        onChange={e => updateLine(line.id, { description: e.target.value })}
+                        placeholder="Line description"
+                        className="app-input flex-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeLine(line.id)}
+                        aria-label={`Remove line ${idx + 1}`}
+                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                    {variants.length > 0 && (
+                      <select
+                        aria-label={`Variant for line ${idx + 1}`}
+                        value={line.variantId ? String(line.variantId) : ''}
+                        onChange={e => {
+                          const picked = variants.find(v => String(v.id) === e.target.value);
+                          if (!picked || !catItem) return;
+                          updateLine(line.id, {
+                            variantId: picked.id,
+                            variantName: picked.variantName,
+                            description: `${catItem.name} — ${picked.variantName}`,
+                            rate: picked.salesPrice > 0 ? picked.salesPrice : catItem.price,
+                            unitCost: picked.cost,
+                          });
+                        }}
+                        className="app-input text-xs"
+                      >
+                        {variants.map(v => (
+                          <option key={v.id} value={String(v.id)}>
+                            {v.variantName} ({fmt(v.salesPrice > 0 ? v.salesPrice : catItem?.price ?? 0)})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <span className="mb-1 block text-2xs font-semibold uppercase tracking-wide text-slate-500">Qty</span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          aria-label={`Quantity for line ${idx + 1}`}
+                          value={lineNumberDrafts[line.id]?.quantity ?? String(line.quantity)}
+                          onChange={e => {
+                            if (/^\d*$/.test(e.target.value)) {
+                              setLineNumberDraft(line.id, 'quantity', e.target.value);
+                            }
+                          }}
+                          onBlur={() => commitLineNumber(line.id, 'quantity', line.quantity)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') e.currentTarget.blur();
+                          }}
+                          className="app-input app-input-mono text-right"
+                        />
+                      </div>
+                      <div>
+                        <span className="mb-1 block text-2xs font-semibold uppercase tracking-wide text-slate-500">Price</span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          pattern="[0-9]*[.]?[0-9]*"
+                          aria-label={`Price for line ${idx + 1}`}
+                          value={lineNumberDrafts[line.id]?.rate ?? String(line.rate)}
+                          onChange={e => {
+                            if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
+                              setLineNumberDraft(line.id, 'rate', e.target.value);
+                            }
+                          }}
+                          onBlur={() => commitLineNumber(line.id, 'rate', line.rate)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') e.currentTarget.blur();
+                          }}
+                          className="app-input app-input-mono text-right"
+                        />
+                      </div>
+                      <div>
+                        <span className="mb-1 block text-2xs font-semibold uppercase tracking-wide text-slate-500">Amount</span>
+                        <div className="flex h-10 items-center justify-end rounded-lg bg-slate-50 px-2.5 font-mono text-xs font-semibold tabular-nums text-slate-900 dark:bg-white/[0.04] dark:text-white">
                           {fmt(line.quantity * line.rate)}
-                        </td>
-                        <td className="text-center">
-                          <div className="inline-flex items-center gap-0.5">
-                            <button
-                              type="button"
-                              onClick={() => setExpandedLineId(expanded ? null : line.id)}
-                              aria-label={`Print specs for line ${idx + 1}`}
-                              aria-expanded={expanded}
-                              className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
-                                expanded
-                                  ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
-                                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/[0.06] dark:hover:text-slate-200'
-                              }`}
-                            >
-                              <SlidersHorizontal className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => removeLine(line.id)}
-                              aria-label={`Remove line ${idx + 1}`}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                      {expanded && (
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-2xs text-slate-500 dark:text-slate-400">
+                        {specSummary && <span className="truncate">{specSummary}</span>}
+                        {Number(line.depositPercent || 0) > 0 && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
+                            Deposit {line.depositPercent}%
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedLineId(expanded ? null : line.id)}
+                        aria-label={`Print specs for line ${idx + 1}`}
+                        aria-expanded={expanded}
+                        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-2xs font-semibold transition-colors ${
+                          expanded
+                            ? 'border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+                            : 'border-slate-200 text-slate-600 dark:border-white/10 dark:text-slate-300'
+                        }`}
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        Print specs
+                      </button>
+                    </div>
+                    {expanded && (
+                      <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/80 p-2.5 dark:border-white/10 dark:bg-white/[0.03]">
+                        <div className="grid grid-cols-1 gap-2 min-[480px]:grid-cols-2">
+                          <label className="block">
+                            <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Paper</span>
+                            <input value={spec.paper || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, paper: e.target.value } })} placeholder="e.g. 170gsm gloss" className="app-input w-full" />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Dimensions</span>
+                            <input value={spec.dimensions || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, dimensions: e.target.value } })} placeholder="e.g. A4" className="app-input w-full" />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Sides / colours</span>
+                            <input value={spec.sidesOrColors || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, sidesOrColors: e.target.value } })} placeholder="e.g. 2 sides, full colour" className="app-input w-full" />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Finishing</span>
+                            <input value={spec.finishing || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, finishing: e.target.value } })} placeholder="e.g. Matt laminate" className="app-input w-full" />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Artwork / proof</span>
+                            <input value={spec.artworkProofStatus || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, artworkProofStatus: e.target.value } })} placeholder="e.g. Artwork received" className="app-input w-full" />
+                          </label>
+                          <label className="block">
+                            <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Deposit %</span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              aria-label={`Deposit percent for line ${idx + 1}`}
+                              value={lineNumberDrafts[line.id]?.deposit ?? String(line.depositPercent ?? 0)}
+                              onChange={e => {
+                                if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
+                                  setLineNumberDraft(line.id, 'deposit', e.target.value);
+                                }
+                              }}
+                              onBlur={() => commitLineNumber(line.id, 'deposit', Number(line.depositPercent ?? 0))}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') e.currentTarget.blur();
+                              }}
+                              className="app-input w-full text-right font-mono tabular-nums"
+                            />
+                          </label>
+                        </div>
+                        <label className="flex cursor-pointer items-center gap-2 text-2xs text-slate-700 dark:text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(line.preDeliveryInvoiceAllowed) || Number(line.depositPercent || 0) > 0}
+                            onChange={e => updateLine(line.id, { preDeliveryInvoiceAllowed: e.target.checked })}
+                            className="h-4 w-4 rounded border-slate-300 accent-brand-600"
+                          />
+                          Allow milestone / pre-delivery billing
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {validLineCount === 0 && (
+                <div className="surface px-3 py-4 text-center text-caption text-slate-500 dark:text-slate-400">
+                  Search for an item above, or type a description to add the first line
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="surface relative z-0 overflow-x-auto">
+              <table className="data-table min-w-[680px]">
+                <thead>
+                  <tr>
+                    <th className="w-11 text-center">SN</th>
+                    <th>Description</th>
+                    <th className="w-24 text-right numeric-cell">Qty</th>
+                    <th className="w-28 text-right numeric-cell">Price</th>
+                    <th className="w-32 text-right numeric-cell">Amount</th>
+                    <th className="w-20" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines.map((line, idx) => {
+                    const expanded = expandedLineId === line.id;
+                    const spec = line.printSpec || {};
+                    const specSummary = [spec.paper, spec.substrate, spec.dimensions, spec.sidesOrColors, spec.finishing, spec.artworkProofStatus]
+                      .filter(v => String(v ?? '').trim().length > 0)
+                      .join(' · ');
+                    return (
+                      <React.Fragment key={line.id}>
                         <tr>
-                          <td colSpan={6} className="!bg-slate-50/70 dark:!bg-white/[0.02]">
-                            <div className="space-y-2.5 px-2 py-2">
-                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                                <label className="block">
-                                  <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Paper</span>
-                                  <input value={spec.paper || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, paper: e.target.value } })} placeholder="e.g. 170gsm gloss" className="app-input w-full" />
-                                </label>
-                                <label className="block">
-                                  <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Dimensions</span>
-                                  <input value={spec.dimensions || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, dimensions: e.target.value } })} placeholder="e.g. A4" className="app-input w-full" />
-                                </label>
-                                <label className="block">
-                                  <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Sides / colours</span>
-                                  <input value={spec.sidesOrColors || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, sidesOrColors: e.target.value } })} placeholder="e.g. 2 sides, full colour" className="app-input w-full" />
-                                </label>
-                                <label className="block">
-                                  <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Finishing</span>
-                                  <input value={spec.finishing || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, finishing: e.target.value } })} placeholder="e.g. Matt laminate" className="app-input w-full" />
-                                </label>
-                                <label className="block">
-                                  <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Artwork / proof</span>
-                                  <input value={spec.artworkProofStatus || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, artworkProofStatus: e.target.value } })} placeholder="e.g. Artwork received" className="app-input w-full" />
-                                </label>
-                                <label className="block">
-                                  <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Deposit %</span>
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    aria-label={`Deposit percent for line ${idx + 1}`}
-                                    value={lineNumberDrafts[line.id]?.deposit ?? String(line.depositPercent ?? 0)}
+                          <td className="w-11 text-center font-mono tabular-nums text-slate-500">{idx + 1}</td>
+                          <td>
+                            <input
+                              value={line.description}
+                              aria-label={`Description for line ${idx + 1}`}
+                              onChange={e => updateLine(line.id, { description: e.target.value })}
+                              placeholder="Description"
+                              className="w-full rounded border-0 bg-transparent px-1.5 py-1 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
+                            />
+                            {(() => {
+                              const catItem = line.itemId ? catalog.find(c => c.id === line.itemId) : undefined;
+                              const variants = catItem?.variants || [];
+                              if (variants.length === 0) return null;
+                              return (
+                                <div className="px-1.5 pb-1">
+                                  <select
+                                    aria-label={`Variant for line ${idx + 1}`}
+                                    value={line.variantId ? String(line.variantId) : ''}
                                     onChange={e => {
-                                      if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
-                                        setLineNumberDraft(line.id, 'deposit', e.target.value);
-                                      }
+                                      const picked = variants.find(v => String(v.id) === e.target.value);
+                                      if (!picked || !catItem) return;
+                                      updateLine(line.id, {
+                                        variantId: picked.id,
+                                        variantName: picked.variantName,
+                                        description: `${catItem.name} — ${picked.variantName}`,
+                                        rate: picked.salesPrice > 0 ? picked.salesPrice : catItem.price,
+                                        unitCost: picked.cost,
+                                      });
                                     }}
-                                    onBlur={() => commitLineNumber(line.id, 'deposit', Number(line.depositPercent ?? 0))}
-                                    onKeyDown={e => {
-                                      if (e.key === 'Enter') e.currentTarget.blur();
-                                    }}
-                                    className="app-input w-full text-right font-mono tabular-nums"
-                                  />
-                                </label>
+                                    className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-2xs font-medium text-slate-700 outline-none focus:border-brand-500 dark:border-white/10 dark:bg-slate-800 dark:text-slate-200"
+                                  >
+                                    {variants.map(v => (
+                                      <option key={v.id} value={String(v.id)}>
+                                        {v.variantName} ({fmt(v.salesPrice > 0 ? v.salesPrice : catItem?.price ?? 0)})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              );
+                            })()}
+                            {(specSummary || Number(line.depositPercent || 0) > 0) && (
+                              <div className="flex flex-wrap items-center gap-1.5 px-1.5 pb-1 text-2xs text-slate-500 dark:text-slate-400">
+                                {specSummary && <span className="truncate">{specSummary}</span>}
+                                {Number(line.depositPercent || 0) > 0 && (
+                                  <span className="rounded bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
+                                    Deposit {line.depositPercent}%
+                                  </span>
+                                )}
                               </div>
-                              <div className="flex flex-wrap items-center justify-between gap-3">
-                                <span className="text-2xs text-slate-500 dark:text-slate-400">{specSummary || 'No print specs yet'}</span>
-                                <label className="flex cursor-pointer items-center gap-2 text-2xs text-slate-700 dark:text-slate-300">
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean(line.preDeliveryInvoiceAllowed) || Number(line.depositPercent || 0) > 0}
-                                    onChange={e => updateLine(line.id, { preDeliveryInvoiceAllowed: e.target.checked })}
-                                    className="h-3.5 w-3.5 rounded border-slate-300 accent-brand-600"
-                                  />
-                                  Allow milestone / pre-delivery billing
-                                </label>
-                              </div>
+                            )}
+                          </td>
+                          <td className="w-24 text-right numeric-cell">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              pattern="[0-9]*"
+                              aria-label={`Quantity for line ${idx + 1}`}
+                              value={lineNumberDrafts[line.id]?.quantity ?? String(line.quantity)}
+                              onChange={e => {
+                                if (/^\d*$/.test(e.target.value)) {
+                                  setLineNumberDraft(line.id, 'quantity', e.target.value);
+                                }
+                              }}
+                              onBlur={() => commitLineNumber(line.id, 'quantity', line.quantity)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') e.currentTarget.blur();
+                              }}
+                              className="w-full rounded border-0 bg-transparent px-0 py-1 text-right font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
+                            />
+                          </td>
+                          <td className="w-28 text-right numeric-cell">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              pattern="[0-9]*[.]?[0-9]*"
+                              aria-label={`Price for line ${idx + 1}`}
+                              value={lineNumberDrafts[line.id]?.rate ?? String(line.rate)}
+                              onChange={e => {
+                                if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
+                                  setLineNumberDraft(line.id, 'rate', e.target.value);
+                                }
+                              }}
+                              onBlur={() => commitLineNumber(line.id, 'rate', line.rate)}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') e.currentTarget.blur();
+                              }}
+                              className="w-full rounded border-0 bg-transparent px-0 py-1 text-right font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
+                            />
+                          </td>
+                          <td className="w-32 text-right numeric-cell font-mono font-medium tabular-nums whitespace-nowrap text-slate-900 dark:text-white">
+                            {fmt(line.quantity * line.rate)}
+                          </td>
+                          <td className="text-center">
+                            <div className="inline-flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedLineId(expanded ? null : line.id)}
+                                aria-label={`Print specs for line ${idx + 1}`}
+                                aria-expanded={expanded}
+                                className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                                  expanded
+                                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+                                    : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/[0.06] dark:hover:text-slate-200'
+                                }`}
+                              >
+                                <SlidersHorizontal className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeLine(line.id)}
+                                aria-label={`Remove line ${idx + 1}`}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
                             </div>
                           </td>
                         </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-            {validLineCount === 0 && (
-              <div className="border-t border-slate-200/80 px-3 py-3 text-center text-caption text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
-                Search for an item above, or type a description to add the first line
-              </div>
-            )}
-          </div>
+                        {expanded && (
+                          <tr>
+                            <td colSpan={6} className="!bg-slate-50/70 dark:!bg-white/[0.02]">
+                              <div className="space-y-2.5 px-2 py-2">
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                  <label className="block">
+                                    <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Paper</span>
+                                    <input value={spec.paper || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, paper: e.target.value } })} placeholder="e.g. 170gsm gloss" className="app-input w-full" />
+                                  </label>
+                                  <label className="block">
+                                    <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Dimensions</span>
+                                    <input value={spec.dimensions || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, dimensions: e.target.value } })} placeholder="e.g. A4" className="app-input w-full" />
+                                  </label>
+                                  <label className="block">
+                                    <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Sides / colours</span>
+                                    <input value={spec.sidesOrColors || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, sidesOrColors: e.target.value } })} placeholder="e.g. 2 sides, full colour" className="app-input w-full" />
+                                  </label>
+                                  <label className="block">
+                                    <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Finishing</span>
+                                    <input value={spec.finishing || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, finishing: e.target.value } })} placeholder="e.g. Matt laminate" className="app-input w-full" />
+                                  </label>
+                                  <label className="block">
+                                    <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Artwork / proof</span>
+                                    <input value={spec.artworkProofStatus || ''} onChange={e => updateLine(line.id, { printSpec: { ...spec, artworkProofStatus: e.target.value } })} placeholder="e.g. Artwork received" className="app-input w-full" />
+                                  </label>
+                                  <label className="block">
+                                    <span className="mb-1 block text-2xs font-semibold uppercase tracking-[0.08em] text-slate-500">Deposit %</span>
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      aria-label={`Deposit percent for line ${idx + 1}`}
+                                      value={lineNumberDrafts[line.id]?.deposit ?? String(line.depositPercent ?? 0)}
+                                      onChange={e => {
+                                        if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
+                                          setLineNumberDraft(line.id, 'deposit', e.target.value);
+                                        }
+                                      }}
+                                      onBlur={() => commitLineNumber(line.id, 'deposit', Number(line.depositPercent ?? 0))}
+                                      onKeyDown={e => {
+                                        if (e.key === 'Enter') e.currentTarget.blur();
+                                      }}
+                                      className="app-input w-full text-right font-mono tabular-nums"
+                                    />
+                                  </label>
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                  <span className="text-2xs text-slate-500 dark:text-slate-400">{specSummary || 'No print specs yet'}</span>
+                                  <label className="flex cursor-pointer items-center gap-2 text-2xs text-slate-700 dark:text-slate-300">
+                                    <input
+                                      type="checkbox"
+                                      checked={Boolean(line.preDeliveryInvoiceAllowed) || Number(line.depositPercent || 0) > 0}
+                                      onChange={e => updateLine(line.id, { preDeliveryInvoiceAllowed: e.target.checked })}
+                                      className="h-3.5 w-3.5 rounded border-slate-300 accent-brand-600"
+                                    />
+                                    Allow milestone / pre-delivery billing
+                                  </label>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {validLineCount === 0 && (
+                <div className="border-t border-slate-200/80 px-3 py-3 text-center text-caption text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
+                  Search for an item above, or type a description to add the first line
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
@@ -1238,13 +1435,13 @@ export const NewQuoteModal: React.FC<{
         </div>
       )}
 
-      <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+      <footer className="modal-foot flex flex-col gap-3 border-t border-slate-200 px-4 py-3.5 min-[600px]:flex-row min-[600px]:flex-wrap min-[600px]:items-center min-[600px]:justify-between min-[600px]:px-[22px] dark:border-white/10">
         <span className="modal-status">
           {loading
             ? 'Loading customers & items…'
             : `${fmt(total)} · ${selectedCustomer?.companyName || companyProfile?.name || 'No customer selected'}`}
         </span>
-        <div className="flex items-center gap-2.5">
+        <div className="flex w-full items-center gap-2.5 min-[600px]:w-auto">
           <button
             type="button"
             onClick={() => {
@@ -1252,7 +1449,7 @@ export const NewQuoteModal: React.FC<{
                 if (await beforeClose()) close();
               })();
             }}
-            className="btn btn-secondary modal-btn-secondary"
+            className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial"
           >
             Cancel
           </button>
@@ -1260,7 +1457,7 @@ export const NewQuoteModal: React.FC<{
             type="button"
             onClick={handleSave}
             disabled={submitting || !canSave}
-            className="btn modal-btn-primary"
+            className="btn modal-btn-primary flex-1 min-[600px]:flex-initial"
           >
             {submitting ? 'Saving…' : 'Create Quotation'}
           </button>

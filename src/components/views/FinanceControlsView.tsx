@@ -31,9 +31,11 @@ import {
   ModalFooter,
   ModalHeader,
   ModalShell,
+  MobileRecordCard,
   PageHeader,
   Tabs,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   ApprovalPolicy,
   ApprovalRequest,
@@ -101,6 +103,8 @@ function panelClass(): string {
 }
 
 export const FinanceControlsView: React.FC = () => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const { hasPermission, user } = useAuth();
   const { openSettingsDestination, companyProfile } = useAccounting();
   const currency = companyProfile.currency || 'MWK';
@@ -428,45 +432,63 @@ export const FinanceControlsView: React.FC = () => {
             Edit Thresholds in Master Settings (#30)
           </button>
         </div>
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-left text-xs">
-            <thead className="text-slate-500 dark:text-slate-400">
-              <tr>
-                <th className="px-2 py-2">Action</th>
-                <th className="px-2 py-2">Threshold</th>
-                <th className="px-2 py-2">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {policies.map(p => (
-                <tr key={p.id} className="border-t border-slate-100 dark:border-slate-800">
-                  <td className="px-2 py-2 font-medium capitalize text-slate-700 dark:text-slate-200">
-                    {p.action_type.replace(/_/g, ' ')}
-                  </td>
-                  <td className="px-2 py-2 font-mono tabular-nums text-slate-700 dark:text-slate-200">
-                    {Number(p.threshold_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </td>
-                  <td className="px-2 py-2">
-                    <StatusBadge status={p.is_enabled ? 'approved' : 'disabled'} />
-                  </td>
-                </tr>
-              ))}
-              {policies.length === 0 && (
+        {isMobileLayout ? (
+          <div className="space-y-2">
+            {policies.length === 0 ? (
+              <p className="py-3 text-xs text-slate-500">No approval policies loaded.</p>
+            ) : (
+              policies.map(p => (
+                <MobileRecordCard
+                  key={p.id}
+                  title={p.action_type.replace(/_/g, ' ')}
+                  badge={<StatusBadge status={p.is_enabled ? 'approved' : 'disabled'} />}
+                  amount={Number(p.threshold_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  amountLabel="Threshold"
+                />
+              ))
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-left text-xs">
+              <thead className="text-slate-500 dark:text-slate-400">
                 <tr>
-                  <td className="px-2 py-3 text-slate-500" colSpan={3}>No approval policies loaded.</td>
+                  <th className="px-2 py-2">Action</th>
+                  <th className="px-2 py-2">Threshold</th>
+                  <th className="px-2 py-2">Status</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {policies.map(p => (
+                  <tr key={p.id} className="border-t border-slate-100 dark:border-slate-800">
+                    <td className="px-2 py-2 font-medium capitalize text-slate-700 dark:text-slate-200">
+                      {p.action_type.replace(/_/g, ' ')}
+                    </td>
+                    <td className="px-2 py-2 font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                      {Number(p.threshold_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </td>
+                    <td className="px-2 py-2">
+                      <StatusBadge status={p.is_enabled ? 'approved' : 'disabled'} />
+                    </td>
+                  </tr>
+                ))}
+                {policies.length === 0 && (
+                  <tr>
+                    <td className="px-2 py-3 text-slate-500" colSpan={3}>No approval policies loaded.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className={panelClass()}>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">Approval queue</h3>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full min-[600px]:w-auto">
             <select
-              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950 flex-1 min-[600px]:flex-initial"
               value={approvalStatus}
               onChange={e => setApprovalStatus(e.target.value)}
             >
@@ -483,31 +505,21 @@ export const FinanceControlsView: React.FC = () => {
             </button>
           </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-left text-xs">
-            <thead className="text-slate-500 dark:text-slate-400">
-              <tr>
-                <th className="px-2 py-2">#</th>
-                <th className="px-2 py-2">Action</th>
-                <th className="px-2 py-2">Amount</th>
-                <th className="px-2 py-2">Requested by</th>
-                <th className="px-2 py-2">Status</th>
-                <th className="px-2 py-2">Date</th>
-                <th className="px-2 py-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {approvals.map(r => (
-                <tr key={r.id} className="border-t border-slate-100 dark:border-slate-800">
-                  <td className="px-2 py-2">{r.id}</td>
-                  <td className="px-2 py-2 capitalize">{r.action_type.replace(/_/g, ' ')}</td>
-                    <td className="px-2 py-2 font-semibold">{Number(r.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                  <td className="px-2 py-2">{r.requested_by_name || r.requested_by}</td>
-                  <td className="px-2 py-2"><StatusBadge status={r.status} /></td>
-                  <td className="px-2 py-2">{r.business_date}</td>
-                  <td className="px-2 py-2 text-right">
-                    {r.status === 'pending' && (
-                      <div className="flex justify-end gap-1">
+        {isMobileLayout ? (
+          <div className="space-y-2">
+            {approvals.length === 0 ? (
+              <p className="py-4 text-xs text-slate-500">No approval requests in this status.</p>
+            ) : (
+              approvals.map(r => (
+                <MobileRecordCard
+                  key={r.id}
+                  title={`#${r.id} · ${r.action_type.replace(/_/g, ' ')}`}
+                  subtitle={`${r.business_date} · Requested by ${r.requested_by_name || r.requested_by}`}
+                  badge={<StatusBadge status={r.status} />}
+                  amount={Number(r.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  actions={
+                    r.status === 'pending' ? (
+                      <div className="flex flex-wrap gap-1.5">
                         {canDecideApprovals && (
                           <>
                             <button
@@ -534,18 +546,77 @@ export const FinanceControlsView: React.FC = () => {
                           </button>
                         )}
                       </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {approvals.length === 0 && (
+                    ) : undefined
+                  }
+                />
+              ))
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-left text-xs">
+              <thead className="text-slate-500 dark:text-slate-400">
                 <tr>
-                  <td className="px-2 py-4 text-slate-500" colSpan={7}>No approval requests in this status.</td>
+                  <th className="px-2 py-2">#</th>
+                  <th className="px-2 py-2">Action</th>
+                  <th className="px-2 py-2">Amount</th>
+                  <th className="px-2 py-2">Requested by</th>
+                  <th className="px-2 py-2">Status</th>
+                  <th className="px-2 py-2">Date</th>
+                  <th className="px-2 py-2" />
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {approvals.map(r => (
+                  <tr key={r.id} className="border-t border-slate-100 dark:border-slate-800">
+                    <td className="px-2 py-2">{r.id}</td>
+                    <td className="px-2 py-2 capitalize">{r.action_type.replace(/_/g, ' ')}</td>
+                      <td className="px-2 py-2 font-semibold">{Number(r.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td className="px-2 py-2">{r.requested_by_name || r.requested_by}</td>
+                    <td className="px-2 py-2"><StatusBadge status={r.status} /></td>
+                    <td className="px-2 py-2">{r.business_date}</td>
+                    <td className="px-2 py-2 text-right">
+                      {r.status === 'pending' && (
+                        <div className="flex justify-end gap-1">
+                          {canDecideApprovals && (
+                            <>
+                              <button
+                                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-2xs font-semibold text-white"
+                                onClick={() => void decide(r, 'approve')}
+                              >
+                                <CheckCircle2 size={12} /> Approve
+                              </button>
+                              <button
+                                className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-1 text-2xs font-semibold text-white"
+                                onClick={() => void decide(r, 'reject')}
+                              >
+                                <XCircle size={12} /> Reject
+                              </button>
+                            </>
+                          )}
+                          {canReadApprovals && (
+                            <button
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-2xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                              onClick={() => void cancelApproval(r)}
+                              title="Cancel this approval request"
+                            >
+                              <Ban size={12} /> Cancel
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {approvals.length === 0 && (
+                  <tr>
+                    <td className="px-2 py-4 text-slate-500" colSpan={7}>No approval requests in this status.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -560,9 +631,9 @@ export const FinanceControlsView: React.FC = () => {
               Automatic tasks are derived from ledger evidence; manual tasks require sign-off.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full min-[600px]:w-auto">
             <select
-              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950 flex-1 min-[600px]:flex-initial"
               value={selectedPeriodId ?? ''}
               onChange={e => setSelectedPeriodId(Number(e.target.value))}
             >
@@ -702,24 +773,39 @@ export const FinanceControlsView: React.FC = () => {
               </pre>
             )}
             {rows.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-left text-2xs">
-                  <thead className="text-slate-500 dark:text-slate-400">
-                    <tr>
-                      {columns.map(c => <th key={c} className="px-2 py-1">{c}</th>)}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.slice(0, 50).map((row, i) => (
-                      <tr key={i} className="border-t border-slate-100 dark:border-slate-800">
-                        {columns.map(c => (
-                          <td key={c} className="px-2 py-1">{typeof row[c] === 'object' ? JSON.stringify(row[c]) : String(row[c] ?? '')}</td>
-                        ))}
+              isMobileLayout ? (
+                <div className="space-y-2">
+                  {rows.slice(0, 50).map((row, i) => (
+                    <MobileRecordCard
+                      key={i}
+                      title={typeof row[columns[0]] === 'object' ? JSON.stringify(row[columns[0]]) : String(row[columns[0]] ?? `Row #${i + 1}`)}
+                      fields={columns.slice(1).map(c => ({
+                        label: c,
+                        value: typeof row[c] === 'object' ? JSON.stringify(row[c]) : String(row[c] ?? ''),
+                      }))}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-left text-2xs">
+                    <thead className="text-slate-500 dark:text-slate-400">
+                      <tr>
+                        {columns.map(c => <th key={c} className="px-2 py-1">{c}</th>)}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {rows.slice(0, 50).map((row, i) => (
+                        <tr key={i} className="border-t border-slate-100 dark:border-slate-800">
+                          {columns.map(c => (
+                            <td key={c} className="px-2 py-1">{typeof row[c] === 'object' ? JSON.stringify(row[c]) : String(row[c] ?? '')}</td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
             ) : (
               <p className="text-xs text-slate-500">No rows returned for this range.</p>
             )}
@@ -733,7 +819,7 @@ export const FinanceControlsView: React.FC = () => {
     <div className="space-y-4">
       <div className={panelClass()}>
         <h3 className="mb-3 text-sm font-bold text-slate-900 dark:text-white">Create report schedule</h3>
-        <div className="grid gap-2 md:grid-cols-2">
+        <div className="grid gap-2 min-[600px]:grid-cols-2">
           <input
             className="rounded border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
             placeholder="Schedule name"
@@ -766,7 +852,7 @@ export const FinanceControlsView: React.FC = () => {
             onChange={e => setScheduleDay(e.target.value)}
           />
           <input
-            className="rounded border border-slate-300 px-2 py-1 text-xs md:col-span-2 dark:border-slate-700 dark:bg-slate-950"
+            className="rounded border border-slate-300 px-2 py-1 text-xs min-[600px]:col-span-2 dark:border-slate-700 dark:bg-slate-950"
             placeholder="Recipients (comma separated)"
             value={scheduleRecipients}
             onChange={e => setScheduleRecipients(e.target.value)}
@@ -1024,67 +1110,41 @@ export const FinanceControlsView: React.FC = () => {
           </div>
         </div>
 
-        <div className="overflow-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                <th className="py-2 px-2">Claim #</th>
-                <th className="px-2">Date</th>
-                <th className="px-2">Claimant</th>
-                <th className="px-2">Category &amp; Account</th>
-                <th className="px-2">Description</th>
-                <th className="px-2">Status</th>
-                <th className="px-2 text-right">Amount</th>
-                <th className="px-2 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredClaims.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-6 text-center text-slate-400">
-                    {expenseClaims.length === 0
-                      ? 'No expense claims submitted yet. Create a new claim to get started.'
-                      : 'No expense claims match your current filter.'}
-                  </td>
-                </tr>
-              ) : (
-                filteredClaims.map((c: any) => {
-                  const claimNo = c.claimNumber || c.claim_number || `#${c.id}`;
-                  const claimant = c.claimantName || c.claimant_name || '-';
-                  const dateVal = String(c.claimDate || c.claim_date || '').slice(0, 10) || '—';
-                  const amt = Number(c.amount ?? c.total_amount ?? c.totalAmount ?? 0);
-                  const expAccountLabel = c.expenseAccountCode
-                    ? `${c.expenseAccountCode} · ${c.expenseAccountName}`
-                    : c.expenseAccountName || 'Unassigned';
-                  return (
-                    <tr
-                      key={c.id}
-                      onClick={() => void openExpenseWorkspace(Number(c.id))}
-                      className="cursor-pointer border-t border-slate-100 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-white/[0.04]"
-                    >
-                      <td className="py-2.5 px-2 font-mono font-semibold text-blue-700 hover:underline dark:text-blue-400 whitespace-nowrap">
-                        {claimNo}
-                      </td>
-                      <td className="px-2 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        {dateVal}
-                      </td>
-                      <td className="px-2 font-medium text-slate-900 dark:text-slate-100">{claimant}</td>
-                      <td className="px-2">
-                        <div className="capitalize text-slate-800 dark:text-slate-200">{c.category || 'general'}</div>
-                        <div className="text-2xs text-slate-500 dark:text-slate-400">{expAccountLabel}</div>
-                      </td>
-                      <td className="px-2 max-w-[220px] truncate text-slate-600 dark:text-slate-300" title={c.description || ''}>
-                        {c.description || '—'}
-                      </td>
-                      <td className="px-2"><StatusBadge status={c.status || 'draft'} /></td>
-                      <td className="px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                        {formatCurrency(amt, c.currencyCode || currency)}
-                      </td>
-                      <td className="px-2 text-right space-x-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+        {isMobileLayout ? (
+          <div className="space-y-2.5">
+            {filteredClaims.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-400">
+                {expenseClaims.length === 0
+                  ? 'No expense claims submitted yet. Create a new claim to get started.'
+                  : 'No expense claims match your current filter.'}
+              </div>
+            ) : (
+              filteredClaims.map((c: any) => {
+                const claimNo = c.claimNumber || c.claim_number || `#${c.id}`;
+                const claimant = c.claimantName || c.claimant_name || '-';
+                const dateVal = String(c.claimDate || c.claim_date || '').slice(0, 10) || '—';
+                const amt = Number(c.amount ?? c.total_amount ?? c.totalAmount ?? 0);
+                const expAccountLabel = c.expenseAccountCode
+                  ? `${c.expenseAccountCode} · ${c.expenseAccountName}`
+                  : c.expenseAccountName || 'Unassigned';
+                return (
+                  <MobileRecordCard
+                    key={c.id}
+                    title={claimNo}
+                    subtitle={`${dateVal} · ${claimant}`}
+                    badge={<StatusBadge status={c.status || 'draft'} />}
+                    amount={formatCurrency(amt, c.currencyCode || currency)}
+                    onClick={() => void openExpenseWorkspace(Number(c.id))}
+                    fields={[
+                      { label: 'Category', value: `${c.category || 'general'} (${expAccountLabel})` },
+                      ...(c.description ? [{ label: 'Description', value: c.description, fullWidth: true }] : []),
+                    ]}
+                    actions={
+                      <div className="flex flex-wrap gap-2">
                         {c.status === 'draft' && canWriteExpenses && (
-                          <button
-                            type="button"
-                            className="text-2xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                          <Button
+                            variant="secondary"
+                            size="sm"
                             onClick={() =>
                               void run(async () => {
                                 await commercialApi.submitExpenseClaim(Number(c.id));
@@ -1094,13 +1154,13 @@ export const FinanceControlsView: React.FC = () => {
                             }
                           >
                             Submit
-                          </button>
+                          </Button>
                         )}
                         {c.status === 'submitted' && canWriteExpenses && (
                           <>
-                            <button
-                              type="button"
-                              className="text-2xs font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
+                            <Button
+                              variant="emerald"
+                              size="sm"
                               onClick={() =>
                                 void run(async () => {
                                   const acctId = c.expenseAccountId || expenseAccounts[0]?.id;
@@ -1114,10 +1174,10 @@ export const FinanceControlsView: React.FC = () => {
                               }
                             >
                               Approve
-                            </button>
-                            <button
-                              type="button"
-                              className="text-2xs font-semibold text-rose-600 hover:underline dark:text-rose-400"
+                            </Button>
+                            <Button
+                              variant="danger"
+                              size="sm"
                               onClick={() =>
                                 void run(async () => {
                                   const reason = await appDialog.prompt({
@@ -1136,52 +1196,205 @@ export const FinanceControlsView: React.FC = () => {
                               }
                             >
                               Reject
-                            </button>
+                            </Button>
                           </>
                         )}
                         {c.status === 'approved' && canReimburseExpenses && (
-                          <button
-                            type="button"
-                            className="text-2xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                          <Button
+                            variant="primary"
+                            size="sm"
                             onClick={() => openReimburseModal(c)}
                           >
                             Reimburse
-                          </button>
+                          </Button>
                         )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                      </div>
+                    }
+                  />
+                );
+              })
+            )}
+          </div>
+        ) : (
+          <div className="overflow-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  <th className="py-2 px-2">Claim #</th>
+                  <th className="px-2">Date</th>
+                  <th className="px-2">Claimant</th>
+                  <th className="px-2">Category &amp; Account</th>
+                  <th className="px-2">Description</th>
+                  <th className="px-2">Status</th>
+                  <th className="px-2 text-right">Amount</th>
+                  <th className="px-2 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredClaims.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-6 text-center text-slate-400">
+                      {expenseClaims.length === 0
+                        ? 'No expense claims submitted yet. Create a new claim to get started.'
+                        : 'No expense claims match your current filter.'}
+                    </td>
+                  </tr>
+                ) : (
+                  filteredClaims.map((c: any) => {
+                    const claimNo = c.claimNumber || c.claim_number || `#${c.id}`;
+                    const claimant = c.claimantName || c.claimant_name || '-';
+                    const dateVal = String(c.claimDate || c.claim_date || '').slice(0, 10) || '—';
+                    const amt = Number(c.amount ?? c.total_amount ?? c.totalAmount ?? 0);
+                    const expAccountLabel = c.expenseAccountCode
+                      ? `${c.expenseAccountCode} · ${c.expenseAccountName}`
+                      : c.expenseAccountName || 'Unassigned';
+                    return (
+                      <tr
+                        key={c.id}
+                        onClick={() => void openExpenseWorkspace(Number(c.id))}
+                        className="cursor-pointer border-t border-slate-100 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-white/[0.04]"
+                      >
+                        <td className="py-2.5 px-2 font-mono font-semibold text-blue-700 hover:underline dark:text-blue-400 whitespace-nowrap">
+                          {claimNo}
+                        </td>
+                        <td className="px-2 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {dateVal}
+                        </td>
+                        <td className="px-2 font-medium text-slate-900 dark:text-slate-100">{claimant}</td>
+                        <td className="px-2">
+                          <div className="capitalize text-slate-800 dark:text-slate-200">{c.category || 'general'}</div>
+                          <div className="text-2xs text-slate-500 dark:text-slate-400">{expAccountLabel}</div>
+                        </td>
+                        <td className="px-2 max-w-[220px] truncate text-slate-600 dark:text-slate-300" title={c.description || ''}>
+                          {c.description || '—'}
+                        </td>
+                        <td className="px-2"><StatusBadge status={c.status || 'draft'} /></td>
+                        <td className="px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                          {formatCurrency(amt, c.currencyCode || currency)}
+                        </td>
+                        <td className="px-2 text-right space-x-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          {c.status === 'draft' && canWriteExpenses && (
+                            <button
+                              type="button"
+                              className="text-2xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                              onClick={() =>
+                                void run(async () => {
+                                  await commercialApi.submitExpenseClaim(Number(c.id));
+                                  setExpenseClaims(await commercialApi.listExpenseClaims());
+                                  setNotice(`Claim ${claimNo} submitted`);
+                                })
+                              }
+                            >
+                              Submit
+                            </button>
+                          )}
+                          {c.status === 'submitted' && canWriteExpenses && (
+                            <>
+                              <button
+                                type="button"
+                                className="text-2xs font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
+                                onClick={() =>
+                                  void run(async () => {
+                                    const acctId = c.expenseAccountId || expenseAccounts[0]?.id;
+                                    await commercialApi.approveExpenseClaim(
+                                      Number(c.id),
+                                      acctId ? { expenseAccountId: Number(acctId) } : {}
+                                    );
+                                    setExpenseClaims(await commercialApi.listExpenseClaims());
+                                    setNotice(`Claim ${claimNo} approved`);
+                                  })
+                                }
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                className="text-2xs font-semibold text-rose-600 hover:underline dark:text-rose-400"
+                                onClick={() =>
+                                  void run(async () => {
+                                    const reason = await appDialog.prompt({
+                                      title: `Reject Claim ${claimNo}`,
+                                      message: 'Provide a reason for rejecting this expense claim.',
+                                      label: 'Rejection reason',
+                                      defaultValue: 'Rejected',
+                                      required: true,
+                                      destructive: true,
+                                    });
+                                    if (!reason) return;
+                                    await commercialApi.rejectExpenseClaim(Number(c.id), reason);
+                                    setExpenseClaims(await commercialApi.listExpenseClaims());
+                                    setNotice(`Claim ${claimNo} rejected`);
+                                  })
+                                }
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+                          {c.status === 'approved' && canReimburseExpenses && (
+                            <button
+                              type="button"
+                              className="text-2xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                              onClick={() => openReimburseModal(c)}
+                            >
+                              Reimburse
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     );
   };
 
   const renderAccountingControls = () => (
     <div className={panelClass()}>
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">Accounting Control Events</h3>
         <button className="btn-secondary px-2 py-1 text-2xs" onClick={() => void run(async () => setControlEvents(await commercialApi.listAccountingControlEvents(100)))}><RefreshCw size={12} className="inline mr-1" />Refresh</button>
       </div>
-      <div className="overflow-auto max-h-[420px]">
-        <table className="w-full text-xs">
-          <thead><tr className="text-left text-slate-500"><th className="py-1">Time</th><th>Type</th><th>Entity</th><th>Actor</th><th>Note</th></tr></thead>
-          <tbody>
-            {controlEvents.length === 0 ? <tr><td colSpan={5} className="py-4 text-center text-slate-400">No control events.</td></tr> : controlEvents.map((e: any) => (
-              <tr key={e.id} className="border-t border-slate-100 dark:border-slate-800">
-                <td className="py-1 font-mono text-2xs">{String(e.created_at || e.createdAt || '').slice(0, 19).replace('T', ' ')}</td>
-                <td>{e.event_type || e.eventType}</td>
-                <td>{e.entity_type || e.entityType} #{e.entity_id || e.entityId || '-'}</td>
-                <td>{e.actor_username || e.actorUsername || '-'}</td>
-                <td className="text-slate-500">{e.note || e.reason || '-'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {isMobileLayout ? (
+        <div className="space-y-2 max-h-[460px] overflow-y-auto">
+          {controlEvents.length === 0 ? (
+            <div className="py-4 text-center text-xs text-slate-400">No control events.</div>
+          ) : (
+            controlEvents.map((e: any) => (
+              <MobileRecordCard
+                key={e.id}
+                title={e.event_type || e.eventType}
+                subtitle={`${String(e.created_at || e.createdAt || '').slice(0, 19).replace('T', ' ')} · ${e.actor_username || e.actorUsername || '-'}`}
+                fields={[
+                  { label: 'Entity', value: `${e.entity_type || e.entityType} #${e.entity_id || e.entityId || '-'}`, mono: true },
+                  ...(e.note || e.reason ? [{ label: 'Note', value: e.note || e.reason, fullWidth: true }] : []),
+                ]}
+              />
+            ))
+          )}
+        </div>
+      ) : (
+        <div className="overflow-auto max-h-[420px]">
+          <table className="w-full text-xs">
+            <thead><tr className="text-left text-slate-500"><th className="py-1">Time</th><th>Type</th><th>Entity</th><th>Actor</th><th>Note</th></tr></thead>
+            <tbody>
+              {controlEvents.length === 0 ? <tr><td colSpan={5} className="py-4 text-center text-slate-400">No control events.</td></tr> : controlEvents.map((e: any) => (
+                <tr key={e.id} className="border-t border-slate-100 dark:border-slate-800">
+                  <td className="py-1 font-mono text-2xs">{String(e.created_at || e.createdAt || '').slice(0, 19).replace('T', ' ')}</td>
+                  <td>{e.event_type || e.eventType}</td>
+                  <td>{e.entity_type || e.entityType} #{e.entity_id || e.entityId || '-'}</td>
+                  <td>{e.actor_username || e.actorUsername || '-'}</td>
+                  <td className="text-slate-500">{e.note || e.reason || '-'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 
@@ -1270,109 +1483,105 @@ export const FinanceControlsView: React.FC = () => {
       {activeTab === 'alerts' && renderAlerts()}
       {activeTab === 'expenses' && renderExpenses()}
       {activeTab === 'accountingControls' && renderAccountingControls()}
-  {editingSchedule && (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-      <div role="dialog" aria-modal="true" aria-label="Finance control" className="modal-themed flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900">
-        <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-              <CalendarClock className="h-5 w-5" strokeWidth={1.8} />
-            </span>
-            <div className="min-w-0">
-              <h2 className="text-[22px] leading-tight tracking-[0.2px]">Edit Report Schedule</h2>
-              <p className="mt-0.5 text-caption leading-relaxed opacity-80">{editingSchedule.name}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setEditingSchedule(null)}
-            aria-label="Close"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-white transition-colors"
-          >
-            <span aria-hidden="true">✕</span>
-          </button>
-        </div>
-        <div className="space-y-3 p-5 text-body">
-          <div>
-            <label htmlFor="schedule-name" className="app-label">Schedule name</label>
-            <input
-              id="schedule-name"
-              className="app-input"
-              value={editScheduleName}
-              onChange={e => setEditScheduleName(e.target.value)}
-              placeholder="Name"
+      <ModalShell
+        open={Boolean(editingSchedule)}
+        onClose={() => setEditingSchedule(null)}
+        size="md"
+        titleId="edit-schedule-title"
+      >
+        <ModalHeader
+          titleId="edit-schedule-title"
+          title="Edit Report Schedule"
+          subtitle={editingSchedule?.name}
+          icon={<CalendarClock className="h-4 w-4" />}
+          tone="brand"
+          onClose={() => setEditingSchedule(null)}
+        />
+        {editingSchedule && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <ModalBody className="space-y-3 text-body">
+              <div>
+                <label htmlFor="schedule-name" className="app-label">Schedule name</label>
+                <input
+                  id="schedule-name"
+                  className="app-input"
+                  value={editScheduleName}
+                  onChange={e => setEditScheduleName(e.target.value)}
+                  placeholder="Name"
+                />
+              </div>
+              <div>
+                <label htmlFor="schedule-frequency" className="app-label">Frequency</label>
+                <select
+                  id="schedule-frequency"
+                  className="app-input"
+                  value={editScheduleFreq}
+                  onChange={e => setEditScheduleFreq(e.target.value)}
+                >
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                  <option value="quarterly">Quarterly</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="schedule-day" className="app-label">Day of month</label>
+                <input
+                  id="schedule-day"
+                  className="app-input font-mono"
+                  value={editScheduleDay}
+                  onChange={e => setEditScheduleDay(e.target.value)}
+                  placeholder="1–28"
+                />
+              </div>
+              <div>
+                <label htmlFor="schedule-recipients" className="app-label">Recipients</label>
+                <input
+                  id="schedule-recipients"
+                  className="app-input"
+                  value={editScheduleRecipients}
+                  onChange={e => setEditScheduleRecipients(e.target.value)}
+                  placeholder="Comma-separated email addresses"
+                />
+              </div>
+            </ModalBody>
+            <ModalFooter
+              left={<span className="modal-status">Recipients receive the report automatically</span>}
+              right={
+                <div className="flex w-full min-[600px]:w-auto items-center gap-2.5">
+                  <Button
+                    variant="secondary"
+                    onClick={() => setEditingSchedule(null)}
+                    className="flex-1 min-[600px]:flex-initial"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="primary"
+                    className="flex-1 min-[600px]:flex-initial"
+                    onClick={() =>
+                      void run(async () => {
+                        await financeControlsApi.updateSchedule(editingSchedule.id, {
+                          name: editScheduleName.trim(),
+                          frequency: editScheduleFreq as any,
+                          dayOfMonth: Number(editScheduleDay) || 1,
+                          recipients: editScheduleRecipients.split(',').map(s => s.trim()).filter(Boolean),
+                        });
+                        setEditingSchedule(null);
+                        const data = await financeControlsApi.listSchedules();
+                        setSchedules(data.schedules);
+                        setNotice('Schedule updated.');
+                      })
+                    }
+                  >
+                    Save Schedule
+                  </Button>
+                </div>
+              }
             />
           </div>
-          <div>
-            <label htmlFor="schedule-frequency" className="app-label">Frequency</label>
-            <select
-              id="schedule-frequency"
-              className="app-input"
-              value={editScheduleFreq}
-              onChange={e => setEditScheduleFreq(e.target.value)}
-            >
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
-              <option value="quarterly">Quarterly</option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor="schedule-day" className="app-label">Day of month</label>
-            <input
-              id="schedule-day"
-              className="app-input font-mono"
-              value={editScheduleDay}
-              onChange={e => setEditScheduleDay(e.target.value)}
-              placeholder="1–28"
-            />
-          </div>
-          <div>
-            <label htmlFor="schedule-recipients" className="app-label">Recipients</label>
-            <input
-              id="schedule-recipients"
-              className="app-input"
-              value={editScheduleRecipients}
-              onChange={e => setEditScheduleRecipients(e.target.value)}
-              placeholder="Comma-separated email addresses"
-            />
-          </div>
-          <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-white/10">
-            <span className="modal-status">Recipients receive the report automatically</span>
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setEditingSchedule(null)}
-                className="btn btn-secondary modal-btn-secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void run(async () => {
-                    await financeControlsApi.updateSchedule(editingSchedule.id, {
-                      name: editScheduleName.trim(),
-                      frequency: editScheduleFreq as any,
-                      dayOfMonth: Number(editScheduleDay) || 1,
-                      recipients: editScheduleRecipients.split(',').map(s => s.trim()).filter(Boolean),
-                    });
-                    setEditingSchedule(null);
-                    const data = await financeControlsApi.listSchedules();
-                    setSchedules(data.schedules);
-                    setNotice('Schedule updated.');
-                  })
-                }
-                className="btn modal-btn-primary"
-              >
-                Save Schedule
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  )}
+        )}
+      </ModalShell>
       {/* New Expense Claim Modal */}
       <ModalShell
         open={isNewClaimOpen}
@@ -1414,7 +1623,7 @@ export const FinanceControlsView: React.FC = () => {
           className="flex min-h-0 flex-1 flex-col"
         >
           <ModalBody className="space-y-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
               <FormField label="Claimant Name" required>
                 <input
                   type="text"
@@ -1435,7 +1644,7 @@ export const FinanceControlsView: React.FC = () => {
                 />
               </FormField>
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
               <FormField label="Category" required>
                 <select
                   value={newClaimCategory}
@@ -1580,7 +1789,7 @@ export const FinanceControlsView: React.FC = () => {
                 ))}
               </select>
             </FormField>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
               <FormField label="Payment Date" required>
                 <input
                   type="date"

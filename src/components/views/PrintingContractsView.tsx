@@ -72,7 +72,8 @@ import {
   ArrowDown,
   Download,
 } from 'lucide-react';
-import { Button, MetricTile, PageHeader, PageShell, StatusBadge } from '../common/ui';
+import { Button, MetricTile, MobileRecordCard, PageHeader, PageShell, StatusBadge } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { FinancialDataNotice } from '../common/FinancialDataNotice';
 import { useFinancialFigureState } from '../common/financialDataState';
 import { downloadSafeCsv } from '../../utils/csv';
@@ -143,6 +144,8 @@ export const PrintingContractsView: React.FC = () => {
   const canUploadAttachment = hasPermission('attachments:write');
   const currency = companyProfile.currency || 'K';
   const currencySymbol = getCurrencySymbol(currency);
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const contractsFigureState = useFinancialFigureState(['printingContracts']);
   const customerById = useMemo(() => new Map(customers.map(c => [String(c.id), c])), [customers]);
 
@@ -985,6 +988,94 @@ export const PrintingContractsView: React.FC = () => {
           </div>
         )}
 
+        {isMobileLayout ? (
+          <div className="p-3">
+            {contractsFigureState === 'loading' ? (
+              <div className="py-10 text-center font-sans text-ink-3">
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading contracts…
+                </span>
+              </div>
+            ) : pagedContracts.length === 0 ? (
+              <div className="py-10 text-center font-sans text-ink-3">
+                {printingContracts.length === 0 ? (
+                  'No printing contracts yet. Create the first prepaid school contract to get started.'
+                ) : (
+                  <>
+                    No contracts match the current filters.{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContractSearch('');
+                        setStatusFilter('all');
+                        setPage(1);
+                      }}
+                      className="font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                    >
+                      Clear filters
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="record-card-list">
+                {pagedContracts.map(contract => {
+                  const school = customerById.get(String(contract.schoolCustomerId));
+                  const deducted = contract.totalPrepaidAmount - contract.remainingBalance;
+                  const nextPending = contract.assessments.find(a => a.status === 'pending');
+                  const contractProfit = contract.assessments.reduce(
+                    (s, a) => s + (a.profit ?? a.agreedAmount - (a.totalCost || 0)),
+                    0
+                  );
+                  const statusBadge =
+                    contract.status === 'active' ? (
+                      <StatusBadge tone="success">Active</StatusBadge>
+                    ) : contract.status === 'draft' ? (
+                      <StatusBadge tone="info">Draft</StatusBadge>
+                    ) : contract.status === 'suspended' ? (
+                      <StatusBadge tone="warning">Suspended</StatusBadge>
+                    ) : contract.status === 'cancelled' ? (
+                      <StatusBadge tone="danger">Cancelled</StatusBadge>
+                    ) : contract.status === 'voided' ? (
+                      <StatusBadge tone="neutral" className="line-through">Voided</StatusBadge>
+                    ) : contract.status === 'exhausted' ? (
+                      <StatusBadge tone="warning">Exhausted</StatusBadge>
+                    ) : (
+                      <StatusBadge tone="neutral">Completed</StatusBadge>
+                    );
+
+                  return (
+                    <MobileRecordCard
+                      key={contract.id}
+                      recordId={`contract-${contract.id}`}
+                      title={school?.companyName || 'School'}
+                      subtitle={`${contract.contractNumber} · ${contract.title}`}
+                      badge={
+                        <div className="flex flex-wrap items-center gap-1">
+                          {contract.creditBalance && <StatusBadge tone="warning">Credit balance</StatusBadge>}
+                          {statusBadge}
+                        </div>
+                      }
+                      amount={formatCurrency(contract.remainingBalance, currency)}
+                      amountLabel="Remaining"
+                      selected={selectedContractIds.has(contract.id)}
+                      onToggleSelect={() => toggleSelectContract(contract.id)}
+                      selectLabel={`Select contract ${contract.contractNumber}`}
+                      onClick={() => setSelectedContractId(contract.id)}
+                      fields={[
+                        { label: 'Prepaid Sum', value: formatCurrency(contract.totalPrepaidAmount, currency), mono: true },
+                        { label: 'Deducted', value: formatCurrency(deducted, currency), mono: true },
+                        { label: 'Assessments', value: `${contract.completedAssessments} / ${contract.totalAssessments}`, mono: true },
+                        { label: 'Est. Profit', value: formatCurrency(contractProfit, currency), mono: true },
+                      ]}
+                      actions={renderContractActions(contract, nextPending)}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="overflow-x-auto">
           <table className="data-table">
             <thead>
@@ -1018,14 +1109,14 @@ export const PrintingContractsView: React.FC = () => {
                     {sortKey === 'totalPrepaidAmount' ? (sortDir === 'asc' ? <ArrowUp className="h-3 w-3" aria-hidden="true" /> : <ArrowDown className="h-3 w-3" aria-hidden="true" />) : <ArrowUpDown className="h-3 w-3 opacity-60" aria-hidden="true" />}
                   </button>
                 </th>
-                <th className="numeric-cell">DEDUCTED</th>
+                <th className="numeric-cell hidden min-[900px]:table-cell">DEDUCTED</th>
                 <th className="numeric-cell" aria-sort={sortKey === 'remainingBalance' ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}>
                   <button type="button" onClick={() => toggleSort('remainingBalance')} className="inline-flex items-center gap-1">
                     REMAINING BAL
                     {sortKey === 'remainingBalance' ? (sortDir === 'asc' ? <ArrowUp className="h-3 w-3" aria-hidden="true" /> : <ArrowDown className="h-3 w-3" aria-hidden="true" />) : <ArrowUpDown className="h-3 w-3 opacity-60" aria-hidden="true" />}
                   </button>
                 </th>
-                <th className="numeric-cell">EST. NET PROFIT</th>
+                <th className="numeric-cell hidden min-[900px]:table-cell">EST. NET PROFIT</th>
                 <th className="text-center" aria-sort={sortKey === 'status' ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}>
                   <button type="button" onClick={() => toggleSort('status')} className="inline-flex items-center gap-1">
                     STATUS
@@ -1122,13 +1213,13 @@ export const PrintingContractsView: React.FC = () => {
                     <td className="text-right tabular-nums text-ink-2 dark:text-ink-2">
                       {formatCurrency(contract.totalPrepaidAmount, currency)}
                     </td>
-                    <td className="text-right tabular-nums text-brand-600 text-brand-400 font-semibold">
+                    <td className="hidden min-[900px]:table-cell text-right tabular-nums text-brand-600 text-brand-400 font-semibold">
                       {formatCurrency(deducted, currency)}
                     </td>
                     <td className="text-right font-bold tabular-nums text-ink-heading">
                       {formatCurrency(contract.remainingBalance, currency)}
                     </td>
-                    <td className="text-right font-bold tabular-nums text-success">
+                    <td className="hidden min-[900px]:table-cell text-right font-bold tabular-nums text-success">
                       {formatCurrency(contractProfit, currency)}
                     </td>
                     <td className="text-center font-sans text-2xs font-semibold">
@@ -1163,6 +1254,7 @@ export const PrintingContractsView: React.FC = () => {
             </tbody>
           </table>
         </div>
+        )}
         {filteredContracts.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline px-4 py-2 text-2xs text-ink-3">
             <span>
@@ -1295,7 +1387,7 @@ export const PrintingContractsView: React.FC = () => {
           </div>
 
         <div className="register-shell">
-          <div className="surface-header justify-between gap-4 p-5">
+          <div className="surface-header flex-col items-stretch justify-between gap-4 p-4 min-[600px]:flex-row min-[600px]:items-center min-[600px]:p-5">
             <div>
               <div className="text-2xs font-mono font-bold text-ink-3">
                 {selectedContract.contractNumber} · {selectedContract.academicYear} Academic Year · {selectedContract.startDate} to {selectedContract.endDate}
@@ -1305,7 +1397,7 @@ export const PrintingContractsView: React.FC = () => {
               </h3>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 min-[600px]:gap-3">
               <button
                 type="button"
                 onClick={() => setSendContractOpen(true)}
@@ -1351,7 +1443,7 @@ export const PrintingContractsView: React.FC = () => {
 
               {/* Activation checklist: Accepted / Funded / Approved (G-03). */}
               {selectedContract.status === 'draft' && (
-                <div className="flex items-center gap-2 rounded-lg border border-hairline-strong bg-paper-subtle px-3 py-1.5 text-2xs font-sans border-hairline bg-paper-inset">
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-hairline-strong bg-paper-subtle px-3 py-1.5 text-2xs font-sans border-hairline bg-paper-inset">
                   <span
                     className={
                       selectedContract.customerAcceptanceId
@@ -1454,8 +1546,8 @@ export const PrintingContractsView: React.FC = () => {
                 </div>
               )}
 
-              <div className="flex items-center gap-6 font-mono ml-2">
-                <div className="text-right">
+              <div className="flex w-full items-center gap-6 font-mono min-[600px]:ml-2 min-[600px]:w-auto">
+                <div className="text-left min-[600px]:text-right">
                   <div className="text-2xs text-ink-3 uppercase font-sans font-bold">
                     Remaining Prepaid Fund
                   </div>
@@ -1471,7 +1563,7 @@ export const PrintingContractsView: React.FC = () => {
           </div>
 
           {/* Drawdown Progress Bar */}
-          <div className="px-5 py-3 bg-paper-subtle bg-paper-inset border-b border-hairline">
+          <div className="px-4 py-3 min-[600px]:px-5 bg-paper-subtle bg-paper-inset border-b border-hairline">
             {selectedContract.creditBalance && (
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
                 <span>
@@ -1544,7 +1636,96 @@ export const PrintingContractsView: React.FC = () => {
             </div>
           </div>
 
-          {/* Milestones Table */}
+          {/* Milestones Table / Mobile Cards */}
+          {isMobileLayout ? (
+            <div className="p-3">
+              {selectedContract.assessments.length === 0 ? (
+                <div className="py-10 text-center font-sans text-ink-3">
+                  No assessments scheduled for this contract yet.
+                </div>
+              ) : (
+                <div className="record-card-list">
+                  {selectedContract.assessments.map(milestone => {
+                    const actuals = getAssessmentActualStats(
+                      selectedContract.id,
+                      milestone.assessmentNumber
+                    );
+                    const usedCost =
+                      actuals.papersCount > 0 ? actuals.totalCost : milestone.totalCost || 0;
+                    const usedSheets =
+                      actuals.papersCount > 0 ? actuals.sheets : milestone.estimatedSheets || 0;
+                    const usedImps =
+                      actuals.papersCount > 0
+                        ? actuals.impressions
+                        : milestone.estimatedImpressions || 0;
+                    const profit = Math.round((milestone.agreedAmount - usedCost) * 100) / 100;
+                    const marginPct =
+                      milestone.agreedAmount > 0 ? (profit / milestone.agreedAmount) * 100 : 0;
+
+                    return (
+                      <MobileRecordCard
+                        key={milestone.assessmentNumber}
+                        title={`#${milestone.assessmentNumber} · ${milestone.label}`}
+                        subtitle={
+                          milestone.completedDate
+                            ? `Scheduled ${milestone.scheduledDate} · Done ${milestone.completedDate}`
+                            : `Scheduled ${milestone.scheduledDate}`
+                        }
+                        badge={
+                          milestone.status === 'completed' ? (
+                            <StatusBadge tone="success">Deducted</StatusBadge>
+                          ) : (
+                            <StatusBadge tone="warning">Pending</StatusBadge>
+                          )
+                        }
+                        amount={formatCurrency(milestone.agreedAmount, currency)}
+                        amountLabel="Agreed"
+                        fields={[
+                          { label: 'Mat. Cost', value: formatCurrency(usedCost, currency), mono: true },
+                          {
+                            label: 'Est. Profit',
+                            value: `${formatCurrency(profit, currency)} (${marginPct.toFixed(1)}%)`,
+                            mono: true,
+                          },
+                          {
+                            label: 'Usage',
+                            value: `${usedSheets.toLocaleString()} sh · ${usedImps.toLocaleString()} imp`,
+                            mono: true,
+                            fullWidth: true,
+                          },
+                        ]}
+                        footerMeta={
+                          milestone.linkedInvoiceNumber ? (
+                            <RecordNumberLink
+                              number={milestone.linkedInvoiceNumber}
+                              showIcon
+                              onClick={() => {
+                                openInvoiceRecord({
+                                  invoiceId: milestone.backendInvoiceId,
+                                  invoiceNumber: milestone.linkedInvoiceNumber,
+                                  tab: 'invoices',
+                                  mode: 'highlight',
+                                });
+                                setCurrentView('invoices');
+                              }}
+                            />
+                          ) : undefined
+                        }
+                        actions={renderMilestoneActions(
+                          selectedContract,
+                          milestone,
+                          profit,
+                          canInvoice,
+                          defaultPaperId,
+                          defaultTonerId
+                        )}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
           <div className="overflow-x-auto">
             <table className="data-table">
               <thead>
@@ -1688,6 +1869,7 @@ export const PrintingContractsView: React.FC = () => {
               </tbody>
             </table>
           </div>
+          )}
         </div>
         </div>
       )}

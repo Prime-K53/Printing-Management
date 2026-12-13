@@ -292,7 +292,7 @@ export const AppDialogHost: React.FC = () => {
 
   const content = (
     <div
-      className="fixed inset-0 z-[10050] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[10050] flex items-end min-[600px]:items-center justify-center bg-slate-950/60 p-2 min-[600px]:p-4 backdrop-blur-xs"
       onMouseDown={e => {
         if (e.target === e.currentTarget) dismiss();
       }}
@@ -305,9 +305,9 @@ export const AppDialogHost: React.FC = () => {
         aria-labelledby={titleId}
         aria-describedby={descId}
         tabIndex={-1}
-        className="modal-themed animate-modal-enter w-full max-w-md overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xl outline-none dark:border-white/[0.08] dark:bg-slate-900"
+        className="modal-themed modal-compact-mobile animate-modal-enter w-full max-w-md max-h-[calc(100dvh-20px)] overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xl outline-none dark:border-white/[0.08] dark:bg-slate-900"
       >
-        <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200/80 bg-white px-5 py-4 dark:border-white/[0.06] dark:bg-slate-900">
+        <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200/80 bg-white px-4 py-3.5 min-[600px]:px-5 min-[600px]:py-4 dark:border-white/[0.06] dark:bg-slate-900">
           <div className="flex min-w-0 items-start gap-3">
             <span
               className={`head-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${iconToneMap[tone]}`}
@@ -328,13 +328,13 @@ export const AppDialogHost: React.FC = () => {
             type="button"
             onClick={dismiss}
             aria-label="Close dialog"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+            className="inline-flex h-10 w-10 min-[600px]:h-8 min-[600px]:w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
           >
             <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
 
-        <div className="space-y-4 px-5 py-4">
+        <div className="flex-1 overflow-y-auto overscroll-contain space-y-4 px-4 py-3.5 min-[600px]:px-5 min-[600px]:py-4">
           <p
             id={descId}
             className="whitespace-pre-wrap text-body leading-relaxed text-slate-700 dark:text-slate-300"
@@ -404,9 +404,9 @@ export const AppDialogHost: React.FC = () => {
           )}
         </div>
 
-        <div className="modal-foot flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/80 bg-slate-50/70 px-5 py-3.5 dark:border-white/[0.06] dark:bg-white/[0.02]">
+        <div className="modal-foot flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/80 bg-slate-50/70 px-4 py-3 min-[600px]:px-5 min-[600px]:py-3.5 dark:border-white/[0.06] dark:bg-white/[0.02]">
           {current.kind !== 'alert' && (
-            <button type="button" onClick={dismiss} className="btn btn-secondary modal-btn-secondary">
+            <button type="button" onClick={dismiss} className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial">
               {current.options.cancelLabel || 'Cancel'}
             </button>
           )}
@@ -416,8 +416,8 @@ export const AppDialogHost: React.FC = () => {
             onClick={submit}
             className={
               isDestructive
-                ? 'btn modal-btn-danger'
-                : 'btn btn-primary modal-btn-primary'
+                ? 'btn modal-btn-danger flex-1 min-[600px]:flex-initial'
+                : 'btn btn-primary modal-btn-primary flex-1 min-[600px]:flex-initial'
             }
           >
             {current.kind === 'alert'

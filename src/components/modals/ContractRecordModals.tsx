@@ -84,8 +84,8 @@ export const EditAssessmentModal: React.FC<{
       }}
       titleId="edit-assessment-title"
     />
-    <form onSubmit={handleSave} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-body">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <form onSubmit={handleSave} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 min-[600px]:p-5 text-body">
+        <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3">
           <div className="space-y-1">
             <label htmlFor="edit-assessment-label" className="app-label">Assessment Label</label>
             <input
@@ -110,7 +110,7 @@ export const EditAssessmentModal: React.FC<{
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3">
           <div className="space-y-1">
             <label htmlFor="edit-assessment-paper" className="app-label">Paper Raw Material</label>
             <select
@@ -145,7 +145,7 @@ export const EditAssessmentModal: React.FC<{
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3">
           <div className="space-y-1">
             <label htmlFor="edit-assessment-toner" className="app-label">Toner Raw Material</label>
             <select

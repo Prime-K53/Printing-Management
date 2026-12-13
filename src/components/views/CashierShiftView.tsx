@@ -17,11 +17,11 @@ export const CashierShiftView: React.FC = () => (
     />
     <div className="space-y-6">
       <OnlineStatusBanner />
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-6 min-[900px]:grid-cols-2">
         <ShiftManager />
         <SuspendedSalesView />
       </div>
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-6 min-[900px]:grid-cols-2">
         <BarcodeScanner />
         <RefundPanel />
       </div>

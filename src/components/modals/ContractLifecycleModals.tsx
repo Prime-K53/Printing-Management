@@ -28,6 +28,8 @@ import {
   useStableIdempotencyKey,
   mutationErrorMessage,
 } from './ContractModalShared';
+import { MobileRecordCard, StatusBadge } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 /* ------------------------------------------------------------------ *
  * Contract money modals: funding, activation, cancellation settlement,
@@ -398,7 +400,7 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
             className={`${inputClsModal} text-right font-mono font-bold`}
           />
         </Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
           <Field label="Deposit bank account">
             <select
               value={bankAccountId}
@@ -507,7 +509,7 @@ export const RenewContractModal: React.FC<{ contract: PrintingContract; onClose:
             className={`${inputClsModal} text-right font-mono font-bold`}
           />
         </Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
           <Field label="New start date">
             <input
               type="date"
@@ -814,7 +816,7 @@ export const RecordAcceptanceModal: React.FC<{
       }
     >
       <div className="space-y-3">
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
           <Field label="Acceptance method">
             <select
               value={method}
@@ -842,7 +844,7 @@ export const RecordAcceptanceModal: React.FC<{
             className={inputClsModal}
           />
         </Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
           <Field label="Signer email (optional)">
             <input
               type="email"
@@ -1148,6 +1150,8 @@ export const SignContractModal: React.FC<{
 /* ---------------------------------------------------- Reconciliation */
 export const ReconciliationView: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { getContractReconciliation, customers } = useAccounting();
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const [report, setReport] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1197,7 +1201,7 @@ export const ReconciliationView: React.FC<{ onClose: () => void }> = ({ onClose 
           <p className="text-body font-semibold text-danger">{error}</p>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 min-[600px]:grid-cols-4">
               {[
                 { label: 'Customers', value: totals?.customers ?? 0 },
                 { label: 'Contracts', value: totals?.contracts ?? 0 },
@@ -1223,6 +1227,35 @@ export const ReconciliationView: React.FC<{ onClose: () => void }> = ({ onClose 
               </div>
             )}
 
+            {isMobileLayout ? (
+              rows.length === 0 ? (
+                <p className="py-4 text-center text-body text-ink-3">No contracts to reconcile.</p>
+              ) : (
+                <div className="record-card-list">
+                  {rows.map(r => (
+                    <MobileRecordCard
+                      key={r.customerId}
+                      title={nameFor(r.customerId)}
+                      subtitle={`${r.contractCount} contract(s) · ${r.completedAssessments}/${r.totalAssessments} done`}
+                      badge={
+                        r.discrepancies > 0 ? (
+                          <StatusBadge tone="warning">{r.discrepancies} issue(s)</StatusBadge>
+                        ) : (
+                          <StatusBadge tone="success">OK</StatusBadge>
+                        )
+                      }
+                      amount={formatCurrency(r.totalValue, '')}
+                      amountLabel="Value"
+                      fields={[
+                        { label: 'Consumed', value: formatCurrency(r.consumed, ''), mono: true },
+                        { label: 'Reserved', value: formatCurrency(r.reserved, ''), mono: true },
+                        { label: 'Missing Docs', value: String(r.missingDocuments || 0), mono: true },
+                      ]}
+                    />
+                  ))}
+                </div>
+              )
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-2xs">
                 <thead className="text-ink-3 uppercase">
@@ -1268,6 +1301,7 @@ export const ReconciliationView: React.FC<{ onClose: () => void }> = ({ onClose 
                 </tbody>
               </table>
             </div>
+            )}
           </>
         )}
       </div>

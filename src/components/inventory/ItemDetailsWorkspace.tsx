@@ -53,11 +53,13 @@ import {
   Button,
   EmptyState,
   InlineAlert,
+  MobileRecordCard,
   StatusBadge,
   Tabs,
   type TabOption,
   type Tone,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 export interface ItemDetailsWorkspaceProps {
   workspace: any | null;
@@ -122,6 +124,8 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
   onOpenProduction,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const currencyCode = companyProfile.currency || 'ZMW';
 
   const navRef = useCallback(
@@ -434,10 +438,10 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="flex flex-col gap-4 min-[900px]:flex-row min-[900px]:items-start min-[900px]:justify-between">
           <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+              <h1 className="truncate text-xl font-bold tracking-tight text-slate-900 dark:text-white min-[600px]:text-2xl">
                 {item.name}
               </h1>
               <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700 dark:border-white/[0.1] dark:bg-white/[0.06] dark:text-slate-200">
@@ -556,7 +560,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
         </div>
 
         {/* Dynamic KPI Strip */}
-        <div className="mt-5 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4 dark:border-white/[0.06] sm:grid-cols-4">
+        <div className="mt-5 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 dark:border-white/[0.06] min-[360px]:grid-cols-2 min-[768px]:grid-cols-4">
           {capabilities.itemType === 'raw_material' && (
             <>
               <KpiTile
@@ -721,9 +725,9 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
       )}
 
       {/* Main 12-column Workspace */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-12">
         {/* Left Sidebar Summary Column */}
-        <aside className="space-y-5 lg:col-span-4">
+        <aside className="space-y-5 min-[900px]:col-span-4">
           {/* Overview & Specifications */}
           <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-white/[0.08] dark:bg-slate-900/70">
             <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -1008,7 +1012,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
         </aside>
 
         {/* Right Primary Tabbed Column */}
-        <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm dark:border-white/[0.08] dark:bg-slate-900/70 lg:col-span-8">
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm min-[600px]:p-5 dark:border-white/[0.08] dark:bg-slate-900/70 min-[900px]:col-span-8">
           <div className="mb-4 border-b border-slate-200/80 pb-3 dark:border-white/[0.08]">
             <Tabs<WorkspaceTabId>
               tabs={availableTabs}
@@ -1020,7 +1024,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
           {/* TAB: STOCK LEDGER (raw_material & stationery) */}
           {activeTab === 'ledger' && capabilities.tracksInventory && stock && (
             <div className="space-y-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-col gap-3 min-[600px]:flex-row min-[600px]:items-center min-[600px]:justify-between">
                 <div className="flex flex-wrap gap-4 text-xs text-slate-600 dark:text-slate-300">
                   <span>
                     Receipts: <strong className="font-mono text-emerald-700 dark:text-emerald-400">+{fmtQty(stock.ledgerSummary?.totalReceipts)}</strong>
@@ -1032,7 +1036,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     Net: <strong className="font-mono text-slate-900 dark:text-white">{fmtQty(stock.ledgerSummary?.netMovement)}</strong>
                   </span>
                 </div>
-                <div className="relative w-full sm:w-64">
+                <div className="relative w-full min-[600px]:w-64">
                   <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
                   <input
                     type="text"
@@ -1050,6 +1054,41 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                   title="No stock movements found"
                   description={ledgerSearch ? 'Try adjusting your search query.' : 'Stock receipts, adjustments, transfers, and issues will appear here.'}
                 />
+              ) : isMobileLayout ? (
+                <div className="record-card-list">
+                  {filteredLedger.map((m: any, idx: number) => {
+                    const qty = Number(m.quantity ?? 0);
+                    return (
+                      <MobileRecordCard
+                        key={m.id ?? idx}
+                        title={String(m.movement_type || 'movement').replace(/_/g, ' ')}
+                        subtitle={
+                          <span className="inline-flex flex-wrap items-center gap-1.5">
+                            <span>{fmtDate(m.movement_date || m.created_at)}</span>
+                            {m.reference ? (
+                              <RecordNumberLink
+                                number={m.reference}
+                                onClick={() => navRef(m.reference, m.reference_type)}
+                              />
+                            ) : null}
+                          </span>
+                        }
+                        badge={
+                          <StatusBadge tone={qty >= 0 ? 'success' : 'warning'}>
+                            {qty > 0 ? 'Receipt' : qty < 0 ? 'Issue' : 'Adjustment'}
+                          </StatusBadge>
+                        }
+                        amount={qty > 0 ? `+${fmtQty(qty)}` : fmtQty(qty)}
+                        amountLabel="Qty Δ"
+                        fields={[
+                          { label: 'Balance', value: fmtQty(m.balance_after ?? m.running_balance), mono: true },
+                          ...(canReadCosts ? [{ label: 'Unit cost', value: fmtMoney(m.unit_cost), mono: true }] : []),
+                          ...(m.notes ? [{ label: 'Notes', value: m.notes }] : []),
+                        ]}
+                      />
+                    );
+                  })}
+                </div>
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                   <table className="w-full text-left text-xs">
@@ -1124,38 +1163,53 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     <AlertTriangle className="h-3.5 w-3.5" />
                     Recorded Damages & Write-Offs ({stock.damages.length})
                   </h3>
-                  <div className="overflow-x-auto rounded-xl border border-rose-200/70 dark:border-rose-500/20">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-rose-50/70 text-[11px] font-semibold uppercase tracking-wider text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
-                        <tr>
-                          <th className="px-3 py-2">Date</th>
-                          <th className="px-3 py-2">Reason</th>
-                          <th className="px-3 py-2 text-right">Qty</th>
-                          {canReadCosts && <th className="px-3 py-2 text-right">Value</th>}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-rose-100 dark:divide-rose-500/10">
-                        {stock.damages.map((d: any) => (
-                          <tr key={d.id}>
-                            <td className="whitespace-nowrap px-3 py-2 text-slate-600 dark:text-slate-300">
-                              {fmtDate(d.damage_date)}
-                            </td>
-                            <td className="px-3 py-2 text-slate-700 dark:text-slate-200">
-                              {d.reason_code ? `${d.reason_code}: ` : ''}{d.reason || 'Write-off'}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2 text-right font-mono font-semibold text-rose-700 dark:text-rose-400">
-                              -{fmtQty(d.quantity)}
-                            </td>
-                            {canReadCosts && (
-                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-slate-700 dark:text-slate-200">
-                                {fmtMoney(d.value)}
-                              </td>
-                            )}
+                  {isMobileLayout ? (
+                    <div className="record-card-list">
+                      {stock.damages.map((d: any) => (
+                        <MobileRecordCard
+                          key={d.id}
+                          title={`${d.reason_code ? `${d.reason_code}: ` : ''}${d.reason || 'Write-off'}`}
+                          subtitle={fmtDate(d.damage_date)}
+                          amount={`-${fmtQty(d.quantity)}`}
+                          amountLabel="Qty"
+                          fields={canReadCosts ? [{ label: 'Value', value: fmtMoney(d.value), mono: true }] : []}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-rose-200/70 dark:border-rose-500/20">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-rose-50/70 text-[11px] font-semibold uppercase tracking-wider text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
+                          <tr>
+                            <th className="px-3 py-2">Date</th>
+                            <th className="px-3 py-2">Reason</th>
+                            <th className="px-3 py-2 text-right">Qty</th>
+                            {canReadCosts && <th className="px-3 py-2 text-right">Value</th>}
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-rose-100 dark:divide-rose-500/10">
+                          {stock.damages.map((d: any) => (
+                            <tr key={d.id}>
+                              <td className="whitespace-nowrap px-3 py-2 text-slate-600 dark:text-slate-300">
+                                {fmtDate(d.damage_date)}
+                              </td>
+                              <td className="px-3 py-2 text-slate-700 dark:text-slate-200">
+                                {d.reason_code ? `${d.reason_code}: ` : ''}{d.reason || 'Write-off'}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono font-semibold text-rose-700 dark:text-rose-400">
+                                -{fmtQty(d.quantity)}
+                              </td>
+                              {canReadCosts && (
+                                <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-slate-700 dark:text-slate-200">
+                                  {fmtMoney(d.value)}
+                                </td>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1165,7 +1219,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
           {activeTab === 'consumption' && capabilities.itemType === 'raw_material' && (
             <div className="space-y-4">
               {consumption?.summary && (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 min-[600px]:grid-cols-4">
                   <MiniStat label="Planned Usage" value={`${fmtQty(consumption.summary.totalPlanned)} ${item.usageUnit}`} />
                   <MiniStat label="Issued" value={`${fmtQty(consumption.summary.totalIssued)} ${item.usageUnit}`} />
                   <MiniStat label="Returned" value={`${fmtQty(consumption.summary.totalReturned)} ${item.usageUnit}`} />
@@ -1183,6 +1237,40 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                   title="No production consumption recorded"
                   description="When this raw material is allocated or issued to press jobs, planned vs. actual consumption and variance will appear here."
                 />
+              ) : isMobileLayout ? (
+                <div className="record-card-list">
+                  {consumption.jobs.map((j: any, idx: number) => {
+                    const v = Number(j.variance_qty ?? 0);
+                    return (
+                      <MobileRecordCard
+                        key={j.id ?? j.job_id ?? idx}
+                        title={
+                          j.job_number ? (
+                            <RecordNumberLink
+                              number={j.job_number}
+                              onClick={() => navRef(j.job_number, 'printing_job', j.job_id)}
+                            />
+                          ) : (
+                            `#${j.job_id}`
+                          )
+                        }
+                        badge={
+                          <StatusBadge tone={fmtStatusTone(j.status || j.job_status)}>
+                            {String(j.status || j.job_status || 'open').replace(/_/g, ' ')}
+                          </StatusBadge>
+                        }
+                        amount={v > 0 ? `+${fmtQty(v)}` : fmtQty(v)}
+                        amountLabel="Variance"
+                        fields={[
+                          { label: 'Planned', value: fmtQty(j.planned_usage_qty), mono: true },
+                          { label: 'Issued', value: fmtQty(j.issued_usage_qty), mono: true },
+                          { label: 'Returned', value: fmtQty(j.returned_usage_qty), mono: true },
+                          ...(canReadCosts ? [{ label: 'Planned Cost', value: fmtMoney(j.planned_total_cost), mono: true }] : []),
+                        ]}
+                      />
+                    );
+                  })}
+                </div>
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                   <table className="w-full text-left text-xs">
@@ -1251,6 +1339,28 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                   title="Not referenced in any BOM"
                   description="Printed products and services that include this raw material in their Bill of Materials will be listed here."
                 />
+              ) : isMobileLayout ? (
+                <div className="record-card-list">
+                  {bomWhereUsed.map((wu, idx) => (
+                    <MobileRecordCard
+                      key={`${wu.parentItemId}-${wu.parentVariantId ?? 'base'}-${idx}`}
+                      onClick={() => onSelectItem(wu.parentItemId)}
+                      title={`${wu.parentName}${wu.variantName ? ` (${wu.variantName})` : ''}`}
+                      subtitle={wu.variantSku || wu.parentSku}
+                      badge={
+                        <StatusBadge tone={wu.isActive ? 'success' : 'neutral'}>
+                          {wu.isActive ? 'Active' : 'Inactive'}
+                        </StatusBadge>
+                      }
+                      amount={`${fmtQty(wu.quantityPerUnit, 4)} ${item.usageUnit}`}
+                      amountLabel="Qty / unit"
+                      fields={[
+                        { label: 'Type', value: wu.parentType === 'printed_product' ? 'Printed Product' : 'Service' },
+                        ...(wu.notes ? [{ label: 'Notes', value: wu.notes }] : []),
+                      ]}
+                    />
+                  ))}
+                </div>
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                   <table className="w-full text-left text-xs">
@@ -1393,6 +1503,31 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                           : 'This service currently has no attached material components.'
                     }
                   />
+                ) : isMobileLayout ? (
+                  <div className="space-y-3">
+                    <div className="record-card-list">
+                      {displayedComponents.map((c: any) => (
+                        <MobileRecordCard
+                          key={c.id ?? `${selectedBomTarget}-${c.raw_material_item_id}`}
+                          onClick={c.raw_material_item_id ? () => onSelectItem(Number(c.raw_material_item_id)) : undefined}
+                          title={c.raw_material_name || c.name}
+                          subtitle={c.raw_material_sku || c.sku}
+                          amount={canReadCosts ? fmtMoney(c.extended_unit_cost) : `${fmtQty(c.quantity_per_unit, 4)} ${c.usage_unit || c.raw_material_usage_unit || 'Unit'}`}
+                          amountLabel={canReadCosts ? 'Extended cost' : 'Qty / unit'}
+                          fields={[
+                            { label: 'Qty / unit', value: `${fmtQty(c.quantity_per_unit, 4)} ${c.usage_unit || c.raw_material_usage_unit || c.purchase_unit || 'Unit'}`, mono: true },
+                            ...(canReadCosts ? [{ label: 'Unit cost', value: fmtMoney(c.raw_material_usage_unit_cost ?? c.raw_material_unit_cost ?? c.raw_material_avg_cost), mono: true }] : []),
+                          ]}
+                        />
+                      ))}
+                    </div>
+                    {canReadCosts && (
+                      <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-2.5 text-xs font-semibold dark:border-white/[0.1] dark:bg-white/[0.04]">
+                        <span className="text-slate-700 dark:text-slate-200">Total BOM Roll-Up Cost</span>
+                        <span className="font-mono text-slate-900 dark:text-white">{fmtMoney(displayedRollupCost)}</span>
+                      </div>
+                    )}
+                  </div>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                     <table className="w-full text-left text-xs">
@@ -1494,6 +1629,20 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     title="No supplier history yet"
                     description="Vendors that bill this SKU will appear here with cumulative volume and spend."
                   />
+                ) : isMobileLayout ? (
+                  <div className="record-card-list">
+                    {purchasing.vendors.map((v: any) => (
+                      <MobileRecordCard
+                        key={v.vendorId}
+                        onClick={() => openVendor(Number(v.vendorId))}
+                        title={v.vendorName}
+                        subtitle={`${v.orders} bills · Last ${fmtDate(v.lastPurchaseDate)}`}
+                        amount={canReadCosts ? fmtMoney(v.totalValue) : fmtQty(v.totalQuantity)}
+                        amountLabel={canReadCosts ? 'Total spend' : 'Total qty'}
+                        fields={[{ label: 'Total qty', value: fmtQty(v.totalQuantity), mono: true }]}
+                      />
+                    ))}
+                  </div>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                     <table className="w-full text-left text-xs">
@@ -1540,6 +1689,28 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     title="No purchase orders"
                     description="Purchase orders containing this item will appear here."
                   />
+                ) : isMobileLayout ? (
+                  <div className="record-card-list">
+                    {purchasing.purchaseOrders.map((po: any, idx: number) => (
+                      <MobileRecordCard
+                        key={`${po.poId}-${idx}`}
+                        title={
+                          <RecordNumberLink
+                            number={po.poNumber}
+                            onClick={() => navRef(po.poNumber, 'purchase_order', po.poId)}
+                          />
+                        }
+                        subtitle={`${po.vendorName} · ${fmtDate(po.poDate)}`}
+                        badge={<StatusBadge tone={fmtStatusTone(po.status)}>{po.status}</StatusBadge>}
+                        amount={canReadCosts ? fmtMoney(po.amount) : `${fmtQty(po.receivedQty)}/${fmtQty(po.quantity)}`}
+                        amountLabel={canReadCosts ? 'Amount' : 'Received'}
+                        fields={[
+                          { label: 'Ordered', value: fmtQty(po.quantity), mono: true },
+                          { label: 'Received', value: fmtQty(po.receivedQty), mono: true },
+                        ]}
+                      />
+                    ))}
+                  </div>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                     <table className="w-full text-left text-xs">
@@ -1597,6 +1768,20 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     title="No goods receipts"
                     description="Warehouse receipts against purchase orders for this item will appear here."
                   />
+                ) : isMobileLayout ? (
+                  <div className="record-card-list">
+                    {purchasing.goodsReceipts.map((gr: any, idx: number) => (
+                      <MobileRecordCard
+                        key={`${gr.receiptId}-${idx}`}
+                        title={gr.receiptNumber}
+                        subtitle={`${gr.vendorName} · ${fmtDate(gr.receiptDate)}`}
+                        badge={<StatusBadge tone={fmtStatusTone(gr.status)}>{gr.status}</StatusBadge>}
+                        amount={fmtQty(gr.quantityReceived)}
+                        amountLabel="Received"
+                        fields={canReadCosts ? [{ label: 'Unit cost', value: fmtMoney(gr.unitCost), mono: true }] : []}
+                      />
+                    ))}
+                  </div>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                     <table className="w-full text-left text-xs">
@@ -1641,6 +1826,28 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     title="No vendor bills"
                     description="Posted vendor bills referencing this item will appear here."
                   />
+                ) : isMobileLayout ? (
+                  <div className="record-card-list">
+                    {purchasing.bills.map((b: any, idx: number) => (
+                      <MobileRecordCard
+                        key={`${b.bill_id}-${idx}`}
+                        title={
+                          <RecordNumberLink
+                            number={b.bill_number}
+                            onClick={() => navRef(b.bill_number, 'bill', b.bill_id)}
+                          />
+                        }
+                        subtitle={`${b.vendor_name} · ${fmtDate(b.bill_date)}`}
+                        badge={<StatusBadge tone={fmtStatusTone(b.bill_status)}>{b.bill_status}</StatusBadge>}
+                        amount={canReadCosts ? fmtMoney(b.line_amount) : fmtQty(b.quantity)}
+                        amountLabel={canReadCosts ? 'Amount' : 'Qty'}
+                        fields={[
+                          { label: 'Qty', value: fmtQty(b.quantity), mono: true },
+                          ...(canReadCosts ? [{ label: 'Unit cost', value: fmtMoney(b.unit_cost), mono: true }] : []),
+                        ]}
+                      />
+                    ))}
+                  </div>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                     <table className="w-full text-left text-xs">
@@ -1704,6 +1911,32 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                   title="No production work orders yet"
                   description="Work orders and press jobs created for this item will appear here with BOM snapshots and delivery progress."
                 />
+              ) : isMobileLayout ? (
+                <div className="record-card-list">
+                  {productionHistory.map(wo => (
+                    <MobileRecordCard
+                      key={wo.id}
+                      title={
+                        <RecordNumberLink
+                          number={wo.workOrderNumber}
+                          onClick={() => navRef(wo.workOrderNumber, 'work_order', wo.id)}
+                        />
+                      }
+                      subtitle={`${wo.customerName} · Due ${fmtDate(wo.dueDate)}`}
+                      badge={
+                        <StatusBadge tone={fmtStatusTone(wo.status)}>
+                          {String(wo.status || '').replace(/_/g, ' ')}
+                        </StatusBadge>
+                      }
+                      amount={`${fmtQty(wo.quantityCompleted)}/${fmtQty(wo.quantityOrdered)}`}
+                      amountLabel="Completed"
+                      fields={[
+                        { label: 'Outstanding', value: fmtQty(wo.quantityOutstanding), mono: true },
+                        { label: 'Press Job', value: wo.printingJobNumber || '—', mono: true },
+                      ]}
+                    />
+                  ))}
+                </div>
               ) : (
                 <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                   <table className="w-full text-left text-xs">
@@ -1806,6 +2039,36 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     title="No invoices recorded"
                     description="Customer invoices and sales receipts containing this item will appear here."
                   />
+                ) : isMobileLayout ? (
+                  <div className="record-card-list">
+                    {salesHistory.map((s: any, idx: number) => (
+                      <MobileRecordCard
+                        key={`${s.invoiceId}-${idx}`}
+                        title={
+                          <RecordNumberLink
+                            number={s.invoiceNumber}
+                            onClick={() => {
+                              openInvoiceRecord({
+                                invoiceId: s.invoiceId,
+                                invoiceNumber: s.invoiceNumber,
+                                mode: 'workspace',
+                              });
+                              setCurrentView('invoices');
+                            }}
+                          />
+                        }
+                        subtitle={`${s.customerName} · ${fmtDate(s.invoiceDate)}`}
+                        badge={<StatusBadge tone={fmtStatusTone(s.status)}>{s.status}</StatusBadge>}
+                        amount={fmtMoney(s.amount)}
+                        amountLabel="Amount"
+                        fields={[
+                          { label: 'Qty', value: fmtQty(s.quantity), mono: true },
+                          { label: 'Rate', value: fmtMoney(s.rate), mono: true },
+                          ...(canReadCosts ? [{ label: 'Cost', value: fmtMoney(s.totalCost), mono: true }] : []),
+                        ]}
+                      />
+                    ))}
+                  </div>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                     <table className="w-full text-left text-xs">
@@ -1874,6 +2137,25 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     title="No quotations recorded"
                     description="Customer quotations referencing this item will appear here."
                   />
+                ) : isMobileLayout ? (
+                  <div className="record-card-list">
+                    {quoteHistory.map((q: any) => (
+                      <MobileRecordCard
+                        key={q.quoteId}
+                        title={
+                          <RecordNumberLink
+                            number={q.quoteNumber}
+                            onClick={() => navRef(q.quoteNumber, 'quote', q.quoteId)}
+                          />
+                        }
+                        subtitle={`${q.customerName} · Valid until ${fmtDate(q.validUntil)}`}
+                        badge={<StatusBadge tone={fmtStatusTone(q.status)}>{q.status}</StatusBadge>}
+                        amount={fmtMoney(q.lineAmount)}
+                        amountLabel="Line amount"
+                        fields={[{ label: 'Qty', value: fmtQty(q.quantity), mono: true }]}
+                      />
+                    ))}
+                  </div>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
                     <table className="w-full text-left text-xs">
@@ -1925,7 +2207,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
           {/* TAB: PROFITABILITY & PRICING (printed_product & printing_service) */}
           {activeTab === 'profitability' && capabilities.directSaleEligible && profitability && (
             <div className="space-y-5">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-2">
                 <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4 dark:border-white/[0.08] dark:bg-white/[0.02]">
                   <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
                     <TrendingUp className="h-3.5 w-3.5" />

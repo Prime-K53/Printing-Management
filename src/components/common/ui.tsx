@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Inbox,
   Info,
   Loader2,
@@ -15,6 +16,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { DESIGN_TOKENS, type IconSizeToken } from '../../design-system/tokens';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 /**
  * Prime Printing ERP — Unified Design System Component Primitives (Standards 01–10)
@@ -476,7 +478,7 @@ export function Tabs<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={`inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-100/80 p-1 dark:border-white/[0.08] dark:bg-white/[0.04] ${className}`}
+      className={`inline-flex max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100/80 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-[900px]:flex-wrap dark:border-white/[0.08] dark:bg-white/[0.04] ${className}`}
     >
       {tabs.map((tab, index) => {
         const selected = tab.id === value;
@@ -548,7 +550,7 @@ export const PageShell: React.FC<{
   children: React.ReactNode;
   className?: string;
 }> = ({ children, className = '' }) => (
-  <div className={`page-shell mx-auto w-full max-w-[1440px] space-y-6 px-4 py-5 sm:px-6 sm:py-6 lg:px-8 ${className}`}>
+  <div className={`page-shell mx-auto w-full max-w-[1440px] space-y-4 min-[600px]:space-y-6 px-3 py-3 min-[600px]:px-5 min-[600px]:py-5 min-[1200px]:px-8 ${className}`}>
     {children}
   </div>
 );
@@ -1079,9 +1081,10 @@ interface ModalShellProps {
   className?: string;
   /**
    * `pos` is reserved for full-screen terminals that need a neutral shell;
-   * standard dialogs inherit the shared `.modal-themed` treatment.
+   * `sheet` docks near the bottom edge on mobile viewports;
+   * `standard` dialogs inherit the shared `.modal-themed` treatment and go fullscreen on phones (unless size="sm").
    */
-  variant?: 'standard' | 'pos';
+  variant?: 'standard' | 'pos' | 'sheet';
   /**
    * Optional guard consulted before the modal closes via Escape, overlay click
    * or the close button. Return `false` (or Promise<false>) to keep the modal
@@ -1174,10 +1177,27 @@ export const ModalShell: React.FC<ModalShellProps> = ({
 
   if (!open) return null;
 
+  const isCompactMobile = variant === 'standard' && size === 'sm';
+  const backdropAlignClass =
+    variant === 'sheet'
+      ? 'items-end p-0 min-[600px]:items-start min-[600px]:p-6 min-[900px]:p-8'
+      : isCompactMobile
+      ? 'items-center p-3 min-[600px]:items-start min-[600px]:p-6 min-[900px]:p-8'
+      : 'items-stretch p-0 min-[600px]:items-start min-[600px]:p-6 min-[900px]:p-8';
+
+  const mobilePanelModeClass =
+    variant === 'sheet'
+      ? 'modal-sheet-mobile max-h-[92dvh] rounded-t-2xl min-[600px]:rounded-2xl'
+      : isCompactMobile
+      ? 'modal-compact-mobile max-h-[calc(100dvh-24px)] rounded-2xl min-[600px]:max-h-[92dvh]'
+      : variant === 'pos'
+      ? 'h-[100dvh] max-h-[100dvh] rounded-none min-[600px]:h-auto min-[600px]:max-h-[92dvh] min-[600px]:rounded-2xl'
+      : 'modal-fullscreen-mobile h-[100dvh] max-h-[100dvh] rounded-none border-0 min-[600px]:h-auto min-[600px]:max-h-[92dvh] min-[600px]:rounded-2xl min-[600px]:border';
+
   return (
     <div
       data-modal-variant={variant}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-sm sm:p-6 md:p-8"
+      className={`fixed inset-0 z-50 flex justify-center overflow-y-auto bg-slate-950/60 backdrop-blur-sm ${backdropAlignClass}`}
       onMouseDown={e => {
         if (e.target === e.currentTarget) void requestCloseRef.current();
       }}
@@ -1188,7 +1208,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`animate-modal-enter relative flex max-h-[92vh] w-full ${widthClass[size]} flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xl outline-none dark:border-white/[0.08] dark:bg-slate-900 ${variant !== 'pos' ? 'modal-themed' : ''} ${className}`}
+        className={`animate-modal-enter relative flex w-full ${widthClass[size]} flex-col overflow-hidden border border-slate-200/80 bg-white shadow-2xl outline-none dark:border-white/[0.08] dark:bg-slate-900 ${variant !== 'pos' ? 'modal-themed' : ''} ${mobilePanelModeClass} ${className}`}
       >
         {children}
       </div>
@@ -1222,8 +1242,8 @@ export const ModalHeader: React.FC<ModalHeaderProps> = ({
     slate: 'bg-slate-100 text-slate-600 ring-slate-200 dark:bg-white/[0.06] dark:text-slate-300 dark:ring-white/10',
   };
   return (
-    <div className="modal-head flex shrink-0 items-start justify-between gap-3 border-b border-slate-200/80 bg-white px-5 py-4 dark:border-white/[0.06] dark:bg-slate-900">
-      <div className="flex min-w-0 items-start gap-3">
+    <div className="modal-head flex shrink-0 items-start justify-between gap-3 border-b border-slate-200/80 bg-white px-4 py-3.5 min-[600px]:px-5 min-[600px]:py-4 dark:border-white/[0.06] dark:bg-slate-900">
+      <div className="flex min-w-0 items-start gap-2.5 min-[600px]:gap-3">
         {icon && (
           <span
             className={`head-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${toneClass[tone]}`}
@@ -1233,7 +1253,7 @@ export const ModalHeader: React.FC<ModalHeaderProps> = ({
           </span>
         )}
         <div className="min-w-0">
-          <h2 id={titleId} className="truncate text-lg font-semibold leading-tight tracking-tight text-slate-900 dark:text-white">
+          <h2 id={titleId} className="truncate text-base min-[600px]:text-lg font-semibold leading-tight tracking-tight text-slate-900 dark:text-white">
             {title}
           </h2>
           {subtitle && (
@@ -1247,7 +1267,7 @@ export const ModalHeader: React.FC<ModalHeaderProps> = ({
         type="button"
         onClick={onClose}
         aria-label="Close dialog"
-        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+        className="inline-flex h-10 w-10 min-[600px]:h-8 min-[600px]:w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
       >
         <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
       </button>
@@ -1288,12 +1308,16 @@ export const ModalFooter: React.FC<ModalFooterProps> = ({
   };
   const showDefaultActions = Boolean(onCancel);
   return (
-    <div className="modal-foot flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 bg-slate-50/60 px-5 py-3.5 dark:border-white/[0.06] dark:bg-white/[0.02]">
-      <div className="min-w-0">{left}</div>
-      <div className="flex items-center gap-2">
+    <div className="modal-foot flex shrink-0 flex-col-reverse items-stretch gap-2.5 border-t border-slate-200/70 bg-slate-50/60 px-4 py-3 min-[600px]:flex-row min-[600px]:flex-wrap min-[600px]:items-center min-[600px]:justify-between min-[600px]:gap-3 min-[600px]:px-5 min-[600px]:py-3.5 dark:border-white/[0.06] dark:bg-white/[0.02]">
+      {left ? <div className="min-w-0 text-center min-[600px]:text-left">{left}</div> : <div className="hidden min-[600px]:block" />}
+      <div className="flex w-full flex-wrap items-center justify-end gap-2 min-[600px]:w-auto">
         {right}
         {showDefaultActions && (
-          <button type="button" onClick={onCancel} className="btn btn-secondary modal-btn-secondary">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial"
+          >
             Cancel
           </button>
         )}
@@ -1304,7 +1328,7 @@ export const ModalFooter: React.FC<ModalFooterProps> = ({
             onClick={onSubmit}
             disabled={disabled || busy}
             aria-busy={busy || undefined}
-            className={submitClass[tone]}
+            className={`${submitClass[tone]} flex-1 min-[600px]:flex-initial`}
           >
             {busy ? (
               <>
@@ -1333,13 +1357,13 @@ interface ModalBodyProps {
 export const ModalBody: React.FC<ModalBodyProps> = ({ children, className = '', columns = 1 }) => {
   const colClass =
     columns === 2
-      ? 'lg:grid-cols-[1fr_320px]'
+      ? 'min-[900px]:grid-cols-[1fr_320px]'
       : columns === 3
-      ? 'lg:grid-cols-[1fr_320px_280px]'
+      ? 'min-[900px]:grid-cols-[1fr_320px_280px]'
       : '';
   return (
-    <div className={`flex-1 overflow-y-auto ${className}`}>
-      <div className={`grid gap-5 p-5 ${colClass}`}>{children}</div>
+    <div className={`flex-1 overflow-y-auto overscroll-contain ${className}`}>
+      <div className={`grid gap-4 p-3.5 min-[600px]:gap-5 min-[600px]:p-5 ${colClass}`}>{children}</div>
     </div>
   );
 };
@@ -1504,26 +1528,237 @@ export interface DataTableProps {
   /** When set, render the shared EmptyState instead of the table. */
   emptyTitle?: string;
   emptyDescription?: string;
+  emptyAction?: React.ReactNode;
+  /** Optional mobile card presentation rendered automatically below 768px. */
+  mobileCards?: React.ReactNode;
   className?: string;
 }
 
 /**
  * DataTable — standardized table shell (Standard 04/05/07/09): horizontal
- * scroll on narrow viewports, consistent `.data-table` styling, and shared
- * loading/empty states. Wrap `<thead>`/`<tbody>` as children.
+ * scroll on narrow tablet viewports, structured card presentation below 768px
+ * when `mobileCards` is provided, consistent `.data-table` styling, and shared
+ * loading/empty states.
  */
 export const DataTable: React.FC<DataTableProps> = ({
   children,
   loading,
   emptyTitle,
   emptyDescription,
+  emptyAction,
+  mobileCards,
   className,
 }) => {
+  const { width } = useResponsiveHeader();
   if (loading) return <LoadingState rows={6} />;
-  if (emptyTitle) return <EmptyState title={emptyTitle} description={emptyDescription} />;
+  if (emptyTitle) return <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />;
+  if (mobileCards && width < 768) {
+    return <div className="record-card-list">{mobileCards}</div>;
+  }
   return (
     <div className={`overflow-x-auto ${className || ''}`}>
       <table className="data-table w-full">{children}</table>
     </div>
   );
 };
+
+export interface MobileRecordField {
+  label: string;
+  value: React.ReactNode;
+  mono?: boolean;
+  fullWidth?: boolean;
+}
+
+export interface MobileRecordCardProps {
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  badge?: React.ReactNode;
+  amount?: React.ReactNode;
+  amountLabel?: string;
+  fields?: ReadonlyArray<MobileRecordField>;
+  details?: React.ReactNode;
+  detailsLabel?: string;
+  selected?: boolean;
+  onToggleSelect?: () => void;
+  selectLabel?: string;
+  onClick?: () => void;
+  actions?: React.ReactNode;
+  footerMeta?: React.ReactNode;
+  recordId?: string | number;
+  className?: string;
+}
+
+/**
+ * Structured mobile record card rendered below 768px in place of dense desktop tables.
+ * Preserves selection checkboxes, primary financial amounts, badges, key metadata,
+ * optional expandable details, and action menus without horizontal overflow.
+ */
+export const MobileRecordCard: React.FC<MobileRecordCardProps> = ({
+  title,
+  subtitle,
+  badge,
+  amount,
+  amountLabel,
+  fields,
+  details,
+  detailsLabel = 'Details',
+  selected = false,
+  onToggleSelect,
+  selectLabel = 'Select record',
+  onClick,
+  actions,
+  footerMeta,
+  recordId,
+  className = '',
+}) => {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <article
+      data-selected={selected ? 'true' : undefined}
+      data-record-id={recordId}
+      className={`record-card ${onClick ? 'cursor-pointer' : ''} ${className}`}
+      onClick={onClick}
+    >
+      <div className="record-card-top">
+        <div className="record-card-identity">
+          {onToggleSelect && (
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={onToggleSelect}
+              onClick={e => e.stopPropagation()}
+              aria-label={selectLabel}
+              className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+            />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="record-card-title">{title}</div>
+              {badge}
+            </div>
+            {subtitle && <div className="record-card-subtitle">{subtitle}</div>}
+          </div>
+        </div>
+        {(amount !== undefined || amountLabel) && (
+          <div className="record-card-amount-wrap">
+            {amount !== undefined && <div className="record-card-amount">{amount}</div>}
+            {amountLabel && <div className="record-card-amount-label">{amountLabel}</div>}
+          </div>
+        )}
+      </div>
+
+      {fields && fields.length > 0 && (
+        <div className="record-card-meta-grid">
+          {fields.map((field, index) => (
+            <div
+              key={`${field.label}-${index}`}
+              className={`record-card-meta-item ${field.fullWidth ? 'col-span-2' : ''}`}
+            >
+              <div className="record-card-meta-label">{field.label}</div>
+              <div className={`record-card-meta-value ${field.mono ? 'font-mono tabular-nums' : ''}`}>
+                {field.value}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {details && (
+        <div onClick={e => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={() => setExpanded(v => !v)}
+            aria-expanded={expanded}
+            className="inline-flex min-h-[32px] items-center gap-1 text-2xs font-semibold text-brand-700 hover:underline dark:text-brand-300"
+          >
+            <ChevronRight
+              className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{expanded ? `Hide ${detailsLabel.toLowerCase()}` : detailsLabel}</span>
+          </button>
+          {expanded && (
+            <div className="mt-2 rounded-lg border border-slate-200/80 bg-slate-50/70 p-2.5 text-caption text-slate-700 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-slate-300">
+              {details}
+            </div>
+          )}
+        </div>
+      )}
+
+      {(footerMeta || actions) && (
+        <div className="record-card-footer" onClick={e => e.stopPropagation()}>
+          <div className="min-w-0 text-2xs text-slate-500 dark:text-slate-400">{footerMeta}</div>
+          {actions && <div className="flex flex-wrap items-center justify-end gap-1.5">{actions}</div>}
+        </div>
+      )}
+    </article>
+  );
+};
+
+export interface ResponsiveDataViewProps<T> {
+  items: ReadonlyArray<T>;
+  getKey: (item: T) => string | number;
+  loading?: boolean;
+  emptyTitle?: string;
+  emptyDescription?: string;
+  emptyAction?: React.ReactNode;
+  renderTableHeader: () => React.ReactNode;
+  renderTableRow: (item: T) => React.ReactNode;
+  renderMobileCard: (item: T) => React.ReactNode;
+  tableClassName?: string;
+  mobileClassName?: string;
+  /** Override mobile card breakpoint (< 768px by default). */
+  isMobile?: boolean;
+}
+
+/**
+ * Dual-mode data presenter: renders structured mobile record cards on narrow
+ * viewports (< 768px) and preserves full multi-column data tables on tablets (>= 768px)
+ * and desktops.
+ */
+export function ResponsiveDataView<T>({
+  items,
+  getKey,
+  loading,
+  emptyTitle = 'No records found',
+  emptyDescription,
+  emptyAction,
+  renderTableHeader,
+  renderTableRow,
+  renderMobileCard,
+  tableClassName = '',
+  mobileClassName = '',
+  isMobile,
+}: ResponsiveDataViewProps<T>) {
+  const { width } = useResponsiveHeader();
+  const showMobileCards = isMobile ?? width < 768;
+
+  if (loading) return <LoadingState rows={6} />;
+  if (items.length === 0) {
+    return <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />;
+  }
+
+  if (showMobileCards) {
+    return (
+      <div className={`record-card-list ${mobileClassName}`}>
+        {items.map(item => (
+          <React.Fragment key={getKey(item)}>{renderMobileCard(item)}</React.Fragment>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className={`overflow-x-auto ${tableClassName}`}>
+      <table className="data-table w-full">
+        <thead>{renderTableHeader()}</thead>
+        <tbody>
+          {items.map(item => (
+            <React.Fragment key={getKey(item)}>{renderTableRow(item)}</React.Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

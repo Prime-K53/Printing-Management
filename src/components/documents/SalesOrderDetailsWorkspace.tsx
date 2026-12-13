@@ -32,10 +32,12 @@ import {
   Button,
   EmptyState,
   InlineAlert,
+  MobileRecordCard,
   StatusBadge,
   Tabs,
   type TabOption,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   WorkspaceApprovalsCard,
   WorkspaceAttachmentsCard,
@@ -89,6 +91,8 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
   moreActionsNode,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const { width: viewportWidth } = useResponsiveHeader();
+  const isMobileView = viewportWidth < 768;
   const [activeTab, setActiveTab] = useState<SoTabId>('items');
   const [sendOpen, setSendOpen] = useState(false);
 
@@ -418,7 +422,7 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
         </div>
 
         {/* KPI Strip */}
-        <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="mt-4 grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 min-[900px]:grid-cols-4">
           <WorkspaceKpiTile
             label="Order Value"
             value={fmtMoney(totals?.total)}
@@ -463,7 +467,7 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
       )}
 
       {/* Customer & Financial Summary Grid */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 min-[900px]:grid-cols-3">
         <div className="rounded-xl border border-slate-200/80 bg-white p-4 dark:border-white/[0.08] dark:bg-slate-900/60">
           <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
             <Building2 className="h-3.5 w-3.5" />
@@ -600,35 +604,67 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
 
         <div className="p-4">
           {activeTab === 'items' && (
-            <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-              <table className="w-full text-left text-xs">
-                <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                  <tr>
-                    <th className="px-3">Item / Description</th>
-                    <th className="px-3">Fulfilment</th>
-                    <th className="px-3 text-right">Ordered</th>
-                    <th className="px-3 text-right">Reserved</th>
-                    <th className="px-3 text-right">In Prod</th>
-                    <th className="px-3 text-right">Delivered</th>
-                    <th className="px-3 text-right">Invoiced</th>
-                    <th className="px-3 text-right">Rate</th>
-                    {permissions.canReadCosts && <th className="px-3 text-right">Unit Cost</th>}
-                    <th className="px-3 text-right">Amount</th>
-                    <th className="px-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                  {lines.length === 0 ? (
+            lines.length === 0 ? (
+              <div className="rounded-lg border border-slate-200/80 px-3 py-8 text-center text-xs text-slate-500 dark:border-white/[0.08]">
+                No line items on this sales order.
+              </div>
+            ) : isMobileView ? (
+              <div className="record-card-list">
+                {lines.map((l: any) => (
+                  <MobileRecordCard
+                    key={l.id}
+                    title={
+                      l.itemId ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openInventoryRecord({ recordId: l.itemId, recordNumber: l.itemSku });
+                            setCurrentView('inventory');
+                          }}
+                          className="text-left font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                        >
+                          {l.itemSku ? `${l.itemSku} · ` : ''}
+                          {l.description}
+                        </button>
+                      ) : (
+                        l.description
+                      )
+                    }
+                    subtitle={humanizeStatus(l.fulfillmentType)}
+                    badge={<StatusBadge tone={docStatusTone(l.status)}>{humanizeStatus(l.status)}</StatusBadge>}
+                    amount={fmtMoney(l.amount)}
+                    fields={[
+                      { label: 'Ordered', value: fmtQty(l.quantity), mono: true },
+                      { label: 'Delivered', value: fmtQty(l.qtyDelivered), mono: true },
+                      { label: 'Invoiced', value: fmtQty(l.qtyInvoiced), mono: true },
+                      { label: 'Rate', value: fmtMoney(l.rate), mono: true },
+                      ...(permissions.canReadCosts
+                        ? [{ label: 'Unit Cost', value: l.unitCost != null ? fmtMoney(l.unitCost) : '—', mono: true }]
+                        : []),
+                    ]}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
+                <table className="w-full text-left text-xs">
+                  <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
                     <tr>
-                      <td
-                        colSpan={permissions.canReadCosts ? 11 : 10}
-                        className="px-3 py-8 text-center text-slate-500"
-                      >
-                        No line items on this sales order.
-                      </td>
+                      <th className="px-3">Item / Description</th>
+                      <th className="px-3">Fulfilment</th>
+                      <th className="px-3 text-right">Ordered</th>
+                      <th className="px-3 text-right">Reserved</th>
+                      <th className="px-3 text-right">In Prod</th>
+                      <th className="px-3 text-right">Delivered</th>
+                      <th className="px-3 text-right">Invoiced</th>
+                      <th className="px-3 text-right">Rate</th>
+                      {permissions.canReadCosts && <th className="px-3 text-right">Unit Cost</th>}
+                      <th className="px-3 text-right">Amount</th>
+                      <th className="px-3">Status</th>
                     </tr>
-                  ) : (
-                    lines.map((l: any) => (
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                    {lines.map((l: any) => (
                       <tr key={l.id} className="min-h-9 hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
                         <td className="px-3 py-2">
                           <div className="font-medium text-slate-900 dark:text-white">
@@ -700,11 +736,11 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
                           </StatusBadge>
                         </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
           )}
 
           {activeTab === 'fulfilment' && (

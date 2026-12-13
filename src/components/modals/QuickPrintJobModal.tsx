@@ -163,7 +163,7 @@ export const QuickPrintJobModal: React.FC<{
       onClose={onClose}
       size="3xl"
       titleId="quick-print-line-title"
-      className="!max-w-[860px]"
+      className="min-[600px]:!max-w-[860px]"
     >
       <ModalHeader
         title="Quick Photocopy / Quick Print"
@@ -173,7 +173,7 @@ export const QuickPrintJobModal: React.FC<{
         titleId="quick-print-line-title"
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 min-[600px]:p-5">
         {rawMaterials.length === 0 ? (
           <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-body text-amber-800 dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -183,7 +183,7 @@ export const QuickPrintJobModal: React.FC<{
             </span>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_272px]">
+          <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_272px]">
             <div className="space-y-3">
               <div>
                 <label className="app-label">Job type</label>
@@ -205,7 +205,7 @@ export const QuickPrintJobModal: React.FC<{
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_130px]">
+              <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-[minmax(0,1fr)_130px]">
                 <div>
                   <label className="app-label">Description</label>
                   <input
@@ -228,7 +228,7 @@ export const QuickPrintJobModal: React.FC<{
                 </div>
               </div>
 
-              <div className={jobType === 'type_and_printing' ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-2 gap-3'}>
+              <div className={jobType === 'type_and_printing' ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-1 gap-3 min-[360px]:grid-cols-2'}>
                 <div>
                   <label className="app-label">Number of Pages</label>
                   <input
@@ -272,7 +272,7 @@ export const QuickPrintJobModal: React.FC<{
                 . Change these in Settings → Print Desk Pricing Defaults.
               </p>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
                 <div>
                   <label className="app-label">Print side</label>
                   <select

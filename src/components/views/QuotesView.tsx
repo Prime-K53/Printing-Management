@@ -32,7 +32,7 @@ import {
   Send,
   ShoppingCart,
 } from 'lucide-react';
-import { Button, EmptyState, InlineAlert, LoadingState, PageHeader, PageShell } from '../common/ui';
+import { Button, EmptyState, InlineAlert, LoadingState, MobileRecordCard, PageHeader, PageShell, StatusBadge } from '../common/ui';
 import { RowActionMenu, RowActionItem } from '../common/RowActionMenu';
 import { TableSelectionBar } from '../common/TableSelectionBar';
 import { NewInvoiceModal } from '../modals/NewInvoiceModal';
@@ -40,6 +40,7 @@ import { SendDocumentModal } from '../modals/SendDocumentModal';
 import { QuoteDetailsWorkspace } from './QuoteDetailsWorkspace';
 import { openQuotationPreview, downloadQuotationPdf } from './quotationDocument';
 import { STATUS_TONE, statusLabel } from './quoteEditorParts';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 /**
  * Quotations list view. A single click on a row opens the dedicated
  * Quotation Details Workspace (in place of the list, so filters, search and
@@ -49,6 +50,8 @@ import { STATUS_TONE, statusLabel } from './quoteEditorParts';
 export const QuotesView: React.FC = () => {
   const { companyProfile, triggerShortcutNotice, openPrimePreview, setCurrentView } = useAccounting();
   const { hasPermission } = useAuth();
+  const { width: viewportWidth } = useResponsiveHeader();
+  const isMobileView = viewportWidth < 768;
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('estimates:write');
   const canConvertInvoice = hasPermission('invoices:write');
@@ -461,22 +464,22 @@ export const QuotesView: React.FC = () => {
       />
       <div className="surface overflow-hidden">
         <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
-          <div className="relative w-64 min-w-44">
+          <div className="relative w-full min-[600px]:w-64 min-w-0">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search quote #, customer, title, status..." className="app-input pl-9" />
           </div>
-          <div className="flex min-w-0 flex-nowrap items-center gap-2">
-          <div className="w-48 min-w-28">
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 min-[900px]:w-auto min-[900px]:flex-nowrap">
+          <div className="w-full min-[600px]:w-44 min-[1200px]:w-48 min-w-0">
             <select aria-label="Filter by quote status" value={statusFilter} onChange={e => setStatusFilter(e.target.value as any)} className="app-input">
               <option value="all">All statuses</option><option value="draft">Draft</option><option value="sent">Sent</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option><option value="expired">Expired</option><option value="converted">Converted to Invoice</option><option value="converted_to_sales_order">Converted to SO</option>
             </select>
           </div>
-          <div className="w-44 min-w-28">
+          <div className="w-full min-[600px]:w-40 min-[1200px]:w-44 min-w-0">
             <select aria-label="Filter by quote line mix" value={mixFilter} onChange={e => setMixFilter(e.target.value as any)} className="app-input">
               <option value="all">All line mixes</option><option value="stock">Has stock lines</option><option value="custom_print">Has custom print lines</option><option value="deposit">Has deposit terms</option>
             </select>
           </div>
-          <div className="w-36 min-w-28">
+          <div className="w-full min-[600px]:w-36 min-w-0">
             <select aria-label="Sort quotes" value={`${sortKey}:${sortDir}`} onChange={e => { const [k, d] = e.target.value.split(':'); setSortKey(k as any); setSortDir(d as any); }} className="app-input">
               <option value="date:desc">Newest</option><option value="date:asc">Oldest</option><option value="quote_number:asc">Quote # A-Z</option><option value="quote_number:desc">Quote # Z-A</option><option value="customer:asc">Customer A-Z</option><option value="total:desc">Total high-low</option><option value="total:asc">Total low-high</option><option value="status:asc">Status</option>
             </select>
@@ -554,6 +557,64 @@ export const QuotesView: React.FC = () => {
             icon={<FileText className="h-5 w-5" />}
             action={<Button type="button" variant="secondary" size="sm" onClick={() => { setSearch(''); setStatusFilter('all'); setMixFilter('all'); }}>Reset filters</Button>}
           />
+      ) : isMobileView ? (
+          <div className="record-card-list">
+            {visibleQuotes.map(q => {
+              const isHighlighted = highlightedQuoteId === q.id;
+              const mixLabel = [q.has_stock ? 'stock' : null, q.has_custom_print ? 'custom' : null, q.has_deposit ? 'deposit' : null]
+                .filter(Boolean)
+                .join(', ') || '—';
+              return (
+                <div
+                  key={q.id}
+                  data-record-id={`quote-${q.id}`}
+                  data-highlighted={isHighlighted ? 'true' : undefined}
+                  data-testid={`quote-row-${q.id}`}
+                >
+                  <MobileRecordCard
+                    selected={!!selectedIds[q.id]}
+                    onToggleSelect={() => setSelectedIds(p => ({ ...p, [q.id]: !p[q.id] }))}
+                    selectLabel={`Select ${q.quote_number}`}
+                    className={isHighlighted ? 'ring-2 ring-brand-500/80' : ''}
+                    onClick={() => {
+                      setHighlightedQuoteId(null);
+                      void openQuote(q.id);
+                    }}
+                    title={
+                      <RecordNumberLink
+                        number={q.quote_number}
+                        title={`Open quotation ${q.quote_number}`}
+                        onClick={() => {
+                          setHighlightedQuoteId(null);
+                          void openQuote(q.id);
+                        }}
+                      />
+                    }
+                    subtitle={q.customer_name || '—'}
+                    badge={
+                      <span className={`rounded-full px-2 py-0.5 text-2xs font-bold capitalize ${STATUS_TONE[q.status] || ''}`}>
+                        {statusLabel(q.status)}
+                      </span>
+                    }
+                    amount={formatCurrency(Number(q.total), currency)}
+                    fields={[
+                      { label: 'Date', value: q.created_at ? String(q.created_at).slice(0, 10) : (q.valid_until || '—'), mono: true },
+                      { label: 'Line Mix', value: mixLabel },
+                    ]}
+                    actions={
+                      <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
+                        <button type="button" onClick={() => void openQuote(q.id)} className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 text-2xs font-semibold">View</button>
+                        {canWrite && q.status === 'draft' && <button type="button" disabled={rowBusyId === q.id} onClick={() => setSendTarget(q)} className="px-2.5 py-1.5 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-2xs font-semibold">Send</button>}
+                        {canWrite && q.status === 'sent' && <button type="button" disabled={rowBusyId === q.id} onClick={() => setSendTarget(q)} className="px-2.5 py-1.5 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-2xs font-semibold">Resend</button>}
+                        {canWrite && ['sent', 'accepted'].includes(q.status) && canConvertInvoice && <button type="button" disabled={rowBusyId === q.id} onClick={() => void rowConvertToInvoice(q.id)} className="px-2.5 py-1.5 rounded bg-violet-50 text-violet-700 dark:bg-violet-900/20 dark:text-violet-300 text-2xs font-semibold">To Invoice</button>}
+                        <RowActionMenu items={rowMenuItems(q)} label={`Actions for ${q.quote_number}`} />
+                      </div>
+                    }
+                  />
+                </div>
+              );
+            })}
+          </div>
       ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -565,7 +626,7 @@ export const QuotesView: React.FC = () => {
                     {label}{sortKey === k ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
                   </th>
                 ))}
-                <th className="px-4 py-3 text-left">Mix</th>
+                <th className="hidden min-[900px]:table-cell px-4 py-3 text-left">Mix</th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
@@ -604,7 +665,7 @@ export const QuotesView: React.FC = () => {
                   <td className="px-4 py-3">{q.customer_name || '—'}</td>
                   <td className="px-4 py-3 text-right tabular-nums font-mono">{formatCurrency(Number(q.total), currency)}</td>
                   <td className="px-4 py-3"><span className={`rounded-full px-2 py-0.5 text-2xs font-bold capitalize ${STATUS_TONE[q.status] || ''}`}>{statusLabel(q.status)}</span></td>
-                  <td className="px-4 py-3 text-2xs text-slate-500">{[q.has_stock ? 'stock' : null, q.has_custom_print ? 'custom' : null, q.has_deposit ? 'deposit' : null].filter(Boolean).join(', ') || '—'}</td>
+                  <td className="hidden min-[900px]:table-cell px-4 py-3 text-2xs text-slate-500">{[q.has_stock ? 'stock' : null, q.has_custom_print ? 'custom' : null, q.has_deposit ? 'deposit' : null].filter(Boolean).join(', ') || '—'}</td>
                   <td className="px-4 py-3 text-right">
                     <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
                       <button type="button" onClick={() => void openQuote(q.id)} className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-2xs font-semibold">View</button>

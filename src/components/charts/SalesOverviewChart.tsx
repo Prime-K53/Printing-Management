@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { Check, ChevronDown, Loader2, Pin, RefreshCw, WifiOff } from 'lucide-react';
 import { biApi, type SalesTrend } from '../../services/v2Api';
 import { formatCurrency } from '../../utils/currency';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 type Period = 'daily' | 'weekly' | 'monthly' | 'quarterly';
 
@@ -295,6 +296,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
   const chartId = useId().replace(/:/g, '');
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const { isPhone } = useResponsiveHeader();
 
   const [period, setPeriod] = useState<Period>('monthly');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -366,10 +368,10 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
 
   const { niceMax, ticks } = useMemo(() => computeNiceScale(maxVal, 4), [maxVal]);
 
-  const chartHeight = 250;
-  const chartWidth = 680;
-  const padLeft = 50;
-  const padRight = 18;
+  const chartHeight = isPhone ? 236 : 250;
+  const chartWidth = isPhone ? 460 : 680;
+  const padLeft = isPhone ? 44 : 50;
+  const padRight = isPhone ? 12 : 18;
   const padTop = 18;
   const padBottom = 30;
   const plotW = chartWidth - padLeft - padRight;
@@ -420,7 +422,13 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
   const activeDatum = activeIdx !== null && data[activeIdx] ? data[activeIdx] : null;
   const activePoint = activeIdx !== null && pts[activeIdx] ? pts[activeIdx] : null;
 
-  const xLabelStep = data.length > 13 ? Math.ceil(data.length / 10) : 1;
+  const xLabelStep = isPhone
+    ? data.length > 6
+      ? Math.ceil(data.length / 5)
+      : 1
+    : data.length > 13
+      ? Math.ceil(data.length / 10)
+      : 1;
   const currentPeriodOption = PERIOD_OPTIONS.find(p => p.value === period) ?? PERIOD_OPTIONS[0];
 
   const toggleIncome = () => {
@@ -492,7 +500,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
     >
       <div className="dashboard-panel-header flex-wrap">
         <div className="min-w-0">
-          <h2 className="text-[19px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
+          <h2 className="text-base min-[600px]:text-[19px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
             {title}
           </h2>
           <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -500,7 +508,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
           </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-4">
+        <div className="flex w-full min-[600px]:w-auto shrink-0 flex-wrap items-center justify-between min-[600px]:justify-end gap-2.5 min-[600px]:gap-4">
           <div className="chart-legend" role="group" aria-label="Chart series">
             <button
               type="button"
@@ -665,7 +673,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
             <svg
               ref={svgRef}
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-              className="chart-svg-region h-64 w-full select-none"
+              className="chart-svg-region h-52 min-[600px]:h-64 w-full select-none"
               role="img"
               tabIndex={0}
               aria-label={`${title}: Income versus expenses smooth area line graph across ${data.length} period${data.length === 1 ? '' : 's'}. Use left and right arrow keys to inspect periods.`}

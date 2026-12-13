@@ -34,12 +34,14 @@ import {
   TransactionDetailDrawer,
   type DetailSection,
 } from '../../transaction-interaction';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   Button,
   EmptyState,
   FormField,
   InlineAlert,
   MetricTile,
+  MobileRecordCard,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -135,6 +137,8 @@ export const ExpensesView: React.FC = () => {
     triggerShortcutNotice,
   } = useAccounting();
   const { hasPermission } = useAuth();
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const currency = companyProfile.currency || 'MWK';
 
   const canWriteBanking = hasPermission('banking:write');
@@ -617,7 +621,7 @@ export const ExpensesView: React.FC = () => {
       )}
 
       {/* KPI Summary Strip */}
-      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-4 grid grid-cols-1 gap-3 min-[600px]:grid-cols-2 min-[1200px]:grid-cols-4">
         <MetricTile
           label="Total Operating Spend"
           value={formatCurrency(metrics.totalSpend, currency)}
@@ -666,7 +670,7 @@ export const ExpensesView: React.FC = () => {
           }
           className="mb-4"
         >
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2 min-[900px]:grid-cols-5">
             {topCategories.map(cat => {
               const pct = Math.max(6, Math.round((cat.total / maxCategorySpend) * 100));
               const isSelected = accountFilter === cat.name;
@@ -734,8 +738,8 @@ export const ExpensesView: React.FC = () => {
         </div>
 
         {/* Filters Toolbar */}
-        <div className="register-toolbar gap-2">
-          <div className="relative min-w-44 flex-1">
+        <div className="grid grid-cols-1 gap-2 border-b border-slate-200 px-4 py-3 dark:border-white/[0.08] min-[600px]:grid-cols-2 min-[1024px]:flex min-[1024px]:flex-wrap min-[1024px]:items-center">
+          <div className="relative min-[600px]:col-span-2 min-[1024px]:min-w-44 min-[1024px]:flex-1">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
             <input
               type="search"
@@ -746,7 +750,7 @@ export const ExpensesView: React.FC = () => {
               className="app-input pl-9"
             />
           </div>
-          <div className="w-52 min-w-36">
+          <div className="w-full min-[1024px]:w-52">
             <select
               aria-label="Filter by expense account"
               value={accountFilter}
@@ -761,7 +765,7 @@ export const ExpensesView: React.FC = () => {
               ))}
             </select>
           </div>
-          <div className="w-52 min-w-36">
+          <div className="w-full min-[1024px]:w-52">
             <select
               aria-label="Filter by payment account"
               value={paymentAccountFilter}
@@ -776,7 +780,7 @@ export const ExpensesView: React.FC = () => {
               ))}
             </select>
           </div>
-          <div className="w-36 min-w-28">
+          <div className="w-full min-[1024px]:w-36">
             <select
               aria-label="Filter by status"
               value={statusFilter}
@@ -791,7 +795,7 @@ export const ExpensesView: React.FC = () => {
               <option value="voided">Voided</option>
             </select>
           </div>
-          <div className="w-36 min-w-28">
+          <div className="w-full min-[1024px]:w-36">
             <select
               aria-label="Filter by date range"
               value={datePreset}
@@ -806,8 +810,8 @@ export const ExpensesView: React.FC = () => {
           </div>
         </div>
 
-        {/* Table */}
-        <div className="p-5">
+        {/* Table / Mobile Cards */}
+        <div className="p-3 min-[600px]:p-5">
         {loading && unifiedRows.length === 0 ? (
           <div className="flex items-center justify-center py-12 text-xs text-slate-500">
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -831,6 +835,76 @@ export const ExpensesView: React.FC = () => {
               ) : undefined
             }
           />
+        ) : isMobileLayout ? (
+          <div className="record-card-list">
+            {filteredRows.map(row => {
+              const handleOpenRow = () => {
+                if (row.source === 'direct' && row.rawDirect) {
+                  setSelectedDirectTx(row.rawDirect);
+                } else if (row.source === 'bill') {
+                  openBillRecord({ billId: row.recordId, tab: 'bills' });
+                  setCurrentView('bills');
+                } else {
+                  openViewTabTarget({ view: 'finance-controls', tab: 'expenses' });
+                  setCurrentView('finance-controls', { tab: 'expenses' });
+                }
+              };
+              return (
+                <MobileRecordCard
+                  key={row.uid}
+                  recordId={row.uid}
+                  title={row.payee}
+                  subtitle={`${row.refNumber} · ${row.date || '—'} · ${row.txnTypeLabel}`}
+                  badge={<StatusBadge tone={statusTone(row.status)}>{row.status}</StatusBadge>}
+                  amount={formatCurrency(row.amount, currency)}
+                  onClick={handleOpenRow}
+                  fields={[
+                    { label: 'Category', value: row.expenseAccountName },
+                    { label: 'Paid from', value: row.paymentAccountName },
+                    ...(row.memo ? [{ label: 'Memo', value: row.memo, fullWidth: true }] : []),
+                  ]}
+                  actions={
+                    row.source === 'direct' && row.rawDirect ? (
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          setSelectedDirectTx(row.rawDirect!);
+                        }}
+                        className="inline-flex items-center gap-1 text-2xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                      >
+                        Inspect
+                      </button>
+                    ) : row.source === 'bill' ? (
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          openBillRecord({ billId: row.recordId, tab: 'bills' });
+                          setCurrentView('bills');
+                        }}
+                        className="inline-flex items-center gap-1 text-2xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                      >
+                        Bill <ExternalLink className="h-3 w-3" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          openViewTabTarget({ view: 'finance-controls', tab: 'expenses' });
+                          setCurrentView('finance-controls', { tab: 'expenses' });
+                        }}
+                        className="inline-flex items-center gap-1 text-2xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                      >
+                        Claim <ExternalLink className="h-3 w-3" />
+                      </button>
+                    )
+                  }
+                />
+              );
+            })}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
@@ -999,7 +1073,7 @@ export const ExpensesView: React.FC = () => {
           <ModalBody className="space-y-4">
             {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2 min-[900px]:grid-cols-4">
               <FormField label="Payment Type" required>
                 <select
                   value={txnType}
@@ -1057,7 +1131,7 @@ export const ExpensesView: React.FC = () => {
               </FormField>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
               <FormField label="Payee / Vendor" required>
                 <input
                   type="text"
@@ -1101,7 +1175,7 @@ export const ExpensesView: React.FC = () => {
                 {lines.map((line, idx) => (
                   <div
                     key={line.id}
-                    className="grid grid-cols-1 gap-2 p-3 sm:grid-cols-[1.5fr_1.2fr_0.9fr_auto] sm:items-center"
+                    className="grid grid-cols-1 gap-2 p-3 min-[600px]:grid-cols-[1.5fr_1.2fr_0.9fr_auto] min-[600px]:items-center"
                   >
                     <select
                       aria-label={`Expense account line ${idx + 1}`}

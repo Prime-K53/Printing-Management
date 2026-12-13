@@ -33,6 +33,7 @@ import {
   FormField,
   InlineAlert,
   LoadingState,
+  MobileRecordCard,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -43,6 +44,7 @@ import {
   Tabs,
   type Tone,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 import {
   ArrowLeft,
@@ -115,6 +117,8 @@ export const CustomersView: React.FC = () => {
     setActiveFinancialYearId,
   } = useAccounting();
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
+  const { width: viewportWidth } = useResponsiveHeader();
+  const isMobileView = viewportWidth < 768;
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('customers:write');
   const canChangeCredit = hasPermission('customers:change_credit_limit');
@@ -497,6 +501,7 @@ export const CustomersView: React.FC = () => {
     clientX?: number,
     clientY?: number
   ) => {
+    if (viewportWidth < 900) return;
     if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
     // Mouse: appear where the cursor is. Keyboard focus (no cursor coords):
     // anchor below the row's start instead.
@@ -1009,8 +1014,8 @@ export const CustomersView: React.FC = () => {
                 { id: 'hold', label: 'Hold / Inactive', badge: holdCount },
               ]}
             />
-            <div className="flex min-w-0 flex-nowrap items-center gap-2">
-              <div className="w-44 min-w-28">
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-2 min-[900px]:w-auto min-[900px]:flex-nowrap">
+              <div className="w-full min-[600px]:w-44 min-w-0">
                 <select
                   aria-label="Sort customers"
                   value={customerSort}
@@ -1024,7 +1029,7 @@ export const CustomersView: React.FC = () => {
                   <option value="code_asc">Code (A–Z)</option>
                 </select>
               </div>
-              <div className="relative w-72 min-w-44">
+              <div className="relative w-full min-[600px]:w-72 min-w-0">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
@@ -1059,103 +1064,147 @@ export const CustomersView: React.FC = () => {
             />
           ) : (
             <>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
-                    <tr>
-                      <th className="px-4 py-3">Code</th>
-                      <th className="px-4 py-3">Customer / Company</th>
-                      <th className="px-4 py-3">Primary Contact</th>
-                      <th className="px-4 py-3">Email &amp; Phone</th>
-                      <th className="px-4 py-3">Terms</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3 numeric-cell">Balance Due</th>
-                      <th className="px-4 py-3 text-right">Profile</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-                    {pagedCustomers.map(cust => {
-                      const stats = invoiceCountsByCustomer.get(cust.id);
-                      return (
-                        <tr
-                          key={cust.id}
-                          tabIndex={0}
-                          onClick={() => openCustomerProfile(cust.id)}
-                          onMouseEnter={e =>
-                            handleRowHoverStart(cust, e.currentTarget, e.clientX, e.clientY)
-                          }
-                          onMouseMove={handleRowHoverMove}
-                          onMouseLeave={handleRowHoverEnd}
-                          onFocus={e => handleRowHoverStart(cust, e.currentTarget)}
-                          onBlur={handleRowHoverEnd}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              openCustomerProfile(cust.id);
-                            }
-                          }}
-                          className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50 focus:outline-none focus:bg-brand-50/70 dark:focus:bg-brand-500/10"
-                        >
-                          <td className="px-4 py-3 font-mono font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                            {cust.customerCode}
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-2xs font-bold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
-                                {initialsFor(cust.companyName)}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="font-semibold text-slate-900 dark:text-white truncate">
-                                  {cust.companyName}
-                                </div>
-                                {stats && stats.total > 0 && (
-                                  <div className="text-2xs text-slate-500 dark:text-slate-400">
-                                    {stats.total} invoice{stats.total === 1 ? '' : 's'}
-                                    {stats.overdue > 0 ? ` · ${stats.overdue} overdue` : ''}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 text-slate-700 dark:text-slate-200">{cust.name || '—'}</td>
-                          <td className="px-4 py-3">
-                            <div className="text-xs text-slate-700 dark:text-slate-300 truncate max-w-[210px]">
-                              {cust.email || '—'}
-                            </div>
-                            {cust.phone && (
-                              <div className="text-2xs font-mono text-slate-500 dark:text-slate-400">
-                                {cust.phone}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                            {cust.terms || 'Net 30'}
-                          </td>
-                          <td className="px-4 py-3">
-                            <StatusBadge tone={customerStatusTone(cust.customerStatus)}>
-                              {cust.customerStatus}
-                            </StatusBadge>
-                          </td>
-                          <td
-                            className={`px-4 py-3 numeric-cell font-mono font-bold ${
-                              cust.balance > 0
-                                ? 'text-brand-700 dark:text-brand-300'
-                                : 'text-slate-500 dark:text-slate-400'
-                            }`}
-                          >
-                            {formatCurrency(cust.balance, cust.currencyCode || currency)}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
-                              Open <ChevronRight className="h-3.5 w-3.5" />
+              {isMobileView ? (
+                <div className="record-card-list">
+                  {pagedCustomers.map(cust => {
+                    const stats = invoiceCountsByCustomer.get(cust.id);
+                    return (
+                      <MobileRecordCard
+                        key={cust.id}
+                        recordId={`customer-${cust.id}`}
+                        onClick={() => openCustomerProfile(cust.id)}
+                        title={cust.companyName}
+                        subtitle={`${cust.customerCode}${cust.name ? ` · ${cust.name}` : ''}`}
+                        badge={
+                          <StatusBadge tone={customerStatusTone(cust.customerStatus)}>
+                            {cust.customerStatus}
+                          </StatusBadge>
+                        }
+                        amount={formatCurrency(cust.balance, cust.currencyCode || currency)}
+                        amountLabel="Balance due"
+                        fields={[
+                          { label: 'Phone', value: cust.phone || '—', mono: true },
+                          { label: 'Terms', value: cust.terms || 'Net 30' },
+                          { label: 'Email', value: cust.email || '—', fullWidth: true },
+                        ]}
+                        footerMeta={
+                          stats && stats.total > 0 ? (
+                            <span>
+                              {stats.total} invoice{stats.total === 1 ? '' : 's'}
+                              {stats.overdue > 0 ? ` · ${stats.overdue} overdue` : ''}
                             </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                          ) : (
+                            <span>No active invoices</span>
+                          )
+                        }
+                        actions={
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
+                            Open <ChevronRight className="h-3.5 w-3.5" />
+                          </span>
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                      <tr>
+                        <th className="px-4 py-3">Code</th>
+                        <th className="px-4 py-3">Customer / Company</th>
+                        <th className="hidden min-[900px]:table-cell px-4 py-3">Primary Contact</th>
+                        <th className="px-4 py-3">Email &amp; Phone</th>
+                        <th className="hidden min-[900px]:table-cell px-4 py-3">Terms</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3 numeric-cell">Balance Due</th>
+                        <th className="px-4 py-3 text-right">Profile</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                      {pagedCustomers.map(cust => {
+                        const stats = invoiceCountsByCustomer.get(cust.id);
+                        return (
+                          <tr
+                            key={cust.id}
+                            tabIndex={0}
+                            onClick={() => openCustomerProfile(cust.id)}
+                            onMouseEnter={e =>
+                              handleRowHoverStart(cust, e.currentTarget, e.clientX, e.clientY)
+                            }
+                            onMouseMove={handleRowHoverMove}
+                            onMouseLeave={handleRowHoverEnd}
+                            onFocus={e => handleRowHoverStart(cust, e.currentTarget)}
+                            onBlur={handleRowHoverEnd}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                openCustomerProfile(cust.id);
+                              }
+                            }}
+                            className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50 focus:outline-none focus:bg-brand-50/70 dark:focus:bg-brand-500/10"
+                          >
+                            <td className="px-4 py-3 font-mono font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {cust.customerCode}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-2xs font-bold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+                                  {initialsFor(cust.companyName)}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-slate-900 dark:text-white truncate">
+                                    {cust.companyName}
+                                  </div>
+                                  {stats && stats.total > 0 && (
+                                    <div className="text-2xs text-slate-500 dark:text-slate-400">
+                                      {stats.total} invoice{stats.total === 1 ? '' : 's'}
+                                      {stats.overdue > 0 ? ` · ${stats.overdue} overdue` : ''}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                            <td className="hidden min-[900px]:table-cell px-4 py-3 text-slate-700 dark:text-slate-200">{cust.name || '—'}</td>
+                            <td className="px-4 py-3">
+                              <div className="text-xs text-slate-700 dark:text-slate-300 truncate max-w-[210px]">
+                                {cust.email || '—'}
+                              </div>
+                              {cust.phone && (
+                                <div className="text-2xs font-mono text-slate-500 dark:text-slate-400">
+                                  {cust.phone}
+                                </div>
+                              )}
+                            </td>
+                            <td className="hidden min-[900px]:table-cell px-4 py-3 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {cust.terms || 'Net 30'}
+                            </td>
+                            <td className="px-4 py-3">
+                              <StatusBadge tone={customerStatusTone(cust.customerStatus)}>
+                                {cust.customerStatus}
+                              </StatusBadge>
+                            </td>
+                            <td
+                              className={`px-4 py-3 numeric-cell font-mono font-bold ${
+                                cust.balance > 0
+                                  ? 'text-brand-700 dark:text-brand-300'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {formatCurrency(cust.balance, cust.currencyCode || currency)}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
+                                Open <ChevronRight className="h-3.5 w-3.5" />
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
               {totalListPages > 1 && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-caption text-slate-600 dark:border-white/[0.08] dark:text-slate-300">
@@ -1344,9 +1393,9 @@ export const CustomersView: React.FC = () => {
       )}
 
       {/* Main 2-Column Layout matching Reference Design */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 min-[900px]:grid-cols-12 gap-5 items-start">
         {/* LEFT COLUMN: Customer Information + Addresses + Files */}
-        <aside className="lg:col-span-4 space-y-4">
+        <aside className="min-[900px]:col-span-4 space-y-4">
           <div className="surface overflow-visible">
             <div className="surface-header">
               <div className="flex items-center gap-2">
@@ -1530,7 +1579,7 @@ export const CustomersView: React.FC = () => {
                       onChange={e => setEditForm(f => ({ ...f, email: e.target.value }))}
                     />
                   </FormField>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-2">
                     <FormField label="Phone">
                       <input
                         className="app-input font-mono"
@@ -1760,7 +1809,7 @@ export const CustomersView: React.FC = () => {
         </aside>
 
         {/* RIGHT COLUMN: Invoices Segmented Summary + Ledger Tabs & Table */}
-        <div className="lg:col-span-8 space-y-4">
+        <div className="min-[900px]:col-span-8 space-y-4">
           {/* Top Invoices Summary Card with Segmented Bar */}
           <div className="surface p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1972,83 +2021,141 @@ export const CustomersView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Reference</th>
-                        <th className="numeric-cell">Total</th>
-                        <th className="numeric-cell">Paid</th>
-                        <th className="numeric-cell">Balance Due</th>
-                        <th>Date</th>
-                        <th>Invoice PDF</th>
-                        <th className="text-center">Payment Status</th>
-                        <th className="text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pagedDetailInvoices.length === 0 ? (
-                        <tr>
-                          <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
-                            {detailTab === 'open'
-                              ? 'No open invoices outstanding for this customer.'
-                              : 'No active invoices posted for this customer.'}
-                          </td>
-                        </tr>
-                      ) : (
-                        pagedDetailInvoices.map(inv => {
-                          const pStatus = invoicePaymentTone(inv, todayStr);
-                          const previewKind: DocumentPreviewKind = inv.isSalesReceipt ? 'sales_receipt' : 'invoice';
-                          return (
-                            <tr key={inv.id}>
-                              <td>
-                                <RecordNumberLink
-                                  number={inv.invoiceNumber}
-                                  title={`Open & highlight ${inv.invoiceNumber} in Invoices`}
-                                  onClick={() => {
-                                    openInvoiceRecord({
-                                      invoiceId: inv.id,
-                                      invoiceNumber: inv.invoiceNumber,
-                                      tab: 'invoices',
-                                      mode: 'highlight',
-                                    });
-                                    setCurrentView('invoices');
-                                  }}
-                                />
-                              </td>
-                              <td className="numeric-cell font-mono font-bold tabular-nums">
-                                {formatCurrency(inv.total, custCurrency)}
-                              </td>
-                              <td className="numeric-cell font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
-                                {formatCurrency(inv.amountPaid, custCurrency)}
-                              </td>
-                              <td className="numeric-cell font-mono font-bold text-brand-700 dark:text-brand-300 tabular-nums">
-                                {formatCurrency(inv.balanceDue, custCurrency)}
-                              </td>
-                              <td className="font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                                {inv.invoiceDate}
-                              </td>
-                              <td>
+                {isMobileView ? (
+                  pagedDetailInvoices.length === 0 ? (
+                    <div className="px-4 py-10 text-center text-xs text-slate-400">
+                      {detailTab === 'open'
+                        ? 'No open invoices outstanding for this customer.'
+                        : 'No active invoices posted for this customer.'}
+                    </div>
+                  ) : (
+                    <div className="record-card-list">
+                      {pagedDetailInvoices.map(inv => {
+                        const pStatus = invoicePaymentTone(inv, todayStr);
+                        const previewKind: DocumentPreviewKind = inv.isSalesReceipt ? 'sales_receipt' : 'invoice';
+                        return (
+                          <MobileRecordCard
+                            key={inv.id}
+                            title={
+                              <RecordNumberLink
+                                number={inv.invoiceNumber}
+                                title={`Open & highlight ${inv.invoiceNumber} in Invoices`}
+                                onClick={() => {
+                                  openInvoiceRecord({
+                                    invoiceId: inv.id,
+                                    invoiceNumber: inv.invoiceNumber,
+                                    tab: 'invoices',
+                                    mode: 'highlight',
+                                  });
+                                  setCurrentView('invoices');
+                                }}
+                              />
+                            }
+                            subtitle={inv.invoiceDate}
+                            badge={<StatusBadge tone={pStatus.tone}>{pStatus.label}</StatusBadge>}
+                            amount={formatCurrency(inv.balanceDue, custCurrency)}
+                            amountLabel="Balance due"
+                            fields={[
+                              { label: 'Total', value: formatCurrency(inv.total, custCurrency), mono: true },
+                              { label: 'Paid', value: formatCurrency(inv.amountPaid, custCurrency), mono: true },
+                            ]}
+                            actions={
+                              <div className="flex items-center gap-1.5">
                                 <button
                                   type="button"
                                   onClick={() => void handleOpenPreview(previewKind, inv.id)}
-                                  className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-slate-700 hover:text-brand-700 dark:text-slate-300 dark:hover:text-brand-300"
+                                  className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-slate-200 px-2.5 text-2xs font-medium text-slate-700 dark:border-white/10 dark:text-slate-200"
                                 >
                                   <FileText className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
-                                  <span>{inv.invoiceNumber}</span>
+                                  PDF
                                 </button>
-                              </td>
-                              <td className="text-center">
-                                <StatusBadge tone={pStatus.tone}>{pStatus.label}</StatusBadge>
-                              </td>
-                              <td className="text-right">{renderCustomerInvoiceActions(inv)}</td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                                {renderCustomerInvoiceActions(inv)}
+                              </div>
+                            }
+                          />
+                        );
+                      })}
+                    </div>
+                  )
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Reference</th>
+                          <th className="numeric-cell">Total</th>
+                          <th className="numeric-cell">Paid</th>
+                          <th className="numeric-cell">Balance Due</th>
+                          <th>Date</th>
+                          <th>Invoice PDF</th>
+                          <th className="text-center">Payment Status</th>
+                          <th className="text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pagedDetailInvoices.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
+                              {detailTab === 'open'
+                                ? 'No open invoices outstanding for this customer.'
+                                : 'No active invoices posted for this customer.'}
+                            </td>
+                          </tr>
+                        ) : (
+                          pagedDetailInvoices.map(inv => {
+                            const pStatus = invoicePaymentTone(inv, todayStr);
+                            const previewKind: DocumentPreviewKind = inv.isSalesReceipt ? 'sales_receipt' : 'invoice';
+                            return (
+                              <tr key={inv.id}>
+                                <td>
+                                  <RecordNumberLink
+                                    number={inv.invoiceNumber}
+                                    title={`Open & highlight ${inv.invoiceNumber} in Invoices`}
+                                    onClick={() => {
+                                      openInvoiceRecord({
+                                        invoiceId: inv.id,
+                                        invoiceNumber: inv.invoiceNumber,
+                                        tab: 'invoices',
+                                        mode: 'highlight',
+                                      });
+                                      setCurrentView('invoices');
+                                    }}
+                                  />
+                                </td>
+                                <td className="numeric-cell font-mono font-bold tabular-nums">
+                                  {formatCurrency(inv.total, custCurrency)}
+                                </td>
+                                <td className="numeric-cell font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
+                                  {formatCurrency(inv.amountPaid, custCurrency)}
+                                </td>
+                                <td className="numeric-cell font-mono font-bold text-brand-700 dark:text-brand-300 tabular-nums">
+                                  {formatCurrency(inv.balanceDue, custCurrency)}
+                                </td>
+                                <td className="font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                                  {inv.invoiceDate}
+                                </td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleOpenPreview(previewKind, inv.id)}
+                                    className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-slate-700 hover:text-brand-700 dark:text-slate-300 dark:hover:text-brand-300"
+                                  >
+                                    <FileText className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
+                                    <span>{inv.invoiceNumber}</span>
+                                  </button>
+                                </td>
+                                <td className="text-center">
+                                  <StatusBadge tone={pStatus.tone}>{pStatus.label}</StatusBadge>
+                                </td>
+                                <td className="text-right">{renderCustomerInvoiceActions(inv)}</td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
 
                 {activeDetailInvoices.length > INV_PAGE_SIZE && (
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-caption text-slate-600 dark:border-white/[0.08] dark:text-slate-300">
@@ -2480,7 +2587,7 @@ export const CustomersView: React.FC = () => {
                 className="app-input font-mono"
               />
             </FormField>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3">
               <FormField label="Jurisdiction">
                 <input
                   value={newPermit.jurisdiction}

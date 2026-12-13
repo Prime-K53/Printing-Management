@@ -130,7 +130,7 @@ export const StatusBar: React.FC = () => {
   };
 
   return (
-    <footer className="statusbar no-print">
+    <footer className="statusbar no-print" data-freshness={financialFreshness}>
       <div className="flex min-w-0 items-center gap-4">
         {/* Ledger verification from the server GL, not from a browser cache */}
         <div className="flex items-center gap-1.5 whitespace-nowrap">

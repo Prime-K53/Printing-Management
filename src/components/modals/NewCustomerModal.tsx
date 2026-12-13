@@ -175,16 +175,16 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
       onClose={close}
       size="4xl"
       titleId="new-customer-title"
-      className="!max-h-[min(73.6vh,568px)] !max-w-[728px]"
+      className="min-[600px]:max-h-[min(85vh,640px)] min-[600px]:max-w-[728px]"
     >
       {/* Header */}
-      <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
+      <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5 min-[600px]:px-[22px] min-[600px]:py-4 dark:border-white/10">
         <div className="flex min-w-0 items-start gap-3">
           <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
             <Users className="h-5 w-5" strokeWidth={1.8} />
           </span>
           <div className="min-w-0">
-            <h2 id="new-customer-title" className="text-[22px] leading-tight tracking-[0.2px]">
+            <h2 id="new-customer-title" className="text-[19px] min-[600px]:text-[22px] leading-tight tracking-[0.2px]">
               New Customer
             </h2>
             <p className="mt-0.5 text-caption leading-relaxed opacity-80">
@@ -195,7 +195,7 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
         <button
           type="button"
           onClick={close}
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-white transition-colors"
+          className="grid h-10 w-10 min-[600px]:h-8 min-[600px]:w-8 shrink-0 place-items-center rounded-[9px] text-white transition-colors"
           aria-label="Close"
         >
           <X className="h-4 w-4" aria-hidden="true" />
@@ -205,10 +205,10 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
       <form
         id="new-customer-form"
         onSubmit={handleSubmit}
-        className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto min-[768px]:flex-row min-[768px]:overflow-hidden"
       >
         {/* Sidebar */}
-        <aside className="modal-aside w-full shrink-0 space-y-5 overflow-auto border-b border-slate-200 bg-slate-50/80 p-5 dark:border-white/[0.06] dark:bg-white/[0.02] md:w-[260px] md:border-b-0 md:border-r">
+        <aside className="modal-aside w-full shrink-0 space-y-5 border-b border-slate-200 bg-slate-50/80 p-4 min-[600px]:p-5 dark:border-white/[0.06] dark:bg-white/[0.02] min-[768px]:w-[260px] min-[768px]:overflow-auto min-[768px]:border-b-0 min-[768px]:border-r">
           <div className="border-b border-slate-200 pb-4 dark:border-white/[0.06]">
             <p className="mb-2 text-2xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Customer setup
@@ -316,7 +316,7 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
         </aside>
 
         {/* Main details */}
-        <section className="min-h-0 min-w-0 flex-1 overflow-auto p-5">
+        <section className="min-h-0 min-w-0 flex-1 p-4 min-[600px]:p-5 min-[768px]:overflow-auto">
           <p className="mb-2 text-2xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Company details
           </p>
@@ -543,21 +543,21 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
       )}
 
       {/* Footer */}
-      <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+      <footer className="modal-foot flex flex-col gap-3 border-t border-slate-200 px-4 py-3.5 min-[600px]:flex-row min-[600px]:flex-wrap min-[600px]:items-center min-[600px]:justify-between min-[600px]:px-[22px] dark:border-white/10">
         <span className="modal-status">
           {canWriteCustomers
             ? 'Customer code is assigned automatically on save.'
             : 'Your role cannot create customers (customers:write).'}
         </span>
-        <div className="flex items-center gap-2.5">
-          <button type="button" onClick={close} className="btn btn-secondary modal-btn-secondary">
+        <div className="flex w-full items-center gap-2.5 min-[600px]:w-auto">
+          <button type="button" onClick={close} className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial">
             Cancel
           </button>
           <button
             type="submit"
             form="new-customer-form"
             disabled={!canSubmit || !canWriteCustomers || submitting}
-            className="btn modal-btn-primary"
+            className="btn modal-btn-primary flex-1 min-[600px]:flex-initial"
           >
             <Save className="h-3.5 w-3.5" />
             {submitting ? 'Saving…' : 'Save Customer'}

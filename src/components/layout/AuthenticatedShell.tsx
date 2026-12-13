@@ -6,6 +6,7 @@ import { canAccessView, VIEW_REQUIRED_PERMISSION } from '../../config/viewPermis
 import { isHubViewId, resolveHubForView } from '../../config/navigationConfig';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { isDynamicImportError, lazyWithRetry } from '../../utils/lazyWithRetry';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   buildWorkspaceHash,
   dispatchRecordDeepLink,
@@ -14,6 +15,8 @@ import {
 import { AppHeader } from './AppHeader';
 import { SidebarNavigator } from './SidebarNavigator';
 import { StatusBar } from './StatusBar';
+import { MobileBottomNav } from './MobileBottomNav';
+import { MobileNavigationOverlay } from './MobileNavigationOverlay';
 import { WorkspaceHubView } from '../views/WorkspaceHubView';
 
 // Route-level code splitting for all feature workspaces.
@@ -573,8 +576,20 @@ const AppContent: React.FC = () => {
     closePrimePreview,
     transactionSuccess,
     closeTransactionSuccess,
+    setIsMobileDrawerOpen,
   } = useAccounting();
   const [routeHydrated, setRouteHydrated] = React.useState(false);
+  const [isMobileNavOpen, setIsMobileNavOpen] = React.useState(false);
+  const { isPhone, isDesktop } = useResponsiveHeader();
+
+  useEffect(() => {
+    setIsMobileNavOpen(false);
+  }, [currentView]);
+
+  useEffect(() => {
+    if (!isPhone) setIsMobileNavOpen(false);
+    if (isDesktop) setIsMobileDrawerOpen(false);
+  }, [isPhone, isDesktop, setIsMobileDrawerOpen]);
 
   useEffect(() => {
     if (!activeCompany) return;
@@ -751,7 +766,7 @@ const AppContent: React.FC = () => {
         return <LeaveManagementView />;
       case 'delivery-fleet':
         return (
-          <div className="space-y-6 p-6">
+          <div className="space-y-4 p-3 sm:space-y-6 sm:p-6">
             <DeliveryScheduling />
             <VehicleManagement />
             <DriverManagement />
@@ -774,23 +789,30 @@ const AppContent: React.FC = () => {
 
   return (
     <div
-      className={`theme-${companyProfile.theme} app-root flex h-screen flex-col overflow-hidden font-sans text-slate-900 transition-colors dark:text-slate-100`}
+      className={`theme-${companyProfile.theme} app-root flex h-[100dvh] min-h-0 flex-col overflow-hidden font-sans text-slate-900 transition-colors dark:text-slate-100`}
     >
       <a href="#main-workspace" className="skip-link">
         Skip to main content
       </a>
 
-      <AppHeader />
+      <AppHeader
+        isMobileNavOpen={isMobileNavOpen}
+        onToggleMobileNav={() => setIsMobileNavOpen(v => !v)}
+      />
 
-      <div className="flex-1 flex overflow-hidden min-h-0">
+      <div className="flex-1 flex overflow-hidden min-h-0 min-w-0">
         <SidebarNavigator />
 
-        <main id="main-workspace" tabIndex={-1} className="app-canvas flex-1 overflow-y-auto focus:outline-none print:overflow-visible">
+        <main
+          id="main-workspace"
+          tabIndex={-1}
+          className="app-canvas flex-1 min-w-0 overflow-y-auto overflow-x-hidden pb-4 min-[600px]:pb-0 focus:outline-none print:overflow-visible"
+        >
           {!isOnline && (
             <div
               role="status"
               aria-live="polite"
-              className="no-print mx-4 mt-3 flex items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+              className="no-print mx-3 mt-3 sm:mx-4 flex items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
             >
               <WifiOff className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
               <span>
@@ -836,11 +858,22 @@ const AppContent: React.FC = () => {
 
       <StatusBar />
 
+      <MobileBottomNav
+        isAllNavOpen={isMobileNavOpen}
+        onToggleAllNav={() => setIsMobileNavOpen(v => !v)}
+        onNavigateView={() => setIsMobileNavOpen(false)}
+      />
+
+      <MobileNavigationOverlay
+        open={isMobileNavOpen}
+        onClose={() => setIsMobileNavOpen(false)}
+      />
+
       {activeShortcutNotice && (
         <div
           role="status"
           aria-live="polite"
-          className={`animate-toast-enter no-print fixed right-4 bottom-11 z-50 flex max-w-sm items-center gap-3 rounded-xl border py-3 pr-2.5 pl-3.5 text-body font-medium shadow-pop backdrop-blur-md ${
+          className={`animate-toast-enter no-print fixed right-3 left-3 bottom-[calc(4.35rem+env(safe-area-inset-bottom,0px))] z-50 flex items-center gap-3 rounded-xl border py-3 pr-2.5 pl-3.5 text-body font-medium shadow-pop backdrop-blur-md min-[600px]:left-auto min-[600px]:right-4 min-[600px]:bottom-11 min-[600px]:max-w-sm ${
             activeShortcutNotice.tone === 'error'
               ? 'border-rose-500/30 bg-rose-600 text-white'
               : activeShortcutNotice.tone === 'warning'

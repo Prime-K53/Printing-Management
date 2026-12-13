@@ -4,7 +4,8 @@ import { posRefundApi, PosRefund } from '../../services/v2Api';
 import { smartOpsApi } from '../../services/smartOpsApi';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
-import { EmptyState, InlineAlert, Panel, StatusBadge } from '../common/ui';
+import { EmptyState, InlineAlert, MobileRecordCard, Panel, StatusBadge } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 /**
  * WS-1 P3 — refunds linked to the original sale.
@@ -15,6 +16,8 @@ import { EmptyState, InlineAlert, Panel, StatusBadge } from '../common/ui';
  */
 export const RefundPanel: React.FC = () => {
   const { companyProfile, triggerShortcutNotice } = useAccounting();
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const currency = companyProfile.currency || 'K';
 
   const [orders, setOrders] = useState<any[]>([]);
@@ -113,7 +116,7 @@ export const RefundPanel: React.FC = () => {
           </InlineAlert>
         )}
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 min-[600px]:grid-cols-2">
           <label className="block text-xs">
             <span className="font-semibold text-slate-700 dark:text-slate-300">Original sale</span>
             <select
@@ -167,7 +170,7 @@ export const RefundPanel: React.FC = () => {
           </InlineAlert>
         )}
 
-        <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-white/[0.07]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-white/[0.07]">
           <div className="text-xs text-slate-500 dark:text-slate-400">
             Order total {formatCurrency(Number(selectedOrder?.total || 0), currency)} · already
             refunded {formatCurrency(alreadyRefunded, currency)}
@@ -190,6 +193,24 @@ export const RefundPanel: React.FC = () => {
           </h3>
           {refunds.length === 0 ? (
             <EmptyState title="No refunds recorded" description="Refunds appear here once recorded." />
+          ) : isMobileLayout ? (
+            <div className="record-card-list">
+              {refunds.map(r => (
+                <MobileRecordCard
+                  key={r.id}
+                  title={`Order #${r.posOrderId}`}
+                  subtitle={new Date(r.createdAt).toLocaleString()}
+                  badge={
+                    <StatusBadge tone={r.status === 'completed' ? 'success' : 'neutral'}>
+                      {r.status}
+                    </StatusBadge>
+                  }
+                  amount={formatCurrency(Number(r.amount), currency)}
+                  amountLabel="Refund"
+                  fields={[{ label: 'Reason', value: r.reason || '—' }]}
+                />
+              ))}
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="data-table">

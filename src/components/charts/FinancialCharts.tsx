@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { getCurrencySymbol } from '../../utils/currency';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 interface MonthlyPoint {
   month: string;
@@ -21,6 +22,7 @@ export const MonthlyCashflowChart: React.FC<MonthlyCashflowChartProps> = ({
 }) => {
   const sym = getCurrencySymbol(currency);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const { isPhone } = useResponsiveHeader();
 
   // Distribute YTD actuals with realistic fabrication seasonality (peaks Q2/Q4)
   const weights = [0.068, 0.074, 0.088, 0.095, 0.092, 0.104, 0.089, 0.091, 0.098, 0.106, 0.095];
@@ -79,7 +81,7 @@ export const MonthlyCashflowChart: React.FC<MonthlyCashflowChartProps> = ({
           </span>
         </div>
 
-        <div className="font-mono text-2xs tabular-nums text-slate-700 dark:text-slate-300 h-4">
+        <div className="font-mono text-2xs tabular-nums text-slate-700 dark:text-slate-300 min-h-4">
           {hoveredIdx !== null ? (
             <span>
               <strong className="text-slate-900 dark:text-white">{data[hoveredIdx].month} 2026:</strong>{' '}
@@ -179,18 +181,20 @@ export const MonthlyCashflowChart: React.FC<MonthlyCashflowChartProps> = ({
                 />
 
                 {/* Month X-Axis label */}
-                <text
-                  x={cx}
-                  y={chartHeight - 8}
-                  textAnchor="middle"
-                  className={`font-sans text-2xs ${
-                    isHovered
-                      ? 'fill-slate-900 dark:fill-white font-bold'
-                      : 'fill-slate-500 dark:fill-slate-400'
-                  }`}
-                >
-                  {d.month}
-                </text>
+                {(!isPhone || i % 2 === 0 || isHovered) && (
+                  <text
+                    x={cx}
+                    y={chartHeight - 8}
+                    textAnchor="middle"
+                    className={`font-sans text-2xs ${
+                      isHovered
+                        ? 'fill-slate-900 dark:fill-white font-bold'
+                        : 'fill-slate-500 dark:fill-slate-400'
+                    }`}
+                  >
+                    {d.month}
+                  </text>
+                )}
               </g>
             );
           })}
@@ -257,7 +261,7 @@ export const ExpenseBreakdownDonut: React.FC<ExpenseBreakdownDonutProps> = ({
   let cumulativePercent = 0;
 
   return (
-    <div className="flex flex-col sm:flex-row items-center gap-6">
+    <div className="flex flex-col min-[600px]:flex-row items-center gap-4 min-[600px]:gap-6">
       <div className="relative shrink-0">
         <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
           <circle

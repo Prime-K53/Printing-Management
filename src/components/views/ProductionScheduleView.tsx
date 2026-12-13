@@ -22,6 +22,7 @@ import {
   ErrorState,
   InlineAlert,
   LoadingState,
+  ModalBody,
   ModalHeader,
   ModalShell,
   PageHeader,
@@ -31,6 +32,7 @@ import {
   Tabs,
   type TabOption,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { appDialog } from '../../design-system';
 import { FiniteScheduleTimelinePanel } from '../production/FiniteScheduleTimelinePanel';
 import { CapacityBottlenecksPanel } from '../production/CapacityBottlenecksPanel';
@@ -95,11 +97,14 @@ type ScheduleTabId = 'schedule' | 'bottlenecks' | 'calendars' | 'kanban';
  * machine shift calendars, and stage-based Kanban board.
  */
 export const ProductionScheduleView: React.FC = () => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const { companyProfile } = useAccounting();
   const currency = companyProfile.currency || 'K';
 
   const [activeTab, setActiveTab] = useState<ScheduleTabId>('schedule');
   const [horizonDays, setHorizonDays] = useState<number>(14);
+  const [mobileStageFilter, setMobileStageFilter] = useState<string>('all');
 
   const [jobs, setJobs] = useState<ApiPrintingJob[]>([]);
   const [overview, setOverview] = useState<ProductionPlanningOverview | null>(null);
@@ -284,7 +289,7 @@ export const ProductionScheduleView: React.FC = () => {
       />
 
       {/* Top KPI Summary Strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 min-[768px]:grid-cols-3 min-[1200px]:grid-cols-5">
         <StatCard
           label="Scheduled Jobs"
           value={summary ? `${summary.scheduledJobs} / ${summary.activeJobs}` : String(jobs.length)}
@@ -791,6 +796,79 @@ export const ProductionScheduleView: React.FC = () => {
               title="No production jobs yet"
               description="Create a printing job to see it move across production stages."
             />
+          ) : isMobileLayout ? (
+            <div className="space-y-4">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => setMobileStageFilter('all')}
+                  className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    mobileStageFilter === 'all'
+                      ? 'border-brand-500 bg-brand-600 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  All Stages ({jobs.filter(j => j.jobType !== 'exam_batch' && j.parentJobId == null).length})
+                </button>
+                {columns.map(col => (
+                  <button
+                    key={col.status}
+                    type="button"
+                    onClick={() => setMobileStageFilter(col.status)}
+                    className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                      mobileStageFilter === col.status
+                        ? 'border-brand-500 bg-brand-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    {STATUS_LABEL[col.status] || col.status} ({col.jobs.length})
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-4">
+                {columns
+                  .filter(col => mobileStageFilter === 'all' || col.status === mobileStageFilter)
+                  .map(col => (
+                    <div key={col.status} className="space-y-2">
+                      <div className="flex items-center justify-between px-1">
+                        <h2 className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                          {STATUS_LABEL[col.status] || col.status}
+                        </h2>
+                        <span className="text-2xs font-bold text-slate-400">{col.jobs.length}</span>
+                      </div>
+                      <div className="space-y-2">
+                        {col.jobs.map(job => (
+                          <button
+                            key={job.id}
+                            onClick={() => openJob(job)}
+                            className="w-full text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3 hover:border-brand-400 dark:hover:border-brand-500 transition-colors shadow-xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-2xs font-bold text-slate-500">{job.jobNumber}</span>
+                              <span className="text-2xs text-slate-400">
+                                {job.dueDate ? `Due ${formatUtcDateShort(job.dueDate)}` : String(job.jobDate || '').slice(0, 10)}
+                              </span>
+                            </div>
+                            <div className="mt-1 text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {job.title || '(untitled)'}
+                            </div>
+                            <div className="text-2xs text-slate-500 truncate">{job.customerName || '—'}</div>
+                            <div className="mt-2 flex items-center justify-between text-2xs">
+                              <span className="text-slate-400">
+                                {job.sheetsUsed || job.copies} shts · {job.pages} pp
+                              </span>
+                              <span className="font-mono font-bold text-slate-700 dark:text-slate-300">
+                                {formatCurrency(Number(job.manualSellingPrice) || 0, currency)}
+                              </span>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
           ) : (
             <div className="flex gap-4 overflow-x-auto pb-2">
               {columns.map(col => (
@@ -867,8 +945,8 @@ export const ProductionScheduleView: React.FC = () => {
             tone="brand"
             onClose={() => setSelected(null)}
           />
-          <div className="min-h-0 flex-1 overflow-y-auto space-y-4 p-5 text-body">
-            <div className="grid grid-cols-2 gap-3">
+          <ModalBody className="space-y-4 text-body">
+            <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-3">
               <Field label="Status" value={STATUS_LABEL[selected.status] || selected.status} />
               <Field label="Job type" value={selected.jobType} />
               <Field label="Pages × copies" value={`${selected.pages} × ${selected.copies}`} />
@@ -904,7 +982,7 @@ export const ProductionScheduleView: React.FC = () => {
               ) : profitError ? (
                 <div className="text-rose-600 dark:text-rose-400">{profitError}</div>
               ) : profit ? (
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-2">
                   {Object.entries(profit)
                     .filter(([, v]) => typeof v === 'number' || typeof v === 'string')
                     .map(([k, v]) => (
@@ -920,9 +998,9 @@ export const ProductionScheduleView: React.FC = () => {
                 <div className="text-slate-600 dark:text-slate-500">No profitability data recorded yet.</div>
               )}
             </div>
-          </div>
+          </ModalBody>
 
-          <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+          <footer className="modal-foot flex flex-wrap items-center justify-between gap-3">
             <span className="modal-status">{STATUS_LABEL[selected.status] || selected.status}</span>
             <div className="flex items-center gap-2">
               {overview && (
@@ -943,7 +1021,7 @@ export const ProductionScheduleView: React.FC = () => {
                 Close
               </button>
             </div>
-          </div>
+          </footer>
         </ModalShell>
       )}
     </PageShell>

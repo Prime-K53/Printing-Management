@@ -94,9 +94,9 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = (pr
       />
 
       {/* Options Toolbar (no-print) */}
-      <div className="px-5 py-3 bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-4 text-body no-print">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
+      <div className="px-4 min-[600px]:px-5 py-3 bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-3 text-body no-print">
+        <div className="flex flex-wrap items-center gap-3 w-full min-[768px]:w-auto">
+          <div className="flex flex-wrap items-center gap-2 w-full min-[480px]:w-auto">
             <label htmlFor="statement-customer-select" className="font-semibold text-slate-700 dark:text-slate-300">
               Customer:
             </label>
@@ -104,7 +104,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = (pr
               id="statement-customer-select"
               value={selectedCustId}
               onChange={e => setSelectedCustId(e.target.value)}
-              className="app-input w-auto min-w-[220px]"
+              className="app-input w-full min-[480px]:w-auto min-[480px]:min-w-[220px]"
             >
               {customers.map(c => (
                 <option key={c.id} value={c.id}>
@@ -114,7 +114,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = (pr
             </select>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full min-[480px]:w-auto">
             <label htmlFor="statement-date-input" className="font-semibold text-slate-700 dark:text-slate-300">
               Statement Date:
             </label>
@@ -123,7 +123,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = (pr
               type="date"
               value={statementDate}
               onChange={e => setStatementDate(e.target.value)}
-              className="app-input app-input-mono w-auto"
+              className="app-input app-input-mono w-full min-[480px]:w-auto"
             />
           </div>
         </div>
@@ -247,7 +247,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = (pr
       </div>
 
       {/* Printable Document Body */}
-      <div className="p-6 sm:p-8 space-y-6 overflow-y-auto text-body bg-white text-slate-900 font-sans">
+      <div className="p-4 min-[600px]:p-8 space-y-6 overflow-y-auto text-body bg-white text-slate-900 font-sans">
         {!customer ? (
           <EmptyState
             title="No customers available"
@@ -257,8 +257,8 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = (pr
         ) : (
           <>
           {/* Statement Header */}
-          <div className="flex justify-between items-start border-b pb-4">
-            <div>
+          <div className="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
+            <div className="min-w-0">
               <h1 className="text-xl font-black uppercase text-slate-900 tracking-tight">
                 {companyProfile.legalName}
               </h1>
@@ -269,7 +269,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = (pr
               </div>
             </div>
 
-            <div className="text-right">
+            <div className="text-left min-[480px]:text-right">
               <div className="text-2xl font-black text-brand-800 tracking-wider">STATEMENT</div>
               <div className="font-mono text-body font-bold text-slate-700 mt-1">
                 Period: {periodStart} → {periodEnd} · As of {asOf}
@@ -278,7 +278,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = (pr
           </div>
 
           {/* Recipient Box */}
-          <div className="p-4 rounded-lg bg-slate-50 border grid grid-cols-2 gap-4">
+          <div className="p-4 rounded-lg bg-slate-50 border grid grid-cols-1 min-[480px]:grid-cols-2 gap-4">
             <div>
               <span className="text-2xs uppercase font-bold text-slate-400">To:</span>
               <div className="font-bold text-body text-slate-900 mt-0.5">{customer.companyName || customer.name}</div>
@@ -286,7 +286,7 @@ export const CustomerStatementModal: React.FC<CustomerStatementModalProps> = (pr
               {customer.phone && <div className="text-slate-600">{customer.phone}</div>}
             </div>
 
-            <div className="font-mono text-right space-y-1">
+            <div className="font-mono text-left min-[480px]:text-right space-y-1">
               <div>
                 <span className="text-slate-500 font-sans text-2xs">Payment Terms: </span>
                 <span className="font-semibold">{customer.terms}</span>

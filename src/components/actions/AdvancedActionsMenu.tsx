@@ -75,9 +75,9 @@ export function AdvancedActionsMenu<TRecord = unknown>({
   };
 
   const updatePosition = (point?: { x: number; y: number } | null) => {
-    const menuWidth = 260;
     const margin = 8;
-    const estimatedHeight = Math.min(Math.max(visibleActions.length, 1) * 36 + 24, 420);
+    const menuWidth = Math.min(260, Math.max(200, window.innerWidth - margin * 2));
+    const estimatedHeight = Math.min(Math.max(visibleActions.length, 1) * 42 + 24, 420);
     if (point) {
       const spaceBelow = Math.max(0, window.innerHeight - point.y - margin);
       const spaceAbove = Math.max(0, point.y - margin);
@@ -294,7 +294,7 @@ export function AdvancedActionsMenu<TRecord = unknown>({
 
     return createPortal(
       <div
-        className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-black/50"
+        className="fixed inset-0 z-[10000] flex items-end min-[600px]:items-center justify-center p-2 min-[600px]:p-4 bg-black/50"
         role="dialog"
         aria-modal="true"
         aria-label={confirmation.title}
@@ -305,27 +305,27 @@ export function AdvancedActionsMenu<TRecord = unknown>({
       >
         <div
           ref={confirmDialogRef}
-          className="modal-themed w-full max-w-md overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900"
+          className="modal-themed modal-compact-mobile w-full max-w-md max-h-[calc(100dvh-20px)] overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900"
         >
-          <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
+          <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5 min-[600px]:px-[22px] min-[600px]:py-4 dark:border-white/10">
             <div className="min-w-0">
-              <h2 className="text-[22px] leading-tight tracking-[0.2px]">{confirmation.title}</h2>
+              <h2 className="text-base min-[600px]:text-[20px] leading-tight tracking-[0.2px]">{confirmation.title}</h2>
               <p className="mt-0.5 text-caption leading-relaxed opacity-80">Confirm this action to continue</p>
             </div>
             <button
               type="button"
               aria-label="Close confirmation"
               onClick={() => closeConfirm({ confirmed: false })}
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-white transition-colors"
+              className="grid h-10 w-10 min-[600px]:h-8 min-[600px]:w-8 shrink-0 place-items-center rounded-[9px] text-slate-500 transition-colors"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="space-y-3 p-5 text-body">
+          <div className="flex-1 overflow-y-auto overscroll-contain space-y-3 p-4 min-[600px]:p-5 text-body">
             <p className="whitespace-pre-wrap text-slate-900 dark:text-white">{confirmation.message}</p>
             {confirmation.impactSummary && (
-              <p className="modal-paper p-3 text-2xs text-slate-600 dark:text-slate-500">{confirmation.impactSummary}</p>
+              <p className="modal-paper p-3 text-2xs text-slate-600 dark:text-slate-400">{confirmation.impactSummary}</p>
             )}
             {requiresReason && (
               <div className="space-y-1">
@@ -349,12 +349,12 @@ export function AdvancedActionsMenu<TRecord = unknown>({
             )}
           </div>
 
-          <div className="modal-foot flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+          <div className="modal-foot flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 px-4 py-3 min-[600px]:px-[22px] min-[600px]:py-3.5 dark:border-white/10">
             <button
               ref={confirmCancelRef}
               type="button"
               onClick={() => closeConfirm({ confirmed: false })}
-              className="btn btn-secondary modal-btn-secondary"
+              className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial"
             >
               {confirmation.cancelLabel || 'Cancel'}
             </button>
@@ -362,7 +362,7 @@ export function AdvancedActionsMenu<TRecord = unknown>({
               ref={confirmPrimaryRef}
               type="button"
               onClick={submit}
-              className={`btn ${
+              className={`btn flex-1 min-[600px]:flex-initial ${
                 confirmation.destructive || action.definition.destructive
                   ? 'modal-btn-danger'
                   : 'modal-btn-primary'
@@ -409,7 +409,7 @@ export function AdvancedActionsMenu<TRecord = unknown>({
               setOpen(false);
             }
           }}
-          className={`inline-flex items-center justify-center w-8 h-8 rounded-md border transition-colors cursor-pointer ${
+          className={`inline-flex items-center justify-center w-9 h-9 min-[768px]:w-8 min-[768px]:h-8 rounded-md border transition-colors cursor-pointer ${
             open
               ? isDark
                 ? 'bg-slate-700 border-slate-500 text-white'
@@ -436,7 +436,7 @@ export function AdvancedActionsMenu<TRecord = unknown>({
               left: coords.left,
               maxHeight: coords.maxHeight,
             }}
-            className={`fixed z-[9999] w-[260px] overflow-y-auto overscroll-contain rounded-lg border shadow-xl py-1 text-xs ${
+            className={`fixed z-[9999] w-[min(260px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-lg border shadow-xl py-1 text-xs ${
               coords.openUp ? '-translate-y-full' : ''
             } ${
               isDark ? 'bg-slate-800 border-slate-700 text-slate-200' : 'bg-white border-slate-200 text-slate-700'
@@ -477,7 +477,7 @@ export function AdvancedActionsMenu<TRecord = unknown>({
                         if (disabled) return;
                         void runAction(item);
                       }}
-                      className={`w-full flex items-start gap-2 px-3 py-1.5 text-left transition-colors ${
+                      className={`w-full flex items-start gap-2 px-3 py-2.5 min-[768px]:py-1.5 text-left transition-colors ${
                         disabled
                           ? 'opacity-50 cursor-not-allowed'
                           : danger

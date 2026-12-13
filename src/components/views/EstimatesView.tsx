@@ -3,11 +3,14 @@ import { useAccounting } from '../../context/AccountingContext';
 import { quoteApi } from '../../services/quoteApi';
 import { commercialApi } from '../../services/commercialApi';
 import { formatCurrency } from '../../utils/currency';
-import { Button, InlineAlert, LoadingState, PageHeader, PageShell, Panel, StatusBadge } from '../common/ui';
+import { Button, InlineAlert, LoadingState, MobileRecordCard, PageHeader, PageShell, Panel, StatusBadge } from '../common/ui';
 import { FileText, Printer } from 'lucide-react';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 export const EstimatesView: React.FC = () => {
   const { companyProfile, triggerShortcutNotice, setCurrentView } = useAccounting();
+  const { width: viewportWidth } = useResponsiveHeader();
+  const isMobileView = viewportWidth < 768;
   const currency = companyProfile.currency || 'K';
 
   const [estimates, setEstimates] = useState<any[]>([]);
@@ -72,11 +75,44 @@ export const EstimatesView: React.FC = () => {
       />
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
 
-      <Panel className="p-0">
+      <Panel className="p-0" bodyClassName="p-0">
         {loading ? (
           <div className="p-5"><LoadingState rows={5} /></div>
         ) : estimates.length === 0 ? (
           <div className="p-10 text-center text-body text-slate-500 dark:text-slate-400">No estimates yet.</div>
+        ) : isMobileView ? (
+          <div className="record-card-list">
+            {estimates.map(e => (
+              <MobileRecordCard
+                key={e.id}
+                title={e.quote_number || e.quoteNumber || `#${e.id}`}
+                subtitle={e.customer_name || e.customerName || '—'}
+                badge={
+                  <StatusBadge tone={e.status === 'accepted' ? 'success' : e.status === 'converted_to_sales_order' ? 'info' : 'neutral'}>
+                    {e.status === 'converted_to_sales_order' ? 'sales order' : (e.status || '—')}
+                  </StatusBadge>
+                }
+                amount={formatCurrency(Number(e.total ?? 0), currency)}
+                actions={
+                  <div className="flex flex-wrap justify-end gap-2">
+                    {e.status === 'accepted' && (
+                      <Button size="sm" variant="primary" disabled={busyId === e.id} onClick={() => convertToSalesOrder(Number(e.id))}>
+                        {busyId === e.id ? 'Converting…' : 'Convert to SO'}
+                      </Button>
+                    )}
+                    {e.status === 'converted_to_sales_order' && (
+                      <Button size="sm" variant="secondary" onClick={() => setCurrentView('sales-orders')}>Open Sales Orders</Button>
+                    )}
+                    {e.status === 'accepted' && (
+                      <Button size="sm" variant="secondary" disabled={busyId === e.id} onClick={() => convert(Number(e.id))} icon={<Printer className="h-3.5 w-3.5" />}>
+                        Create Job
+                      </Button>
+                    )}
+                  </div>
+                }
+              />
+            ))}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table w-full">

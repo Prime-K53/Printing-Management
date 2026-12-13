@@ -4,7 +4,8 @@ import { useAuth } from '../../context/AuthContext';
 import { commercialApi } from '../../services/commercialApi';
 import { BomComponent, InventoryItem, ItemType, ItemVariant } from '../../types/accounting';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
-import { Info, Layers, Loader2, Package, Plus, Save, Tags, Trash2, X } from 'lucide-react';
+import { Info, Layers, Loader2, Package, Plus, Save, Tags, Trash2 } from 'lucide-react';
+import { ModalHeader, ModalShell } from '../common/ui';
 
 export interface NewItemModalProps {
   /** When set, the modal edits this item instead of creating a new one. */
@@ -502,42 +503,25 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
     }
   };
 
+  const handleClose = () => {
+    setIsNewItemOpen(false);
+    onClose?.();
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="new-item-title"
-        className="modal-themed flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900"
-      >
-        <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-              <Package className="h-5 w-5" strokeWidth={1.8} />
-            </span>
-            <div className="min-w-0">
-              <h2 id="new-item-title" className="text-[22px] leading-tight tracking-[0.2px]">
-                {isEdit ? 'Edit Catalog Item' : 'New Catalog Item'}
-              </h2>
-              <p className="mt-0.5 text-caption leading-relaxed opacity-80">
-                {isEdit
-                  ? `Update ${editItem?.sku || 'this item'} — all fields are editable except category`
-                  : 'Add a product, raw material or printing service to the catalog'}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setIsNewItemOpen(false);
-              onClose?.();
-            }}
-            aria-label="Close"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-white transition-colors"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
+    <ModalShell open={open} onClose={handleClose} titleId="new-item-title" size="3xl">
+      <ModalHeader
+        titleId="new-item-title"
+        title={isEdit ? 'Edit Catalog Item' : 'New Catalog Item'}
+        subtitle={
+          isEdit
+            ? `Update ${editItem?.sku || 'this item'} — all fields are editable except category`
+            : 'Add a product, raw material or printing service to the catalog'
+        }
+        icon={<Package className="h-5 w-5" strokeWidth={1.8} />}
+        tone="brand"
+        onClose={handleClose}
+      />
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-body">
@@ -895,8 +879,8 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
                     const usageUnitPrice = rm ? getRawUsageUnitCost(rm.id) : 0;
                     const lineCost = usageUnitPrice * row.quantityPerUnit;
                     return (
-                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                        <div className="col-span-6">
+                      <div key={idx} className="grid grid-cols-1 min-[600px]:grid-cols-12 gap-2 items-center rounded-lg border border-slate-200/70 p-2 min-[600px]:border-0 min-[600px]:p-0 dark:border-white/[0.06]">
+                        <div className="min-[600px]:col-span-6">
                           <select
                             value={row.rawMaterialId}
                             onChange={e => handleUpdateBomRow(idx, 'rawMaterialId', e.target.value)}
@@ -910,36 +894,38 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
                             ))}
                           </select>
                         </div>
-                        <div className="col-span-3 flex min-w-0 items-center gap-1">
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0.01"
-                            value={row.quantityPerUnit}
-                            onChange={e =>
-                              handleUpdateBomRow(idx, 'quantityPerUnit', parseFloat(e.target.value) || 0)
-                            }
-                            placeholder="Qty"
-                            aria-label="Quantity per unit"
-                            className="app-input min-w-0 flex-1 text-right font-mono tabular-nums"
-                            required
-                          />
-                          <span className="shrink-0 whitespace-nowrap text-2xs text-slate-600 dark:text-slate-500">
-                            {rm?.usageUnit || 'unit'}s
-                          </span>
-                        </div>
-                        <div className="col-span-2 text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                          {formatCurrency(lineCost, currency)}
-                        </div>
-                        <div className="col-span-1 text-right">
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveBomRow(idx)}
-                            className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-                            aria-label="Remove component"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                        <div className="flex items-center justify-between gap-2 min-[600px]:col-span-6 min-[600px]:grid min-[600px]:grid-cols-6 min-[600px]:gap-2">
+                          <div className="min-[600px]:col-span-3 flex flex-1 min-w-0 items-center gap-1">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              value={row.quantityPerUnit}
+                              onChange={e =>
+                                handleUpdateBomRow(idx, 'quantityPerUnit', parseFloat(e.target.value) || 0)
+                              }
+                              placeholder="Qty"
+                              aria-label="Quantity per unit"
+                              className="app-input min-w-0 flex-1 text-right font-mono tabular-nums"
+                              required
+                            />
+                            <span className="shrink-0 whitespace-nowrap text-2xs text-slate-600 dark:text-slate-500">
+                              {rm?.usageUnit || 'unit'}s
+                            </span>
+                          </div>
+                          <div className="min-[600px]:col-span-2 text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                            {formatCurrency(lineCost, currency)}
+                          </div>
+                          <div className="min-[600px]:col-span-1 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveBomRow(idx)}
+                              className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                              aria-label="Remove component"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -992,8 +978,8 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
                         key={v.id}
                         className="rounded-lg border border-slate-200 bg-white/80 p-2.5 dark:border-white/10 dark:bg-slate-900/40"
                       >
-                        <div className="grid grid-cols-12 gap-2 items-center">
-                          <div className="col-span-3 min-w-0">
+                        <div className="grid grid-cols-2 min-[600px]:grid-cols-12 gap-2 items-center">
+                          <div className="col-span-2 min-[600px]:col-span-3 min-w-0">
                             <input
                               type="text"
                               value={v.name}
@@ -1004,7 +990,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
                               required
                             />
                           </div>
-                          <div className="col-span-2 min-w-0">
+                          <div className="col-span-1 min-[600px]:col-span-2 min-w-0">
                             <input
                               type="text"
                               value={v.sku}
@@ -1015,7 +1001,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
                               required
                             />
                           </div>
-                          <div className="col-span-2 min-w-0">
+                          <div className="col-span-1 min-[600px]:col-span-2 min-w-0">
                             <input
                               type="number"
                               step="0.01"
@@ -1032,7 +1018,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
                               }`}
                             />
                           </div>
-                          <div className="col-span-2 min-w-0">
+                          <div className="col-span-1 min-[600px]:col-span-2 min-w-0">
                             <input
                               type="number"
                               step="0.01"
@@ -1049,7 +1035,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
                             />
                           </div>
                           {type === 'stationery' ? (
-                            <div className="col-span-2 min-w-0">
+                            <div className="col-span-1 min-[600px]:col-span-2 min-w-0">
                               <input
                                 type="number"
                                 min="0"
@@ -1063,11 +1049,11 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
                               />
                             </div>
                           ) : (
-                            <div className="col-span-2 text-right">
+                            <div className="col-span-1 min-[600px]:col-span-2 text-right">
                               <button
                                 type="button"
                                 onClick={() => setExpandedVariantIdx(isBomExpanded ? null : idx)}
-                                className={`rounded-md border px-2 py-1 text-2xs font-semibold transition-colors ${
+                                className={`w-full min-[600px]:w-auto rounded-md border px-2 py-1 text-2xs font-semibold transition-colors ${
                                   isBomExpanded
                                     ? 'border-brand-600 bg-brand-600 text-white'
                                     : 'border-slate-200 bg-white text-slate-700 hover:border-brand-500 dark:border-white/10 dark:bg-slate-800 dark:text-slate-200'
@@ -1078,7 +1064,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
                               </button>
                             </div>
                           )}
-                          <div className="col-span-1 text-right">
+                          <div className="col-span-2 min-[600px]:col-span-1 text-right">
                             <button
                               type="button"
                               onClick={() => handleRemoveVariant(idx)}
@@ -1127,8 +1113,8 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
                                   const rm = rawMaterials.find(r => r.id === row.rawMaterialId);
                                   const usagePrice = rm ? getRawUsageUnitCost(rm.id) : 0;
                                   return (
-                                    <div key={bIdx} className="grid grid-cols-12 items-center gap-2">
-                                      <div className="col-span-6">
+                                    <div key={bIdx} className="grid grid-cols-1 min-[600px]:grid-cols-12 items-center gap-2">
+                                      <div className="min-[600px]:col-span-6">
                                         <select
                                           value={row.rawMaterialId}
                                           onChange={e =>
@@ -1144,39 +1130,41 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
                                           ))}
                                         </select>
                                       </div>
-                                      <div className="col-span-3 flex min-w-0 items-center gap-1">
-                                        <input
-                                          type="number"
-                                          step="0.01"
-                                          min="0.01"
-                                          value={row.quantityPerUnit}
-                                          onChange={e =>
-                                            handleUpdateVariantBomRow(
-                                              idx,
-                                              bIdx,
-                                              'quantityPerUnit',
-                                              parseFloat(e.target.value) || 0
-                                            )
-                                          }
-                                          className="app-input min-w-0 flex-1 text-right font-mono tabular-nums"
-                                          aria-label="Variant material quantity per unit"
-                                        />
-                                        <span className="shrink-0 whitespace-nowrap text-2xs text-slate-500">
-                                          {rm?.usageUnit || 'unit'}s
-                                        </span>
-                                      </div>
-                                      <div className="col-span-2 text-right font-mono text-2xs font-semibold tabular-nums text-slate-900 dark:text-white">
-                                        {formatCurrency(usagePrice * row.quantityPerUnit, currency)}
-                                      </div>
-                                      <div className="col-span-1 text-right">
-                                        <button
-                                          type="button"
-                                          onClick={() => handleRemoveVariantBomRow(idx, bIdx)}
-                                          className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10"
-                                          aria-label="Remove variant material"
-                                        >
-                                          <Trash2 className="h-3 w-3" />
-                                        </button>
+                                      <div className="flex items-center justify-between gap-2 min-[600px]:col-span-6 min-[600px]:grid min-[600px]:grid-cols-6 min-[600px]:gap-2">
+                                        <div className="min-[600px]:col-span-3 flex flex-1 min-w-0 items-center gap-1">
+                                          <input
+                                            type="number"
+                                            step="0.01"
+                                            min="0.01"
+                                            value={row.quantityPerUnit}
+                                            onChange={e =>
+                                              handleUpdateVariantBomRow(
+                                                idx,
+                                                bIdx,
+                                                'quantityPerUnit',
+                                                parseFloat(e.target.value) || 0
+                                              )
+                                            }
+                                            className="app-input min-w-0 flex-1 text-right font-mono tabular-nums"
+                                            aria-label="Variant material quantity per unit"
+                                          />
+                                          <span className="shrink-0 whitespace-nowrap text-2xs text-slate-500">
+                                            {rm?.usageUnit || 'unit'}s
+                                          </span>
+                                        </div>
+                                        <div className="min-[600px]:col-span-2 text-right font-mono text-2xs font-semibold tabular-nums text-slate-900 dark:text-white">
+                                          {formatCurrency(usagePrice * row.quantityPerUnit, currency)}
+                                        </div>
+                                        <div className="min-[600px]:col-span-1 text-right">
+                                          <button
+                                            type="button"
+                                            onClick={() => handleRemoveVariantBomRow(idx, bIdx)}
+                                            className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10"
+                                            aria-label="Remove variant material"
+                                          >
+                                            <Trash2 className="h-3 w-3" />
+                                          </button>
+                                        </div>
                                       </div>
                                     </div>
                                   );
@@ -1199,7 +1187,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
             <div className="space-y-1">
               <label className="app-label" htmlFor="item-income-account">Income account</label>
               <select
@@ -1235,17 +1223,14 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
 
           </div>
 
-          <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+          <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
             <span className="modal-status">
               {errorMsg ? errorMsg : `${type === 'raw_material' ? 'Raw material' : type === 'stationery' ? 'Stationery' : type === 'printing_service' ? 'Printing service' : 'Printed product'} · ${currency}`}
             </span>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => {
-                  setIsNewItemOpen(false);
-                  onClose?.();
-                }}
+                onClick={handleClose}
                 className="btn btn-secondary modal-btn-secondary"
               >
                 Cancel
@@ -1271,9 +1256,8 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
                 <span>{submitting ? 'Saving…' : isEdit ? 'Save Changes' : 'Save Item'}</span>
               </button>
             </div>
-          </div>
+          </footer>
         </form>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

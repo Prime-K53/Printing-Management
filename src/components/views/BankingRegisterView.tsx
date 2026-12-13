@@ -52,10 +52,12 @@ import {
   ModalFooter,
   ModalHeader,
   ModalShell,
+  MobileRecordCard,
   PageHeader,
   PageShell,
   StatusBadge,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { TableSelectionBar } from '../common/TableSelectionBar';
 
 interface BankRegisterTableProps {
@@ -177,6 +179,8 @@ function BankRegisterInner({
   reload,
   notify,
 }: BankRegisterTableProps) {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const selection = useTransactionSelection();
   const [detail, setDetail] = useState<ApiBankTransaction | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -402,114 +406,188 @@ function BankRegisterInner({
         />
       </TableSelectionBar>
 
-      <div className="surface overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="data-table w-full text-left text-xs border-collapse">
-            <thead className="bg-slate-50 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-white/[0.08] uppercase tracking-wider font-semibold text-2xs">
-              <tr>
-                <th className="px-3 py-2.5 w-8">
-                  <input
-                    type="checkbox"
-                    aria-label="Select all transactions"
-                    checked={allSelected}
-                    onChange={() => (allSelected ? selection.clear() : selection.selectAll(transactions.map((t) => t.id)))}
-                  />
-                </th>
-                <th className="px-3 py-2.5 w-24">Date</th>
-                <th className="px-3 py-2.5 w-28">Ref / Chk #</th>
-                <th className="px-3 py-2.5">Payee / Memo</th>
-                <th className="px-3 py-2.5 w-40">Category / Offset</th>
-                <th className="px-3 py-2.5 w-16 text-center">Clr</th>
-                <th className="px-3 py-2.5 w-28 text-right">Payment (-)</th>
-                <th className="px-3 py-2.5 w-28 text-right">Deposit (+)</th>
-                <th className="px-3 py-2.5 w-32 text-right">Running Bal</th>
-                <th className="px-3 py-2.5 w-16 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono text-xs">
-              {transactions.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="px-4 py-10 text-center font-sans text-slate-400">
-                    No bank register entries match your filter.
-                  </td>
-                </tr>
-              ) : (
-                transactions.map((tx) => {
-                  const isDisbursement = tx.amount < 0;
-                  const refLabel = bankRefLabel(tx);
-                  const ctx = ctxFor(tx);
-                  const resolved = resolveActions(buildActions(tx), ctx);
-                  const isSelected = selection.isSelected(tx.id);
-                  return (
-                    <tr
-                      key={tx.id}
-                      onClick={() => setDetail(tx)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        setContextMenu({ point: { x: e.clientX, y: e.clientY }, tx, resolved, ctx });
-                      }}
-                      className={`cursor-pointer transition-colors hover:bg-blue-50/50 dark:hover:bg-slate-850 ${
-                        tx.status === 'voided' ? 'opacity-50 line-through' : ''
-                      } ${isSelected ? 'bg-blue-50 dark:bg-blue-950/40' : ''}`}
-                    >
-                      <td className={`${cellPad} align-top`} onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${refLabel}`}
-                          checked={isSelected}
-                          onChange={(e) => selection.toggle(tx.id, { shiftKey: (e.nativeEvent as MouseEvent).shiftKey })}
-                        />
-                      </td>
-                      <td className={`${cellPad} text-slate-600 dark:text-slate-400 whitespace-nowrap align-top`}>{tx.date}</td>
-                      <td className={`${cellPad} font-bold whitespace-nowrap align-top`}>
-                        {refLabel}
-                        {tx.reconciliationId && (
-                          <span className="ml-1 text-2xs text-emerald-600" title="Reconciled">[R]</span>
-                        )}
-                      </td>
-                      <td className={`${cellPad} font-sans align-top`}>
-                        <div className="font-semibold text-slate-900 dark:text-white">{tx.payee}</div>
-                        <div className="text-2xs text-slate-500 italic">{tx.memo || tx.type}</div>
-                      </td>
-                      <td className={`${cellPad} font-sans text-2xs text-slate-600 dark:text-slate-400 align-top`}>
-                        {tx.offsetAccountName || tx.category || '—'}
-                      </td>
-                      <td className={`${cellPad} text-center align-top`}>
-                        {tx.cleared ? (
-                          <CheckSquare className="w-4 h-4 text-emerald-600 mx-auto" />
-                        ) : (
-                          <Square className="w-4 h-4 text-slate-300 mx-auto" />
-                        )}
-                      </td>
-                      <td className={`${cellPad} text-right font-bold tabular-nums align-top`}>
-                        {isDisbursement ? formatCurrency(Math.abs(tx.amount), currency) : ''}
-                      </td>
-                      <td className={`${cellPad} text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400 align-top`}>
-                        {!isDisbursement ? formatCurrency(tx.amount, currency) : ''}
-                      </td>
-                      <td className={`${cellPad} text-right font-bold tabular-nums bg-slate-50 dark:bg-slate-850/50 align-top`}>
-                        {tx.status === 'posted' ? formatCurrency(tx.runningBalance, currency) : '—'}
-                      </td>
-                      <td className={`${cellPad} text-right font-sans align-top`} onClick={(e) => e.stopPropagation()}>
-                        {resolved.length > 0 && (
-                          <TransactionActionMenu
-                            label={`Actions for ${refLabel}`}
-                            actions={resolved}
-                            executionContext={ctx}
-                            idempotencyRecordKey={tx.id}
-                            notify={notify}
-                            onExecuteAction={executeFrom(ctx)}
-                          />
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+      {isMobileLayout ? (
+        <div className="space-y-2.5">
+          {transactions.length > 0 && (
+            <div className="surface px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+              <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  aria-label="Select all transactions"
+                  checked={allSelected}
+                  onChange={() => (allSelected ? selection.clear() : selection.selectAll(transactions.map((t) => t.id)))}
+                />
+                <span>Select all transactions ({transactions.length})</span>
+              </label>
+            </div>
+          )}
+          {transactions.length === 0 ? (
+            <div className="surface px-4 py-10 text-center text-xs text-slate-400">
+              No bank register entries match your filter.
+            </div>
+          ) : (
+            transactions.map((tx) => {
+              const isDisbursement = tx.amount < 0;
+              const refLabel = bankRefLabel(tx);
+              const ctx = ctxFor(tx);
+              const resolved = resolveActions(buildActions(tx), ctx);
+              const isSelected = selection.isSelected(tx.id);
+              return (
+                <MobileRecordCard
+                  key={tx.id}
+                  title={tx.payee}
+                  subtitle={`${tx.date} · ${refLabel}${tx.reconciliationId ? ' [R]' : ''}`}
+                  badge={
+                    <div className="flex items-center gap-1">
+                      <StatusBadge tone={tx.status === 'posted' ? 'success' : tx.status === 'voided' ? 'danger' : 'warning'}>
+                        {tx.status}
+                      </StatusBadge>
+                      {tx.cleared && <StatusBadge tone="success">Cleared</StatusBadge>}
+                    </div>
+                  }
+                  amount={`${isDisbursement ? '-' : '+'}${formatCurrency(Math.abs(tx.amount), currency)}`}
+                  amountLabel={isDisbursement ? 'Payment' : 'Deposit'}
+                  selected={isSelected}
+                  onToggleSelect={() => selection.toggle(tx.id)}
+                  selectLabel={`Select ${refLabel}`}
+                  onClick={() => setDetail(tx)}
+                  className={tx.status === 'voided' ? 'opacity-60' : undefined}
+                  fields={[
+                    { label: 'Category / Offset', value: tx.offsetAccountName || tx.category || '—' },
+                    {
+                      label: 'Running Bal',
+                      value: tx.status === 'posted' ? formatCurrency(tx.runningBalance, currency) : '—',
+                      mono: true,
+                    },
+                    ...(tx.memo ? [{ label: 'Memo', value: tx.memo, fullWidth: true }] : []),
+                  ]}
+                  actions={
+                    resolved.length > 0 ? (
+                      <TransactionActionMenu
+                        label={`Actions for ${refLabel}`}
+                        actions={resolved}
+                        executionContext={ctx}
+                        idempotencyRecordKey={tx.id}
+                        notify={notify}
+                        onExecuteAction={executeFrom(ctx)}
+                      />
+                    ) : undefined
+                  }
+                />
+              );
+            })
+          )}
         </div>
-      </div>
+      ) : (
+        <div className="surface overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="data-table w-full text-left text-xs border-collapse">
+              <thead className="bg-slate-50 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-white/[0.08] uppercase tracking-wider font-semibold text-2xs">
+                <tr>
+                  <th className="px-3 py-2.5 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all transactions"
+                      checked={allSelected}
+                      onChange={() => (allSelected ? selection.clear() : selection.selectAll(transactions.map((t) => t.id)))}
+                    />
+                  </th>
+                  <th className="px-3 py-2.5 w-24">Date</th>
+                  <th className="px-3 py-2.5 w-28">Ref / Chk #</th>
+                  <th className="px-3 py-2.5">Payee / Memo</th>
+                  <th className="px-3 py-2.5 w-40">Category / Offset</th>
+                  <th className="px-3 py-2.5 w-16 text-center">Clr</th>
+                  <th className="px-3 py-2.5 w-28 text-right">Payment (-)</th>
+                  <th className="px-3 py-2.5 w-28 text-right">Deposit (+)</th>
+                  <th className="px-3 py-2.5 w-32 text-right">Running Bal</th>
+                  <th className="px-3 py-2.5 w-16 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono text-xs">
+                {transactions.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="px-4 py-10 text-center font-sans text-slate-400">
+                      No bank register entries match your filter.
+                    </td>
+                  </tr>
+                ) : (
+                  transactions.map((tx) => {
+                    const isDisbursement = tx.amount < 0;
+                    const refLabel = bankRefLabel(tx);
+                    const ctx = ctxFor(tx);
+                    const resolved = resolveActions(buildActions(tx), ctx);
+                    const isSelected = selection.isSelected(tx.id);
+                    return (
+                      <tr
+                        key={tx.id}
+                        onClick={() => setDetail(tx)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setContextMenu({ point: { x: e.clientX, y: e.clientY }, tx, resolved, ctx });
+                        }}
+                        className={`cursor-pointer transition-colors hover:bg-blue-50/50 dark:hover:bg-slate-850 ${
+                          tx.status === 'voided' ? 'opacity-50 line-through' : ''
+                        } ${isSelected ? 'bg-blue-50 dark:bg-blue-950/40' : ''}`}
+                      >
+                        <td className={`${cellPad} align-top`} onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${refLabel}`}
+                            checked={isSelected}
+                            onChange={(e) => selection.toggle(tx.id, { shiftKey: (e.nativeEvent as MouseEvent).shiftKey })}
+                          />
+                        </td>
+                        <td className={`${cellPad} text-slate-600 dark:text-slate-400 whitespace-nowrap align-top`}>{tx.date}</td>
+                        <td className={`${cellPad} font-bold whitespace-nowrap align-top`}>
+                          {refLabel}
+                          {tx.reconciliationId && (
+                            <span className="ml-1 text-2xs text-emerald-600" title="Reconciled">[R]</span>
+                          )}
+                        </td>
+                        <td className={`${cellPad} font-sans align-top`}>
+                          <div className="font-semibold text-slate-900 dark:text-white">{tx.payee}</div>
+                          <div className="text-2xs text-slate-500 italic">{tx.memo || tx.type}</div>
+                        </td>
+                        <td className={`${cellPad} font-sans text-2xs text-slate-600 dark:text-slate-400 align-top`}>
+                          {tx.offsetAccountName || tx.category || '—'}
+                        </td>
+                        <td className={`${cellPad} text-center align-top`}>
+                          {tx.cleared ? (
+                            <CheckSquare className="w-4 h-4 text-emerald-600 mx-auto" />
+                          ) : (
+                            <Square className="w-4 h-4 text-slate-300 mx-auto" />
+                          )}
+                        </td>
+                        <td className={`${cellPad} text-right font-bold tabular-nums align-top`}>
+                          {isDisbursement ? formatCurrency(Math.abs(tx.amount), currency) : ''}
+                        </td>
+                        <td className={`${cellPad} text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400 align-top`}>
+                          {!isDisbursement ? formatCurrency(tx.amount, currency) : ''}
+                        </td>
+                        <td className={`${cellPad} text-right font-bold tabular-nums bg-slate-50 dark:bg-slate-850/50 align-top`}>
+                          {tx.status === 'posted' ? formatCurrency(tx.runningBalance, currency) : '—'}
+                        </td>
+                        <td className={`${cellPad} text-right font-sans align-top`} onClick={(e) => e.stopPropagation()}>
+                          {resolved.length > 0 && (
+                            <TransactionActionMenu
+                              label={`Actions for ${refLabel}`}
+                              actions={resolved}
+                              executionContext={ctx}
+                              idempotencyRecordKey={tx.id}
+                              notify={notify}
+                              onExecuteAction={executeFrom(ctx)}
+                            />
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       <TransactionDetailDrawer
         open={Boolean(detail)}
@@ -909,7 +987,7 @@ export const BankingRegisterView: React.FC = () => {
       )}
 
       {/* Bank & Credit Card Account Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 min-[600px]:grid-cols-2 min-[900px]:grid-cols-3 gap-4">
         {bankAccounts.map(b => {
           const isSelected = b.glAccountId === selectedGlAccountId;
           return (
@@ -978,7 +1056,7 @@ export const BankingRegisterView: React.FC = () => {
             {pendingFeedItems.map(item => {
               const targetAcct = catSelection[item.id] ?? item.offsetAccountId ?? expOffsetAcctId;
               return (
-                <div key={item.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div key={item.id} className="p-3.5 flex flex-col min-[900px]:flex-row min-[900px]:items-center min-[900px]:justify-between gap-3">
                   <div>
                     <div className="font-semibold text-slate-900 dark:text-white">{item.payee}</div>
                     <div className="text-2xs text-slate-500 dark:text-slate-400 font-mono">{item.date} · {item.memo || 'Imported feed item'}</div>
@@ -990,7 +1068,7 @@ export const BankingRegisterView: React.FC = () => {
                     <select
                       value={targetAcct}
                       onChange={e => setCatSelection(prev => ({ ...prev, [item.id]: Number(e.target.value) }))}
-                      className="app-input !w-auto !py-1.5 text-xs"
+                      className="app-input w-full min-[600px]:!w-auto !py-1.5 text-xs"
                     >
                       {accounts.filter(a => a.is_active).map(a => (
                         <option key={a.id} value={a.id}>{a.code} - {a.name}</option>
@@ -1036,8 +1114,8 @@ export const BankingRegisterView: React.FC = () => {
 
       {/* Search and Filters */}
       <div className="surface p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative w-full sm:w-72">
+        <div className="flex flex-wrap items-center gap-3 w-full min-[900px]:w-auto">
+          <div className="relative w-full min-[600px]:w-72">
             <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
             <input
               type="text"
@@ -1047,7 +1125,7 @@ export const BankingRegisterView: React.FC = () => {
               className="app-input !pl-9 text-xs"
             />
           </div>
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] rounded-lg text-xs font-medium">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] rounded-lg text-xs font-medium max-w-full">
             {(['all', 'cleared', 'uncleared', 'pending_import'] as const).map(mode => (
               <button
                 key={mode}
@@ -1101,7 +1179,7 @@ export const BankingRegisterView: React.FC = () => {
         />
         <form id="bank-expense-form" onSubmit={handleExpenseSubmit}>
           <ModalBody>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
               <FormField label="Type">
                 <select value={expType} onChange={e => setExpType(e.target.value as any)} className="app-input">
                   <option value="Check">Check</option>
@@ -1114,7 +1192,7 @@ export const BankingRegisterView: React.FC = () => {
                 <input type="date" value={expDate} onChange={e => setExpDate(e.target.value)} className="app-input app-input-mono" />
               </FormField>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
               <FormField label="Payee" required>
                 <input type="text" value={expPayee} onChange={e => setExpPayee(e.target.value)} placeholder="Payee name" className="app-input" required />
               </FormField>
@@ -1133,7 +1211,7 @@ export const BankingRegisterView: React.FC = () => {
                 </select>
               </FormField>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
               <FormField label="Expense / Asset Account">
                 <select value={expOffsetAcctId} onChange={e => setExpOffsetAcctId(Number(e.target.value))} className="app-input">
                   {accounts.filter(a => a.is_active).map(a => <option key={a.id} value={a.id}>{a.code} - {a.name}</option>)}
@@ -1144,11 +1222,11 @@ export const BankingRegisterView: React.FC = () => {
               </FormField>
             </div>
             {expType === 'Check' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center text-xs">
+              <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 items-center text-xs">
                 <FormField label="Check # (Auto if blank)">
                   <input type="text" value={expCheckNum} onChange={e => setExpCheckNum(e.target.value)} className="app-input app-input-mono" />
                 </FormField>
-                <label className="inline-flex items-center gap-2 pt-5 cursor-pointer text-slate-700 dark:text-slate-200">
+                <label className="inline-flex items-center gap-2 min-[600px]:pt-5 cursor-pointer text-slate-700 dark:text-slate-200">
                   <input type="checkbox" checked={expPrintLater} onChange={e => setExpPrintLater(e.target.checked)} />
                   <span>Queue check for printing</span>
                 </label>
@@ -1181,7 +1259,7 @@ export const BankingRegisterView: React.FC = () => {
             <FormField label="Received From" required>
               <input type="text" value={depFrom} onChange={e => setDepFrom(e.target.value)} placeholder="Customer / Owner / Source" className="app-input" required />
             </FormField>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
               <FormField label="Date">
                 <input type="date" value={depDate} onChange={e => setDepDate(e.target.value)} className="app-input app-input-mono" />
               </FormField>
@@ -1225,7 +1303,7 @@ export const BankingRegisterView: React.FC = () => {
                 ))}
               </select>
             </FormField>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
               <FormField label="Date">
                 <input type="date" value={xferDate} onChange={e => setXferDate(e.target.value)} className="app-input app-input-mono" />
               </FormField>
@@ -1293,7 +1371,7 @@ export const BankingRegisterView: React.FC = () => {
         />
         <ModalBody>
           <div className="space-y-4 text-xs">
-            <form onSubmit={handleCreateRule} className="surface grid grid-cols-1 sm:grid-cols-4 gap-2 p-3">
+            <form onSubmit={handleCreateRule} className="surface grid grid-cols-1 min-[600px]:grid-cols-2 min-[900px]:grid-cols-4 gap-2 p-3">
               <input type="text" placeholder="Rule Name" value={ruleName} onChange={e => setRuleName(e.target.value)} className="app-input" required />
               <select value={ruleField} onChange={e => setRuleField(e.target.value as any)} className="app-input">
                 <option value="payee">Payee contains</option>
@@ -1301,11 +1379,11 @@ export const BankingRegisterView: React.FC = () => {
                 <option value="amount">Exact amount</option>
               </select>
               <input type="text" placeholder="Pattern (e.g. ZESCO)" value={rulePattern} onChange={e => setRulePattern(e.target.value)} className="app-input" required />
-              <div className="flex gap-1.5">
+              <div className="flex flex-col min-[600px]:flex-row gap-1.5">
                 <select value={ruleTargetAcctId} onChange={e => setRuleTargetAcctId(Number(e.target.value))} className="app-input">
                   {accounts.filter(a => a.is_active).map(a => <option key={a.id} value={a.id}>{a.code} - {a.name}</option>)}
                 </select>
-                <Button type="submit" variant="primary" size="sm" loading={busy}>Add</Button>
+                <Button type="submit" variant="primary" size="sm" loading={busy} className="w-full min-[600px]:w-auto">Add</Button>
               </div>
             </form>
             <div className="surface divide-y divide-slate-200 dark:divide-white/[0.06] overflow-hidden">

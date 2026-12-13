@@ -7,7 +7,8 @@ import {
   StatutoryRateType,
 } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
-import { InlineAlert, Panel, StatusBadge } from '../common/ui';
+import { InlineAlert, MobileRecordCard, Panel, StatusBadge } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 /**
  * WS-4 R1 — configurable Malawi statutory engine.
@@ -21,6 +22,8 @@ export const StatutoryConfigView: React.FC = () => {
   const [bands, setBands] = useState<PayeBand[]>([]);
   const [rates, setRates] = useState<StatutoryRate[]>([]);
   const [loading, setLoading] = useState(true);
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
 
   const [bandForm, setBandForm] = useState({ lowerBound: '', upperBound: '', rate: '' });
   const [rateForm, setRateForm] = useState<{
@@ -132,7 +135,7 @@ export const StatutoryConfigView: React.FC = () => {
           </button>
         }
       >
-        <div className="grid gap-3 sm:grid-cols-4">
+        <div className="grid gap-3 min-[600px]:grid-cols-2 min-[900px]:grid-cols-4">
           <label className="block text-xs">
             <span className="font-semibold text-slate-700 dark:text-slate-300">From</span>
             <input
@@ -173,56 +176,91 @@ export const StatutoryConfigView: React.FC = () => {
           </div>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Band</th>
-                <th className="text-right">From</th>
-                <th className="text-right">To</th>
-                <th className="text-right">Rate</th>
-                <th className="text-right">Effective</th>
-                <th aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {bands.map((b, i) => (
-                <tr key={b.id}>
-                  <td className="font-mono">#{i + 1}</td>
-                  <td className="text-right font-mono tabular-nums">{b.lowerBound}</td>
-                  <td className="text-right font-mono tabular-nums">
-                    {b.upperBound == null ? '∞' : b.upperBound}
-                  </td>
-                  <td className="text-right font-mono tabular-nums">
-                    {(Number(b.rate) * 100).toFixed(2)}%
-                  </td>
-                  <td className="text-right text-xs text-slate-500">
-                    {b.effectiveFrom}
-                    {b.effectiveTo ? ` → ${b.effectiveTo}` : ''}
-                  </td>
-                  <td className="text-right">
+        {isMobileLayout ? (
+          <div className="mt-4 space-y-2.5">
+            {bands.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500">
+                No PAYE bands configured.
+              </div>
+            ) : (
+              bands.map((b, i) => (
+                <MobileRecordCard
+                  key={b.id}
+                  title={`Band #${i + 1}`}
+                  subtitle={`${b.effectiveFrom}${b.effectiveTo ? ` → ${b.effectiveTo}` : ''}`}
+                  amount={`${(Number(b.rate) * 100).toFixed(2)}%`}
+                  amountLabel="Tax Rate"
+                  fields={[
+                    { label: 'From', value: String(b.lowerBound), mono: true },
+                    { label: 'To', value: b.upperBound == null ? '∞' : String(b.upperBound), mono: true },
+                  ]}
+                  actions={
                     <button
                       type="button"
                       onClick={() => removeBand(b.id)}
-                      className="p-1 text-rose-500 hover:bg-rose-50 rounded"
+                      className="p-1.5 text-rose-500 hover:bg-rose-50 rounded"
                       title="Remove band"
                       aria-label="Remove band"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-4 w-4" />
                     </button>
-                  </td>
-                </tr>
-              ))}
-              {bands.length === 0 && (
+                  }
+                />
+              ))
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-xs text-slate-500">
-                    No PAYE bands configured.
-                  </td>
+                  <th>Band</th>
+                  <th className="text-right">From</th>
+                  <th className="text-right">To</th>
+                  <th className="text-right">Rate</th>
+                  <th className="text-right">Effective</th>
+                  <th aria-label="Actions" />
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {bands.map((b, i) => (
+                  <tr key={b.id}>
+                    <td className="font-mono">#{i + 1}</td>
+                    <td className="text-right font-mono tabular-nums">{b.lowerBound}</td>
+                    <td className="text-right font-mono tabular-nums">
+                      {b.upperBound == null ? '∞' : b.upperBound}
+                    </td>
+                    <td className="text-right font-mono tabular-nums">
+                      {(Number(b.rate) * 100).toFixed(2)}%
+                    </td>
+                    <td className="text-right text-xs text-slate-500">
+                      {b.effectiveFrom}
+                      {b.effectiveTo ? ` → ${b.effectiveTo}` : ''}
+                    </td>
+                    <td className="text-right">
+                      <button
+                        type="button"
+                        onClick={() => removeBand(b.id)}
+                        className="p-1 text-rose-500 hover:bg-rose-50 rounded"
+                        title="Remove band"
+                        aria-label="Remove band"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {bands.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-xs text-slate-500">
+                      No PAYE bands configured.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Panel>
 
       <Panel
@@ -230,7 +268,7 @@ export const StatutoryConfigView: React.FC = () => {
         description="Pension (employee/employer) and other statutory rates, effective-dated and applied to gross or basic pay."
         icon={<Percent className="h-4 w-4 text-emerald-600" />}
       >
-        <div className="grid gap-3 sm:grid-cols-4">
+        <div className="grid gap-3 min-[600px]:grid-cols-2 min-[900px]:grid-cols-4">
           <label className="block text-xs">
             <span className="font-semibold text-slate-700 dark:text-slate-300">Type</span>
             <select
@@ -278,53 +316,85 @@ export const StatutoryConfigView: React.FC = () => {
           </div>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Type</th>
-                <th className="text-right">Rate</th>
-                <th>Basis</th>
-                <th className="text-right">Effective</th>
-                <th aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {rates.map(r => (
-                <tr key={r.id}>
-                  <td>
-                    <StatusBadge tone="info">{r.rateType}</StatusBadge>
-                  </td>
-                  <td className="text-right font-mono tabular-nums">
-                    {(Number(r.rate) * 100).toFixed(2)}%
-                  </td>
-                  <td className="text-xs text-slate-500">{r.basis}</td>
-                  <td className="text-right text-xs text-slate-500">
-                    {r.effectiveFrom}
-                    {r.effectiveTo ? ` → ${r.effectiveTo}` : ''}
-                  </td>
-                  <td className="text-right">
+        {isMobileLayout ? (
+          <div className="mt-4 space-y-2.5">
+            {rates.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500">
+                No statutory rates configured.
+              </div>
+            ) : (
+              rates.map(r => (
+                <MobileRecordCard
+                  key={r.id}
+                  title={r.rateType}
+                  subtitle={`${r.effectiveFrom}${r.effectiveTo ? ` → ${r.effectiveTo}` : ''}`}
+                  badge={<StatusBadge tone="info">{r.basis}</StatusBadge>}
+                  amount={`${(Number(r.rate) * 100).toFixed(2)}%`}
+                  amountLabel="Rate"
+                  actions={
                     <button
                       type="button"
                       onClick={() => removeRate(r.id)}
-                      className="p-1 text-rose-500 hover:bg-rose-50 rounded"
+                      className="p-1.5 text-rose-500 hover:bg-rose-50 rounded"
                       title="Remove rate"
+                      aria-label={`Remove ${r.rateType}`}
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-4 w-4" />
                     </button>
-                  </td>
-                </tr>
-              ))}
-              {rates.length === 0 && (
+                  }
+                />
+              ))
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <td colSpan={5} className="py-6 text-center text-xs text-slate-500">
-                    No statutory rates configured.
-                  </td>
+                  <th>Type</th>
+                  <th className="text-right">Rate</th>
+                  <th>Basis</th>
+                  <th className="text-right">Effective</th>
+                  <th aria-label="Actions" />
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {rates.map(r => (
+                  <tr key={r.id}>
+                    <td>
+                      <StatusBadge tone="info">{r.rateType}</StatusBadge>
+                    </td>
+                    <td className="text-right font-mono tabular-nums">
+                      {(Number(r.rate) * 100).toFixed(2)}%
+                    </td>
+                    <td className="text-xs text-slate-500">{r.basis}</td>
+                    <td className="text-right text-xs text-slate-500">
+                      {r.effectiveFrom}
+                      {r.effectiveTo ? ` → ${r.effectiveTo}` : ''}
+                    </td>
+                    <td className="text-right">
+                      <button
+                        type="button"
+                        onClick={() => removeRate(r.id)}
+                        className="p-1 text-rose-500 hover:bg-rose-50 rounded"
+                        title="Remove rate"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {rates.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-6 text-center text-xs text-slate-500">
+                      No statutory rates configured.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Panel>
     </div>
   );

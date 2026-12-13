@@ -48,11 +48,13 @@ import {
   Button,
   EmptyState,
   InlineAlert,
+  MobileRecordCard,
   StatusBadge,
   Tabs,
   type TabOption,
   type Tone,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 export interface InvoiceWorkspaceProps {
   workspace: any;
@@ -124,6 +126,8 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
   onCreateCreditNote,
 }) => {
   const { companyProfile, openDocumentPreview, setCurrentView, setIsReceivePaymentOpen, triggerShortcutNotice } = useAccounting();
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const [sendOpen, setSendOpen] = useState(false);
   const w = workspace || {};
   const inv = w.invoice || {};
@@ -494,9 +498,9 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
       )}
 
       {/* Two-Column Workspace */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-12">
         {/* LEFT COLUMN: Metadata + Customer Account + Settlement Breakdown */}
-        <div className="space-y-4 lg:col-span-4">
+        <div className="space-y-4 min-[900px]:col-span-4">
           {/* Card 1: Invoice Information */}
           <section className="surface p-5">
             <div className="flex items-center justify-between gap-2 pb-3.5 border-b border-slate-100 dark:border-white/[0.06]">
@@ -762,9 +766,9 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
         </div>
 
         {/* RIGHT COLUMN: Payment Progress Overview + Main Tabbed Workspace */}
-        <div className="space-y-4 lg:col-span-8">
+        <div className="space-y-4 min-[900px]:col-span-8">
           {/* Payment & Fulfillment Overview Card */}
-          <section className="surface p-5">
+          <section className="surface p-4 min-[600px]:p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <div className="text-2xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -782,7 +786,7 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-6 text-right">
+              <div className="flex flex-wrap items-center gap-6 text-left min-[600px]:text-right">
                 <div>
                   <div className="text-2xs font-medium text-slate-500 dark:text-slate-400">Collected</div>
                   <div className="font-mono text-base font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
@@ -915,6 +919,53 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                     }
                     icon={<FileText className="h-5 w-5" />}
                   />
+                ) : isMobileLayout ? (
+                  <div className="record-card-list p-3">
+                    {filteredLines.map((l: any, idx: number) => (
+                      <MobileRecordCard
+                        key={l.id || idx}
+                        title={
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            #{l.lineOrder ?? idx + 1} · {l.description}
+                          </span>
+                        }
+                        subtitle={
+                          (l.variantName || l.taxable) ? (
+                            <span className="inline-flex flex-wrap items-center gap-1.5">
+                              {l.variantName && (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 dark:bg-white/[0.06]">
+                                  {l.variantName}
+                                </span>
+                              )}
+                              {l.taxable && (
+                                <span className="rounded bg-brand-50 px-1.5 py-0.5 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+                                  Taxable
+                                </span>
+                              )}
+                            </span>
+                          ) : undefined
+                        }
+                        amount={fmt(l.amount)}
+                        amountLabel="Amount"
+                        fields={[
+                          { label: 'Qty', value: toNum(l.quantity).toLocaleString('en-US', { maximumFractionDigits: 2 }), mono: true },
+                          { label: 'Rate', value: fmt(l.rate), mono: true },
+                          ...(perms.costDetailsIncluded
+                            ? [
+                                { label: 'Unit Cost', value: fmt(l.unitCost), mono: true },
+                                { label: 'Total Cost', value: fmt(l.totalCost), mono: true },
+                              ]
+                            : []),
+                        ]}
+                      />
+                    ))}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-xs font-semibold dark:border-white/[0.08] dark:bg-white/[0.03]">
+                      <span>Subtotal {taxAmount > 0 ? `+ Tax (${fmt(taxAmount)})` : ''}</span>
+                      <span className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
+                        {fmt(totalAmount)}
+                      </span>
+                    </div>
+                  </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="data-table">
@@ -1023,6 +1074,60 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                       </div>
                       {payments.length === 0 ? (
                         <p className="text-xs text-slate-500 dark:text-slate-400">No direct payments posted yet.</p>
+                      ) : isMobileLayout ? (
+                        <div className="record-card-list">
+                          {payments.map((p: any) => (
+                            <MobileRecordCard
+                              key={p.id}
+                              title={
+                                <RecordNumberLink
+                                  number={p.referenceNumber || p.paymentNumber}
+                                  showIcon
+                                  onClick={() => {
+                                    openInvoiceRecord({
+                                      paymentId: p.id,
+                                      paymentNumber: p.paymentNumber,
+                                      tab: 'payments',
+                                      mode: 'highlight',
+                                    });
+                                    onBack();
+                                  }}
+                                />
+                              }
+                              subtitle={`${shortDate(p.paymentDate)} · ${p.paymentMethod || '—'}`}
+                              badge={
+                                <StatusBadge tone={p.status === 'voided' ? 'neutral' : 'success'} showIcon>
+                                  {p.status || 'posted'}
+                                </StatusBadge>
+                              }
+                              amount={
+                                <span className="text-emerald-700 dark:text-emerald-300">
+                                  {fmt(p.allocatedAmount)}
+                                </span>
+                              }
+                              amountLabel="Allocated"
+                              fields={[
+                                { label: 'Received', value: fmt(p.amount), mono: true },
+                                { label: 'Unallocated', value: fmt(p.unallocatedAmount), mono: true },
+                              ]}
+                              actions={
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOpenReceipt(p.id)}
+                                  disabled={previewBusy === `receipt-${p.id}`}
+                                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-2xs font-semibold text-brand-700 transition-colors hover:bg-brand-50 disabled:opacity-50 dark:text-brand-300 dark:hover:bg-brand-500/15"
+                                >
+                                  {previewBusy === `receipt-${p.id}` ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Receipt className="h-3 w-3" />
+                                  )}
+                                  {p.receiptNumber || `#${p.id}`}
+                                </button>
+                              }
+                            />
+                          ))}
+                        </div>
                       ) : (
                         <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
                           <table className="data-table">
@@ -1099,6 +1204,40 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                         <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                           Credit Memos & Adjustments ({credits.length})
                         </h3>
+                        {isMobileLayout ? (
+                          <div className="record-card-list">
+                            {credits.map((c: any) => (
+                              <MobileRecordCard
+                                key={c.creditMemoId}
+                                title={
+                                  <RecordNumberLink
+                                    number={c.creditNumber}
+                                    showIcon
+                                    onClick={() => {
+                                      openInvoiceRecord({
+                                        creditMemoId: c.creditMemoId,
+                                        creditNumber: c.creditNumber,
+                                        tab: 'creditMemos',
+                                        mode: 'highlight',
+                                      });
+                                      onBack();
+                                    }}
+                                  />
+                                }
+                                subtitle={c.memo || shortDate(c.creditDate)}
+                                badge={<StatusBadge tone={jobStatusTone(c.status)}>{c.status}</StatusBadge>}
+                                amount={
+                                  <span className="text-brand-700 dark:text-brand-300">{fmt(c.appliedAmount)}</span>
+                                }
+                                amountLabel="Applied"
+                                fields={[
+                                  { label: 'Date', value: shortDate(c.creditDate), mono: true },
+                                  { label: 'Credit Total', value: fmt(c.total), mono: true },
+                                ]}
+                              />
+                            ))}
+                          </div>
+                        ) : (
                         <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
                           <table className="data-table">
                             <thead>
@@ -1145,6 +1284,7 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                             </tbody>
                           </table>
                         </div>
+                        )}
                       </div>
                     )}
 
@@ -1154,6 +1294,20 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                         <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                           Deposits & Wallet Allocations ({deposits.length})
                         </h3>
+                        {isMobileLayout ? (
+                          <div className="record-card-list">
+                            {deposits.map((d: any) => (
+                              <MobileRecordCard
+                                key={d.id}
+                                title={`Allocation #${d.id}`}
+                                subtitle={<span className="capitalize">{String(d.sourceType || '').replace(/_/g, ' ')}</span>}
+                                amount={<span className="text-brand-700 dark:text-brand-300">{fmt(d.amount)}</span>}
+                                amountLabel="Allocated"
+                                fields={[{ label: 'Date', value: shortDate(d.allocatedAt), mono: true }]}
+                              />
+                            ))}
+                          </div>
+                        ) : (
                         <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
                           <table className="data-table">
                             <thead>
@@ -1178,6 +1332,7 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                             </tbody>
                           </table>
                         </div>
+                        )}
                       </div>
                     )}
                   </>

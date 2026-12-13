@@ -10,6 +10,7 @@ import { AlertsPanel } from '../dashboard/AlertsPanel';
 import { QuickActionsPanel } from '../dashboard/QuickActionsPanel';
 import { WorkflowStepper, type WorkflowStage } from '../dashboard/WorkflowStepper';
 import { SalesOverviewChart } from '../charts/SalesOverviewChart';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   ArrowUpRight,
   Banknote,
@@ -213,6 +214,8 @@ export const HomeWorkflowView: React.FC = () => {
   const { user } = useAuth();
   const currency = companyProfile.currency || 'K';
   const [showFlowMap, setShowFlowMap] = useState(false);
+  const [showMobileChart, setShowMobileChart] = useState(false);
+  const { isPhone } = useResponsiveHeader();
 
   const todayKey = new Date().toISOString().slice(0, 10);
   const unpaidInvoices = invoices.filter(i => i.balanceDue > 0);
@@ -350,7 +353,7 @@ export const HomeWorkflowView: React.FC = () => {
       />
 
       {/* PrimeERP frosted KPI grid */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2 min-[600px]:gap-4 min-[1200px]:grid-cols-4">
         <button type="button" onClick={() => setCurrentView('banking')} className="block w-full rounded-[20px] text-left">
           <MetricTile
             label="Operating Cash"
@@ -461,7 +464,37 @@ export const HomeWorkflowView: React.FC = () => {
 
       {/* Sales overview (8) + Operational Launchpad (4) */}
       <div className="dashboard-grid dashboard-grid-analytics">
-        <SalesOverviewChart currency={currency} onOpenReport={() => setCurrentView('reports')} className="h-full" />
+        {isPhone ? (
+          <section className="surface dashboard-panel" aria-label="Sales overview chart toggle">
+            <button
+              type="button"
+              onClick={() => setShowMobileChart(v => !v)}
+              aria-expanded={showMobileChart}
+              className="dashboard-panel-header w-full text-left"
+            >
+              <div className="flex items-center gap-2">
+                <BarChart3 className="h-4 w-4 text-brand-600 dark:text-brand-400" aria-hidden="true" />
+                <div>
+                  <h2 className="section-title">Sales Overview Chart</h2>
+                  <p className="text-2xs text-slate-500 dark:text-slate-400">
+                    {showMobileChart ? 'Hide revenue & expense trend' : 'Tap to view revenue & cost trend'}
+                  </p>
+                </div>
+              </div>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${showMobileChart ? 'rotate-180' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+            {showMobileChart && (
+              <div className="dashboard-panel-body">
+                <SalesOverviewChart currency={currency} onOpenReport={() => setCurrentView('reports')} />
+              </div>
+            )}
+          </section>
+        ) : (
+          <SalesOverviewChart currency={currency} onOpenReport={() => setCurrentView('reports')} className="h-full" />
+        )}
 
         <section className="surface dashboard-panel h-full" aria-label="Operational shortcuts">
           <div className="dashboard-panel-header">

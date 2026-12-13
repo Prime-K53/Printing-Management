@@ -5,6 +5,7 @@ import { documentsApi } from '../../services/documentsApi';
 import { mapApiPreviewToModel } from '../../types/documents';
 import { Loader2, CheckCircle2, AlertCircle, FileText, Printer, Truck, ShieldCheck } from 'lucide-react';
 import { ModalShell, ModalHeader, InlineAlert } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 const STEP_LABEL: Record<string, string> = {
   production: 'Completing production…',
@@ -25,6 +26,8 @@ export const ExamGroupWorkflowModal: React.FC<{ groupId: number; onClose: () => 
 }) => {
   const { getExamGroupSummary, runExamGroupWorkflow, companyProfile, openDocumentPreview } = useAccounting();
   const currency = companyProfile.currency || 'K';
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
 
   const [summary, setSummary] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -102,7 +105,7 @@ export const ExamGroupWorkflowModal: React.FC<{ groupId: number; onClose: () => 
         onClose={() => !busy && onClose()}
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 min-[600px]:p-5">
         {error && (
           <div className="mb-4">
             <InlineAlert tone="error">
@@ -121,50 +124,88 @@ export const ExamGroupWorkflowModal: React.FC<{ groupId: number; onClose: () => 
             <Loader2 className="h-4 w-4 animate-spin" /> Loading batch summary…
           </div>
         ) : summary ? (
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_272px]">
+          <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_272px]">
             {/* Left column: Breakdown + Attestation */}
             <div className="space-y-4">
               <div className="surface overflow-hidden">
                 <div className="border-b border-slate-200 bg-slate-50/80 px-4 py-2.5 dark:border-white/10 dark:bg-white/[0.03]">
                   <span className="modal-section-title !mb-0">Batch Breakdown</span>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-body">
-                    <thead>
-                      <tr className="border-b border-slate-100 text-2xs uppercase tracking-wider text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
-                        <th className="px-4 py-2.5 text-left font-semibold">Class / Subject</th>
-                        <th className="px-4 py-2.5 text-right font-semibold">Qty</th>
-                        <th className="px-4 py-2.5 text-right font-semibold">Cost</th>
-                        <th className="px-4 py-2.5 text-left font-semibold">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {summary.classes.map((cls: any) => (
-                        <React.Fragment key={cls.batchId}>
-                          <tr className="bg-slate-50/90 dark:bg-white/[0.04]">
-                            <td className="px-4 py-2 font-semibold text-slate-800 dark:text-slate-100" colSpan={2}>
-                              {cls.className} · {cls.learnersCount} learners
-                            </td>
-                            <td className="px-4 py-2 text-right font-mono font-semibold text-slate-700 dark:text-slate-200">
-                              {formatCurrency(cls.learnersCount * cls.pricePerLearner, currency)}
-                            </td>
-                            <td className="px-4 py-2" />
-                          </tr>
+                {isMobileLayout ? (
+                  <div className="divide-y divide-slate-200 dark:divide-white/10">
+                    {summary.classes.map((cls: any) => (
+                      <div key={cls.batchId} className="space-y-2 p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="font-semibold text-slate-800 dark:text-slate-100">{cls.className}</div>
+                            <div className="text-2xs text-slate-500 dark:text-slate-400">
+                              {cls.learnersCount} learners
+                            </div>
+                          </div>
+                          <div className="font-mono text-sm font-semibold text-slate-700 dark:text-slate-200">
+                            {formatCurrency(cls.learnersCount * cls.pricePerLearner, currency)}
+                          </div>
+                        </div>
+                        <div className="space-y-1.5 border-t border-slate-100 pt-2 dark:border-white/[0.06]">
                           {cls.subjects.map((s: any) => (
-                            <tr key={s.paperId} className="border-t border-slate-100 dark:border-white/[0.06]">
-                              <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{s.subjectName}</td>
-                              <td className="px-4 py-2 text-right font-mono text-slate-600 dark:text-slate-300">{s.copies}</td>
-                              <td className="px-4 py-2 text-right font-mono text-slate-600 dark:text-slate-300">
+                            <div
+                              key={s.paperId}
+                              className="flex items-center justify-between gap-2 rounded-lg bg-slate-50/70 px-2.5 py-1.5 text-2xs dark:bg-white/[0.03]"
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate font-medium text-slate-700 dark:text-slate-200">{s.subjectName}</div>
+                                <div className="text-slate-500 dark:text-slate-400">
+                                  Qty {s.copies} · {s.status}
+                                </div>
+                              </div>
+                              <div className="shrink-0 font-mono font-semibold text-slate-700 dark:text-slate-200">
                                 {formatCurrency(s.materialCost, currency)}
-                              </td>
-                              <td className="px-4 py-2 text-2xs text-slate-500 dark:text-slate-400">{s.status}</td>
-                            </tr>
+                              </div>
+                            </div>
                           ))}
-                        </React.Fragment>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-body">
+                      <thead>
+                        <tr className="border-b border-slate-100 text-2xs uppercase tracking-wider text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
+                          <th className="px-4 py-2.5 text-left font-semibold">Class / Subject</th>
+                          <th className="px-4 py-2.5 text-right font-semibold">Qty</th>
+                          <th className="px-4 py-2.5 text-right font-semibold">Cost</th>
+                          <th className="px-4 py-2.5 text-left font-semibold">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {summary.classes.map((cls: any) => (
+                          <React.Fragment key={cls.batchId}>
+                            <tr className="bg-slate-50/90 dark:bg-white/[0.04]">
+                              <td className="px-4 py-2 font-semibold text-slate-800 dark:text-slate-100" colSpan={2}>
+                                {cls.className} · {cls.learnersCount} learners
+                              </td>
+                              <td className="px-4 py-2 text-right font-mono font-semibold text-slate-700 dark:text-slate-200">
+                                {formatCurrency(cls.learnersCount * cls.pricePerLearner, currency)}
+                              </td>
+                              <td className="px-4 py-2" />
+                            </tr>
+                            {cls.subjects.map((s: any) => (
+                              <tr key={s.paperId} className="border-t border-slate-100 dark:border-white/[0.06]">
+                                <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{s.subjectName}</td>
+                                <td className="px-4 py-2 text-right font-mono text-slate-600 dark:text-slate-300">{s.copies}</td>
+                                <td className="px-4 py-2 text-right font-mono text-slate-600 dark:text-slate-300">
+                                  {formatCurrency(s.materialCost, currency)}
+                                </td>
+                                <td className="px-4 py-2 text-2xs text-slate-500 dark:text-slate-400">{s.status}</td>
+                              </tr>
+                            ))}
+                          </React.Fragment>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
 
               {!summary.invoiced ? (
@@ -172,7 +213,7 @@ export const ExamGroupWorkflowModal: React.FC<{ groupId: number; onClose: () => 
                   <div className="flex items-center gap-2 text-2xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                     <Truck className="h-3.5 w-3.5" /> Physical Delivery Attestation
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
                     <div>
                       <label htmlFor="exam-recipient" className="app-label">Received by</label>
                       <input
@@ -221,7 +262,7 @@ export const ExamGroupWorkflowModal: React.FC<{ groupId: number; onClose: () => 
             </div>
 
             {/* Right column: live Batch Summary Preview */}
-            <aside className="modal-paper h-fit space-y-3 p-4 lg:sticky lg:top-0">
+            <aside className="modal-paper h-fit space-y-3 p-4 min-[900px]:sticky min-[900px]:top-0">
               <div className="modal-section-title">Batch Summary</div>
 
               <div className="space-y-2 text-caption">

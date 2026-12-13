@@ -1047,16 +1047,16 @@ export const SidebarNavigator: React.FC = () => {
       <aside
         id="app-navigation-sidebar"
         aria-label="Main navigation"
-        className={`app-sidebar no-print hidden shrink-0 flex-col transition-[width] duration-200 ease-out select-none lg:flex ${
+        className={`app-sidebar no-print hidden shrink-0 flex-col transition-[width] duration-200 ease-out select-none min-[1200px]:flex ${
           isSidebarCollapsed ? 'w-[68px]' : 'w-[248px]'
         }`}
       >
         {sidebarContent(isSidebarCollapsed, 'desktop')}
       </aside>
 
-      {/* Mobile / Narrow Viewport Slide-Over Drawer */}
+      {/* Tablet Slide-Over Drawer (600px-1199px, plus fallback) */}
       {isMobileDrawerOpen && (
-        <div className="no-print fixed inset-0 z-50 flex lg:hidden">
+        <div className="no-print fixed inset-0 z-50 flex min-[1200px]:hidden">
           <div
             className="fixed inset-0 bg-slate-950/40 backdrop-blur-sm"
             aria-hidden="true"

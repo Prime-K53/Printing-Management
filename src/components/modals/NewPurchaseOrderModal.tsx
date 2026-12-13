@@ -6,6 +6,7 @@ import { accountingApi, type ApiAccount } from '../../services/accountingApi';
 import { commercialApi, type ApiPurchaseOrder, type ApiVendor } from '../../services/commercialApi';
 import { formatCurrency } from '../../utils/currency';
 import { appDialog } from '../../design-system';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { Button, InlineAlert, ModalHeader, ModalShell } from '../common/ui';
 
 type PoLine = {
@@ -184,6 +185,8 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
   onNewVendor,
 }) => {
   const { companyProfile, triggerShortcutNotice, showTransactionSuccess } = useAccounting();
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const { baseCurrency } = useFxRates();
 
   const [vendors, setVendors] = useState<ApiVendor[]>(vendorsProp ?? []);
@@ -665,9 +668,9 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
         titleId="po-modal-title"
       />
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto min-[900px]:flex-row min-[900px]:overflow-hidden">
         {/* Left Sidebar — matches NewInvoiceModal */}
-        <aside className="space-y-5 border-b border-slate-200 bg-slate-50/70 p-5 text-body dark:border-white/[0.08] dark:bg-slate-900/50 lg:min-h-0 lg:w-[290px] lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
+        <aside className="space-y-5 border-b border-slate-200 bg-slate-50/70 p-4 min-[600px]:p-5 text-body dark:border-white/[0.08] dark:bg-slate-900/50 min-[900px]:min-h-0 min-[900px]:w-[290px] min-[900px]:shrink-0 min-[900px]:overflow-y-auto min-[900px]:border-b-0 min-[900px]:border-r">
           {/* Supplier section */}
           <div className="space-y-2.5">
             <div className="flex items-center gap-2 text-2xs font-bold uppercase tracking-[0.1em] text-brand-600 dark:text-brand-400">
@@ -873,7 +876,7 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
         </aside>
 
         {/* Right Main Section — matches NewInvoiceModal */}
-        <section className="min-w-0 space-y-4 p-5 sm:p-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+        <section className="min-w-0 space-y-4 p-4 min-[600px]:p-6 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:overflow-y-auto">
           <div className="flex items-center gap-2 text-2xs font-bold uppercase tracking-[0.1em] text-brand-600 dark:text-brand-400">
             <span>Line items</span>
             <span className="h-px flex-1 bg-slate-200 dark:bg-white/[0.08]" />
@@ -899,7 +902,7 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
             )}
           </div>
 
-          <div className="relative z-20 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="relative z-20 grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
             <SearchDropdown
               label="Raw stock"
               placeholder="Paper, toner, ink…"
@@ -950,98 +953,15 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
             </label>
           </div>
 
-          <div className="surface relative z-0 overflow-x-auto">
-            <table className="data-table min-w-[620px]">
-              <thead>
-                <tr>
-                  <th className="w-11 text-center">SN</th>
-                  <th>Description</th>
-                  {showAccountColumn && <th className="w-44">GL Account</th>}
-                  <th className="w-24 text-right numeric-cell">Qty</th>
-                  <th className="w-28 text-right numeric-cell">Unit Cost</th>
-                  <th className="w-32 text-right numeric-cell">Amount</th>
-                  <th className="w-12" />
-                </tr>
-              </thead>
-              <tbody>
+          <div className="surface relative z-0 overflow-hidden">
+            {isMobileLayout ? (
+              <div className="divide-y divide-slate-200 dark:divide-white/[0.06]">
                 {lines.map((line, idx) => (
-                  <tr key={line.id}>
-                    <td className="w-11 text-center font-mono tabular-nums text-slate-500">
-                      {idx + 1}
-                    </td>
-                    <td>
-                      <input
-                        value={line.description}
-                        aria-label={`Description for line ${idx + 1}`}
-                        onChange={e => updateLine(line.id, { description: e.target.value })}
-                        placeholder="Item or purchase description"
-                        className="w-full rounded border-0 bg-transparent px-1.5 py-1 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
-                      />
-                      {line.purchaseUnit && line.usageUnit && ((line.conversionFactor || 1) > 1 || line.purchaseUnit !== line.usageUnit) && (
-                        <div className="px-1.5 pb-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                          Ordering in {line.purchaseUnit} · Receives {((Number(line.quantity) || 0) * (line.conversionFactor || 1)).toLocaleString()} {line.usageUnit} (1 {line.purchaseUnit} = {line.conversionFactor} {line.usageUnit})
-                        </div>
-                      )}
-                    </td>
-                    {showAccountColumn && (
-                      <td className="w-44">
-                        <select
-                          aria-label={`GL account for line ${idx + 1}`}
-                          value={line.accountId}
-                          onChange={e => updateLine(line.id, { accountId: e.target.value })}
-                          className="w-full rounded border-0 bg-transparent px-1 py-1 text-2xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-200"
-                        >
-                          <option value="">Default account</option>
-                          {expenseAndInventoryAccounts.map(a => (
-                            <option key={a.id} value={a.id}>
-                              {a.code} · {a.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    )}
-                    <td className="w-24 text-right numeric-cell">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        pattern="[0-9]*[.]?[0-9]*"
-                        aria-label={`Quantity for line ${idx + 1}`}
-                        value={lineNumberDrafts[line.id]?.quantity ?? String(line.quantity)}
-                        onChange={e => {
-                          if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
-                            setLineNumberDraft(line.id, 'quantity', e.target.value);
-                          }
-                        }}
-                        onBlur={() => commitLineNumber(line.id, 'quantity', line.quantity)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') e.currentTarget.blur();
-                        }}
-                        className="w-full rounded border-0 bg-transparent px-0 py-1 text-right font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
-                      />
-                    </td>
-                    <td className="w-28 text-right numeric-cell">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        pattern="[0-9]*[.]?[0-9]*"
-                        aria-label={`Unit cost for line ${idx + 1}`}
-                        value={lineNumberDrafts[line.id]?.rate ?? String(line.rate)}
-                        onChange={e => {
-                          if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
-                            setLineNumberDraft(line.id, 'rate', e.target.value);
-                          }
-                        }}
-                        onBlur={() => commitLineNumber(line.id, 'rate', line.rate)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') e.currentTarget.blur();
-                        }}
-                        className="w-full rounded border-0 bg-transparent px-0 py-1 text-right font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
-                      />
-                    </td>
-                    <td className="w-32 whitespace-nowrap text-right numeric-cell font-mono font-medium tabular-nums text-slate-900 dark:text-white">
-                      {fmt((Number(line.quantity) || 0) * (Number(line.rate) || 0))}
-                    </td>
-                    <td className="text-center">
+                  <div key={line.id} className="space-y-2.5 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-2xs font-bold text-slate-500 dark:text-slate-400">
+                        #{idx + 1} · {fmt((Number(line.quantity) || 0) * (Number(line.rate) || 0))}
+                      </span>
                       <button
                         type="button"
                         onClick={() => removeLine(line.id)}
@@ -1050,11 +970,187 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
-                    </td>
-                  </tr>
+                    </div>
+                    <input
+                      value={line.description}
+                      aria-label={`Description for line ${idx + 1}`}
+                      onChange={e => updateLine(line.id, { description: e.target.value })}
+                      placeholder="Item or purchase description"
+                      className="app-input"
+                    />
+                    {line.purchaseUnit && line.usageUnit && ((line.conversionFactor || 1) > 1 || line.purchaseUnit !== line.usageUnit) && (
+                      <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        Ordering in {line.purchaseUnit} · Receives {((Number(line.quantity) || 0) * (line.conversionFactor || 1)).toLocaleString()} {line.usageUnit} (1 {line.purchaseUnit} = {line.conversionFactor} {line.usageUnit})
+                      </div>
+                    )}
+                    {showAccountColumn && (
+                      <select
+                        aria-label={`GL account for line ${idx + 1}`}
+                        value={line.accountId}
+                        onChange={e => updateLine(line.id, { accountId: e.target.value })}
+                        className="app-input text-2xs"
+                      >
+                        <option value="">Default account</option>
+                        {expenseAndInventoryAccounts.map(a => (
+                          <option key={a.id} value={a.id}>
+                            {a.code} · {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="app-label !text-2xs">Qty</label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          pattern="[0-9]*[.]?[0-9]*"
+                          aria-label={`Quantity for line ${idx + 1}`}
+                          value={lineNumberDrafts[line.id]?.quantity ?? String(line.quantity)}
+                          onChange={e => {
+                            if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
+                              setLineNumberDraft(line.id, 'quantity', e.target.value);
+                            }
+                          }}
+                          onBlur={() => commitLineNumber(line.id, 'quantity', line.quantity)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') e.currentTarget.blur();
+                          }}
+                          className="app-input text-right font-mono tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="app-label !text-2xs">Unit Cost</label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          pattern="[0-9]*[.]?[0-9]*"
+                          aria-label={`Unit cost for line ${idx + 1}`}
+                          value={lineNumberDrafts[line.id]?.rate ?? String(line.rate)}
+                          onChange={e => {
+                            if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
+                              setLineNumberDraft(line.id, 'rate', e.target.value);
+                            }
+                          }}
+                          onBlur={() => commitLineNumber(line.id, 'rate', line.rate)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') e.currentTarget.blur();
+                          }}
+                          className="app-input text-right font-mono tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
                 ))}
-              </tbody>
-            </table>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="data-table min-w-[620px]">
+                  <thead>
+                    <tr>
+                      <th className="w-11 text-center">SN</th>
+                      <th>Description</th>
+                      {showAccountColumn && <th className="w-44">GL Account</th>}
+                      <th className="w-24 text-right numeric-cell">Qty</th>
+                      <th className="w-28 text-right numeric-cell">Unit Cost</th>
+                      <th className="w-32 text-right numeric-cell">Amount</th>
+                      <th className="w-12" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lines.map((line, idx) => (
+                      <tr key={line.id}>
+                        <td className="w-11 text-center font-mono tabular-nums text-slate-500">
+                          {idx + 1}
+                        </td>
+                        <td>
+                          <input
+                            value={line.description}
+                            aria-label={`Description for line ${idx + 1}`}
+                            onChange={e => updateLine(line.id, { description: e.target.value })}
+                            placeholder="Item or purchase description"
+                            className="w-full rounded border-0 bg-transparent px-1.5 py-1 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
+                          />
+                          {line.purchaseUnit && line.usageUnit && ((line.conversionFactor || 1) > 1 || line.purchaseUnit !== line.usageUnit) && (
+                            <div className="px-1.5 pb-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                              Ordering in {line.purchaseUnit} · Receives {((Number(line.quantity) || 0) * (line.conversionFactor || 1)).toLocaleString()} {line.usageUnit} (1 {line.purchaseUnit} = {line.conversionFactor} {line.usageUnit})
+                            </div>
+                          )}
+                        </td>
+                        {showAccountColumn && (
+                          <td className="w-44">
+                            <select
+                              aria-label={`GL account for line ${idx + 1}`}
+                              value={line.accountId}
+                              onChange={e => updateLine(line.id, { accountId: e.target.value })}
+                              className="w-full rounded border-0 bg-transparent px-1 py-1 text-2xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-200"
+                            >
+                              <option value="">Default account</option>
+                              {expenseAndInventoryAccounts.map(a => (
+                                <option key={a.id} value={a.id}>
+                                  {a.code} · {a.name}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                        )}
+                        <td className="w-24 text-right numeric-cell">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            pattern="[0-9]*[.]?[0-9]*"
+                            aria-label={`Quantity for line ${idx + 1}`}
+                            value={lineNumberDrafts[line.id]?.quantity ?? String(line.quantity)}
+                            onChange={e => {
+                              if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
+                                setLineNumberDraft(line.id, 'quantity', e.target.value);
+                              }
+                            }}
+                            onBlur={() => commitLineNumber(line.id, 'quantity', line.quantity)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') e.currentTarget.blur();
+                            }}
+                            className="w-full rounded border-0 bg-transparent px-0 py-1 text-right font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
+                          />
+                        </td>
+                        <td className="w-28 text-right numeric-cell">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            pattern="[0-9]*[.]?[0-9]*"
+                            aria-label={`Unit cost for line ${idx + 1}`}
+                            value={lineNumberDrafts[line.id]?.rate ?? String(line.rate)}
+                            onChange={e => {
+                              if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
+                                setLineNumberDraft(line.id, 'rate', e.target.value);
+                              }
+                            }}
+                            onBlur={() => commitLineNumber(line.id, 'rate', line.rate)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') e.currentTarget.blur();
+                            }}
+                            className="w-full rounded border-0 bg-transparent px-0 py-1 text-right font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
+                          />
+                        </td>
+                        <td className="w-32 whitespace-nowrap text-right numeric-cell font-mono font-medium tabular-nums text-slate-900 dark:text-white">
+                          {fmt((Number(line.quantity) || 0) * (Number(line.rate) || 0))}
+                        </td>
+                        <td className="text-center">
+                          <button
+                            type="button"
+                            onClick={() => removeLine(line.id)}
+                            aria-label={`Remove line ${idx + 1}`}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             {lines.length === 0 && (
               <div className="border-t border-slate-200/80 px-3 py-3 text-center text-caption text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
                 Search for raw stock or inventory above, or click Add Custom Line to start the purchase order
@@ -1079,7 +1175,7 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-[1fr_320px]">
+          <div className="grid grid-cols-1 items-start gap-5 min-[768px]:grid-cols-[1fr_320px]">
             <div className="flex flex-col gap-3">
               <label className="flex cursor-pointer items-center gap-2 text-body text-slate-700 dark:text-slate-200">
                 <input
@@ -1217,13 +1313,13 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
         </div>
       )}
 
-      <footer className="modal-foot">
+      <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 min-[600px]:px-[22px] py-3.5 dark:border-white/10">
         <span className="modal-status">
           {loading
             ? 'Loading suppliers & items…'
             : `${fmt(total)} · ${selectedVendor?.companyName || 'No supplier selected'}`}
         </span>
-        <div className="flex items-center gap-2.5">
+        <div className="flex w-full min-[600px]:w-auto items-center gap-2.5">
           <button
             type="button"
             onClick={() => {
@@ -1231,7 +1327,7 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
                 if (await beforeClose()) onClose();
               })();
             }}
-            className="btn btn-secondary modal-btn-secondary"
+            className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial"
           >
             Cancel
           </button>
@@ -1239,7 +1335,7 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
             type="button"
             onClick={() => void handleSave()}
             disabled={submitting || !canSave}
-            className="btn modal-btn-primary"
+            className="btn modal-btn-primary flex-1 min-[600px]:flex-initial"
           >
             {submitting ? 'Saving PO…' : 'Save Purchase Order'}
           </button>

@@ -20,6 +20,7 @@ import {
   openBillRecord,
 } from '../../services/recordNavigation';
 import { RecordNumberLink } from '../common/RecordNumberLink';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   Button,
   EmptyState,
@@ -27,6 +28,7 @@ import {
   InlineAlert,
   LoadingState,
   MetricTile,
+  MobileRecordCard,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -152,6 +154,8 @@ export const VendorsView: React.FC = () => {
     setActiveFinancialYearId,
   } = useAccounting();
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('vendors:write');
   const canSendStatements = hasPermission('statements:send');
@@ -461,6 +465,7 @@ export const VendorsView: React.FC = () => {
   );
 
   const handleRowHoverStart = (v: ApiVendor, el: HTMLElement) => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) return;
     if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
     const rect = el.getBoundingClientRect();
     const cardW = 348;
@@ -866,7 +871,7 @@ export const VendorsView: React.FC = () => {
                 { id: 'hold', label: 'Hold / Blocked', badge: holdCount },
               ]}
             />
-            <div className="relative w-full sm:w-72">
+            <div className="relative w-full min-[768px]:w-72">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -900,100 +905,148 @@ export const VendorsView: React.FC = () => {
             />
           ) : (
             <>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
-                    <tr>
-                      <th className="px-4 py-3">Code</th>
-                      <th className="px-4 py-3">Supplier / Company</th>
-                      <th className="px-4 py-3">Category</th>
-                      <th className="px-4 py-3">Email &amp; Phone</th>
-                      <th className="px-4 py-3">Terms</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3 numeric-cell">Balance Due</th>
-                      <th className="px-4 py-3 text-right">Profile</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-                    {pagedVendors.map(v => {
-                      const meta = STATUS_META[(v.status || 'active') as VendorStatus] || STATUS_META.active;
-                      const stats = billCountsByVendor.get(v.id);
-                      return (
-                        <tr
-                          key={v.id}
-                          tabIndex={0}
-                          onClick={() => openVendorProfile(v.id)}
-                          onMouseEnter={e => handleRowHoverStart(v, e.currentTarget)}
-                          onMouseLeave={handleRowHoverEnd}
-                          onFocus={e => handleRowHoverStart(v, e.currentTarget)}
-                          onBlur={handleRowHoverEnd}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              openVendorProfile(v.id);
-                            }
-                          }}
-                          className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50 focus:outline-none focus:bg-brand-50/70 dark:focus:bg-brand-500/10"
-                        >
-                          <td className="px-4 py-3 font-mono font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                            {v.vendorCode}
-                          </td>
-                          <td className="px-4 py-3 font-sans">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-2xs font-bold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
-                                {initialsFor(v.companyName)}
-                              </span>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white truncate">
-                                  <span className="truncate">{v.companyName}</span>
-                                  {v.isPreferred && (
-                                    <Star className="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" />
+              {isMobileLayout ? (
+                <div className="record-card-list p-3">
+                  {pagedVendors.map(v => {
+                    const meta = STATUS_META[(v.status || 'active') as VendorStatus] || STATUS_META.active;
+                    const stats = billCountsByVendor.get(v.id);
+                    return (
+                      <MobileRecordCard
+                        key={v.id}
+                        recordId={`vendor-${v.id}`}
+                        title={
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>{v.companyName}</span>
+                            {v.isPreferred && (
+                              <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
+                            )}
+                          </span>
+                        }
+                        subtitle={`${v.vendorCode}${v.vendorCategory ? ` · ${v.vendorCategory}` : ''}`}
+                        badge={<StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>}
+                        amount={
+                          <span className={v.balance > 0 ? 'text-rose-600 dark:text-rose-400' : ''}>
+                            {formatCurrency(v.balance, v.currencyCode || currency)}
+                          </span>
+                        }
+                        amountLabel="Balance due"
+                        onClick={() => openVendorProfile(v.id)}
+                        fields={[
+                          { label: 'Email', value: v.email || '—' },
+                          { label: 'Phone', value: v.phone || '—', mono: true },
+                          { label: 'Terms', value: v.terms || 'Net 30', mono: true },
+                          {
+                            label: 'Activity',
+                            value: stats && stats.total > 0
+                              ? `${stats.total} bill${stats.total === 1 ? '' : 's'}${stats.overdue > 0 ? ` · ${stats.overdue} overdue` : ''}`
+                              : 'No bills',
+                          },
+                        ]}
+                        actions={
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
+                            Open <ChevronRight className="h-3.5 w-3.5" />
+                          </span>
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                      <tr>
+                        <th className="px-4 py-3">Code</th>
+                        <th className="px-4 py-3">Supplier / Company</th>
+                        <th className="px-4 py-3">Category</th>
+                        <th className="px-4 py-3">Email &amp; Phone</th>
+                        <th className="px-4 py-3">Terms</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3 numeric-cell">Balance Due</th>
+                        <th className="px-4 py-3 text-right">Profile</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                      {pagedVendors.map(v => {
+                        const meta = STATUS_META[(v.status || 'active') as VendorStatus] || STATUS_META.active;
+                        const stats = billCountsByVendor.get(v.id);
+                        return (
+                          <tr
+                            key={v.id}
+                            tabIndex={0}
+                            onClick={() => openVendorProfile(v.id)}
+                            onMouseEnter={e => handleRowHoverStart(v, e.currentTarget)}
+                            onMouseLeave={handleRowHoverEnd}
+                            onFocus={e => handleRowHoverStart(v, e.currentTarget)}
+                            onBlur={handleRowHoverEnd}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                openVendorProfile(v.id);
+                              }
+                            }}
+                            className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50 focus:outline-none focus:bg-brand-50/70 dark:focus:bg-brand-500/10"
+                          >
+                            <td className="px-4 py-3 font-mono font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {v.vendorCode}
+                            </td>
+                            <td className="px-4 py-3 font-sans">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-2xs font-bold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                                  {initialsFor(v.companyName)}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white truncate">
+                                    <span className="truncate">{v.companyName}</span>
+                                    {v.isPreferred && (
+                                      <Star className="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" />
+                                    )}
+                                  </div>
+                                  {stats && stats.total > 0 && (
+                                    <div className="text-2xs text-slate-500 dark:text-slate-400">
+                                      {stats.total} bill{stats.total === 1 ? '' : 's'}
+                                      {stats.overdue > 0 ? ` · ${stats.overdue} overdue` : ''}
+                                    </div>
                                   )}
                                 </div>
-                                {stats && stats.total > 0 && (
-                                  <div className="text-2xs text-slate-500 dark:text-slate-400">
-                                    {stats.total} bill{stats.total === 1 ? '' : 's'}
-                                    {stats.overdue > 0 ? ` · ${stats.overdue} overdue` : ''}
-                                  </div>
-                                )}
                               </div>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 font-sans capitalize text-xs text-slate-600 dark:text-slate-300">
-                            {v.vendorCategory || 'Goods'}
-                          </td>
-                          <td className="px-4 py-3 font-sans">
-                            <div className="text-xs text-slate-700 dark:text-slate-300 truncate max-w-[210px]">
-                              {v.email || '—'}
-                            </div>
-                            {v.phone && (
-                              <div className="text-2xs font-mono text-slate-500 dark:text-slate-400">{v.phone}</div>
-                            )}
-                          </td>
-                          <td className="px-4 py-3 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                            {v.terms || 'Net 30'}
-                          </td>
-                          <td className="px-4 py-3 font-sans">
-                            <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
-                          </td>
-                          <td
-                            className={`px-4 py-3 numeric-cell font-mono font-bold tabular-nums ${
-                              v.balance > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'
-                            }`}
-                          >
-                            {formatCurrency(v.balance, v.currencyCode || currency)}
-                          </td>
-                          <td className="px-4 py-3 text-right font-sans">
-                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
-                              Open <ChevronRight className="h-3.5 w-3.5" />
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                            </td>
+                            <td className="px-4 py-3 font-sans capitalize text-xs text-slate-600 dark:text-slate-300">
+                              {v.vendorCategory || 'Goods'}
+                            </td>
+                            <td className="px-4 py-3 font-sans">
+                              <div className="text-xs text-slate-700 dark:text-slate-300 truncate max-w-[210px]">
+                                {v.email || '—'}
+                              </div>
+                              {v.phone && (
+                                <div className="text-2xs font-mono text-slate-500 dark:text-slate-400">{v.phone}</div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                              {v.terms || 'Net 30'}
+                            </td>
+                            <td className="px-4 py-3 font-sans">
+                              <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
+                            </td>
+                            <td
+                              className={`px-4 py-3 numeric-cell font-mono font-bold tabular-nums ${
+                                v.balance > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {formatCurrency(v.balance, v.currencyCode || currency)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-sans">
+                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
+                                Open <ChevronRight className="h-3.5 w-3.5" />
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
               {totalListPages > 1 && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5 text-xs text-slate-500 dark:border-white/[0.08] dark:text-slate-400">
@@ -1032,7 +1085,7 @@ export const VendorsView: React.FC = () => {
           <div
             role="tooltip"
             style={{ top: hoverPos.top, left: hoverPos.left }}
-            className="pointer-events-none fixed z-40 w-[348px] surface shadow-xl p-4 space-y-3 border-slate-200 dark:border-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md"
+            className="pointer-events-none fixed z-40 hidden min-[1024px]:block w-[348px] surface shadow-xl p-4 space-y-3 border-slate-200 dark:border-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md"
           >
             <div className="flex items-start justify-between gap-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -1178,9 +1231,9 @@ export const VendorsView: React.FC = () => {
         </InlineAlert>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 min-[900px]:grid-cols-12 gap-5 items-start">
         {/* LEFT COLUMN: Vendor Information + Remit Address & Bank + Files */}
-        <aside className="lg:col-span-4 space-y-4">
+        <aside className="min-[900px]:col-span-4 space-y-4">
           <div className="surface overflow-visible">
             <div className="surface-header">
               <div className="flex items-center gap-2">
@@ -1316,7 +1369,7 @@ export const VendorsView: React.FC = () => {
                       onChange={e => setEditForm(p => ({ ...p, email: e.target.value }))}
                     />
                   </FormField>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-2">
                     <FormField label="Phone">
                       <input
                         className="app-input font-mono"
@@ -1346,7 +1399,7 @@ export const VendorsView: React.FC = () => {
                       <option value="other">Other</option>
                     </select>
                   </FormField>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-2">
                     <FormField label="Bank Name">
                       <input
                         className="app-input"
@@ -1362,7 +1415,7 @@ export const VendorsView: React.FC = () => {
                       />
                     </FormField>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-2">
                     <FormField label="Account Name">
                       <input
                         className="app-input"
@@ -1628,7 +1681,7 @@ export const VendorsView: React.FC = () => {
         </aside>
 
         {/* RIGHT COLUMN: Bills Summary Card + AP Ledger Tabs */}
-        <div className="lg:col-span-8 space-y-4">
+        <div className="min-[900px]:col-span-8 space-y-4">
           {/* Top Summary Card with Segmented Bar */}
           <div className="surface p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1726,7 +1779,7 @@ export const VendorsView: React.FC = () => {
             </div>
 
             {profile && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-slate-200 pt-3.5 text-xs dark:border-white/[0.08]">
+              <div className="grid grid-cols-2 min-[600px]:grid-cols-4 gap-3 border-t border-slate-200 pt-3.5 text-xs dark:border-white/[0.08]">
                 <div>
                   <div className="text-2xs font-semibold text-slate-400">Open Bill Balance</div>
                   <div className="mt-0.5 font-mono font-bold text-slate-900 dark:text-white tabular-nums">
@@ -1823,7 +1876,7 @@ export const VendorsView: React.FC = () => {
                       subledger and GL reconciled.
                     </p>
                     <div className="flex flex-wrap items-end gap-2.5">
-                      <div>
+                      <div className="w-full min-[600px]:w-auto">
                         <label className="app-label">Opening Balance</label>
                         <input
                           type="number"
@@ -1831,16 +1884,16 @@ export const VendorsView: React.FC = () => {
                           step="0.01"
                           value={openingForm.amount}
                           onChange={e => setOpeningForm(p => ({ ...p, amount: e.target.value }))}
-                          className="app-input w-36 font-mono"
+                          className="app-input w-full min-[600px]:w-36 font-mono"
                         />
                       </div>
-                      <div>
+                      <div className="w-full min-[600px]:w-auto">
                         <label className="app-label">Opening Date</label>
                         <input
                           type="date"
                           value={openingForm.date}
                           onChange={e => setOpeningForm(p => ({ ...p, date: e.target.value }))}
-                          className="app-input w-40"
+                          className="app-input w-full min-[600px]:w-40"
                         />
                       </div>
                       <Button type="submit" variant="primary" size="sm" disabled={busy}>
@@ -1851,7 +1904,7 @@ export const VendorsView: React.FC = () => {
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-100 dark:border-white/[0.06] bg-slate-50/60 dark:bg-white/[0.01]">
-                  <div className="relative w-full sm:w-64">
+                  <div className="relative w-full min-[600px]:w-64">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
@@ -1861,12 +1914,12 @@ export const VendorsView: React.FC = () => {
                       className="app-input pl-8"
                     />
                   </div>
-                  <div className="flex items-center gap-2">
-                    <label className="text-2xs font-semibold text-slate-500">Sort by</label>
+                  <div className="flex w-full min-[600px]:w-auto items-center gap-2">
+                    <label className="shrink-0 text-2xs font-semibold text-slate-500">Sort by</label>
                     <select
                       value={billSort}
                       onChange={e => setBillSort(e.target.value as any)}
-                      className="app-input w-44"
+                      className="app-input flex-1 min-[600px]:w-44"
                     >
                       <option value="date_desc">Date (Newest)</option>
                       <option value="date_asc">Date (Oldest)</option>
@@ -1876,67 +1929,113 @@ export const VendorsView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
-                      <tr>
-                        <th className="px-4 py-3">Bill #</th>
-                        <th className="px-4 py-3 numeric-cell">Total</th>
-                        <th className="px-4 py-3 numeric-cell">Paid</th>
-                        <th className="px-4 py-3 numeric-cell">Balance Due</th>
-                        <th className="px-4 py-3">Date</th>
-                        <th className="px-4 py-3">Due Date</th>
-                        <th className="px-4 py-3 text-center">Payment Status</th>
-                        <th className="px-4 py-3 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-                      {pagedDetailBills.length === 0 ? (
-                        <tr>
-                          <td colSpan={8} className="px-4 py-10 text-center text-slate-500 font-sans">
-                            {detailTab === 'open'
-                              ? 'No open bills outstanding for this supplier.'
-                              : 'No bills recorded for this supplier.'}
-                          </td>
-                        </tr>
-                      ) : (
-                        pagedDetailBills.map(b => {
-                          const pStatus = billPaymentTone(b, todayStr);
-                          return (
-                            <tr key={b.id} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                              <td className="px-4 py-3 whitespace-nowrap">
-                                <RecordNumberLink
-                                  number={b.billNumber}
-                                  showIcon
-                                  title={`Open & highlight ${b.billNumber} in Bills`}
-                                  onClick={() => {
-                                    openBillRecord({ billId: b.id, billNumber: b.billNumber, tab: 'bills' });
-                                    setCurrentView('bills');
-                                  }}
-                                />
-                              </td>
-                              <td className="px-4 py-3 numeric-cell font-mono font-bold tabular-nums">
-                                {formatCurrency(b.total, vendorCurrency)}
-                              </td>
-                              <td className="px-4 py-3 numeric-cell font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
-                                {formatCurrency(b.amountPaid, vendorCurrency)}
-                              </td>
-                              <td className="px-4 py-3 numeric-cell font-mono font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                {isMobileLayout ? (
+                  pagedDetailBills.length === 0 ? (
+                    <div className="px-4 py-10 text-center text-xs text-slate-500">
+                      {detailTab === 'open'
+                        ? 'No open bills outstanding for this supplier.'
+                        : 'No bills recorded for this supplier.'}
+                    </div>
+                  ) : (
+                    <div className="record-card-list p-3">
+                      {pagedDetailBills.map(b => {
+                        const pStatus = billPaymentTone(b, todayStr);
+                        return (
+                          <MobileRecordCard
+                            key={b.id}
+                            recordId={`vendor-bill-${b.id}`}
+                            title={
+                              <RecordNumberLink
+                                number={b.billNumber}
+                                showIcon
+                                title={`Open & highlight ${b.billNumber} in Bills`}
+                                onClick={() => {
+                                  openBillRecord({ billId: b.id, billNumber: b.billNumber, tab: 'bills' });
+                                  setCurrentView('bills');
+                                }}
+                              />
+                            }
+                            subtitle={`Date ${b.billDate} · Due ${b.dueDate}`}
+                            badge={<StatusBadge tone={pStatus.tone}>{pStatus.label}</StatusBadge>}
+                            amount={
+                              <span className="text-rose-600 dark:text-rose-400">
                                 {formatCurrency(b.balanceDue, vendorCurrency)}
-                              </td>
-                              <td className="px-4 py-3 font-mono text-xs text-slate-500 whitespace-nowrap">{b.billDate}</td>
-                              <td className="px-4 py-3 font-mono text-xs text-slate-500 whitespace-nowrap">{b.dueDate}</td>
-                              <td className="px-4 py-3 text-center font-sans">
-                                <StatusBadge tone={pStatus.tone}>{pStatus.label}</StatusBadge>
-                              </td>
-                              <td className="px-4 py-3 text-right font-sans">{renderVendorBillActions(b)}</td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                              </span>
+                            }
+                            amountLabel="Balance due"
+                            fields={[
+                              { label: 'Total', value: formatCurrency(b.total, vendorCurrency), mono: true },
+                              { label: 'Paid', value: formatCurrency(b.amountPaid, vendorCurrency), mono: true },
+                            ]}
+                            actions={renderVendorBillActions(b)}
+                          />
+                        );
+                      })}
+                    </div>
+                  )
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                        <tr>
+                          <th className="px-4 py-3">Bill #</th>
+                          <th className="px-4 py-3 numeric-cell">Total</th>
+                          <th className="px-4 py-3 numeric-cell">Paid</th>
+                          <th className="px-4 py-3 numeric-cell">Balance Due</th>
+                          <th className="px-4 py-3">Date</th>
+                          <th className="px-4 py-3">Due Date</th>
+                          <th className="px-4 py-3 text-center">Payment Status</th>
+                          <th className="px-4 py-3 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                        {pagedDetailBills.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="px-4 py-10 text-center text-slate-500 font-sans">
+                              {detailTab === 'open'
+                                ? 'No open bills outstanding for this supplier.'
+                                : 'No bills recorded for this supplier.'}
+                            </td>
+                          </tr>
+                        ) : (
+                          pagedDetailBills.map(b => {
+                            const pStatus = billPaymentTone(b, todayStr);
+                            return (
+                              <tr key={b.id} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50">
+                                <td className="px-4 py-3 whitespace-nowrap">
+                                  <RecordNumberLink
+                                    number={b.billNumber}
+                                    showIcon
+                                    title={`Open & highlight ${b.billNumber} in Bills`}
+                                    onClick={() => {
+                                      openBillRecord({ billId: b.id, billNumber: b.billNumber, tab: 'bills' });
+                                      setCurrentView('bills');
+                                    }}
+                                  />
+                                </td>
+                                <td className="px-4 py-3 numeric-cell font-mono font-bold tabular-nums">
+                                  {formatCurrency(b.total, vendorCurrency)}
+                                </td>
+                                <td className="px-4 py-3 numeric-cell font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
+                                  {formatCurrency(b.amountPaid, vendorCurrency)}
+                                </td>
+                                <td className="px-4 py-3 numeric-cell font-mono font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                                  {formatCurrency(b.balanceDue, vendorCurrency)}
+                                </td>
+                                <td className="px-4 py-3 font-mono text-xs text-slate-500 whitespace-nowrap">{b.billDate}</td>
+                                <td className="px-4 py-3 font-mono text-xs text-slate-500 whitespace-nowrap">{b.dueDate}</td>
+                                <td className="px-4 py-3 text-center font-sans">
+                                  <StatusBadge tone={pStatus.tone}>{pStatus.label}</StatusBadge>
+                                </td>
+                                <td className="px-4 py-3 text-right font-sans">{renderVendorBillActions(b)}</td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
 
                 {activeDetailBills.length > BILL_PAGE_SIZE && (
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-2.5 text-xs text-slate-500 dark:border-white/[0.08] dark:text-slate-400">
@@ -1968,7 +2067,7 @@ export const VendorsView: React.FC = () => {
 
             {detailTab === 'aging' && (
               <div className="p-4 space-y-4">
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 min-[600px]:grid-cols-5 gap-2">
                   <AgingCell label="Current" value={profile ? money(profile.aging.current) : '—'} />
                   <AgingCell label="1–30" value={profile ? money(profile.aging.days1To30) : '—'} />
                   <AgingCell label="31–60" value={profile ? money(profile.aging.days31To60) : '—'} />
@@ -1995,54 +2094,102 @@ export const VendorsView: React.FC = () => {
                   <span>As of {profile?.asOfDate || '—'}</span>
                 </div>
                 <div className="surface overflow-hidden">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
-                        <tr>
-                          <th className="px-4 py-3">Bill #</th>
-                          <th className="px-4 py-3">Bill Date</th>
-                          <th className="px-4 py-3">Due Date</th>
-                          <th className="px-4 py-3 numeric-cell">Days Past Due</th>
-                          <th className="px-4 py-3 numeric-cell">Original</th>
-                          <th className="px-4 py-3 numeric-cell">Credits/Pmts</th>
-                          <th className="px-4 py-3 numeric-cell">Open</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-                        {(profile?.aging.bills || []).length === 0 ? (
+                  {isMobileLayout ? (
+                    (profile?.aging.bills || []).length === 0 ? (
+                      <div className="px-4 py-10 text-center text-xs text-slate-500">
+                        No aged AP for this supplier.
+                      </div>
+                    ) : (
+                      <div className="record-card-list p-3">
+                        {profile!.aging.bills.map(b => (
+                          <MobileRecordCard
+                            key={b.billId}
+                            recordId={`vendor-aging-${b.billId}`}
+                            title={
+                              <RecordNumberLink
+                                number={b.billNumber}
+                                showIcon
+                                title={`Open & highlight ${b.billNumber} in Bills`}
+                                onClick={() => {
+                                  openBillRecord({ billId: b.billId, billNumber: b.billNumber, tab: 'bills' });
+                                  setCurrentView('bills');
+                                }}
+                              />
+                            }
+                            subtitle={`Bill ${b.billDate} · Due ${b.dueDate}`}
+                            badge={
+                              b.daysPastDue > 0 ? (
+                                <StatusBadge tone="danger">{b.daysPastDue}d past due</StatusBadge>
+                              ) : (
+                                <StatusBadge tone="neutral">Current</StatusBadge>
+                              )
+                            }
+                            amount={
+                              <span className="text-rose-600 dark:text-rose-400">{money(b.balanceDue)}</span>
+                            }
+                            amountLabel="Open"
+                            fields={[
+                              { label: 'Original', value: money(b.originalBalance), mono: true },
+                              {
+                                label: 'Credits / Pmts',
+                                value: b.appliedUnapplied > 0 ? `-${money(b.appliedUnapplied)}` : '—',
+                                mono: true,
+                              },
+                            ]}
+                          />
+                        ))}
+                      </div>
+                    )
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
                           <tr>
-                            <td colSpan={7} className="px-4 py-10 text-center text-slate-500 font-sans">
-                              No aged AP for this supplier.
-                            </td>
+                            <th className="px-4 py-3">Bill #</th>
+                            <th className="px-4 py-3">Bill Date</th>
+                            <th className="px-4 py-3">Due Date</th>
+                            <th className="px-4 py-3 numeric-cell">Days Past Due</th>
+                            <th className="px-4 py-3 numeric-cell">Original</th>
+                            <th className="px-4 py-3 numeric-cell">Credits/Pmts</th>
+                            <th className="px-4 py-3 numeric-cell">Open</th>
                           </tr>
-                        ) : (
-                          profile!.aging.bills.map(b => (
-                            <tr key={b.billId} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                              <td className="px-4 py-3 whitespace-nowrap">
-                                <RecordNumberLink
-                                  number={b.billNumber}
-                                  showIcon
-                                  title={`Open & highlight ${b.billNumber} in Bills`}
-                                  onClick={() => {
-                                    openBillRecord({ billId: b.billId, billNumber: b.billNumber, tab: 'bills' });
-                                    setCurrentView('bills');
-                                  }}
-                                />
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                          {(profile?.aging.bills || []).length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="px-4 py-10 text-center text-slate-500 font-sans">
+                                No aged AP for this supplier.
                               </td>
-                              <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{b.billDate}</td>
-                              <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{b.dueDate}</td>
-                              <td className="px-4 py-3 numeric-cell tabular-nums">{b.daysPastDue}</td>
-                              <td className="px-4 py-3 numeric-cell tabular-nums">{money(b.originalBalance)}</td>
-                              <td className="px-4 py-3 numeric-cell tabular-nums text-emerald-600 dark:text-emerald-400">
-                                {b.appliedUnapplied > 0 ? `-${money(b.appliedUnapplied)}` : '—'}
-                              </td>
-                              <td className="px-4 py-3 numeric-cell tabular-nums font-bold text-rose-600 dark:text-rose-400">{money(b.balanceDue)}</td>
                             </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
+                          ) : (
+                            profile!.aging.bills.map(b => (
+                              <tr key={b.billId} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50">
+                                <td className="px-4 py-3 whitespace-nowrap">
+                                  <RecordNumberLink
+                                    number={b.billNumber}
+                                    showIcon
+                                    title={`Open & highlight ${b.billNumber} in Bills`}
+                                    onClick={() => {
+                                      openBillRecord({ billId: b.billId, billNumber: b.billNumber, tab: 'bills' });
+                                      setCurrentView('bills');
+                                    }}
+                                  />
+                                </td>
+                                <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{b.billDate}</td>
+                                <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{b.dueDate}</td>
+                                <td className="px-4 py-3 numeric-cell tabular-nums">{b.daysPastDue}</td>
+                                <td className="px-4 py-3 numeric-cell tabular-nums">{money(b.originalBalance)}</td>
+                                <td className="px-4 py-3 numeric-cell tabular-nums text-emerald-600 dark:text-emerald-400">
+                                  {b.appliedUnapplied > 0 ? `-${money(b.appliedUnapplied)}` : '—'}
+                                </td>
+                                <td className="px-4 py-3 numeric-cell tabular-nums font-bold text-rose-600 dark:text-rose-400">{money(b.balanceDue)}</td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -2050,22 +2197,22 @@ export const VendorsView: React.FC = () => {
             {detailTab === 'statements' && (
               <div className="p-4 space-y-4">
                 <div className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
-                  <div>
+                  <div className="w-full min-[600px]:w-auto">
                     <label className="app-label">Period start</label>
                     <input
                       type="date"
                       value={period.start}
                       onChange={e => setPeriod(p => ({ ...p, start: e.target.value }))}
-                      className="app-input w-40"
+                      className="app-input w-full min-[600px]:w-40"
                     />
                   </div>
-                  <div>
+                  <div className="w-full min-[600px]:w-auto">
                     <label className="app-label">Period end</label>
                     <input
                       type="date"
                       value={period.end}
                       onChange={e => setPeriod(p => ({ ...p, end: e.target.value }))}
-                      className="app-input w-40"
+                      className="app-input w-full min-[600px]:w-40"
                     />
                   </div>
                   <Button variant="secondary" size="sm" onClick={handleOpenStatement} disabled={busy}>
@@ -2139,7 +2286,7 @@ export const VendorsView: React.FC = () => {
         {statementData && (
           <>
             <ModalBody className="space-y-4">
-              <div className="flex justify-between font-mono border-b border-slate-200 dark:border-white/[0.08] pb-3 text-xs">
+              <div className="flex flex-col min-[600px]:flex-row justify-between gap-3 font-mono border-b border-slate-200 dark:border-white/[0.08] pb-3 text-xs">
                 <div>
                   <div className="font-bold text-sm font-sans text-slate-900 dark:text-white">
                     {statementData.vendorName}
@@ -2153,7 +2300,7 @@ export const VendorsView: React.FC = () => {
                     </div>
                   )}
                 </div>
-                <div className="text-right">
+                <div className="min-[600px]:text-right">
                   <div className="text-slate-600 dark:text-slate-300">
                     Opening AP: {formatCurrency(statementData.openingBalance, statementData.currencyCode || currency)}
                   </div>
@@ -2163,56 +2310,97 @@ export const VendorsView: React.FC = () => {
                 </div>
               </div>
               <div className="surface overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
-                      <tr>
-                        <th className="px-4 py-3">Date</th>
-                        <th className="px-4 py-3">Type</th>
-                        <th className="px-4 py-3">Doc #</th>
-                        <th className="px-4 py-3 numeric-cell">Bills</th>
-                        <th className="px-4 py-3 numeric-cell">Payments/Credits</th>
-                        <th className="px-4 py-3 numeric-cell">Balance</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-                      {(statementData.lines || []).map((l: any, idx: number) => (
-                        <tr key={idx} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                          <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{l.date}</td>
-                          <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white">{l.type}</td>
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <RecordNumberLink
-                              number={l.number}
-                              showIcon
-                              title={`Open & highlight ${l.number}`}
-                              onClick={() => {
-                                setStatementData(null);
-                                navigateByRecordReference({
-                                  number: l.number,
-                                  recordId: l.recordId,
-                                  recordType: l.recordType || l.type,
-                                  setCurrentView,
-                                });
-                              }}
-                            />
-                          </td>
-                          <td className="px-4 py-3 numeric-cell tabular-nums">
-                            {l.charge > 0 ? formatCurrency(l.charge, statementData.currencyCode || currency) : '—'}
-                          </td>
-                          <td className="px-4 py-3 numeric-cell tabular-nums text-emerald-600 dark:text-emerald-400">
-                            {l.credit > 0 ? `-${formatCurrency(l.credit, statementData.currencyCode || currency)}` : '—'}
-                          </td>
-                          <td className="px-4 py-3 numeric-cell tabular-nums font-bold">
-                            {formatCurrency(l.runningBalance, statementData.currencyCode || currency)}
-                          </td>
+                {isMobileLayout ? (
+                  <div className="record-card-list p-3">
+                    {(statementData.lines || []).map((l: any, idx: number) => (
+                      <MobileRecordCard
+                        key={idx}
+                        title={
+                          <RecordNumberLink
+                            number={l.number}
+                            showIcon
+                            title={`Open & highlight ${l.number}`}
+                            onClick={() => {
+                              setStatementData(null);
+                              navigateByRecordReference({
+                                number: l.number,
+                                recordId: l.recordId,
+                                recordType: l.recordType || l.type,
+                                setCurrentView,
+                              });
+                            }}
+                          />
+                        }
+                        subtitle={`${l.date} · ${l.type}`}
+                        amount={formatCurrency(l.runningBalance, statementData.currencyCode || currency)}
+                        amountLabel="Running balance"
+                        fields={[
+                          {
+                            label: 'Bills',
+                            value: l.charge > 0 ? formatCurrency(l.charge, statementData.currencyCode || currency) : '—',
+                            mono: true,
+                          },
+                          {
+                            label: 'Payments / Credits',
+                            value: l.credit > 0 ? `-${formatCurrency(l.credit, statementData.currencyCode || currency)}` : '—',
+                            mono: true,
+                          },
+                        ]}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                        <tr>
+                          <th className="px-4 py-3">Date</th>
+                          <th className="px-4 py-3">Type</th>
+                          <th className="px-4 py-3">Doc #</th>
+                          <th className="px-4 py-3 numeric-cell">Bills</th>
+                          <th className="px-4 py-3 numeric-cell">Payments/Credits</th>
+                          <th className="px-4 py-3 numeric-cell">Balance</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                        {(statementData.lines || []).map((l: any, idx: number) => (
+                          <tr key={idx} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50">
+                            <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{l.date}</td>
+                            <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white">{l.type}</td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <RecordNumberLink
+                                number={l.number}
+                                showIcon
+                                title={`Open & highlight ${l.number}`}
+                                onClick={() => {
+                                  setStatementData(null);
+                                  navigateByRecordReference({
+                                    number: l.number,
+                                    recordId: l.recordId,
+                                    recordType: l.recordType || l.type,
+                                    setCurrentView,
+                                  });
+                                }}
+                              />
+                            </td>
+                            <td className="px-4 py-3 numeric-cell tabular-nums">
+                              {l.charge > 0 ? formatCurrency(l.charge, statementData.currencyCode || currency) : '—'}
+                            </td>
+                            <td className="px-4 py-3 numeric-cell tabular-nums text-emerald-600 dark:text-emerald-400">
+                              {l.credit > 0 ? `-${formatCurrency(l.credit, statementData.currencyCode || currency)}` : '—'}
+                            </td>
+                            <td className="px-4 py-3 numeric-cell tabular-nums font-bold">
+                              {formatCurrency(l.runningBalance, statementData.currencyCode || currency)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
               {statementData.aging && (
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 min-[600px]:grid-cols-5 gap-2">
                   <AgingCell label="Current" value={money(statementData.aging.current)} />
                   <AgingCell label="1–30" value={money(statementData.aging.days1To30)} />
                   <AgingCell label="31–60" value={money(statementData.aging.days31To60)} />

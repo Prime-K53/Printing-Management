@@ -22,12 +22,16 @@ import {
   ModalFooter,
   ModalHeader,
   ModalShell,
+  MobileRecordCard,
   PageHeader,
   PageShell,
   StatusBadge,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 export const BankReconciliationView: React.FC = () => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const { companyProfile, triggerShortcutNotice } = useAccounting();
   const { activeCompany, hasPermission } = useAuth();
   const currency = companyProfile.currency || 'K';
@@ -172,7 +176,7 @@ export const BankReconciliationView: React.FC = () => {
         subtitle="Exact decimal zero-difference reconciliation with immutable GL period locking and audited reversal support."
         icon={<Scale className="w-5 h-5" strokeWidth={1.75} />}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full min-[600px]:w-auto">
             <label htmlFor="recon-acct-select" className="text-xs font-semibold text-slate-600 dark:text-slate-300">Account:</label>
             <select
               id="recon-acct-select"
@@ -184,7 +188,7 @@ export const BankReconciliationView: React.FC = () => {
                 if (acct) setStatementEndingBalance(String(acct.glBalance));
                 setClearedIds(undefined);
               }}
-              className="app-input !w-auto text-xs font-semibold"
+              className="app-input w-full min-[600px]:!w-auto text-xs font-semibold"
             >
               {bankAccounts.map(b => (
                 <option key={b.id} value={b.glAccountId}>
@@ -203,7 +207,7 @@ export const BankReconciliationView: React.FC = () => {
       )}
 
       {/* Statement Parameters */}
-      <div className="surface p-5 grid grid-cols-1 md:grid-cols-4 gap-4 items-end text-xs">
+      <div className="surface p-4 min-[600px]:p-5 grid grid-cols-1 min-[600px]:grid-cols-2 min-[900px]:grid-cols-4 gap-4 items-end text-xs">
         <div>
           <label className="app-label">Beginning Balance (Last Closed)</label>
           <div className="mt-1 px-3 py-2 rounded-lg bg-slate-100 dark:bg-white/[0.06] font-mono font-bold text-sm tabular-nums text-slate-900 dark:text-white">
@@ -230,7 +234,7 @@ export const BankReconciliationView: React.FC = () => {
             className="app-input app-input-mono font-bold"
           />
         </FormField>
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-start min-[900px]:justify-end gap-2">
           <Button variant="secondary" size="sm" onClick={() => setClearedIds(items.map(i => i.id))}>
             Mark All
           </Button>
@@ -246,7 +250,7 @@ export const BankReconciliationView: React.FC = () => {
           <Loader2 className="w-4 h-4 animate-spin" /> Loading unreconciled register items...
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        <div className="grid grid-cols-1 min-[900px]:grid-cols-2 gap-6 items-start">
           {/* Payments */}
           <div className="surface overflow-hidden">
             <div className="surface-header bg-slate-50/70 dark:bg-white/[0.03] text-xs">
@@ -343,7 +347,7 @@ export const BankReconciliationView: React.FC = () => {
               </>
             )}
           </div>
-          <div className="flex items-center gap-6 text-xs">
+          <div className="flex flex-wrap items-center gap-4 min-[600px]:gap-6 text-xs w-full min-[900px]:w-auto justify-between min-[900px]:justify-end">
             <div>
               <div className="text-slate-500 dark:text-slate-400 text-2xs uppercase">Cleared Ending Balance</div>
               <div className="font-bold text-sm tabular-nums text-slate-900 dark:text-white">{formatCurrency(preview?.clearedEndingBalance ?? 0, currency)}</div>
@@ -360,6 +364,7 @@ export const BankReconciliationView: React.FC = () => {
                 onClick={handleComplete}
                 loading={busy}
                 disabled={!preview?.differenceExactZero}
+                className="w-full min-[600px]:w-auto"
               >
                 {busy ? 'Locking...' : 'Reconcile Now'}
               </Button>
@@ -404,66 +409,131 @@ export const BankReconciliationView: React.FC = () => {
             Add Rule
           </Button>
         </div>
-        <div className="overflow-x-auto">
-          <table className="data-table w-full text-left text-xs">
-            <thead><tr><th>Name</th><th>Field</th><th>Pattern</th><th>Active</th></tr></thead>
-            <tbody>{reconRules.length === 0 ? <tr><td colSpan={4} className="px-4 py-4 text-center text-slate-400">No recon rules.</td></tr> : reconRules.map((r: any) => (
-              <tr key={r.id}><td>{r.rule_name || r.ruleName}</td><td>{r.match_field || r.matchField}</td><td className="font-mono">{r.match_pattern || r.matchPattern}</td><td>{String(r.is_active ?? r.isActive)}</td></tr>
-            ))}</tbody>
-          </table>
-        </div>
+        {isMobileLayout ? (
+          <div className="p-3 space-y-2.5">
+            {reconRules.length === 0 ? (
+              <div className="px-4 py-4 text-center text-xs text-slate-400">No recon rules.</div>
+            ) : (
+              reconRules.map((r: any) => (
+                <MobileRecordCard
+                  key={r.id}
+                  title={r.rule_name || r.ruleName}
+                  subtitle={`Field: ${r.match_field || r.matchField}`}
+                  badge={
+                    <StatusBadge tone={(r.is_active ?? r.isActive) ? 'success' : 'neutral'}>
+                      {(r.is_active ?? r.isActive) ? 'Active' : 'Inactive'}
+                    </StatusBadge>
+                  }
+                  fields={[
+                    { label: 'Pattern', value: r.match_pattern || r.matchPattern, mono: true, fullWidth: true },
+                  ]}
+                />
+              ))
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="data-table w-full text-left text-xs">
+              <thead><tr><th>Name</th><th>Field</th><th>Pattern</th><th>Active</th></tr></thead>
+              <tbody>{reconRules.length === 0 ? <tr><td colSpan={4} className="px-4 py-4 text-center text-slate-400">No recon rules.</td></tr> : reconRules.map((r: any) => (
+                <tr key={r.id}><td>{r.rule_name || r.ruleName}</td><td>{r.match_field || r.matchField}</td><td className="font-mono">{r.match_pattern || r.matchPattern}</td><td>{String(r.is_active ?? r.isActive)}</td></tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* History */}
       <div className="surface overflow-hidden">
         <div className="surface-header font-semibold text-xs text-slate-900 dark:text-white">Reconciliation History &amp; Audit Locks</div>
-        <div className="overflow-x-auto">
-          <table className="data-table w-full text-left text-xs">
-            <thead>
-              <tr>
-                <th>Statement Date</th>
-                <th className="text-right">Beginning</th>
-                <th className="text-right">Cleared Net</th>
-                <th className="text-right">Ending Balance</th>
-                <th className="text-center">Status</th>
-                <th>Notes / Reason</th>
-                <th className="text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="font-mono">
-              {history.length === 0 ? (
-                <tr><td colSpan={7} className="px-4 py-6 text-center font-sans text-slate-400">No reconciliations recorded yet for this account.</td></tr>
-              ) : (
-                history.map(h => (
-                  <tr key={h.id}>
-                    <td className="font-semibold">{h.statementDate}</td>
-                    <td className="text-right tabular-nums">{formatCurrency(h.beginningBalance, currency)}</td>
-                    <td className="text-right tabular-nums">{formatCurrency(h.clearedTotal, currency)}</td>
-                    <td className="text-right font-bold tabular-nums">{formatCurrency(h.statementEndingBalance, currency)}</td>
-                    <td className="text-center font-sans">
-                      <StatusBadge tone={h.status === 'completed' ? 'success' : 'neutral'}>
-                        {h.status}
-                      </StatusBadge>
-                    </td>
-                    <td className="font-sans text-slate-500 dark:text-slate-400">{h.reversalReason || 'Locked'}</td>
-                    <td className="text-right font-sans">
-                      {canReconcile && h.status === 'completed' && (
-                        <Button
-                          variant="danger"
-                          size="sm"
-                          onClick={() => setReverseTarget(h)}
-                          icon={<RotateCcw className="w-3 h-3" />}
-                        >
-                          Reverse
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+        {isMobileLayout ? (
+          <div className="p-3 space-y-2.5">
+            {history.length === 0 ? (
+              <div className="px-4 py-6 text-center text-xs text-slate-400">
+                No reconciliations recorded yet for this account.
+              </div>
+            ) : (
+              history.map(h => (
+                <MobileRecordCard
+                  key={h.id}
+                  title={h.statementDate}
+                  subtitle={h.reversalReason || 'Locked'}
+                  badge={
+                    <StatusBadge tone={h.status === 'completed' ? 'success' : 'neutral'}>
+                      {h.status}
+                    </StatusBadge>
+                  }
+                  amount={formatCurrency(h.statementEndingBalance, currency)}
+                  amountLabel="Ending Balance"
+                  fields={[
+                    { label: 'Beginning', value: formatCurrency(h.beginningBalance, currency), mono: true },
+                    { label: 'Cleared Net', value: formatCurrency(h.clearedTotal, currency), mono: true },
+                  ]}
+                  actions={
+                    canReconcile && h.status === 'completed' ? (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => setReverseTarget(h)}
+                        icon={<RotateCcw className="w-3 h-3" />}
+                      >
+                        Reverse
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ))
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="data-table w-full text-left text-xs">
+              <thead>
+                <tr>
+                  <th>Statement Date</th>
+                  <th className="text-right">Beginning</th>
+                  <th className="text-right">Cleared Net</th>
+                  <th className="text-right">Ending Balance</th>
+                  <th className="text-center">Status</th>
+                  <th>Notes / Reason</th>
+                  <th className="text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono">
+                {history.length === 0 ? (
+                  <tr><td colSpan={7} className="px-4 py-6 text-center font-sans text-slate-400">No reconciliations recorded yet for this account.</td></tr>
+                ) : (
+                  history.map(h => (
+                    <tr key={h.id}>
+                      <td className="font-semibold">{h.statementDate}</td>
+                      <td className="text-right tabular-nums">{formatCurrency(h.beginningBalance, currency)}</td>
+                      <td className="text-right tabular-nums">{formatCurrency(h.clearedTotal, currency)}</td>
+                      <td className="text-right font-bold tabular-nums">{formatCurrency(h.statementEndingBalance, currency)}</td>
+                      <td className="text-center font-sans">
+                        <StatusBadge tone={h.status === 'completed' ? 'success' : 'neutral'}>
+                          {h.status}
+                        </StatusBadge>
+                      </td>
+                      <td className="font-sans text-slate-500 dark:text-slate-400">{h.reversalReason || 'Locked'}</td>
+                      <td className="text-right font-sans">
+                        {canReconcile && h.status === 'completed' && (
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={() => setReverseTarget(h)}
+                            icon={<RotateCcw className="w-3 h-3" />}
+                          >
+                            Reverse
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* REVERSE REASON MODAL */}

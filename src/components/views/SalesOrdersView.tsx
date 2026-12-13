@@ -10,7 +10,8 @@ import {
   Truck,
   XCircle,
 } from 'lucide-react';
-import { Button, EmptyState, LoadingState, PageHeader, PageShell } from '../common/ui';
+import { Button, EmptyState, LoadingState, MobileRecordCard, PageHeader, PageShell } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { SalesOrderDetailsWorkspace } from '../documents/SalesOrderDetailsWorkspace';
 import { RecordNumberLink } from '../common/RecordNumberLink';
 import { RowActionMenu, type RowActionItem } from '../common/RowActionMenu';
@@ -31,6 +32,8 @@ function prettyStatus(status: string): string {
 export const SalesOrdersView: React.FC = () => {
   const { companyProfile, customers, triggerShortcutNotice } = useAccounting();
   const { hasPermission } = useAuth();
+  const { width: viewportWidth } = useResponsiveHeader();
+  const isMobileView = viewportWidth < 768;
   const currency = companyProfile.currency || 'K';
   const fmt = (n: number) => formatCurrency(Number.isFinite(n) ? n : 0, currency);
 
@@ -367,7 +370,7 @@ export const SalesOrdersView: React.FC = () => {
         <>
           <div className="surface overflow-hidden">
             <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
-              <div className="relative w-64 min-w-44">
+              <div className="relative w-full min-[600px]:w-64 min-w-0">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
                 <input
                   value={search}
@@ -376,8 +379,8 @@ export const SalesOrdersView: React.FC = () => {
                   className="app-input pl-8"
                 />
               </div>
-              <div className="flex min-w-0 flex-nowrap items-center gap-2">
-              <div className="w-44 min-w-28">
+              <div className="flex w-full min-w-0 flex-wrap items-center gap-2 min-[900px]:w-auto min-[900px]:flex-nowrap">
+              <div className="w-full min-[600px]:w-44 min-w-0">
                 <select
                   aria-label="Filter by sales order status"
                   value={statusFilter}
@@ -392,7 +395,7 @@ export const SalesOrdersView: React.FC = () => {
                   <option value="cancelled">Cancelled</option>
                 </select>
               </div>
-              <div className="w-36 min-w-28">
+              <div className="w-full min-[600px]:w-36 min-w-0">
                 <select
                   aria-label="Sort sales orders"
                   value={sortBy}
@@ -448,6 +451,91 @@ export const SalesOrdersView: React.FC = () => {
                   </Button>
                 }
               />
+            ) : isMobileView ? (
+              <div className="record-card-list">
+                {visibleRows.map(r => (
+                  <div key={r.id} data-testid={`sales-order-row-${r.id}`}>
+                    <MobileRecordCard
+                      onClick={() => void openOrder(Number(r.id))}
+                      title={
+                        <RecordNumberLink
+                          number={r.sales_order_number}
+                          title={`Open sales order ${r.sales_order_number}`}
+                          onClick={() => void openOrder(Number(r.id))}
+                        />
+                      }
+                      subtitle={r.customer_name || `Customer #${r.customer_id}`}
+                      badge={
+                        <div className="flex flex-wrap items-center gap-1">
+                          <StatusBadge
+                            tone={
+                              r.status === 'confirmed'
+                                ? 'info'
+                                : r.status === 'fulfilled'
+                                  ? 'success'
+                                  : r.status === 'cancelled'
+                                    ? 'neutral'
+                                    : 'warning'
+                            }
+                          >
+                            {prettyStatus(r.status)}
+                          </StatusBadge>
+                          {r.invoicing_status === 'invoiced' && (
+                            <StatusBadge tone="success">Invoiced</StatusBadge>
+                          )}
+                          {r.invoicing_status === 'partially_invoiced' && (
+                            <StatusBadge tone="warning">Part-Invoiced</StatusBadge>
+                          )}
+                        </div>
+                      }
+                      amount={fmt(Number(r.total || 0))}
+                      fields={[
+                        { label: 'Order Date', value: r.order_date ? String(r.order_date).slice(0, 10) : '—', mono: true },
+                      ]}
+                      actions={
+                        <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => void openOrder(Number(r.id))}
+                            className="rounded border border-slate-200 px-2.5 py-1.5 text-2xs font-semibold dark:border-slate-700"
+                          >
+                            View
+                          </button>
+                          {canWrite && r.status === 'draft' && (
+                            <button
+                              type="button"
+                              onClick={() => void confirmOrder(Number(r.id))}
+                              className="rounded bg-brand-50 px-2.5 py-1.5 text-2xs font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
+                            >
+                              Confirm
+                            </button>
+                          )}
+                          {canInvoice &&
+                            Boolean(r.can_invoice) &&
+                            !['cancelled', 'closed'].includes(r.status) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCompleteInvoiceTarget({
+                                    id: Number(r.id),
+                                    workspace: null,
+                                  })
+                                }
+                                className="rounded bg-emerald-50 px-2.5 py-1.5 text-2xs font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                              >
+                                Invoice
+                              </button>
+                            )}
+                          <RowActionMenu
+                            items={rowMenuItems(r)}
+                            label={`Actions for ${r.sales_order_number}`}
+                          />
+                        </div>
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">

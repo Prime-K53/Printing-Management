@@ -87,6 +87,13 @@ export const DESIGN_TOKENS = {
   },
 
   breakpoints: {
+    phoneSm: 320,
+    phone: 360,
+    phoneLg: 390,
+    tabletSm: 600,
+    tabletPortrait: 768,
+    tabletLandscape: 900,
+    desktop: 1200,
     sm: 640,
     md: 768,
     lg: 1024,

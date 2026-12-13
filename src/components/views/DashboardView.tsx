@@ -9,6 +9,7 @@ import { ExpenseBreakdownDonut } from '../charts/FinancialCharts';
 import { SalesOverviewChart } from '../charts/SalesOverviewChart';
 import { Button, EmptyState, InlineAlert, PageHeader, PageShell, StatCard } from '../common/ui';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   TrendingUp,
   DollarSign,
@@ -17,6 +18,7 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Landmark,
   BarChart3,
@@ -50,6 +52,8 @@ export const DashboardView: React.FC = () => {
   const [alertsError, setAlertsError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const { isPhone } = useResponsiveHeader();
+  const [showMobileAnalytics, setShowMobileAnalytics] = useState(false);
 
   const fyStartDate =
     activeFinancialYearId === 'all'
@@ -172,7 +176,7 @@ export const DashboardView: React.FC = () => {
             Live operational exceptions, cash position and printing contract pipeline.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full min-[600px]:w-auto flex-wrap items-center gap-2">
           {lastUpdated && (
             <span className="hidden sm:inline text-2xs font-medium text-slate-600 dark:text-slate-400 font-mono tabular-nums">
               Updated {lastUpdated}
@@ -185,17 +189,18 @@ export const DashboardView: React.FC = () => {
             disabled={loading}
             aria-label="Refresh dashboard"
             title="Refresh dashboard"
+            className="flex-1 min-[600px]:flex-initial"
             icon={<RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} strokeWidth={1.75} aria-hidden="true" />}
           >
             Refresh
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => setIsEnterBillOpen(true)}>
+          <Button variant="secondary" size="sm" className="flex-1 min-[600px]:flex-initial" onClick={() => setIsEnterBillOpen(true)}>
             + Enter Bill
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => setIsNewInvoiceOpen(true)}>
+          <Button variant="secondary" size="sm" className="flex-1 min-[600px]:flex-initial" onClick={() => setIsNewInvoiceOpen(true)}>
             + Create Invoice
           </Button>
-          <Button variant="primary" size="sm" className="rounded-full px-4" onClick={() => setCurrentView('reports')}>
+          <Button variant="primary" size="sm" className="w-full min-[600px]:w-auto rounded-full px-4" onClick={() => setCurrentView('reports')}>
             View Detailed Reports
           </Button>
         </div>
@@ -261,9 +266,9 @@ export const DashboardView: React.FC = () => {
         </div>
       )}
 
-      {/* PrimeERP Signature Hero Row: 2x2 Frosted KPI Grid (Left) + Tall Chart Card (Right) */}
+      {/* PrimeERP Signature Hero Row: Single-column KPIs on mobile, 2x2 Grid + Trend Chart */}
       <div className="dashboard-grid dashboard-grid-hero">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 min-[600px]:gap-4">
           <StatCard
             variant="glass"
             label={
@@ -354,19 +359,21 @@ export const DashboardView: React.FC = () => {
           />
         </div>
 
-        <SalesOverviewChart
-          title={
-            activeFinancialYear
-              ? `Revenue & Cost Trend (${activeFinancialYear.code})`
-              : 'Revenue & Cost Trend'
-          }
-          reportLabel="Open P&L Report →"
-          currency={currency}
-          startDate={fyStartDate}
-          endDate={fyEndDate}
-          onOpenReport={() => setCurrentView('reports')}
-          className="h-full"
-        />
+        {!isPhone && (
+          <SalesOverviewChart
+            title={
+              activeFinancialYear
+                ? `Revenue & Cost Trend (${activeFinancialYear.code})`
+                : 'Revenue & Cost Trend'
+            }
+            reportLabel="Open P&L Report →"
+            currency={currency}
+            startDate={fyStartDate}
+            endDate={fyEndDate}
+            onOpenReport={() => setCurrentView('reports')}
+            className="h-full"
+          />
+        )}
       </div>
 
       {/* Operational alert feed from /api/dashboard/alerts */}
@@ -477,27 +484,81 @@ export const DashboardView: React.FC = () => {
           </section>
         )}
 
-        <section className="surface dashboard-panel">
-          <div className="dashboard-panel-header">
-            <div className="flex items-center gap-2">
-              <PieChart className="w-4 h-4 text-brand-600 dark:text-brand-400" aria-hidden="true" />
-              <h2 className="section-title">Cost &amp; Operating Expense Mix</h2>
+        {!isPhone && (
+          <section className="surface dashboard-panel">
+            <div className="dashboard-panel-header">
+              <div className="flex items-center gap-2">
+                <PieChart className="w-4 h-4 text-brand-600 dark:text-brand-400" aria-hidden="true" />
+                <h2 className="section-title">Cost &amp; Operating Expense Mix</h2>
+              </div>
+              <span className="dashboard-panel-meta font-mono">
+                {activeFinancialYear ? activeFinancialYear.code : activeFinancialYearId === 'all' ? 'ALL FY' : 'YTD GL'}
+              </span>
             </div>
-            <span className="dashboard-panel-meta font-mono">
-              {activeFinancialYear ? activeFinancialYear.code : activeFinancialYearId === 'all' ? 'ALL FY' : 'YTD GL'}
-            </span>
-          </div>
 
-          <div className="dashboard-panel-body flex flex-1 items-center">
-            <div className="w-full">
-              <ExpenseBreakdownDonut slices={expenseSlices} currency={currency} />
+            <div className="dashboard-panel-body flex flex-1 items-center">
+              <div className="w-full">
+                <ExpenseBreakdownDonut slices={expenseSlices} currency={currency} />
+              </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
       </div>
 
+      {/* Collapsible Secondary Analytics Drawer on Mobile (< 600px) */}
+      {isPhone && (
+        <section className="surface dashboard-panel" aria-label="Secondary analytics">
+          <button
+            type="button"
+            onClick={() => setShowMobileAnalytics(v => !v)}
+            aria-expanded={showMobileAnalytics}
+            className="dashboard-panel-header w-full text-left"
+          >
+            <div className="flex items-center gap-2">
+              <PieChart className="w-4 h-4 text-brand-600 dark:text-brand-400" aria-hidden="true" />
+              <div>
+                <h2 className="section-title">Charts &amp; Expense Analytics</h2>
+                <p className="text-2xs text-slate-500 dark:text-slate-400">
+                  {showMobileAnalytics ? 'Hide revenue trend and cost breakdown' : 'Expand revenue trend and expense mix'}
+                </p>
+              </div>
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${showMobileAnalytics ? 'rotate-180' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+
+          {showMobileAnalytics && (
+            <div className="dashboard-panel-body space-y-4">
+              <SalesOverviewChart
+                title={
+                  activeFinancialYear
+                    ? `Revenue & Cost Trend (${activeFinancialYear.code})`
+                    : 'Revenue & Cost Trend'
+                }
+                reportLabel="Open P&L Report →"
+                currency={currency}
+                startDate={fyStartDate}
+                endDate={fyEndDate}
+                onOpenReport={() => setCurrentView('reports')}
+              />
+              <div className="surface p-3.5">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h3 className="section-title">Cost &amp; Operating Expense Mix</h3>
+                  <span className="dashboard-panel-meta font-mono">
+                    {activeFinancialYear ? activeFinancialYear.code : activeFinancialYearId === 'all' ? 'ALL FY' : 'YTD GL'}
+                  </span>
+                </div>
+                <ExpenseBreakdownDonut slices={expenseSlices} currency={currency} />
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Two-Column Operational Ledger Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 min-[900px]:grid-cols-2 gap-4">
         <section className="surface dashboard-panel">
           <div className="dashboard-panel-header">
             <div className="flex items-center gap-2">
@@ -665,7 +726,7 @@ export const DashboardView: React.FC = () => {
             </div>
           </div>
 
-          <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-slate-50/60 dark:bg-white/[0.02]">
+          <div className="px-4 py-3.5 min-[600px]:px-5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60 dark:bg-white/[0.02]">
             <div className="min-w-0">
               <div className="text-xs font-bold text-slate-800 dark:text-slate-200">Cash Accounts Summary</div>
               <div className="text-2xs text-slate-600 dark:text-slate-400 truncate">

@@ -3,7 +3,8 @@ import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { commercialApi } from '../../services/commercialApi';
 import { Loader2, Package, Settings } from 'lucide-react';
-import { Button, InlineAlert, PageHeader, PageShell, Tabs } from '../common/ui';
+import { Button, InlineAlert, MobileRecordCard, PageHeader, PageShell, Tabs } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 type Tab = 'movements' | 'ledger' | 'bom' | 'consumption' | 'suppliers' | 'actions';
 
@@ -25,6 +26,8 @@ const TABS: Array<{ id: Tab; label: string }> = [
 export const InventoryOperationsView: React.FC = () => {
   const { inventoryItems, companyProfile, triggerShortcutNotice, openSettingsDestination } = useAccounting();
   const currency = companyProfile.currency || 'K';
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
 
   const [selectedId, setSelectedId] = useState<string>(() => (inventoryItems[0] ? String(inventoryItems[0].id) : ''));
   const [tab, setTab] = useState<Tab>('movements');
@@ -156,38 +159,57 @@ export const InventoryOperationsView: React.FC = () => {
           <div className="surface-header">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Below Reorder Point</h3>
           </div>
-          <table className="data-table w-full text-left text-xs">
-            <thead>
-              <tr>
-                <th>SKU</th>
-                <th>Item</th>
-                <th className="text-right">On Hand</th>
-                <th className="text-right">Reorder Point</th>
-              </tr>
-            </thead>
-            <tbody>
+          {isMobileLayout ? (
+            <div className="record-card-list p-3">
               {reorder.items.filter((r: any) => r.needsReorder).slice(0, 10).map((r: any, i: number) => (
-                <tr key={i}>
-                  <td className="font-mono font-semibold">{r.sku}</td>
-                  <td>{r.name}</td>
-                  <td className="text-right font-mono tabular-nums">{Number(r.on_hand ?? 0)}</td>
-                  <td className="text-right font-mono tabular-nums">{Number(r.reorder_point ?? 0)}</td>
-                </tr>
+                <MobileRecordCard
+                  key={i}
+                  title={r.name}
+                  subtitle={r.sku}
+                  amount={Number(r.on_hand ?? 0)}
+                  amountLabel="On Hand"
+                  fields={[
+                    { label: 'Reorder Point', value: Number(r.reorder_point ?? 0), mono: true },
+                  ]}
+                />
               ))}
-            </tbody>
-          </table>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="data-table w-full text-left text-xs">
+                <thead>
+                  <tr>
+                    <th>SKU</th>
+                    <th>Item</th>
+                    <th className="text-right">On Hand</th>
+                    <th className="text-right">Reorder Point</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reorder.items.filter((r: any) => r.needsReorder).slice(0, 10).map((r: any, i: number) => (
+                    <tr key={i}>
+                      <td className="font-mono font-semibold">{r.sku}</td>
+                      <td>{r.name}</td>
+                      <td className="text-right font-mono tabular-nums">{Number(r.on_hand ?? 0)}</td>
+                      <td className="text-right font-mono tabular-nums">{Number(r.reorder_point ?? 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
       {/* Item selector + tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex w-full min-[600px]:w-auto flex-wrap items-center gap-2">
           <label htmlFor="inv-ops-item" className="text-xs font-semibold text-slate-600 dark:text-slate-300">Item:</label>
           <select
             id="inv-ops-item"
             value={selectedId}
             onChange={e => setSelectedId(e.target.value)}
-            className="app-input !w-auto text-xs font-semibold"
+            className="app-input w-full min-[600px]:!w-auto min-[600px]:min-w-[240px] text-xs font-semibold"
           >
             {inventoryItems.length === 0 && <option value="">(no inventory items)</option>}
             {inventoryItems.map(i => (
@@ -211,7 +233,7 @@ export const InventoryOperationsView: React.FC = () => {
           <Loader2 className="w-4 h-4 animate-spin" /> Loading…
         </div>
       ) : tab === 'actions' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 min-[900px]:grid-cols-2 gap-4">
           <form onSubmit={handleDamage} className="surface p-5 space-y-3 text-xs">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Record Damage / Spoilage</h3>
             <label className="block space-y-1">
@@ -251,7 +273,7 @@ export const InventoryOperationsView: React.FC = () => {
                 className="app-input app-input-mono"
               />
             </label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3">
               <label className="space-y-1">
                 <span className="app-label">From location</span>
                 <input
@@ -274,113 +296,204 @@ export const InventoryOperationsView: React.FC = () => {
         </div>
       ) : (
         <div className="surface overflow-hidden">
-          <table className="data-table w-full text-left text-xs">
-            <thead>
-              {tab === 'movements' && (
-                <tr>
-                  <th>Date</th>
-                  <th>Type</th>
-                  <th className="text-right">Qty Δ</th>
-                  <th className="text-right">Unit Cost</th>
-                  <th className="text-right">Balance</th>
-                  <th>Source</th>
-                </tr>
+          {isMobileLayout ? (
+            <div className="p-3">
+              {tab === 'movements' && (data?.movements || []).length > 0 && (
+                <div className="record-card-list">
+                  {(data?.movements || []).map((m: any, i: number) => (
+                    <MobileRecordCard
+                      key={i}
+                      title={m.movement_type ?? m.type}
+                      subtitle={String(m.movement_at ?? m.created_at ?? m.date ?? '').slice(0, 10)}
+                      amount={Number(m.quantity_delta ?? 0)}
+                      amountLabel="Qty Δ"
+                      fields={[
+                        { label: 'Unit Cost', value: formatCurrency(Number(m.unit_cost ?? 0), currency), mono: true },
+                        { label: 'Balance', value: Number(m.balance_qty ?? 0), mono: true },
+                        ...(m.source_type ? [{ label: 'Source', value: m.source_type }] : []),
+                      ]}
+                    />
+                  ))}
+                </div>
               )}
-              {tab === 'ledger' && (
-                <tr>
-                  <th>Date</th>
-                  <th>Type</th>
-                  <th className="text-right">Qty Δ</th>
-                  <th className="text-right">Balance</th>
-                </tr>
+              {tab === 'ledger' && (data?.ledger || []).length > 0 && (
+                <div className="record-card-list">
+                  {(data?.ledger || []).map((m: any, i: number) => (
+                    <MobileRecordCard
+                      key={i}
+                      title={m.movement_type ?? m.type}
+                      subtitle={String(m.movement_at ?? m.created_at ?? m.date ?? '').slice(0, 10)}
+                      amount={Number(m.quantity_delta ?? 0)}
+                      amountLabel="Qty Δ"
+                      fields={[{ label: 'Balance', value: Number(m.balance_qty ?? 0), mono: true }]}
+                    />
+                  ))}
+                </div>
               )}
-              {tab === 'bom' && (
-                <tr>
-                  <th>SKU</th>
-                  <th>Component</th>
-                  <th className="text-right">Qty</th>
-                  <th className="text-right">Unit Cost</th>
-                </tr>
+              {tab === 'bom' && (data?.components || []).length > 0 && (
+                <div className="record-card-list">
+                  {(data?.components || []).map((c: any, i: number) => (
+                    <MobileRecordCard
+                      key={i}
+                      title={c.raw_material_name ?? c.name ?? c.component_name}
+                      subtitle={c.raw_material_sku ?? c.sku ?? c.component_sku}
+                      amount={formatCurrency(Number(c.raw_material_avg_cost ?? c.unit_cost ?? 0), currency)}
+                      amountLabel="Unit Cost"
+                      fields={[{ label: 'Qty / Unit', value: Number(c.quantity_per_unit ?? c.quantity ?? 0), mono: true }]}
+                    />
+                  ))}
+                </div>
               )}
-              {tab === 'consumption' && (
-                <tr>
-                  <th>Job</th>
-                  <th>Title</th>
-                  <th className="text-right">Qty Used</th>
-                  <th>Date</th>
-                </tr>
+              {tab === 'consumption' && (data?.jobs || []).length > 0 && (
+                <div className="record-card-list">
+                  {(data?.jobs || []).map((j: any, i: number) => (
+                    <MobileRecordCard
+                      key={i}
+                      title={j.title ?? j.name}
+                      subtitle={j.job_number ?? j.jobNumber}
+                      amount={Number(j.issued_usage_qty ?? j.quantity ?? j.qty_used ?? 0)}
+                      amountLabel="Qty Used"
+                      fields={[{ label: 'Date', value: String(j.date ?? j.created_at ?? '').slice(0, 10), mono: true }]}
+                    />
+                  ))}
+                </div>
               )}
-              {tab === 'suppliers' && (
-                <tr>
-                  <th>Vendor</th>
-                  <th className="text-right">Purchases</th>
-                  <th className="text-right">Qty</th>
-                  <th>Last Purchase</th>
-                </tr>
+              {tab === 'suppliers' && (data?.vendors || []).length > 0 && (
+                <div className="record-card-list">
+                  {(data?.vendors || []).map((v: any, i: number) => (
+                    <MobileRecordCard
+                      key={i}
+                      title={v.vendorName ?? v.name ?? v.vendor_name}
+                      subtitle={`Last: ${String(v.lastPurchaseDate ?? v.last_purchase ?? v.lastDate ?? '').slice(0, 10) || '—'}`}
+                      amount={formatCurrency(Number(v.totalValue ?? v.total ?? 0), currency)}
+                      amountLabel="Purchases"
+                      fields={[{ label: 'Qty', value: Number(v.totalQuantity ?? v.quantity ?? 0), mono: true }]}
+                    />
+                  ))}
+                </div>
               )}
-            </thead>
-            <tbody>
-              {tab === 'movements' &&
-                (data?.movements || []).map((m: any, i: number) => (
-                  <tr key={i}>
-                    <td className="font-mono">{String(m.movement_at ?? m.created_at ?? m.date ?? '').slice(0, 10)}</td>
-                    <td>{m.movement_type ?? m.type}</td>
-                    <td className="text-right font-mono tabular-nums">{Number(m.quantity_delta ?? 0)}</td>
-                    <td className="text-right font-mono tabular-nums">{formatCurrency(Number(m.unit_cost ?? 0), currency)}</td>
-                    <td className="text-right font-mono tabular-nums">{Number(m.balance_qty ?? 0)}</td>
-                    <td className="text-slate-500">{m.source_type ?? ''}</td>
-                  </tr>
-                ))}
-              {tab === 'ledger' &&
-                (data?.ledger || []).map((m: any, i: number) => (
-                  <tr key={i}>
-                    <td className="font-mono">{String(m.movement_at ?? m.created_at ?? m.date ?? '').slice(0, 10)}</td>
-                    <td>{m.movement_type ?? m.type}</td>
-                    <td className="text-right font-mono tabular-nums">{Number(m.quantity_delta ?? 0)}</td>
-                    <td className="text-right font-mono tabular-nums">{Number(m.balance_qty ?? 0)}</td>
-                  </tr>
-                ))}
-              {tab === 'bom' &&
-                (data?.components || []).map((c: any, i: number) => (
-                  <tr key={i}>
-                    <td className="font-mono font-semibold">{c.raw_material_sku ?? c.sku ?? c.component_sku}</td>
-                    <td>{c.raw_material_name ?? c.name ?? c.component_name}</td>
-                    <td className="text-right font-mono tabular-nums">{Number(c.quantity_per_unit ?? c.quantity ?? 0)}</td>
-                    <td className="text-right font-mono tabular-nums">{formatCurrency(Number(c.raw_material_avg_cost ?? c.unit_cost ?? 0), currency)}</td>
-                  </tr>
-                ))}
-              {tab === 'consumption' &&
-                (data?.jobs || []).map((j: any, i: number) => (
-                  <tr key={i}>
-                    <td className="font-mono font-semibold">{j.job_number ?? j.jobNumber}</td>
-                    <td>{j.title ?? j.name}</td>
-                    <td className="text-right font-mono tabular-nums">{Number(j.issued_usage_qty ?? j.quantity ?? j.qty_used ?? 0)}</td>
-                    <td className="font-mono">{String(j.date ?? j.created_at ?? '').slice(0, 10)}</td>
-                  </tr>
-                ))}
-              {tab === 'suppliers' &&
-                (data?.vendors || []).map((v: any, i: number) => (
-                  <tr key={i}>
-                    <td>{v.vendorName ?? v.name ?? v.vendor_name}</td>
-                    <td className="text-right font-mono tabular-nums">{formatCurrency(Number(v.totalValue ?? v.total ?? 0), currency)}</td>
-                    <td className="text-right font-mono tabular-nums">{Number(v.totalQuantity ?? v.quantity ?? 0)}</td>
-                    <td className="font-mono">{String(v.lastPurchaseDate ?? v.last_purchase ?? v.lastDate ?? '').slice(0, 10)}</td>
-                  </tr>
-                ))}
               {((tab === 'movements' && (data?.movements || []).length === 0) ||
                 (tab === 'ledger' && (data?.ledger || []).length === 0) ||
                 (tab === 'bom' && (data?.components || []).length === 0) ||
                 (tab === 'consumption' && (data?.jobs || []).length === 0) ||
                 (tab === 'suppliers' && (data?.vendors || []).length === 0)) && (
-                <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
-                    <Package className="w-6 h-6 mx-auto mb-1" />
-                    No records for this item.
-                  </td>
-                </tr>
+                <div className="px-4 py-8 text-center text-slate-400 text-xs">
+                  <Package className="w-6 h-6 mx-auto mb-1" />
+                  No records for this item.
+                </div>
               )}
-            </tbody>
-          </table>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="data-table w-full text-left text-xs">
+                <thead>
+                  {tab === 'movements' && (
+                    <tr>
+                      <th>Date</th>
+                      <th>Type</th>
+                      <th className="text-right">Qty Δ</th>
+                      <th className="text-right">Unit Cost</th>
+                      <th className="text-right">Balance</th>
+                      <th>Source</th>
+                    </tr>
+                  )}
+                  {tab === 'ledger' && (
+                    <tr>
+                      <th>Date</th>
+                      <th>Type</th>
+                      <th className="text-right">Qty Δ</th>
+                      <th className="text-right">Balance</th>
+                    </tr>
+                  )}
+                  {tab === 'bom' && (
+                    <tr>
+                      <th>SKU</th>
+                      <th>Component</th>
+                      <th className="text-right">Qty</th>
+                      <th className="text-right">Unit Cost</th>
+                    </tr>
+                  )}
+                  {tab === 'consumption' && (
+                    <tr>
+                      <th>Job</th>
+                      <th>Title</th>
+                      <th className="text-right">Qty Used</th>
+                      <th>Date</th>
+                    </tr>
+                  )}
+                  {tab === 'suppliers' && (
+                    <tr>
+                      <th>Vendor</th>
+                      <th className="text-right">Purchases</th>
+                      <th className="text-right">Qty</th>
+                      <th>Last Purchase</th>
+                    </tr>
+                  )}
+                </thead>
+                <tbody>
+                  {tab === 'movements' &&
+                    (data?.movements || []).map((m: any, i: number) => (
+                      <tr key={i}>
+                        <td className="font-mono">{String(m.movement_at ?? m.created_at ?? m.date ?? '').slice(0, 10)}</td>
+                        <td>{m.movement_type ?? m.type}</td>
+                        <td className="text-right font-mono tabular-nums">{Number(m.quantity_delta ?? 0)}</td>
+                        <td className="text-right font-mono tabular-nums">{formatCurrency(Number(m.unit_cost ?? 0), currency)}</td>
+                        <td className="text-right font-mono tabular-nums">{Number(m.balance_qty ?? 0)}</td>
+                        <td className="text-slate-500">{m.source_type ?? ''}</td>
+                      </tr>
+                    ))}
+                  {tab === 'ledger' &&
+                    (data?.ledger || []).map((m: any, i: number) => (
+                      <tr key={i}>
+                        <td className="font-mono">{String(m.movement_at ?? m.created_at ?? m.date ?? '').slice(0, 10)}</td>
+                        <td>{m.movement_type ?? m.type}</td>
+                        <td className="text-right font-mono tabular-nums">{Number(m.quantity_delta ?? 0)}</td>
+                        <td className="text-right font-mono tabular-nums">{Number(m.balance_qty ?? 0)}</td>
+                      </tr>
+                    ))}
+                  {tab === 'bom' &&
+                    (data?.components || []).map((c: any, i: number) => (
+                      <tr key={i}>
+                        <td className="font-mono font-semibold">{c.raw_material_sku ?? c.sku ?? c.component_sku}</td>
+                        <td>{c.raw_material_name ?? c.name ?? c.component_name}</td>
+                        <td className="text-right font-mono tabular-nums">{Number(c.quantity_per_unit ?? c.quantity ?? 0)}</td>
+                        <td className="text-right font-mono tabular-nums">{formatCurrency(Number(c.raw_material_avg_cost ?? c.unit_cost ?? 0), currency)}</td>
+                      </tr>
+                    ))}
+                  {tab === 'consumption' &&
+                    (data?.jobs || []).map((j: any, i: number) => (
+                      <tr key={i}>
+                        <td className="font-mono font-semibold">{j.job_number ?? j.jobNumber}</td>
+                        <td>{j.title ?? j.name}</td>
+                        <td className="text-right font-mono tabular-nums">{Number(j.issued_usage_qty ?? j.quantity ?? j.qty_used ?? 0)}</td>
+                        <td className="font-mono">{String(j.date ?? j.created_at ?? '').slice(0, 10)}</td>
+                      </tr>
+                    ))}
+                  {tab === 'suppliers' &&
+                    (data?.vendors || []).map((v: any, i: number) => (
+                      <tr key={i}>
+                        <td>{v.vendorName ?? v.name ?? v.vendor_name}</td>
+                        <td className="text-right font-mono tabular-nums">{formatCurrency(Number(v.totalValue ?? v.total ?? 0), currency)}</td>
+                        <td className="text-right font-mono tabular-nums">{Number(v.totalQuantity ?? v.quantity ?? 0)}</td>
+                        <td className="font-mono">{String(v.lastPurchaseDate ?? v.last_purchase ?? v.lastDate ?? '').slice(0, 10)}</td>
+                      </tr>
+                    ))}
+                  {((tab === 'movements' && (data?.movements || []).length === 0) ||
+                    (tab === 'ledger' && (data?.ledger || []).length === 0) ||
+                    (tab === 'bom' && (data?.components || []).length === 0) ||
+                    (tab === 'consumption' && (data?.jobs || []).length === 0) ||
+                    (tab === 'suppliers' && (data?.vendors || []).length === 0)) && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                        <Package className="w-6 h-6 mx-auto mb-1" />
+                        No records for this item.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
           {tab === 'bom' && data?.computedUnitCost != null && (
             <div className="px-4 py-2 border-t border-slate-200 dark:border-white/[0.08] text-xs">
               Rolled-up unit cost: <strong className="font-mono tabular-nums">{formatCurrency(Number(data.computedUnitCost), currency)}</strong>

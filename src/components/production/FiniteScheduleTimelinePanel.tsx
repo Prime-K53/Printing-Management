@@ -12,10 +12,12 @@ import {
   DataTableShell,
   EmptyState,
   InlineAlert,
+  MobileRecordCard,
   Panel,
   Select,
   StatusBadge,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   DAY_NAMES,
   conflictTypeLabel,
@@ -54,6 +56,8 @@ export const FiniteScheduleTimelinePanel: React.FC<FiniteScheduleTimelinePanelPr
   onOpenScheduleModal,
   onGoToBottlenecks,
 }) => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const [machineFilter, setMachineFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
 
@@ -118,9 +122,9 @@ export const FiniteScheduleTimelinePanel: React.FC<FiniteScheduleTimelinePanelPr
   return (
     <div className="space-y-5">
       {/* Control Toolbar */}
-      <div className="surface flex flex-wrap items-center justify-between gap-3 p-3.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="w-36">
+      <div className="surface flex flex-col gap-3 p-3.5 min-[900px]:flex-row min-[900px]:flex-wrap min-[900px]:items-center min-[900px]:justify-between">
+        <div className="grid grid-cols-1 gap-2 min-[390px]:grid-cols-2 min-[600px]:flex min-[600px]:flex-wrap min-[600px]:items-center min-[600px]:gap-2.5">
+          <div className="w-full min-[600px]:w-36">
             <Select
               aria-label="Planning horizon"
               value={String(horizonDays)}
@@ -131,7 +135,7 @@ export const FiniteScheduleTimelinePanel: React.FC<FiniteScheduleTimelinePanelPr
               <option value="30">30-day horizon</option>
             </Select>
           </div>
-          <div className="w-48">
+          <div className="w-full min-[390px]:col-span-2 min-[600px]:w-48">
             <Select
               aria-label="Filter by machine"
               value={machineFilter}
@@ -145,7 +149,7 @@ export const FiniteScheduleTimelinePanel: React.FC<FiniteScheduleTimelinePanelPr
               ))}
             </Select>
           </div>
-          <div className="w-40">
+          <div className="w-full min-[600px]:w-40">
             <Select
               aria-label="Filter by priority"
               value={priorityFilter}
@@ -241,6 +245,96 @@ export const FiniteScheduleTimelinePanel: React.FC<FiniteScheduleTimelinePanelPr
             title="No printing machines configured"
             description="Add a printing press in Machine Ops to start scheduling jobs."
           />
+        ) : isMobileLayout ? (
+          <div className="divide-y divide-slate-200 dark:divide-white/[0.08]">
+            {filteredMachines.map(machine => {
+              const machineSlots = filteredSlots
+                .filter(s => s.machineId === machine.machineId)
+                .sort((a, b) => a.scheduledStart.localeCompare(b.scheduledStart));
+              return (
+                <div key={machine.machineId} className="p-3.5 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-slate-900 dark:text-white truncate">
+                        {machine.name}
+                      </div>
+                      <div className="mt-0.5 font-mono text-2xs text-slate-500 dark:text-slate-400">
+                        {machine.machineCode} · {machine.effectiveSpeedPpm} ppm · {machine.supportsDuplex ? 'Duplex' : 'Simplex'}
+                      </div>
+                    </div>
+                    {machine.isBottleneck ? (
+                      <StatusBadge
+                        tone={machine.bottleneckSeverity === 'critical' ? 'danger' : 'warning'}
+                        showIcon
+                      >
+                        Bottleneck
+                      </StatusBadge>
+                    ) : machine.status !== 'active' ? (
+                      <StatusBadge tone="neutral">{machine.status}</StatusBadge>
+                    ) : null}
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-2xs text-slate-500 dark:text-slate-400">
+                      <span>Load {machine.scheduledHours}h / {machine.netAvailableHours}h</span>
+                      <span className="font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                        {machine.utilisationPct}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/10">
+                      <div
+                        className={`h-full transition-all ${
+                          machine.utilisationPct > 100
+                            ? 'bg-rose-600 dark:bg-rose-400'
+                            : machine.utilisationPct >= 85
+                            ? 'bg-amber-500 dark:bg-amber-400'
+                            : 'bg-brand-600 dark:bg-brand-400'
+                        }`}
+                        style={{ width: `${Math.min(100, Math.max(2, machine.utilisationPct))}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {machineSlots.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-slate-200 px-3 py-2.5 text-2xs text-slate-500 dark:border-white/10 dark:text-slate-400">
+                      No slots scheduled in this horizon.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {machineSlots.map(slot => {
+                        const hasConflict = conflictSlotIds.has(slot.id);
+                        return (
+                          <button
+                            key={slot.id}
+                            type="button"
+                            onClick={() => onOpenScheduleModal({ jobId: slot.jobId, slot })}
+                            className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+                              hasConflict
+                                ? 'border-rose-300 bg-rose-50/90 text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-100'
+                                : 'border-slate-200 bg-slate-50/80 text-slate-800 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-100'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-2xs font-bold tabular-nums">{slot.jobNumber}</span>
+                              <span className="flex items-center gap-1.5 font-mono text-2xs text-slate-500 dark:text-slate-400">
+                                {slot.isLocked && <Lock className="h-3 w-3" aria-label="Locked slot" />}
+                                {hasConflict && <AlertTriangle className="h-3 w-3 text-rose-600 dark:text-rose-400" aria-label="Conflict" />}
+                                {formatUtcDateShort(slot.scheduledStart)} · {formatUtcTimeOnly(slot.scheduledStart)}–{formatUtcTimeOnly(slot.scheduledEnd)}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex items-center justify-between gap-2">
+                              <span className="truncate text-xs font-semibold">{slot.jobTitle || '(untitled)'}</span>
+                              <span className="font-mono text-2xs shrink-0 text-slate-500">{formatMinutesAsHours(slot.totalMinutes)}</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         ) : (
           <DataTableShell>
             <table className="w-full border-collapse text-left text-xs">
@@ -402,6 +496,40 @@ export const FiniteScheduleTimelinePanel: React.FC<FiniteScheduleTimelinePanelPr
             title="All active jobs are scheduled"
             description="Every active production job in this view has an assigned press time window."
           />
+        ) : isMobileLayout ? (
+          <div className="record-card-list">
+            {filteredUnscheduled.map((job: JobDelayForecast) => {
+              const risk = delayRiskMeta(job.delayRisk);
+              return (
+                <MobileRecordCard
+                  key={job.jobId}
+                  title={job.jobNumber}
+                  subtitle={`${job.title || '(untitled)'} · ${job.customerName || '—'} · ${job.printSide || 'simplex'}`}
+                  badge={
+                    <div className="flex flex-wrap items-center gap-1">
+                      <StatusBadge tone={priorityTone(job.priorityLevel)}>{job.priorityLevel}</StatusBadge>
+                      <StatusBadge tone={risk.tone} showIcon>{risk.label}</StatusBadge>
+                    </div>
+                  }
+                  fields={[
+                    { label: 'Impressions', value: job.impressions.toLocaleString() },
+                    { label: 'Est. Duration', value: formatMinutesAsHours(job.estimatedTotalMinutes) },
+                    { label: 'Due Date', value: formatUtcDateShort(job.dueDate) },
+                    { label: 'Projected ETA', value: formatUtcDateTime(job.estimatedCompletionAt) },
+                  ]}
+                  actions={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => onOpenScheduleModal({ jobId: job.jobId })}
+                    >
+                      Schedule
+                    </Button>
+                  }
+                />
+              );
+            })}
+          </div>
         ) : (
           <DataTableShell>
             <table className="w-full border-collapse text-left text-xs">

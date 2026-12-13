@@ -27,15 +27,15 @@ export const TableSelectionBar: React.FC<TableSelectionBarProps> = ({
     <div
       role="region"
       aria-label="Bulk selection actions"
-      className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-white/10 dark:bg-white/[0.03] ${className}`}
+      className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-white/10 dark:bg-white/[0.03] ${className}`}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
         <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-200">
           {count} {itemLabel}
         </span>
         {children}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex w-full min-[600px]:w-auto flex-wrap items-center justify-end gap-1.5">
         {onExportCsv && (
           <Button
             type="button"

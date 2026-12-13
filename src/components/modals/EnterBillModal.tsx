@@ -5,6 +5,7 @@ import { useFxRates } from '../../hooks/useFxRates';
 import { commercialApi, ApiVendor } from '../../services/commercialApi';
 import { accountingApi, ApiAccount } from '../../services/accountingApi';
 import { Plus, Trash2, Receipt, Save, AlertTriangle, FileText } from 'lucide-react';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   ModalShell,
   ModalHeader,
@@ -31,6 +32,8 @@ function newIdempotencyKey(): string {
 
 export const EnterBillModal: React.FC = () => {
   const { isEnterBillOpen, setIsEnterBillOpen, companyProfile, triggerShortcutNotice, showTransactionSuccess } = useAccounting();
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const { baseCurrency, rateFor } = useFxRates();
 
   const [vendors, setVendors] = useState<ApiVendor[]>([]);
@@ -220,7 +223,7 @@ export const EnterBillModal: React.FC = () => {
         onClose={close}
       />
       <form id="bill-form" onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 min-[600px]:p-5">
           <div className="mb-4">
             <AiAssistPanel
               context={`Vendor: ${selectedVendor?.companyName || '—'} · Bill total: ${formatCurrency(total, currency)}`}
@@ -241,11 +244,11 @@ export const EnterBillModal: React.FC = () => {
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
+          <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_280px]">
             {/* LEFT: Vendor & Bill fields + Expense lines + Memo */}
             <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                <div className="sm:col-span-5">
+              <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-12">
+                <div className="min-[600px]:col-span-5">
                   <label htmlFor="eb-vendor" className="app-label">Vendor *</label>
                   <select
                     id="eb-vendor"
@@ -260,7 +263,7 @@ export const EnterBillModal: React.FC = () => {
                     ))}
                   </select>
                 </div>
-                <div className="sm:col-span-3">
+                <div className="min-[600px]:col-span-3">
                   <label htmlFor="eb-number" className="app-label">Bill Number</label>
                   <input
                     id="eb-number"
@@ -271,7 +274,7 @@ export const EnterBillModal: React.FC = () => {
                     className="app-input app-input-mono"
                   />
                 </div>
-                <div className="sm:col-span-4">
+                <div className="min-[600px]:col-span-4">
                   <label htmlFor="eb-date" className="app-label">Bill Date *</label>
                   <input
                     id="eb-date"
@@ -284,7 +287,7 @@ export const EnterBillModal: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
                 <div>
                   <label htmlFor="eb-terms" className="app-label">Terms</label>
                   <select
@@ -326,7 +329,7 @@ export const EnterBillModal: React.FC = () => {
               </div>
 
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="modal-section-title !mb-0">Expense Lines</span>
                   <span className="text-2xs text-slate-500 dark:text-slate-400">
                     Self-assessed use tax travels as a percentage (e.g. 7.5 = 7.5%)
@@ -335,6 +338,100 @@ export const EnterBillModal: React.FC = () => {
                 {loading ? (
                   <div className="surface px-3 py-8 text-center text-2xs text-slate-500 dark:text-slate-400">
                     Loading suppliers, accounts and stock items…
+                  </div>
+                ) : isMobileLayout ? (
+                  <div className="surface overflow-hidden">
+                    <div className="divide-y divide-slate-200 dark:divide-white/[0.06]">
+                      {lines.map((line, idx) => (
+                        <div key={line.id} className="space-y-2.5 p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-2xs font-bold text-slate-500 dark:text-slate-400">
+                              Line #{idx + 1} · {formatCurrency(lineAmount(line), currency)}
+                            </span>
+                            {lines.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => removeLine(line.id)}
+                                className="rounded p-1 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-500 dark:hover:bg-rose-950/40"
+                                title="Remove line"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                          <select
+                            aria-label={`Expense account, line ${idx + 1}`}
+                            value={line.accountId}
+                            onChange={e => handleAccountChange(line.id, e.target.value)}
+                            className="app-input !py-1.5 !text-body"
+                            required
+                          >
+                            {expenseAccounts.map(acc => (
+                              <option key={acc.id} value={acc.id}>{acc.code} — {acc.name}</option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            value={line.description}
+                            onChange={e => handleDescriptionChange(line.id, e.target.value)}
+                            placeholder="Line memo..."
+                            className="app-input !py-1.5 !text-body"
+                          />
+                          <div className="grid grid-cols-3 gap-2 items-end">
+                            <div>
+                              <label className="app-label !text-2xs">Qty</label>
+                              <input
+                                type="number"
+                                min="1"
+                                step="1"
+                                aria-label={`Quantity, line ${idx + 1}`}
+                                value={line.quantity}
+                                onChange={e => handleQuantityChange(line.id, parseFloat(e.target.value) || 1)}
+                                className="app-input app-input-mono !px-2 !py-1.5 text-center !text-body"
+                              />
+                            </div>
+                            <div>
+                              <label className="app-label !text-2xs">Unit Cost</label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                aria-label={`Unit cost, line ${idx + 1}`}
+                                value={line.unitCost}
+                                onChange={e => handleUnitCostChange(line.id, parseFloat(e.target.value) || 0)}
+                                className="app-input app-input-mono !px-2 !py-1.5 text-right !text-body"
+                              />
+                            </div>
+                            <div className="flex flex-col items-end gap-1">
+                              <span className="font-mono text-2xs text-slate-500 dark:text-slate-400">
+                                Tax: {line.useTaxRate ? `${line.useTaxRate}%` : '—'}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Apply use tax, line ${idx + 1}`}
+                                onClick={() => handleApplyUseTax(line.id)}
+                                className="w-full rounded border border-brand-200 px-2 py-1.5 text-2xs font-semibold text-brand-600 transition-colors hover:bg-brand-50 dark:border-brand-500/30 dark:text-brand-400 dark:hover:bg-brand-500/10"
+                              >
+                                Apply
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50/60 px-3 py-2 dark:border-white/[0.06] dark:bg-white/[0.02]">
+                      <button
+                        type="button"
+                        onClick={addLine}
+                        className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-brand-600 transition-colors hover:bg-brand-50 dark:text-brand-400 dark:hover:bg-brand-500/10"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add Expense Line
+                      </button>
+                      <div className="font-mono text-2xs text-slate-500 dark:text-slate-400">
+                        {lines.length} line{lines.length === 1 ? '' : 's'}
+                      </div>
+                    </div>
                   </div>
                 ) : (
                   <div className="surface overflow-hidden">
@@ -459,7 +556,7 @@ export const EnterBillModal: React.FC = () => {
             </div>
 
             {/* RIGHT: Live Bill Preview card */}
-            <aside className="modal-paper h-fit space-y-3 p-4 lg:sticky lg:top-0">
+            <aside className="modal-paper h-fit space-y-3 p-4 min-[900px]:sticky min-[900px]:top-0">
               <div className="modal-section-title">Bill Preview</div>
 
               {selectedVendor ? (
@@ -538,19 +635,19 @@ export const EnterBillModal: React.FC = () => {
           </div>
         </div>
 
-        <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+        <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 min-[600px]:px-[22px] py-3.5 dark:border-white/10">
           <span className="modal-status">
             {selectedVendor?.companyName || 'No vendor selected'} · {lines.length} line{lines.length === 1 ? '' : 's'}
           </span>
-          <div className="flex items-center gap-2.5">
-            <button type="button" onClick={close} className="btn btn-secondary modal-btn-secondary">
+          <div className="flex w-full min-[600px]:w-auto items-center gap-2.5">
+            <button type="button" onClick={close} className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial">
               Cancel
             </button>
             <button
               type="submit"
               form="bill-form"
               disabled={!canSubmit || submitting}
-              className="btn modal-btn-primary"
+              className="btn modal-btn-primary flex-1 min-[600px]:flex-initial"
             >
               <Save className="h-3.5 w-3.5" />
               <span>{submitting ? 'Posting…' : 'Save & Post Bill'}</span>

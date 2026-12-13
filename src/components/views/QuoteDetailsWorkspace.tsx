@@ -6,7 +6,8 @@ import { quoteApi, ApiQuoteDetail, ApiQuoteVersion } from '../../services/quoteA
 import { requestJson } from '../../services/http';
 import { openCustomerRecord, openInvoiceRecord } from '../../services/recordNavigation';
 import { appDialog } from '../../design-system';
-import { Panel } from '../common/ui';
+import { MobileRecordCard, Panel } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   TransactionAuditTimeline,
   useTransactionAudit,
@@ -117,6 +118,8 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
 }) => {
   const { companyProfile, triggerShortcutNotice, openPrimePreview, setCurrentView } = useAccounting();
   const { hasPermission } = useAuth();
+  const { width: viewportWidth } = useResponsiveHeader();
+  const isMobileView = viewportWidth < 768;
   const currency = companyProfile.currency || 'K';
 
   const q = detail.quote;
@@ -387,7 +390,7 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
   const customerName = customer?.name || q.customer_name || '—';
 
   const statusActions = (
-    <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+    <div className="flex min-w-0 flex-wrap items-center justify-start gap-2 min-[768px]:justify-end">
       {canWrite && q.status === 'draft' && (
         <button type="button" onClick={() => setSendMode('send')} disabled={busy} className="btn btn-primary">
           <Send className="w-4 h-4" /> Send
@@ -483,7 +486,7 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
           {/* Basis + min-width keep the meta readable: with plain flex-1
               (basis 0%) the actions row claims its one-line width first and
               this block is crushed into a narrow wrapping column. */}
-          <div className="min-w-[260px] flex-[1_1_320px]">
+          <div className="min-w-0 flex-1 min-[600px]:min-w-[240px]">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-[17px] font-semibold leading-tight whitespace-nowrap text-slate-900 dark:text-white">
                 {q.quote_number}
@@ -533,9 +536,9 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 min-[900px]:grid-cols-3">
         {/* ── Left column: items, revisions, activity ──────────────────── */}
-        <div className="flex flex-col gap-3 lg:col-span-2">
+        <div className="flex flex-col gap-3 min-[900px]:col-span-2">
           <Panel
             title="Quotation items"
             description={`${detail.versions.length} version${detail.versions.length === 1 ? '' : 's'} · viewing v${selectedVersion?.version_no ?? q.current_version}`}
@@ -603,18 +606,8 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
                       : null;
                   return (
                     <>
-                      <table className="data-table w-full">
-                        <thead>
-                          <tr>
-                            <th className="w-11">SN</th>
-                            <th>Description</th>
-                            <th className="text-right">Qty</th>
-                            {showCosts && <th className="text-right">Unit Cost</th>}
-                            <th className="text-right">Price</th>
-                            <th className="text-right">Amount</th>
-                          </tr>
-                        </thead>
-                        <tbody>
+                      {isMobileView ? (
+                        <div className="record-card-list">
                           {vLines.map((l, i) => {
                             const fulfillment = l.fulfillmentType || (l.itemId ? 'stock' : 'custom_print');
                             const spec = l.printSpec as any;
@@ -630,48 +623,118 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
                             const lineMarginPct =
                               lineUnitCost != null && lineRate > 0 ? ((lineRate - lineUnitCost) / lineRate) * 100 : null;
                             return (
-                              <tr key={i}>
-                                <td className="font-mono text-slate-500">{i + 1}</td>
-                                <td>
-                                  <div className="py-0.5 font-medium text-slate-900 dark:text-white">{l.description}</div>
-                                  <div className="mt-1 flex flex-wrap items-center gap-1 text-2xs">
-                                    <span className={`rounded px-1.5 py-0.5 font-semibold ${fulfillment === 'stock' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300' : 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300'}`}>
-                                      {fulfillment === 'stock' ? 'Stock' : 'Custom Print'}
-                                    </span>
-                                    {fulfillment === 'stock' ? (
-                                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300">No BOM required</span>
-                                    ) : (
-                                      <span className={`rounded px-1.5 py-0.5 ${bomCount > 0 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'}`}>
-                                        {bomCount > 0 ? 'BOM configured' : 'No BOM defined'}
-                                      </span>
-                                    )}
-                                    {lineMarginPct != null && (
-                                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono tabular-nums text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                                        GM {lineMarginPct.toFixed(2)}%
-                                      </span>
-                                    )}
-                                    {deposit > 0 && (
-                                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">Deposit {deposit}%</span>
-                                    )}
-                                    {l.preDeliveryInvoiceAllowed && deposit <= 0 && (
-                                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">Milestone billing</span>
-                                    )}
-                                  </div>
-                                  {specText && <div className="mt-1 text-2xs text-slate-500 dark:text-slate-400">{specText}</div>}
-                                </td>
-                                <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{Number(l.quantity)}</td>
-                                {showCosts && (
-                                  <td className="text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                                    {lineUnitCost != null ? formatCurrency(lineUnitCost, currency) : '—'}
-                                  </td>
-                                )}
-                                <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{formatCurrency(Number(l.rate), currency)}</td>
-                                <td className="text-right font-mono font-medium tabular-nums text-slate-900 dark:text-white">{formatCurrency(Number(l.amount), currency)}</td>
-                              </tr>
+                              <MobileRecordCard
+                                key={i}
+                                title={`#${i + 1} · ${l.description}`}
+                                badge={
+                                  <span className={`rounded px-1.5 py-0.5 text-2xs font-semibold ${fulfillment === 'stock' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300' : 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300'}`}>
+                                    {fulfillment === 'stock' ? 'Stock' : 'Custom Print'}
+                                  </span>
+                                }
+                                amount={formatCurrency(Number(l.amount), currency)}
+                                fields={[
+                                  { label: 'Qty', value: Number(l.quantity), mono: true },
+                                  { label: 'Price', value: formatCurrency(Number(l.rate), currency), mono: true },
+                                  ...(showCosts
+                                    ? [{ label: 'Unit Cost', value: lineUnitCost != null ? formatCurrency(lineUnitCost, currency) : '—', mono: true }]
+                                    : []),
+                                  ...(lineMarginPct != null
+                                    ? [{ label: 'Margin', value: `${lineMarginPct.toFixed(2)}%`, mono: true }]
+                                    : []),
+                                ]}
+                                details={
+                                  specText || deposit > 0 || fulfillment !== 'stock' ? (
+                                    <div className="space-y-1 text-2xs">
+                                      <div>
+                                        {fulfillment === 'stock'
+                                          ? 'No BOM required'
+                                          : bomCount > 0
+                                            ? 'BOM configured'
+                                            : 'No BOM defined'}
+                                        {deposit > 0 ? ` · Deposit ${deposit}%` : ''}
+                                        {l.preDeliveryInvoiceAllowed && deposit <= 0 ? ' · Milestone billing' : ''}
+                                      </div>
+                                      {specText && <div className="text-slate-500 dark:text-slate-400">{specText}</div>}
+                                    </div>
+                                  ) : undefined
+                                }
+                              />
                             );
                           })}
-                        </tbody>
-                      </table>
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="data-table w-full">
+                            <thead>
+                              <tr>
+                                <th className="w-11">SN</th>
+                                <th>Description</th>
+                                <th className="text-right">Qty</th>
+                                {showCosts && <th className="text-right">Unit Cost</th>}
+                                <th className="text-right">Price</th>
+                                <th className="text-right">Amount</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {vLines.map((l, i) => {
+                                const fulfillment = l.fulfillmentType || (l.itemId ? 'stock' : 'custom_print');
+                                const spec = l.printSpec as any;
+                                const specText = spec
+                                  ? [spec.paper, spec.substrate, spec.dimensions, spec.sidesOrColors, spec.finishing, spec.artworkProofStatus]
+                                      .filter((v: any) => String(v ?? '').trim().length > 0)
+                                      .join(' · ')
+                                  : '';
+                                const deposit = Number(l.depositPercent || 0);
+                                const bomCount = Number(l.bomComponentCount || 0);
+                                const lineUnitCost = l.unitCost != null ? Number(l.unitCost) : null;
+                                const lineRate = Number(l.rate || 0);
+                                const lineMarginPct =
+                                  lineUnitCost != null && lineRate > 0 ? ((lineRate - lineUnitCost) / lineRate) * 100 : null;
+                                return (
+                                  <tr key={i}>
+                                    <td className="font-mono text-slate-500">{i + 1}</td>
+                                    <td>
+                                      <div className="py-0.5 font-medium text-slate-900 dark:text-white">{l.description}</div>
+                                      <div className="mt-1 flex flex-wrap items-center gap-1 text-2xs">
+                                        <span className={`rounded px-1.5 py-0.5 font-semibold ${fulfillment === 'stock' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300' : 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300'}`}>
+                                          {fulfillment === 'stock' ? 'Stock' : 'Custom Print'}
+                                        </span>
+                                        {fulfillment === 'stock' ? (
+                                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300">No BOM required</span>
+                                        ) : (
+                                          <span className={`rounded px-1.5 py-0.5 ${bomCount > 0 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'}`}>
+                                            {bomCount > 0 ? 'BOM configured' : 'No BOM defined'}
+                                          </span>
+                                        )}
+                                        {lineMarginPct != null && (
+                                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono tabular-nums text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                            GM {lineMarginPct.toFixed(2)}%
+                                          </span>
+                                        )}
+                                        {deposit > 0 && (
+                                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">Deposit {deposit}%</span>
+                                        )}
+                                        {l.preDeliveryInvoiceAllowed && deposit <= 0 && (
+                                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">Milestone billing</span>
+                                        )}
+                                      </div>
+                                      {specText && <div className="mt-1 text-2xs text-slate-500 dark:text-slate-400">{specText}</div>}
+                                    </td>
+                                    <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{Number(l.quantity)}</td>
+                                    {showCosts && (
+                                      <td className="text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                                        {lineUnitCost != null ? formatCurrency(lineUnitCost, currency) : '—'}
+                                      </td>
+                                    )}
+                                    <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{formatCurrency(Number(l.rate), currency)}</td>
+                                    <td className="text-right font-mono font-medium tabular-nums text-slate-900 dark:text-white">{formatCurrency(Number(l.amount), currency)}</td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
 
                       {(selectedVersion.notes || q.notes) && (
                         <div className="border-t border-slate-200 px-4 py-2.5 text-caption text-slate-600 dark:border-white/10 dark:text-slate-300">
@@ -747,38 +810,65 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
           )}
 
           <Panel title="Revision history" description="Immutable versions — select one to view it above." icon={<History className="h-4 w-4" />} bodyClassName="">
-            <table className="data-table w-full">
-              <thead>
-                <tr>
-                  <th className="w-16">Version</th>
-                  <th>Date</th>
-                  <th>Author</th>
-                  <th className="text-right">Total</th>
-                  <th className="w-24">State</th>
-                </tr>
-              </thead>
-              <tbody>
+            {isMobileView ? (
+              <div className="record-card-list">
                 {[...detail.versions].reverse().map(v => (
-                  <tr
+                  <MobileRecordCard
                     key={v.id}
-                    className={`cursor-pointer ${v.version_no === (selectedVersion?.version_no ?? q.current_version) ? 'bg-brand-50/60 dark:bg-brand-500/10' : ''}`}
                     onClick={() => setVersionNo(v.version_no)}
-                  >
-                    <td className="font-mono font-semibold">v{v.version_no}</td>
-                    <td className="text-slate-600 dark:text-slate-300">{shortDate(v.created_at)}</td>
-                    <td className="text-slate-600 dark:text-slate-300">{v.created_by_username || '—'}</td>
-                    <td className="text-right font-mono tabular-nums">{formatCurrency(Number(v.total), currency)}</td>
-                    <td>
-                      {v.version_no === q.current_version ? (
+                    className={v.version_no === (selectedVersion?.version_no ?? q.current_version) ? 'ring-2 ring-brand-500/70' : ''}
+                    title={`Version v${v.version_no}`}
+                    subtitle={shortDate(v.created_at)}
+                    badge={
+                      v.version_no === q.current_version ? (
                         <span className="rounded bg-brand-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">Current</span>
                       ) : (
                         <span className="text-2xs text-slate-400">Superseded</span>
-                      )}
-                    </td>
-                  </tr>
+                      )
+                    }
+                    amount={formatCurrency(Number(v.total), currency)}
+                    fields={[
+                      { label: 'Author', value: v.created_by_username || '—' },
+                    ]}
+                  />
                 ))}
-              </tbody>
-            </table>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="data-table w-full">
+                  <thead>
+                    <tr>
+                      <th className="w-16">Version</th>
+                      <th>Date</th>
+                      <th>Author</th>
+                      <th className="text-right">Total</th>
+                      <th className="w-24">State</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...detail.versions].reverse().map(v => (
+                      <tr
+                        key={v.id}
+                        className={`cursor-pointer ${v.version_no === (selectedVersion?.version_no ?? q.current_version) ? 'bg-brand-50/60 dark:bg-brand-500/10' : ''}`}
+                        onClick={() => setVersionNo(v.version_no)}
+                      >
+                        <td className="font-mono font-semibold">v{v.version_no}</td>
+                        <td className="text-slate-600 dark:text-slate-300">{shortDate(v.created_at)}</td>
+                        <td className="text-slate-600 dark:text-slate-300">{v.created_by_username || '—'}</td>
+                        <td className="text-right font-mono tabular-nums">{formatCurrency(Number(v.total), currency)}</td>
+                        <td>
+                          {v.version_no === q.current_version ? (
+                            <span className="rounded bg-brand-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">Current</span>
+                          ) : (
+                            <span className="text-2xs text-slate-400">Superseded</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </Panel>
 
           <Panel title="Activity" description="Audit history recorded for this quotation." icon={<History className="h-4 w-4" />}>

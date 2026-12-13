@@ -90,7 +90,7 @@ export const VehicleManagement: React.FC = () => {
 
         {showForm && (
           <div className="surface space-y-3 p-4">
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2 min-[1200px]:grid-cols-4">
               <FormField label="Registration" required>
                 <input
                   value={form.registration}
@@ -253,7 +253,7 @@ export const DriverManagement: React.FC = () => {
 
         {showForm && (
           <div className="surface space-y-3 p-4">
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2 min-[1200px]:grid-cols-4">
               <FormField label="Name" required>
                 <input
                   value={form.name}

@@ -38,20 +38,20 @@ export const Pagination: React.FC<PaginationProps> = ({
   return (
     <nav
       aria-label="Pagination"
-      className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-caption text-slate-600 dark:border-white/[0.08] dark:text-slate-300"
+      className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 px-3 py-2.5 min-[600px]:px-4 min-[600px]:py-3 text-caption text-slate-600 dark:border-white/[0.08] dark:text-slate-300"
     >
-      <span className="font-mono tabular-nums">
+      <span className="font-mono text-2xs min-[600px]:text-caption tabular-nums">
         Showing {first}–{last} of {total} {label}
       </span>
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex w-full min-[600px]:w-auto flex-wrap items-center justify-between min-[600px]:justify-end gap-2.5">
         {onPageSizeChange && (
-          <label className="flex items-center gap-2">
+          <label className="flex items-center gap-1.5 text-2xs min-[600px]:text-caption">
             <span>Rows</span>
             <select
               value={pageSize}
               onChange={e => onPageSizeChange(Number(e.target.value))}
-              className="min-h-[32px] rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-caption text-slate-800 dark:border-white/15 dark:bg-slate-900 dark:text-slate-100"
+              className="min-h-[36px] min-[600px]:min-h-[32px] rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-caption text-slate-800 dark:border-white/15 dark:bg-slate-900 dark:text-slate-100"
               aria-label="Rows per page"
             >
               {pageSizeOptions.map(size => (
@@ -68,20 +68,20 @@ export const Pagination: React.FC<PaginationProps> = ({
             type="button"
             onClick={() => onPageChange(safePage - 1)}
             disabled={safePage <= 1}
-            className="btn btn-secondary btn-sm"
+            className="btn btn-secondary btn-sm min-h-[38px] min-[600px]:min-h-[30px]"
             aria-label="Previous page"
           >
             <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             <span>Prev</span>
           </button>
-          <span className="px-2 font-mono text-caption font-semibold tabular-nums">
+          <span className="px-1.5 font-mono text-caption font-semibold tabular-nums">
             {safePage} / {pageCount}
           </span>
           <button
             type="button"
             onClick={() => onPageChange(safePage + 1)}
             disabled={safePage >= pageCount}
-            className="btn btn-secondary btn-sm"
+            className="btn btn-secondary btn-sm min-h-[38px] min-[600px]:min-h-[30px]"
             aria-label="Next page"
           >
             <span>Next</span>

@@ -130,18 +130,20 @@ export function LineEditor({ lines, onChange, onAdd, onRemove, catalogItems = []
         const marginPct = unitProfit != null && rateVal > 0 ? (unitProfit / rateVal) * 100 : null;
         return (
           <div key={i} className="rounded-lg border border-slate-200 dark:border-white/10 p-3 space-y-2">
-            <div className="grid grid-cols-12 gap-2 items-center">
-              <select value={l.itemId ? String(l.itemId) : ''} onChange={e => onPickItem(i, e.target.value)} aria-label={`Catalogue item for line ${i + 1}`} className="col-span-4 app-input">
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-12 gap-2 items-center">
+              <select value={l.itemId ? String(l.itemId) : ''} onChange={e => onPickItem(i, e.target.value)} aria-label={`Catalogue item for line ${i + 1}`} className="min-[600px]:col-span-4 app-input">
                 <option value="">Manual / custom line</option>
                 {catalogItems.map((it: any) => (
                   <option key={it.id} value={String(it.id)}>{it.name} ({String(it.item_type || it.itemType)})</option>
                 ))}
               </select>
-              <input value={l.description} onChange={e => onChange(i, { description: e.target.value })} placeholder="Description" aria-label={`Description for revision line ${i + 1}`} className="col-span-3 app-input" />
-              <input type="number" min="0" step="0.0001" value={l.quantity} onChange={e => onChange(i, { quantity: e.target.value })} placeholder="Qty" aria-label={`Quantity for revision line ${i + 1}`} className="col-span-1 app-input" />
-              <input type="number" min="0" step="0.0001" value={l.rate} onChange={e => onChange(i, { rate: e.target.value })} placeholder="Rate" aria-label={`Rate for revision line ${i + 1}`} className="col-span-1 app-input" />
-              <input type="number" min="0" max="100" step="0.01" value={l.depositPercent || '0'} onChange={e => onChange(i, { depositPercent: e.target.value })} placeholder="Dep %" aria-label={`Deposit percent for revision line ${i + 1}`} className="col-span-2 app-input" />
-              <button type="button" onClick={() => onRemove(i)} aria-label={`Remove revision line ${i + 1}`} className="col-span-1 inline-flex h-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400">
+              <input value={l.description} onChange={e => onChange(i, { description: e.target.value })} placeholder="Description" aria-label={`Description for revision line ${i + 1}`} className="min-[600px]:col-span-3 app-input" />
+              <div className="grid grid-cols-3 min-[600px]:contents gap-2">
+                <input type="number" min="0" step="0.0001" value={l.quantity} onChange={e => onChange(i, { quantity: e.target.value })} placeholder="Qty" aria-label={`Quantity for revision line ${i + 1}`} className="min-[600px]:col-span-1 app-input" />
+                <input type="number" min="0" step="0.0001" value={l.rate} onChange={e => onChange(i, { rate: e.target.value })} placeholder="Rate" aria-label={`Rate for revision line ${i + 1}`} className="min-[600px]:col-span-1 app-input" />
+                <input type="number" min="0" max="100" step="0.01" value={l.depositPercent || '0'} onChange={e => onChange(i, { depositPercent: e.target.value })} placeholder="Dep %" aria-label={`Deposit percent for revision line ${i + 1}`} className="min-[600px]:col-span-2 app-input" />
+              </div>
+              <button type="button" onClick={() => onRemove(i)} aria-label={`Remove revision line ${i + 1}`} className="min-[600px]:col-span-1 inline-flex h-9 min-[600px]:h-7 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400">
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -193,7 +195,7 @@ export function LineEditor({ lines, onChange, onAdd, onRemove, catalogItems = []
             </div>
             <details className="text-2xs">
               <summary className="cursor-pointer font-semibold text-slate-500">Print specs / milestone</summary>
-              <div className="mt-2 grid grid-cols-2 gap-2">
+              <div className="mt-2 grid grid-cols-1 min-[600px]:grid-cols-2 gap-2">
                 <input value={l.printSpec?.paper || ''} onChange={e => setSpec(i, { paper: e.target.value })} placeholder="Paper/substrate" className="app-input" />
                 <input value={l.printSpec?.dimensions || ''} onChange={e => setSpec(i, { dimensions: e.target.value })} placeholder="Dimensions" className="app-input" />
                 <input value={l.printSpec?.sidesOrColors || ''} onChange={e => setSpec(i, { sidesOrColors: e.target.value })} placeholder="Sides/colors" className="app-input" />

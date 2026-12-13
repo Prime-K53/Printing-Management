@@ -125,7 +125,7 @@ export const DeductionRulesView: React.FC<{ embedded?: boolean }> = ({ embedded 
 
         {showForm && (
           <div className="surface space-y-3 p-4">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 min-[600px]:grid-cols-2">
               <FormField label="Rule name" required>
                 <input
                   value={form.name}
@@ -172,7 +172,7 @@ export const DeductionRulesView: React.FC<{ embedded?: boolean }> = ({ embedded 
               <FormField
                 label="Formula"
                 hint="e.g. 10%, a fixed amount, or a statutory reference."
-                className="sm:col-span-2"
+                className="min-[600px]:col-span-2"
               >
                 <input
                   value={form.formula}
@@ -183,7 +183,7 @@ export const DeductionRulesView: React.FC<{ embedded?: boolean }> = ({ embedded 
               </FormField>
             </div>
             <div className="flex justify-end">
-              <button type="button" onClick={submit} disabled={busy} className="btn btn-primary">
+              <button type="button" onClick={submit} disabled={busy} className="btn btn-primary w-full min-[600px]:w-auto justify-center">
                 <Plus className="h-4 w-4" />
                 {busy ? 'Creating…' : 'Create rule'}
               </button>

@@ -5,6 +5,7 @@ import { accountingApi, ApiAccount } from '../../services/accountingApi';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { Plus, Trash2, CheckCircle2, AlertTriangle, Save, Loader2, FileText } from 'lucide-react';
 import { ModalShell, ModalHeader } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 interface DraftLine {
   id: string;
@@ -22,6 +23,8 @@ function parseCents(val: string): number {
 }
 
 export const JournalEntryModal: React.FC = () => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const {
     isJournalEntryOpen,
     setIsJournalEntryOpen,
@@ -196,7 +199,7 @@ export const JournalEntryModal: React.FC = () => {
       />
 
       <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1 overflow-y-auto p-5 text-body">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 min-[600px]:p-5 text-body">
           {errorMsg && (
             <div
               role="alert"
@@ -207,11 +210,11 @@ export const JournalEntryModal: React.FC = () => {
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_268px]">
+          <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_268px]">
             {/* Left column: Metadata + Double-entry lines */}
             <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-                <div className="space-y-1 md:col-span-3">
+              <div className="grid grid-cols-1 gap-3 min-[768px]:grid-cols-12">
+                <div className="space-y-1 min-[768px]:col-span-3">
                   <label htmlFor="journal-date" className="app-label">Entry date *</label>
                   <input
                     id="journal-date"
@@ -222,7 +225,7 @@ export const JournalEntryModal: React.FC = () => {
                     required
                   />
                 </div>
-                <div className="space-y-1 md:col-span-3">
+                <div className="space-y-1 min-[768px]:col-span-3">
                   <label htmlFor="journal-reference" className="app-label">Reference</label>
                   <input
                     id="journal-reference"
@@ -233,7 +236,7 @@ export const JournalEntryModal: React.FC = () => {
                     className="app-input app-input-mono"
                   />
                 </div>
-                <div className="space-y-1 md:col-span-6">
+                <div className="space-y-1 min-[768px]:col-span-6">
                   <label htmlFor="journal-memo" className="app-label">Memo / description *</label>
                   <input
                     id="journal-memo"
@@ -256,7 +259,7 @@ export const JournalEntryModal: React.FC = () => {
                     className="h-4 w-4 rounded border-slate-300 accent-brand-600"
                   />
                   <span className="font-semibold">Mark as adjusting entry</span>
-                  <span className="hidden text-2xs text-slate-500 sm:inline">
+                  <span className="hidden text-2xs text-slate-500 min-[600px]:inline">
                     (permitted in soft-closed periods)
                   </span>
                 </label>
@@ -268,39 +271,48 @@ export const JournalEntryModal: React.FC = () => {
                 )}
               </div>
 
-              {/* Lines Table */}
+              {/* Lines Table / Mobile Stacked Cards */}
               <div className="surface overflow-hidden">
-                <div className="overflow-x-auto">
-                  <div className="min-w-[600px]">
-                    <div className="grid grid-cols-12 gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-400">
-                      <div className="col-span-4">Account</div>
-                      <div className="col-span-3">Line memo</div>
-                      <div className="col-span-1">Basis</div>
-                      <div className="col-span-2 text-right">Debit ({currencySymbol})</div>
-                      <div className="col-span-2 text-right">Credit ({currencySymbol})</div>
-                    </div>
-
-                    <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                      {lines.map(line => (
-                        <div key={line.id} className="grid grid-cols-12 items-center gap-2 p-2.5 text-body">
-                          <div className="col-span-4">
-                            <select
-                              value={line.accountId}
-                              onChange={e => updateLine(line.id, { accountId: e.target.value })}
-                              className="app-input"
-                              aria-label="Account"
-                              required
+                {isMobileLayout ? (
+                  <div className="divide-y divide-slate-200 dark:divide-white/[0.08]">
+                    {lines.map((line, index) => (
+                      <div key={line.id} className="p-3 space-y-2.5 text-body">
+                        <div className="flex items-center justify-between">
+                          <span className="text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Line #{index + 1}
+                          </span>
+                          {lines.length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() => removeLine(line.id)}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-2xs text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                              aria-label="Remove line"
                             >
-                              <option value="">Select account…</option>
-                              {accounts.map(acc => (
-                                <option key={acc.id} value={String(acc.id)}>
-                                  {acc.code ? `${acc.code} - ` : ''}{acc.name} ({acc.account_type})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div className="col-span-3">
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Remove</span>
+                            </button>
+                          )}
+                        </div>
+                        <div className="space-y-1">
+                          <span className="app-label">Account</span>
+                          <select
+                            value={line.accountId}
+                            onChange={e => updateLine(line.id, { accountId: e.target.value })}
+                            className="app-input"
+                            aria-label="Account"
+                            required
+                          >
+                            <option value="">Select account…</option>
+                            {accounts.map(acc => (
+                              <option key={acc.id} value={String(acc.id)}>
+                                {acc.code ? `${acc.code} - ` : ''}{acc.name} ({acc.account_type})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-1 min-[600px]:grid-cols-[minmax(0,1fr)_120px] gap-2">
+                          <div className="space-y-1">
+                            <span className="app-label">Line memo</span>
                             <input
                               type="text"
                               value={line.description}
@@ -310,21 +322,23 @@ export const JournalEntryModal: React.FC = () => {
                               className="app-input"
                             />
                           </div>
-
-                          <div className="col-span-1">
+                          <div className="space-y-1">
+                            <span className="app-label">Basis</span>
                             <select
                               value={line.basis}
                               onChange={e => updateLine(line.id, { basis: e.target.value as 'both' | 'accrual' | 'cash' })}
-                              className="app-input !px-1 text-2xs"
+                              className="app-input"
                               aria-label="Accounting basis"
                             >
                               <option value="both">Both</option>
-                              <option value="accrual">Accr.</option>
+                              <option value="accrual">Accrual</option>
                               <option value="cash">Cash</option>
                             </select>
                           </div>
-
-                          <div className="col-span-2 min-w-0">
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="space-y-1">
+                            <span className="app-label">Debit ({currencySymbol})</span>
                             <input
                               type="number"
                               step="0.01"
@@ -342,8 +356,8 @@ export const JournalEntryModal: React.FC = () => {
                               className="app-input app-input-mono min-w-0 text-right tabular-nums"
                             />
                           </div>
-
-                          <div className="col-span-2 flex min-w-0 items-center gap-1">
+                          <div className="space-y-1">
+                            <span className="app-label">Credit ({currencySymbol})</span>
                             <input
                               type="number"
                               step="0.01"
@@ -358,24 +372,121 @@ export const JournalEntryModal: React.FC = () => {
                               }}
                               placeholder="0.00"
                               aria-label="Credit amount"
-                              className="app-input app-input-mono min-w-0 flex-1 text-right tabular-nums"
+                              className="app-input app-input-mono min-w-0 text-right tabular-nums"
                             />
-                            {lines.length > 2 && (
-                              <button
-                                type="button"
-                                onClick={() => removeLine(line.id)}
-                                className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-                                aria-label="Remove line"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            )}
                           </div>
                         </div>
-                      ))}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <div className="min-w-[600px]">
+                      <div className="grid grid-cols-12 gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-400">
+                        <div className="col-span-4">Account</div>
+                        <div className="col-span-3">Line memo</div>
+                        <div className="col-span-1">Basis</div>
+                        <div className="col-span-2 text-right">Debit ({currencySymbol})</div>
+                        <div className="col-span-2 text-right">Credit ({currencySymbol})</div>
+                      </div>
+
+                      <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                        {lines.map(line => (
+                          <div key={line.id} className="grid grid-cols-12 items-center gap-2 p-2.5 text-body">
+                            <div className="col-span-4">
+                              <select
+                                value={line.accountId}
+                                onChange={e => updateLine(line.id, { accountId: e.target.value })}
+                                className="app-input"
+                                aria-label="Account"
+                                required
+                              >
+                                <option value="">Select account…</option>
+                                {accounts.map(acc => (
+                                  <option key={acc.id} value={String(acc.id)}>
+                                    {acc.code ? `${acc.code} - ` : ''}{acc.name} ({acc.account_type})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div className="col-span-3">
+                              <input
+                                type="text"
+                                value={line.description}
+                                onChange={e => updateLine(line.id, { description: e.target.value })}
+                                placeholder="Line memo…"
+                                aria-label="Line memo"
+                                className="app-input"
+                              />
+                            </div>
+
+                            <div className="col-span-1">
+                              <select
+                                value={line.basis}
+                                onChange={e => updateLine(line.id, { basis: e.target.value as 'both' | 'accrual' | 'cash' })}
+                                className="app-input !px-1 text-2xs"
+                                aria-label="Accounting basis"
+                              >
+                                <option value="both">Both</option>
+                                <option value="accrual">Accr.</option>
+                                <option value="cash">Cash</option>
+                              </select>
+                            </div>
+
+                            <div className="col-span-2 min-w-0">
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={line.debitStr}
+                                onChange={e => {
+                                  const v = e.target.value;
+                                  updateLine(line.id, {
+                                    debitStr: v,
+                                    creditStr: Number(v) > 0 ? '' : line.creditStr,
+                                  });
+                                }}
+                                placeholder="0.00"
+                                aria-label="Debit amount"
+                                className="app-input app-input-mono min-w-0 text-right tabular-nums"
+                              />
+                            </div>
+
+                            <div className="col-span-2 flex min-w-0 items-center gap-1">
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={line.creditStr}
+                                onChange={e => {
+                                  const v = e.target.value;
+                                  updateLine(line.id, {
+                                    creditStr: v,
+                                    debitStr: Number(v) > 0 ? '' : line.debitStr,
+                                  });
+                                }}
+                                placeholder="0.00"
+                                aria-label="Credit amount"
+                                className="app-input app-input-mono min-w-0 flex-1 text-right tabular-nums"
+                              />
+                              {lines.length > 2 && (
+                                <button
+                                  type="button"
+                                  onClick={() => removeLine(line.id)}
+                                  className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                                  aria-label="Remove line"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-white/10 dark:bg-white/[0.03]">
                   <button
@@ -392,7 +503,7 @@ export const JournalEntryModal: React.FC = () => {
             </div>
 
             {/* Right column: Trial Balance Live Preview */}
-            <aside className="modal-paper h-fit space-y-3 p-4 lg:sticky lg:top-0">
+            <aside className="modal-paper h-fit space-y-3 p-4 min-[900px]:sticky min-[900px]:top-0">
               <div className="modal-section-title">Trial Balance Preview</div>
 
               <div className="space-y-1.5 text-caption">
@@ -464,24 +575,24 @@ export const JournalEntryModal: React.FC = () => {
           </div>
         </div>
 
-        <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+        <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 min-[600px]:px-[22px] py-3.5 dark:border-white/10">
           <span className="modal-status">
             {isBalanced
               ? `Debits equal credits · ${formatCurrency(totalDebits, currency)}`
               : 'Entry is not balanced yet'}
           </span>
-          <div className="flex items-center gap-2.5">
+          <div className="flex w-full min-[600px]:w-auto items-center gap-2.5">
             <button
               type="button"
               onClick={() => setIsJournalEntryOpen(false)}
-              className="btn btn-secondary modal-btn-secondary"
+              className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!isBalanced || submitting}
-              className="btn modal-btn-primary"
+              className="btn modal-btn-primary flex-1 min-[600px]:flex-initial"
             >
               {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
               <span>{submitting ? 'Posting…' : 'Post Journal Entry'}</span>

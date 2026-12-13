@@ -8,7 +8,8 @@ import {
 } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
-import { InlineAlert, Panel, StatusBadge } from '../common/ui';
+import { InlineAlert, MobileRecordCard, Panel, StatusBadge } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 /**
  * WS-4 R2 / R3 — effective-dated salary structures and employee loan /
@@ -21,6 +22,8 @@ import { InlineAlert, Panel, StatusBadge } from '../common/ui';
 export const PayrollControlsView: React.FC = () => {
   const { employees, companyProfile, triggerShortcutNotice } = useAccounting();
   const currency = companyProfile.currency || 'K';
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
 
   const [structures, setStructures] = useState<SalaryStructure[]>([]);
   const [loans, setLoans] = useState<EmployeeLoan[]>([]);
@@ -169,7 +172,7 @@ export const PayrollControlsView: React.FC = () => {
           </button>
         }
       >
-        <div className="grid gap-3 sm:grid-cols-4">
+        <div className="grid gap-3 min-[600px]:grid-cols-2 min-[900px]:grid-cols-4">
           <label className="block text-xs">
             <span className="font-semibold text-slate-700 dark:text-slate-300">Employee</span>
             {employeeSelect(structureForm.employeeId, v =>
@@ -212,38 +215,36 @@ export const PayrollControlsView: React.FC = () => {
           </label>
         </div>
         <div className="mt-3 flex justify-end">
-          <button type="button" onClick={addStructure} className="btn btn-primary">
+          <button type="button" onClick={addStructure} className="btn btn-primary w-full min-[600px]:w-auto justify-center">
             <Plus className="h-3.5 w-3.5" />
             Add structure
           </button>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Employee</th>
-                <th>Type</th>
-                <th className="text-right">Rate</th>
-                <th>Frequency</th>
-                <th className="text-right">Effective</th>
-                <th aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {structures.map(s => (
-                <tr key={s.id}>
-                  <td>{empName(s.employeeId)}</td>
-                  <td className="capitalize">{s.payType}</td>
-                  <td className="text-right font-mono tabular-nums">
-                    {formatCurrency(Number(s.payRate), currency)}
-                  </td>
-                  <td className="text-xs text-slate-500">{s.payFrequency}</td>
-                  <td className="text-right text-xs text-slate-500">
-                    {s.effectiveFrom}
-                    {s.effectiveTo ? ` → ${s.effectiveTo}` : ''}
-                  </td>
-                  <td className="text-right">
+        {isMobileLayout ? (
+          <div className="mt-4 space-y-2.5">
+            {structures.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500">
+                No salary structures.
+              </div>
+            ) : (
+              structures.map(s => (
+                <MobileRecordCard
+                  key={s.id}
+                  title={empName(s.employeeId)}
+                  subtitle={s.payFrequency}
+                  badge={<StatusBadge tone="neutral">{s.payType}</StatusBadge>}
+                  amount={formatCurrency(Number(s.payRate), currency)}
+                  amountLabel="Pay Rate"
+                  fields={[
+                    {
+                      label: 'Effective',
+                      value: `${s.effectiveFrom}${s.effectiveTo ? ` → ${s.effectiveTo}` : ''}`,
+                      mono: true,
+                      fullWidth: true,
+                    },
+                  ]}
+                  actions={
                     <button
                       type="button"
                       onClick={async () => {
@@ -255,33 +256,83 @@ export const PayrollControlsView: React.FC = () => {
                           triggerShortcutNotice(err?.message || 'Failed to remove', 'error');
                         }
                       }}
-                      className="p-1 text-rose-500 hover:bg-rose-50 rounded"
+                      className="p-1.5 text-rose-500 hover:bg-rose-50 rounded"
                       title="Remove"
+                      aria-label={`Remove structure for ${empName(s.employeeId)}`}
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-4 w-4" />
                     </button>
-                  </td>
-                </tr>
-              ))}
-              {structures.length === 0 && (
+                  }
+                />
+              ))
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-xs text-slate-500">
-                    No salary structures.
-                  </td>
+                  <th>Employee</th>
+                  <th>Type</th>
+                  <th className="text-right">Rate</th>
+                  <th>Frequency</th>
+                  <th className="text-right">Effective</th>
+                  <th aria-label="Actions" />
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {structures.map(s => (
+                  <tr key={s.id}>
+                    <td>{empName(s.employeeId)}</td>
+                    <td className="capitalize">{s.payType}</td>
+                    <td className="text-right font-mono tabular-nums">
+                      {formatCurrency(Number(s.payRate), currency)}
+                    </td>
+                    <td className="text-xs text-slate-500">{s.payFrequency}</td>
+                    <td className="text-right text-xs text-slate-500">
+                      {s.effectiveFrom}
+                      {s.effectiveTo ? ` → ${s.effectiveTo}` : ''}
+                    </td>
+                    <td className="text-right">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await payrollConfigApi.deleteSalaryStructure(s.id);
+                            triggerShortcutNotice('Structure removed');
+                            await load();
+                          } catch (err: any) {
+                            triggerShortcutNotice(err?.message || 'Failed to remove', 'error');
+                          }
+                        }}
+                        className="p-1 text-rose-500 hover:bg-rose-50 rounded"
+                        title="Remove"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {structures.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-xs text-slate-500">
+                      No salary structures.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Panel>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 min-[900px]:grid-cols-2">
         <Panel
           title="Employee loans"
           description="Each run applies the next instalment and reduces the outstanding balance."
           icon={<ReceiptText className="h-4 w-4 text-amber-600" />}
         >
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 min-[600px]:grid-cols-3">
             <label className="block text-xs">
               <span className="font-semibold text-slate-700 dark:text-slate-300">Employee</span>
               {employeeSelect(loanForm.employeeId, v => setLoanForm({ ...loanForm, employeeId: v }))}
@@ -349,7 +400,7 @@ export const PayrollControlsView: React.FC = () => {
           description="Fixed or percentage deductions applied every run until removed."
           icon={<ReceiptText className="h-4 w-4 text-rose-600" />}
         >
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 min-[600px]:grid-cols-2">
             <label className="block text-xs">
               <span className="font-semibold text-slate-700 dark:text-slate-300">Employee</span>
               {employeeSelect(deductionForm.employeeId, v =>

@@ -39,7 +39,15 @@ import { printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
  *  - Right: financial-year switcher, tasks & quick-create checklist, AI tools
  *    menu, notifications bell, settings gear, help shortcuts, and user avatar.
  */
-export const AppHeader: React.FC = () => {
+interface AppHeaderProps {
+  isMobileNavOpen?: boolean;
+  onToggleMobileNav?: () => void;
+}
+
+export const AppHeader: React.FC<AppHeaderProps> = ({
+  isMobileNavOpen = false,
+  onToggleMobileNav,
+}) => {
   const {
     currentView,
     setCurrentView,
@@ -63,7 +71,8 @@ export const AppHeader: React.FC = () => {
     setIsMobileDrawerOpen,
   } = useAccounting();
 
-  const { tier, isNarrow } = useResponsiveHeader();
+  const { tier, band, width, isPhone, isNarrow } = useResponsiveHeader();
+  const effectiveSearchTier = isPhone ? 'mobile' : tier === 'mobile' ? 'compact' : tier;
 
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -111,6 +120,10 @@ export const AppHeader: React.FC = () => {
   };
 
   const handleSidebarAvatarClick = () => {
+    if (isPhone && onToggleMobileNav) {
+      onToggleMobileNav();
+      return;
+    }
     if (isNarrow) {
       setIsMobileDrawerOpen(!isMobileDrawerOpen);
     } else {
@@ -226,13 +239,17 @@ export const AppHeader: React.FC = () => {
     tone: action.tone === 'gold' ? 'accent' : 'default',
   }));
 
-  const sidebarToggleLabel = isNarrow
-    ? isMobileDrawerOpen
-      ? 'Close navigation menu'
-      : 'Open navigation menu'
-    : isSidebarCollapsed
-      ? 'Expand sidebar'
-      : 'Collapse sidebar';
+  const sidebarToggleLabel = isPhone
+    ? isMobileNavOpen
+      ? 'Close workspace directory'
+      : 'Open workspace directory'
+    : isNarrow
+      ? isMobileDrawerOpen
+        ? 'Close navigation menu'
+        : 'Open navigation menu'
+      : isSidebarCollapsed
+        ? 'Expand sidebar'
+        : 'Collapse sidebar';
 
   const toggleMenu = (id: string) => setOpenMenuId(prev => (prev === id ? null : id));
   const closeAndNavigate = (view: string) => {
@@ -241,7 +258,7 @@ export const AppHeader: React.FC = () => {
   };
 
   return (
-    <header className="app-topbar no-print select-none" data-header-tier={tier}>
+    <header className="app-topbar no-print select-none" data-header-tier={tier} data-viewport-band={band}>
       <input
         type="file"
         ref={fileInputRef}
@@ -253,7 +270,7 @@ export const AppHeader: React.FC = () => {
       />
 
       <div className="app-topbar-row">
-        {/* Zone 1: Printer Avatar (Sidebar Toggle) + Printing Management + Company */}
+        {/* Zone 1: Printer Avatar (Sidebar/Drawer/Mobile Directory Toggle) + Brand + Company */}
         <div className="app-topbar-left">
           <div className="hdr-brand-lockup">
             <button
@@ -262,8 +279,20 @@ export const AppHeader: React.FC = () => {
               onClick={handleSidebarAvatarClick}
               title={sidebarToggleLabel}
               aria-label={sidebarToggleLabel}
-              aria-controls={isNarrow ? 'app-navigation-drawer' : 'app-navigation-sidebar'}
-              aria-expanded={isNarrow ? isMobileDrawerOpen : !isSidebarCollapsed}
+              aria-controls={
+                isPhone
+                  ? 'mobile-navigation-overlay'
+                  : isNarrow
+                    ? 'app-navigation-drawer'
+                    : 'app-navigation-sidebar'
+              }
+              aria-expanded={
+                isPhone
+                  ? isMobileNavOpen
+                  : isNarrow
+                    ? isMobileDrawerOpen
+                    : !isSidebarCollapsed
+              }
               data-header-nav-toggle={isNarrow ? '' : undefined}
             >
               <Printer aria-hidden="true" className="h-4 w-4" strokeWidth={2} />
@@ -292,10 +321,10 @@ export const AppHeader: React.FC = () => {
           </div>
         </div>
 
-        {/* Zone 2: Centered Pill Global Search */}
+        {/* Zone 2: Centered Pill Global Search (tablet & desktop) or search button (mobile) */}
         <div className="app-topbar-center">
           <GlobalSearch
-            tier={tier}
+            tier={effectiveSearchTier}
             onOpen={() => {
               setOpenMenuId(null);
               setIsCommandPaletteOpen(true);
@@ -305,7 +334,7 @@ export const AppHeader: React.FC = () => {
 
         {/* Zone 3: FY Switcher + Tasks + AI Features + Bell + Settings + Help + User */}
         <div className="app-topbar-right">
-          {tier !== 'mobile' && (
+          {width >= 768 && (
             <FinancialYearSwitcher
               open={openMenuId === 'fy'}
               onOpenChange={open => setOpenMenuId(open ? 'fy' : null)}
@@ -354,7 +383,8 @@ export const AppHeader: React.FC = () => {
             </DropdownPanel>
           </div>
 
-          {/* AI Features Menu */}
+          {/* AI Features Menu (tablet & desktop; phones access via Hubs overlay) */}
+          {!isPhone && (
           <div className="hdr-menu-wrap">
             <button
               ref={aiTriggerRef}
@@ -439,6 +469,7 @@ export const AppHeader: React.FC = () => {
               </button>
             </DropdownPanel>
           </div>
+          )}
 
           {/* Bell: Notifications */}
           <NotificationsBell
@@ -446,7 +477,8 @@ export const AppHeader: React.FC = () => {
             onOpenChange={open => setOpenMenuId(open ? 'bell' : null)}
           />
 
-          {/* Gear: Settings, Lists & Banking */}
+          {/* Gear: Settings, Lists & Banking (tablet & desktop; mobile accesses via UserMenu & Hubs) */}
+          {!isPhone && (
           <div className="hdr-menu-wrap">
             <button
               ref={settingsTriggerRef}
@@ -567,8 +599,10 @@ export const AppHeader: React.FC = () => {
               </button>
             </DropdownPanel>
           </div>
+          )}
 
-          {/* Help Circle */}
+          {/* Help Circle (768px+ topbar; smaller screens reach Help inside User menu) */}
+          {width >= 768 && (
           <div className="hdr-menu-wrap">
             <button
               ref={helpTriggerRef}
@@ -608,6 +642,7 @@ export const AppHeader: React.FC = () => {
               </button>
             </DropdownPanel>
           </div>
+          )}
 
           {/* Blue User Initial Circle */}
           <UserProfileMenu

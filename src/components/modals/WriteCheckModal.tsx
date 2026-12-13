@@ -210,7 +210,7 @@ export const WriteCheckModal: React.FC = () => {
       />
 
       <form id="write-check-form" onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 min-[600px]:p-5">
           {loading && <div className="skeleton mb-4 h-8 w-40" />}
           {error && (
             <div className="mb-4">
@@ -218,10 +218,10 @@ export const WriteCheckModal: React.FC = () => {
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_292px]">
+          <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_292px]">
             {/* Left column: Check details + expense split */}
             <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
                 <FormField
                   label="Bank Account"
                   required
@@ -259,7 +259,7 @@ export const WriteCheckModal: React.FC = () => {
                 </FormField>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
                 <FormField label="Check No." required>
                   <input
                     type="text"
@@ -307,8 +307,8 @@ export const WriteCheckModal: React.FC = () => {
                 </div>
                 <div className="surface space-y-2 p-3">
                   {lines.map(line => (
-                    <div key={line.id} className="flex items-center gap-2">
-                      <div className="min-w-0 flex-1">
+                    <div key={line.id} className="flex flex-col min-[600px]:flex-row min-[600px]:items-center gap-2">
+                      <div className="min-w-0 flex-1 w-full">
                         <select
                           value={line.accountId}
                           onChange={e => updateLine(line.id, { accountId: e.target.value })}
@@ -323,27 +323,29 @@ export const WriteCheckModal: React.FC = () => {
                           ))}
                         </select>
                       </div>
-                      <div className="w-32 shrink-0">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={line.amount || ''}
-                          onChange={e => updateLine(line.id, { amount: parseFloat(e.target.value) || 0 })}
-                          className="app-input app-input-mono min-w-0 text-right tabular-nums"
-                          placeholder="0.00"
-                          aria-label="Line amount"
-                        />
+                      <div className="flex items-center gap-2 w-full min-[600px]:w-auto">
+                        <div className="flex-1 min-[600px]:flex-initial min-[600px]:w-32 shrink-0">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={line.amount || ''}
+                            onChange={e => updateLine(line.id, { amount: parseFloat(e.target.value) || 0 })}
+                            className="app-input app-input-mono min-w-0 text-right tabular-nums"
+                            placeholder="0.00"
+                            aria-label="Line amount"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeLine(line.id)}
+                          className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-500 disabled:opacity-40 dark:hover:bg-rose-950/40 shrink-0"
+                          aria-label="Remove line"
+                          disabled={lines.length <= 1}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => removeLine(line.id)}
-                        className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-500 disabled:opacity-40 dark:hover:bg-rose-950/40"
-                        aria-label="Remove line"
-                        disabled={lines.length <= 1}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
                     </div>
                   ))}
                   <div className="border-t border-slate-100 pt-2 dark:border-white/[0.06]">
@@ -361,7 +363,7 @@ export const WriteCheckModal: React.FC = () => {
             </div>
 
             {/* Right column: live Check Preview card */}
-            <aside className="modal-paper h-fit space-y-3 p-4 lg:sticky lg:top-0">
+            <aside className="modal-paper h-fit space-y-3 p-4 min-[900px]:sticky min-[900px]:top-0">
               <div className="modal-section-title">Check Preview</div>
 
               <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 p-3 dark:border-white/10 dark:bg-white/[0.03]">
@@ -419,7 +421,7 @@ export const WriteCheckModal: React.FC = () => {
           </div>
         </div>
 
-        <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+        <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 min-[600px]:px-[22px] py-3.5 dark:border-white/10">
           <span className="modal-status">
             {splitBalanced
               ? `Ready to post ${formatCurrency(amount, currency)}`
@@ -427,15 +429,15 @@ export const WriteCheckModal: React.FC = () => {
               ? `Split differs by ${formatCurrency(Math.abs(splitDiff), currency)}`
               : 'Enter payee, amount, and expense split'}
           </span>
-          <div className="flex items-center gap-2.5">
-            <button type="button" onClick={close} className="btn btn-secondary modal-btn-secondary">
+          <div className="flex w-full min-[600px]:w-auto items-center gap-2.5">
+            <button type="button" onClick={close} className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial">
               Cancel
             </button>
             <button
               type="submit"
               form="write-check-form"
               disabled={!canSubmit || submitting}
-              className="btn modal-btn-primary"
+              className="btn modal-btn-primary flex-1 min-[600px]:flex-initial"
             >
               {submitting ? 'Posting…' : 'Save & Post'}
             </button>

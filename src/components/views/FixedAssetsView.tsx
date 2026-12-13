@@ -7,10 +7,12 @@ import {
   InlineAlert,
   LoadingState,
   MetricTile,
+  MobileRecordCard,
   PageHeader,
   PageShell,
   StatusBadge,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { fixedAssetApi, ApiFixedAsset, ApiFixedAssetType, ApiRollForward } from '../../services/fixedAssetApi';
 import { appDialog } from '../../design-system';
 import { Plus, PlayCircle, Archive, CheckCircle2, Layers, TrendingDown } from 'lucide-react';
@@ -20,6 +22,8 @@ import { Plus, PlayCircle, Archive, CheckCircle2, Layers, TrendingDown } from 'l
  * run (Dr depreciation expense / Cr accumulated depreciation) and disposal.
  */
 export const FixedAssetsView: React.FC = () => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const { accounts, companyProfile, triggerShortcutNotice } = useAccounting();
   const currency = companyProfile.currency || 'K';
 
@@ -225,7 +229,7 @@ export const FixedAssetsView: React.FC = () => {
       )}
 
       {showTypeForm && (
-        <form onSubmit={handleCreateType} className="surface grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+        <form onSubmit={handleCreateType} className="surface grid grid-cols-1 gap-3 p-4 min-[600px]:grid-cols-2 min-[900px]:grid-cols-3">
           <label className="block">
             <span className="app-label">Asset type name</span>
             <input value={typeName} onChange={e => setTypeName(e.target.value)} required className="app-input" />
@@ -315,7 +319,7 @@ export const FixedAssetsView: React.FC = () => {
       </div>
 
       {/* Register asset */}
-      <form onSubmit={handleRegister} className="surface grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+      <form onSubmit={handleRegister} className="surface grid grid-cols-1 gap-3 p-4 min-[600px]:grid-cols-2 min-[900px]:grid-cols-3">
         <label className="block">
           <span className="app-label">Asset type</span>
           <select value={assetTypeId} onChange={e => setAssetTypeId(e.target.value)} required className="app-input">
@@ -347,8 +351,8 @@ export const FixedAssetsView: React.FC = () => {
           <span className="app-label">Salvage value</span>
           <input type="number" min="0" step="0.01" value={salvageValue} onChange={e => setSalvageValue(e.target.value)} className="app-input app-input-mono" />
         </label>
-        <div className="flex items-end lg:col-span-3">
-          <Button type="submit" variant="primary" disabled={types.length === 0} loading={busy} loadingLabel="Registering…" icon={<Plus className="h-3.5 w-3.5" />}>
+        <div className="flex items-end min-[900px]:col-span-3">
+          <Button type="submit" variant="primary" disabled={types.length === 0} loading={busy} loadingLabel="Registering…" icon={<Plus className="h-3.5 w-3.5" />} className="w-full min-[600px]:w-auto">
             Register Asset
           </Button>
         </div>
@@ -364,6 +368,38 @@ export const FixedAssetsView: React.FC = () => {
             description="Create an asset type and register capitalised equipment to track depreciation."
             icon={<Archive className="h-5 w-5" />}
           />
+        ) : isMobileLayout ? (
+          <div className="p-3 space-y-2.5">
+            {assets.map(a => (
+              <MobileRecordCard
+                key={a.id}
+                title={a.name}
+                subtitle={`${a.asset_number} · ${a.asset_type_name}`}
+                badge={
+                  a.status === 'disposed' ? (
+                    <StatusBadge tone="neutral" icon={<CheckCircle2 className="h-3 w-3" />}>
+                      Disposed
+                    </StatusBadge>
+                  ) : (
+                    <StatusBadge tone="success">Active</StatusBadge>
+                  )
+                }
+                amount={formatCurrency(Number(a.net_book_value), currency)}
+                amountLabel="Net Book Value"
+                fields={[
+                  { label: 'Cost', value: formatCurrency(Number(a.purchase_price), currency), mono: true },
+                  { label: 'Accum. Dep.', value: formatCurrency(Number(a.accumulated_depreciation), currency), mono: true },
+                ]}
+                actions={
+                  a.status === 'registered' ? (
+                    <Button variant="danger" size="sm" onClick={() => handleDispose(a)} disabled={busy}>
+                      Dispose
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ))}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table">

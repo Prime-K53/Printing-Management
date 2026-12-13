@@ -472,7 +472,7 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
                   />
                 </FormField>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
                   <FormField label={isStationery ? 'Bulk purchase unit' : 'Purchase unit'}>
                     <input
                       type="text"
@@ -609,7 +609,7 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
           )}
 
           {supportsBom && (
-            <div className="lg:col-span-2">
+            <div className="min-[900px]:col-span-2">
               <FormSection title="Bill of materials">
                 {loadingBom ? (
                   <p className="text-body text-slate-500">Loading BOM…</p>
@@ -671,8 +671,8 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
                       const rmUnitCost = rm ? getRawUsageUnitCost(rm.id) : 0;
                       const extCost = rmUnitCost * (Number(line.quantityPerUnit) || 0);
                       return (
-                        <div key={i} className="grid grid-cols-12 items-end gap-2">
-                          <div className="col-span-5">
+                        <div key={i} className="grid grid-cols-1 items-end gap-2 rounded-lg border border-slate-200/70 p-2.5 min-[600px]:grid-cols-12 min-[600px]:border-0 min-[600px]:p-0 dark:border-white/[0.06]">
+                          <div className="min-[600px]:col-span-5">
                             <select
                               value={line.rawMaterialId}
                               onChange={e => updateBomLine(i, { rawMaterialId: e.target.value })}
@@ -686,7 +686,7 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
                               ))}
                             </select>
                           </div>
-                          <div className="col-span-3 flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 min-[600px]:col-span-3">
                             <input
                               type="number"
                               min="0.0001"
@@ -700,13 +700,13 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
                               {rm?.usageUnit || 'Unit'}
                             </span>
                           </div>
-                          <div className="col-span-3 text-right font-mono text-xs text-slate-700 dark:text-slate-200 pb-2">
-                            <div>K{extCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                            <div className="text-[10px] text-slate-400">
-                              @ K{rmUnitCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
+                          <div className="flex items-center justify-between gap-2 min-[600px]:col-span-4">
+                            <div className="text-left font-mono text-xs text-slate-700 min-[600px]:flex-1 min-[600px]:text-right dark:text-slate-200">
+                              <div>K{extCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                              <div className="text-[10px] text-slate-400">
+                                @ K{rmUnitCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}
+                              </div>
                             </div>
-                          </div>
-                          <div className="col-span-1 text-right">
                             <button
                               type="button"
                               onClick={() => removeBomLine(i)}
@@ -729,7 +729,7 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
                   </div>
                 )}
               </FormSection>
-              <div className="mt-3 grid grid-cols-3 gap-3">
+              <div className="mt-3 grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
                 <SummaryRow
                   label={selectedBomTarget === 'base' ? 'Rolled-up unit cost' : 'Variant rolled-up cost'}
                   value={`K${bomUnitCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
@@ -746,7 +746,7 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
             </div>
           )}
 
-          <div className="lg:col-span-2">
+          <div className="min-[900px]:col-span-2">
             <SummaryRow
               label="Stock & valuation"
               value="Unchanged — quantities live in the stock ledger, not in master data"
@@ -754,7 +754,7 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
           </div>
 
           {error && (
-            <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-body text-rose-700 lg:col-span-2 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+            <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-body text-rose-700 min-[900px]:col-span-2 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{error}</span>
             </div>

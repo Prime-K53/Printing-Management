@@ -34,6 +34,7 @@ import {
 import {
   Button,
   InlineAlert,
+  MobileRecordCard,
   ModalBody,
   ModalHeader,
   ModalShell,
@@ -42,6 +43,7 @@ import {
   StatusBadge,
   Tabs,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 export const PayrollView: React.FC = () => {
   const {
@@ -57,6 +59,8 @@ export const PayrollView: React.FC = () => {
   } = useAccounting();
   const currency = companyProfile.currency || 'K';
   const { authenticated, permissions, activeCompany } = useAuth();
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
 
   /**
    * Payroll totals are derived from the employee roster and the posted runs.
@@ -294,7 +298,7 @@ export const PayrollView: React.FC = () => {
 
       {/* 1. RUN PAYROLL WIZARD */}
       {activeTab === 'wizard' && (
-        <div className="surface p-6 space-y-6">
+        <div className="surface p-4 min-[600px]:p-6 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 dark:border-white/[0.08] pb-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -304,7 +308,7 @@ export const PayrollView: React.FC = () => {
                 Adjust regular and overtime hours for hourly machinists and review automated tax calculations.
               </p>
             </div>
-            <div className="text-right">
+            <div className="min-[600px]:text-right">
               <span className="text-2xs uppercase font-semibold tracking-wider text-slate-500 dark:text-slate-400">Payroll Checking:</span>
               <div className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                 {formatCurrency(accounts.find(a => a.id === bankAccountId)?.balance || 0, currency)} Available
@@ -313,7 +317,7 @@ export const PayrollView: React.FC = () => {
           </div>
 
           {/* Period dates row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+          <div className="grid grid-cols-1 min-[600px]:grid-cols-2 min-[900px]:grid-cols-4 gap-4 text-xs">
             <div>
               <label className="app-label">Period Start Date</label>
               <input
@@ -360,96 +364,170 @@ export const PayrollView: React.FC = () => {
             </div>
           </div>
 
-          {/* Employee Hours Entry Table */}
-          <div className="surface overflow-hidden">
-            <table className="data-table w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-white/[0.08] uppercase tracking-wider font-semibold text-2xs">
-                <tr>
-                  <th className="px-4 py-3">Employee</th>
-                  <th className="px-4 py-3">Pay Type</th>
-                  <th className="px-4 py-3 w-28 text-center">Reg Hours</th>
-                  <th className="px-4 py-3 w-28 text-center">OT Hours</th>
-                  <th className="px-4 py-3 text-right">Gross Pay</th>
-                  <th className="px-4 py-3 text-right">PAYE</th>
-                  <th className="px-4 py-3 text-right">Pension (5%)</th>
-                  <th className="px-4 py-3 text-right">Other</th>
-                  <th className="px-4 py-3 text-right">Net Pay</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-                {computedPayrollItems.map(item => {
-                  const emp = employees.find(e => e.id === item.employeeId);
-                  if (!emp) return null;
-                  const hours = hoursState[emp.id] || { regular: 80, overtime: 0 };
+          {/* Employee Hours Entry Table / Mobile Cards */}
+          {isMobileLayout ? (
+            <div className="space-y-3">
+              {computedPayrollItems.map(item => {
+                const emp = employees.find(e => e.id === item.employeeId);
+                if (!emp) return null;
+                const hours = hoursState[emp.id] || { regular: 80, overtime: 0 };
 
-                  return (
-                    <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                      <td className="px-4 py-3 font-sans">
-                        <div className="font-bold text-slate-900 dark:text-white">
-                          {emp.firstName} {emp.lastName}
-                        </div>
-                        <div className="text-2xs text-slate-500 font-sans">{emp.title}</div>
-                      </td>
-                      <td className="px-4 py-3 font-sans capitalize text-slate-500 text-2xs">
+                return (
+                  <MobileRecordCard
+                    key={emp.id}
+                    title={`${emp.firstName} ${emp.lastName}`}
+                    subtitle={emp.title}
+                    badge={
+                      <StatusBadge tone="neutral">
                         {emp.payType === 'hourly' ? `${formatCurrency(emp.payRate, currency)}/hr` : 'Salary'}
-                      </td>
-                      <td className="px-4 py-3 text-center">
-                        {emp.payType === 'hourly' ? (
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.5"
-                            value={hours.regular}
-                            onChange={e =>
-                              handleHoursChange(emp.id, 'regular', parseFloat(e.target.value) || 0)
-                            }
-                            className="w-16 bg-slate-50 dark:bg-slate-800 border rounded px-1.5 py-1 text-center font-bold text-slate-900 dark:text-slate-100"
-                          />
-                        ) : (
-                          <span className="text-slate-400">80.0</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-center">
-                        {emp.payType === 'hourly' ? (
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.5"
-                            value={hours.overtime}
-                            onChange={e =>
-                              handleHoursChange(emp.id, 'overtime', parseFloat(e.target.value) || 0)
-                            }
-                            className="w-16 bg-slate-50 dark:bg-slate-800 border rounded px-1.5 py-1 text-center font-bold text-slate-900 dark:text-slate-100"
-                          />
-                        ) : (
-                          <span className="text-slate-400">0.0</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right font-bold text-slate-900 dark:text-white tabular-nums">
-                        {formatCurrency(item.grossPay, currency)}
-                      </td>
-                      <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-400 tabular-nums">
-                        -{formatCurrency(item.fit, currency)}
-                      </td>
-                      <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-400 tabular-nums">
-                        -{formatCurrency(item.socialSecurityEmployee + item.medicareEmployee, currency)}
-                      </td>
-                      <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-400 tabular-nums">
-                        -{formatCurrency(item.sit, currency)}
-                      </td>
-                      <td className="px-4 py-3 text-right font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                        {formatCurrency(item.netPay, currency)}
-                      </td>
-                      <td className="px-4 py-3 text-right font-sans">
-                        {renderWizardEmpActions(emp, item)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </StatusBadge>
+                    }
+                    amount={formatCurrency(item.netPay, currency)}
+                    amountLabel="Net Pay"
+                    fields={[
+                      {
+                        label: 'Reg Hours',
+                        value:
+                          emp.payType === 'hourly' ? (
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              aria-label={`Regular hours for ${emp.firstName} ${emp.lastName}`}
+                              value={hours.regular}
+                              onChange={e =>
+                                handleHoursChange(emp.id, 'regular', parseFloat(e.target.value) || 0)
+                              }
+                              className="w-20 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-white/10 rounded px-2 py-1 text-center font-mono font-bold text-slate-900 dark:text-slate-100"
+                            />
+                          ) : (
+                            <span className="font-mono text-slate-400">80.0</span>
+                          ),
+                      },
+                      {
+                        label: 'OT Hours',
+                        value:
+                          emp.payType === 'hourly' ? (
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              aria-label={`Overtime hours for ${emp.firstName} ${emp.lastName}`}
+                              value={hours.overtime}
+                              onChange={e =>
+                                handleHoursChange(emp.id, 'overtime', parseFloat(e.target.value) || 0)
+                              }
+                              className="w-20 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-white/10 rounded px-2 py-1 text-center font-mono font-bold text-slate-900 dark:text-slate-100"
+                            />
+                          ) : (
+                            <span className="font-mono text-slate-400">0.0</span>
+                          ),
+                      },
+                      { label: 'Gross Pay', value: formatCurrency(item.grossPay, currency), mono: true },
+                      { label: 'PAYE', value: `-${formatCurrency(item.fit, currency)}`, mono: true },
+                      {
+                        label: 'Pension (5%)',
+                        value: `-${formatCurrency(item.socialSecurityEmployee + item.medicareEmployee, currency)}`,
+                        mono: true,
+                      },
+                      { label: 'Other', value: `-${formatCurrency(item.sit, currency)}`, mono: true },
+                    ]}
+                    actions={renderWizardEmpActions(emp, item)}
+                  />
+                );
+              })}
+            </div>
+          ) : (
+            <div className="surface overflow-hidden">
+              <table className="data-table w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-white/[0.08] uppercase tracking-wider font-semibold text-2xs">
+                  <tr>
+                    <th className="px-4 py-3">Employee</th>
+                    <th className="px-4 py-3">Pay Type</th>
+                    <th className="px-4 py-3 w-28 text-center">Reg Hours</th>
+                    <th className="px-4 py-3 w-28 text-center">OT Hours</th>
+                    <th className="px-4 py-3 text-right">Gross Pay</th>
+                    <th className="px-4 py-3 text-right">PAYE</th>
+                    <th className="px-4 py-3 text-right">Pension (5%)</th>
+                    <th className="px-4 py-3 text-right">Other</th>
+                    <th className="px-4 py-3 text-right">Net Pay</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                  {computedPayrollItems.map(item => {
+                    const emp = employees.find(e => e.id === item.employeeId);
+                    if (!emp) return null;
+                    const hours = hoursState[emp.id] || { regular: 80, overtime: 0 };
+
+                    return (
+                      <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50">
+                        <td className="px-4 py-3 font-sans">
+                          <div className="font-bold text-slate-900 dark:text-white">
+                            {emp.firstName} {emp.lastName}
+                          </div>
+                          <div className="text-2xs text-slate-500 font-sans">{emp.title}</div>
+                        </td>
+                        <td className="px-4 py-3 font-sans capitalize text-slate-500 text-2xs">
+                          {emp.payType === 'hourly' ? `${formatCurrency(emp.payRate, currency)}/hr` : 'Salary'}
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          {emp.payType === 'hourly' ? (
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              value={hours.regular}
+                              onChange={e =>
+                                handleHoursChange(emp.id, 'regular', parseFloat(e.target.value) || 0)
+                              }
+                              className="w-16 bg-slate-50 dark:bg-slate-800 border rounded px-1.5 py-1 text-center font-bold text-slate-900 dark:text-slate-100"
+                            />
+                          ) : (
+                            <span className="text-slate-400">80.0</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          {emp.payType === 'hourly' ? (
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              value={hours.overtime}
+                              onChange={e =>
+                                handleHoursChange(emp.id, 'overtime', parseFloat(e.target.value) || 0)
+                              }
+                              className="w-16 bg-slate-50 dark:bg-slate-800 border rounded px-1.5 py-1 text-center font-bold text-slate-900 dark:text-slate-100"
+                            />
+                          ) : (
+                            <span className="text-slate-400">0.0</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right font-bold text-slate-900 dark:text-white tabular-nums">
+                          {formatCurrency(item.grossPay, currency)}
+                        </td>
+                        <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-400 tabular-nums">
+                          -{formatCurrency(item.fit, currency)}
+                        </td>
+                        <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-400 tabular-nums">
+                          -{formatCurrency(item.socialSecurityEmployee + item.medicareEmployee, currency)}
+                        </td>
+                        <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-400 tabular-nums">
+                          -{formatCurrency(item.sit, currency)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                          {formatCurrency(item.netPay, currency)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-sans">
+                          {renderWizardEmpActions(emp, item)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           {/* Grand Totals Strip */}
           {/* Derived from the employee roster, so it is only trustworthy when
@@ -461,7 +539,7 @@ export const PayrollView: React.FC = () => {
             onRetry={refreshFinancialData}
           />
           {(payrollFigureState === 'ready' || payrollFigureState === 'stale') && (
-          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-6 font-mono text-xs">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 grid grid-cols-1 min-[600px]:grid-cols-2 min-[900px]:flex min-[900px]:flex-wrap min-[900px]:items-center min-[900px]:justify-between gap-4 min-[900px]:gap-6 font-mono text-xs">
             <div>
               <span className="text-slate-500">Gross Wages (Dr. Payroll Exp):</span>
               <div className="text-base font-bold text-slate-900 dark:text-white tabular-nums">
@@ -483,7 +561,7 @@ export const PayrollView: React.FC = () => {
               </div>
             </div>
 
-            <div className="border-l border-slate-300 dark:border-slate-700 pl-6">
+            <div className="border-t pt-3 min-[900px]:border-t-0 min-[900px]:pt-0 min-[900px]:border-l border-slate-300 dark:border-slate-700 min-[900px]:pl-6">
               <span className="text-slate-500 uppercase font-bold text-2xs">
                 Net Direct Deposit (Cr. Bank):
               </span>
@@ -493,19 +571,24 @@ export const PayrollView: React.FC = () => {
             </div>
 
             {runError && (
-              <InlineAlert tone="error">{runError}</InlineAlert>
+              <div className="min-[600px]:col-span-2 min-[900px]:w-full">
+                <InlineAlert tone="error">{runError}</InlineAlert>
+              </div>
             )}
 
-            <Button
-              variant="emerald"
-              onClick={handleExecutePayroll}
-              loading={running}
-              loadingLabel="Posting to server…"
-              icon={<CheckCircle2 className="w-3.5 h-3.5" />}
-              title="Posts the payroll journal entry and pay stubs to the server"
-            >
-              Authorize &amp; Process Payroll
-            </Button>
+            <div className="min-[600px]:col-span-2 min-[900px]:col-span-1">
+              <Button
+                variant="emerald"
+                onClick={handleExecutePayroll}
+                loading={running}
+                loadingLabel="Posting to server…"
+                icon={<CheckCircle2 className="w-3.5 h-3.5" />}
+                title="Posts the payroll journal entry and pay stubs to the server"
+                className="w-full min-[600px]:w-auto justify-center"
+              >
+                Authorize &amp; Process Payroll
+              </Button>
+            </div>
           </div>
           )}
         </div>
@@ -513,111 +596,170 @@ export const PayrollView: React.FC = () => {
 
       {/* 2. PAYROLL RUNS HISTORY */}
       {activeTab === 'runs' && (
-        <div className="surface overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="data-table w-full text-left text-xs">
-              <thead>
-                <tr>
-                  <th>Payroll Run #</th>
-                  <th>Pay Date</th>
-                  <th>Pay Period</th>
-                  <th className="text-center">Headcount</th>
-                  <th className="text-right">Total Gross</th>
-                  <th className="text-right">Taxes Withheld</th>
-                  <th className="text-right">Net Disbursed</th>
-                  <th className="text-center">Status</th>
-                  <th className="text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="font-mono">
-                {payrollRuns.map(run => (
-                  <tr key={run.id}>
-                    <td className="font-semibold text-slate-900 dark:text-white">
-                      {run.runNumber}
-                    </td>
-                    <td className="text-slate-600 dark:text-slate-400">{run.payDate}</td>
-                    <td className="text-slate-500">
-                      {run.payPeriodStart} to {run.payPeriodEnd}
-                    </td>
-                    <td className="text-center font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                      {run.items.length}
-                    </td>
-                    <td className="text-right font-bold text-slate-900 dark:text-white tabular-nums">
-                      {formatCurrency(run.totalGross, currency)}
-                    </td>
-                    <td className="text-right text-slate-500 tabular-nums">
-                      {formatCurrency(run.totalEmployeeTaxes, currency)}
-                    </td>
-                    <td className="text-right font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-                      {formatCurrency(run.totalNet, currency)}
-                    </td>
-                    <td className="text-center font-sans">
-                      <StatusBadge tone="success" showIcon>
-                        Processed
-                      </StatusBadge>
-                    </td>
-                    <td className="text-right font-sans">
-                      {renderRunActions(run)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        isMobileLayout ? (
+          <div className="space-y-3">
+            {payrollRuns.map(run => (
+              <MobileRecordCard
+                key={run.id}
+                title={run.runNumber}
+                subtitle={`${run.payPeriodStart} to ${run.payPeriodEnd}`}
+                badge={
+                  <StatusBadge tone="success" showIcon>
+                    Processed
+                  </StatusBadge>
+                }
+                amount={formatCurrency(run.totalNet, currency)}
+                amountLabel="Net Disbursed"
+                fields={[
+                  { label: 'Pay Date', value: run.payDate, mono: true },
+                  { label: 'Headcount', value: String(run.items.length), mono: true },
+                  { label: 'Total Gross', value: formatCurrency(run.totalGross, currency), mono: true },
+                  { label: 'Taxes Withheld', value: formatCurrency(run.totalEmployeeTaxes, currency), mono: true },
+                ]}
+                actions={renderRunActions(run)}
+              />
+            ))}
           </div>
-        </div>
+        ) : (
+          <div className="surface overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="data-table w-full text-left text-xs">
+                <thead>
+                  <tr>
+                    <th>Payroll Run #</th>
+                    <th>Pay Date</th>
+                    <th>Pay Period</th>
+                    <th className="text-center">Headcount</th>
+                    <th className="text-right">Total Gross</th>
+                    <th className="text-right">Taxes Withheld</th>
+                    <th className="text-right">Net Disbursed</th>
+                    <th className="text-center">Status</th>
+                    <th className="text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="font-mono">
+                  {payrollRuns.map(run => (
+                    <tr key={run.id}>
+                      <td className="font-semibold text-slate-900 dark:text-white">
+                        {run.runNumber}
+                      </td>
+                      <td className="text-slate-600 dark:text-slate-400">{run.payDate}</td>
+                      <td className="text-slate-500">
+                        {run.payPeriodStart} to {run.payPeriodEnd}
+                      </td>
+                      <td className="text-center font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                        {run.items.length}
+                      </td>
+                      <td className="text-right font-bold text-slate-900 dark:text-white tabular-nums">
+                        {formatCurrency(run.totalGross, currency)}
+                      </td>
+                      <td className="text-right text-slate-500 tabular-nums">
+                        {formatCurrency(run.totalEmployeeTaxes, currency)}
+                      </td>
+                      <td className="text-right font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                        {formatCurrency(run.totalNet, currency)}
+                      </td>
+                      <td className="text-center font-sans">
+                        <StatusBadge tone="success" showIcon>
+                          Processed
+                        </StatusBadge>
+                      </td>
+                      <td className="text-right font-sans">
+                        {renderRunActions(run)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
       )}
 
       {/* 3. EMPLOYEE DIRECTORY */}
       {activeTab === 'employees' && (
-        <div className="surface overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="data-table w-full text-left text-xs">
-              <thead>
-                <tr>
-                  <th>Employee Name</th>
-                  <th>Job Title / Department</th>
-                  <th>SSN (Masked)</th>
-                  <th>Compensation</th>
-                  <th>W-4 Filing Status</th>
-                  <th>Direct Deposit ACH</th>
-                  <th>Hire Date</th>
-                  <th className="text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-                {employees.map(emp => (
-                  <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                    <td className="px-4 py-3 font-sans font-bold text-slate-900 dark:text-white">
-                      {emp.firstName} {emp.lastName}
-                    </td>
-                    <td className="px-4 py-3 font-sans">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
-                        {emp.title}
-                      </div>
-                      <div className="text-2xs text-slate-400">{emp.department}</div>
-                    </td>
-                    <td className="px-4 py-3 text-slate-500">{emp.ssnMasked}</td>
-                    <td className="px-4 py-3 font-bold text-slate-900 dark:text-white tabular-nums">
-                      {emp.payType === 'hourly'
-                        ? `${formatCurrency(emp.payRate, currency)}/hr`
-                        : `${formatCurrency(emp.payRate, currency, { decimals: 0 })}/yr`}
-                    </td>
-                    <td className="px-4 py-3 font-sans capitalize text-slate-600 dark:text-slate-400">
-                      {emp.filingStatus.replace('_', ' ')} (Allow: {emp.w4Allowances})
-                    </td>
-                    <td className="px-4 py-3 text-slate-500">
-                      Routing: {emp.directDepositRouting} · Acct: {emp.directDepositAccountMasked}
-                    </td>
-                    <td className="px-4 py-3 text-slate-500">{emp.hireDate}</td>
-                    <td className="px-4 py-3 text-right font-sans">
-                      {renderEmpActions(emp)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        isMobileLayout ? (
+          <div className="space-y-3">
+            {employees.map(emp => (
+              <MobileRecordCard
+                key={emp.id}
+                title={`${emp.firstName} ${emp.lastName}`}
+                subtitle={`${emp.title}${emp.department ? ` · ${emp.department}` : ''}`}
+                amount={
+                  emp.payType === 'hourly'
+                    ? `${formatCurrency(emp.payRate, currency)}/hr`
+                    : `${formatCurrency(emp.payRate, currency, { decimals: 0 })}/yr`
+                }
+                amountLabel={emp.payType === 'hourly' ? 'Hourly Rate' : 'Annual Salary'}
+                fields={[
+                  { label: 'SSN (Masked)', value: emp.ssnMasked || '—', mono: true },
+                  { label: 'Hire Date', value: emp.hireDate, mono: true },
+                  {
+                    label: 'W-4 Filing',
+                    value: `${emp.filingStatus.replace('_', ' ')} (Allow: ${emp.w4Allowances})`,
+                  },
+                  {
+                    label: 'Direct Deposit ACH',
+                    value: `Routing: ${emp.directDepositRouting} · Acct: ${emp.directDepositAccountMasked}`,
+                    mono: true,
+                    fullWidth: true,
+                  },
+                ]}
+                actions={renderEmpActions(emp)}
+              />
+            ))}
           </div>
-        </div>
+        ) : (
+          <div className="surface overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="data-table w-full text-left text-xs">
+                <thead>
+                  <tr>
+                    <th>Employee Name</th>
+                    <th>Job Title / Department</th>
+                    <th>SSN (Masked)</th>
+                    <th>Compensation</th>
+                    <th>W-4 Filing Status</th>
+                    <th>Direct Deposit ACH</th>
+                    <th>Hire Date</th>
+                    <th className="text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                  {employees.map(emp => (
+                    <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50">
+                      <td className="px-4 py-3 font-sans font-bold text-slate-900 dark:text-white">
+                        {emp.firstName} {emp.lastName}
+                      </td>
+                      <td className="px-4 py-3 font-sans">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200">
+                          {emp.title}
+                        </div>
+                        <div className="text-2xs text-slate-400">{emp.department}</div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-500">{emp.ssnMasked}</td>
+                      <td className="px-4 py-3 font-bold text-slate-900 dark:text-white tabular-nums">
+                        {emp.payType === 'hourly'
+                          ? `${formatCurrency(emp.payRate, currency)}/hr`
+                          : `${formatCurrency(emp.payRate, currency, { decimals: 0 })}/yr`}
+                      </td>
+                      <td className="px-4 py-3 font-sans capitalize text-slate-600 dark:text-slate-400">
+                        {emp.filingStatus.replace('_', ' ')} (Allow: {emp.w4Allowances})
+                      </td>
+                      <td className="px-4 py-3 text-slate-500">
+                        Routing: {emp.directDepositRouting} · Acct: {emp.directDepositAccountMasked}
+                      </td>
+                      <td className="px-4 py-3 text-slate-500">{emp.hireDate}</td>
+                      <td className="px-4 py-3 text-right font-sans">
+                        {renderEmpActions(emp)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
       )}
 
       {/* 4. SALARY ADVANCES */}
@@ -654,9 +796,9 @@ export const PayrollView: React.FC = () => {
             const run = selectedStubRun.run;
 
             return (
-              <div className="space-y-6 text-xs bg-white text-slate-900 font-sans p-6 rounded-xl border border-slate-200">
+              <div className="space-y-6 text-xs bg-white text-slate-900 font-sans p-4 min-[600px]:p-6 rounded-xl border border-slate-200">
                   {/* Company & Stub Header */}
-                  <div className="flex justify-between items-start border-b pb-4">
+                  <div className="flex flex-wrap justify-between items-start gap-3 border-b pb-4">
                     <div>
                       <h2 className="text-base font-black text-slate-900 uppercase">
                         {companyProfile.name}
@@ -667,7 +809,7 @@ export const PayrollView: React.FC = () => {
                         EIN: {companyProfile.ein}
                       </div>
                     </div>
-                    <div className="text-right font-mono">
+                    <div className="min-[600px]:text-right font-mono">
                       <div className="text-base font-black text-emerald-700">PAY STUB</div>
                       <div className="text-xs font-bold text-slate-700">{run.runNumber}</div>
                       <div className="text-2xs text-slate-500">Pay Date: {run.payDate}</div>
@@ -675,7 +817,7 @@ export const PayrollView: React.FC = () => {
                   </div>
 
                   {/* Employee Details Box */}
-                  <div className="p-4 rounded-lg bg-slate-50 border grid grid-cols-2 gap-4 text-xs">
+                  <div className="p-4 rounded-lg bg-slate-50 border grid grid-cols-1 min-[600px]:grid-cols-2 gap-4 text-xs">
                     <div>
                       <div className="text-2xs uppercase font-bold text-slate-500">Employee</div>
                       <div className="font-bold text-sm text-slate-900">
@@ -687,7 +829,7 @@ export const PayrollView: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="font-mono text-right space-y-1">
+                    <div className="font-mono min-[600px]:text-right space-y-1">
                       <div>
                         <span className="text-slate-500 text-2xs">Pay Period: </span>
                         <span className="font-semibold">{run.payPeriodStart} - {run.payPeriodEnd}</span>
@@ -708,36 +850,38 @@ export const PayrollView: React.FC = () => {
                     <h3 className="font-bold text-xs uppercase tracking-wider mb-2 text-slate-700">
                       Gross Earnings
                     </h3>
-                    <table className="w-full text-left border border-slate-200">
-                      <thead className="bg-slate-100 font-bold text-2xs uppercase">
-                        <tr>
-                          <th className="p-2 border-r">EARNINGS TYPE</th>
-                          <th className="p-2 w-20 text-center border-r">HOURS</th>
-                          <th className="p-2 w-24 text-right border-r">RATE</th>
-                          <th className="p-2 w-24 text-right">TOTAL</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y font-mono">
-                        <tr>
-                          <td className="p-2 font-sans border-r">Regular Earnings</td>
-                          <td className="p-2 text-center border-r">{item.hoursWorked}</td>
-                          <td className="p-2 text-right border-r">
-                            {emp?.payType === 'hourly' ? formatCurrency(emp.payRate, currency) : 'Salaried'}
-                          </td>
-                          <td className="p-2 text-right font-bold">{formatCurrency(item.grossPay, currency)}</td>
-                        </tr>
-                        {item.overtimeHours > 0 && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border border-slate-200">
+                        <thead className="bg-slate-100 font-bold text-2xs uppercase">
                           <tr>
-                            <td className="p-2 font-sans border-r">Overtime (1.5x)</td>
-                            <td className="p-2 text-center border-r">{item.overtimeHours}</td>
-                            <td className="p-2 text-right border-r">
-                              {formatCurrency((emp?.payRate || 0) * 1.5, currency)}
-                            </td>
-                            <td className="p-2 text-right font-bold">Included</td>
+                            <th className="p-2 border-r">EARNINGS TYPE</th>
+                            <th className="p-2 w-20 text-center border-r">HOURS</th>
+                            <th className="p-2 w-24 text-right border-r">RATE</th>
+                            <th className="p-2 w-24 text-right">TOTAL</th>
                           </tr>
-                        )}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody className="divide-y font-mono">
+                          <tr>
+                            <td className="p-2 font-sans border-r">Regular Earnings</td>
+                            <td className="p-2 text-center border-r">{item.hoursWorked}</td>
+                            <td className="p-2 text-right border-r">
+                              {emp?.payType === 'hourly' ? formatCurrency(emp.payRate, currency) : 'Salaried'}
+                            </td>
+                            <td className="p-2 text-right font-bold">{formatCurrency(item.grossPay, currency)}</td>
+                          </tr>
+                          {item.overtimeHours > 0 && (
+                            <tr>
+                              <td className="p-2 font-sans border-r">Overtime (1.5x)</td>
+                              <td className="p-2 text-center border-r">{item.overtimeHours}</td>
+                              <td className="p-2 text-right border-r">
+                                {formatCurrency((emp?.payRate || 0) * 1.5, currency)}
+                              </td>
+                              <td className="p-2 text-right font-bold">Included</td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
 
                   {/* Deductions Breakdown */}
@@ -745,7 +889,7 @@ export const PayrollView: React.FC = () => {
                     <h3 className="font-bold text-xs uppercase tracking-wider mb-2 text-slate-700">
                       Statutory Taxes & Deductions
                     </h3>
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
                       {/* Employee Deductions */}
                       <table className="w-full text-left border border-slate-200 font-mono text-xs">
                         <thead className="bg-slate-100 font-bold text-2xs font-sans uppercase">
@@ -793,7 +937,7 @@ export const PayrollView: React.FC = () => {
                   </div>
 
                   {/* Net Pay Box */}
-                  <div className="p-4 bg-emerald-50 rounded-lg border border-emerald-300 flex items-center justify-between font-mono">
+                  <div className="p-4 bg-emerald-50 rounded-lg border border-emerald-300 flex flex-wrap items-center justify-between gap-3 font-mono">
                     <div>
                       <div className="font-sans font-bold text-emerald-950 text-sm">
                         Net Direct Deposit Disbursed

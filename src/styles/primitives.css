@@ -478,6 +478,76 @@ textarea.app-input {
   }
 }
 
+@media (max-width: 899px) {
+  [role='tablist'] {
+    max-width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+
+  [role='tablist']::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .surface-header {
+    padding: 10px 12px;
+  }
+
+  .page-head {
+    gap: 12px;
+    padding-bottom: 12px;
+  }
+
+  .page-title {
+    font-size: 18px;
+  }
+
+  .page-actions {
+    width: 100%;
+  }
+
+  .btn {
+    min-height: 40px;
+    padding: 0 12px;
+  }
+
+  .btn-sm {
+    min-height: 36px;
+    padding: 0 10px;
+  }
+
+  .app-input {
+    min-height: 40px;
+  }
+
+  .app-tab {
+    height: 38px;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 599px) {
+  .page-head-icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .page-actions > .btn,
+  .page-actions > button {
+    flex: 1 1 auto;
+  }
+
+  /* Prevent iOS Safari focus zoom on form inputs on narrow phones */
+  input.app-input,
+  select.app-input,
+  textarea.app-input {
+    font-size: 16px;
+  }
+}
+
 @media (pointer: coarse) {
   .btn,
   .app-input,
@@ -486,6 +556,6 @@ textarea.app-input {
   }
 
   .btn-sm {
-    min-height: 44px;
+    min-height: 40px;
   }
 }

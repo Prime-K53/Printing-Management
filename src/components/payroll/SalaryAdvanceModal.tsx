@@ -9,11 +9,13 @@ import {
   FormField,
   IconButton,
   InlineAlert,
+  MobileRecordCard,
   PageHeader,
   PageShell,
   Panel,
   StatusBadge,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { appDialog } from '../../design-system';
 
 interface SalaryAdvance {
@@ -36,6 +38,8 @@ export const SalaryAdvanceModal: React.FC<{ onClose?: () => void; embedded?: boo
 }) => {
   const { triggerShortcutNotice, companyProfile } = useAccounting();
   const currency = companyProfile.currency || 'K';
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
 
   const [advances, setAdvances] = useState<SalaryAdvance[]>([]);
   const [employees, setEmployees] = useState<EmployeeLite[]>([]);
@@ -140,7 +144,7 @@ export const SalaryAdvanceModal: React.FC<{ onClose?: () => void; embedded?: boo
 
         {showForm && (
           <div className="surface space-y-3 p-4">
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 min-[600px]:grid-cols-3">
               <FormField label="Employee" required>
                 <select
                   value={form.employeeId}
@@ -176,7 +180,7 @@ export const SalaryAdvanceModal: React.FC<{ onClose?: () => void; embedded?: boo
                 />
               </FormField>
             </div>
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-2xs text-slate-500 dark:text-slate-400">
                 {Number(form.amount) > 0 && Number(form.repaymentMonths) > 0 ? (
                   <>
@@ -197,7 +201,7 @@ export const SalaryAdvanceModal: React.FC<{ onClose?: () => void; embedded?: boo
                 type="button"
                 onClick={submit}
                 disabled={busy}
-                className="btn btn-primary"
+                className="btn btn-primary w-full min-[600px]:w-auto justify-center"
               >
                 <Plus className="h-4 w-4" />
                 {busy ? 'Creating…' : 'Create advance'}
@@ -212,6 +216,36 @@ export const SalaryAdvanceModal: React.FC<{ onClose?: () => void; embedded?: boo
             description="Advances appear here once recorded and reduce net pay each run until repaid."
             icon={<Wallet className="h-6 w-6" />}
           />
+        ) : isMobileLayout ? (
+          <div className="space-y-2.5">
+            {advances.map(a => (
+              <MobileRecordCard
+                key={a.id}
+                title={empName(a.employeeId)}
+                subtitle={a.createdAt ? new Date(a.createdAt).toLocaleDateString() : '—'}
+                badge={
+                  <StatusBadge
+                    tone={a.status === 'active' ? 'warning' : a.status === 'repaid' ? 'success' : 'neutral'}
+                  >
+                    {a.status}
+                  </StatusBadge>
+                }
+                amount={formatCurrency(Number(a.amount), currency)}
+                amountLabel="Advance Amount"
+                actions={
+                  <button
+                    type="button"
+                    onClick={() => remove(a)}
+                    title="Cancel advance"
+                    aria-label={`Cancel advance for ${empName(a.employeeId)}`}
+                    className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-300"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                }
+              />
+            ))}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table">

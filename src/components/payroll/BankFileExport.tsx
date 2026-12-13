@@ -4,7 +4,8 @@ import { payrollConfigApi, Payslip } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { validateComplianceConfig } from '../../shared/complianceValidation';
-import { InlineAlert, Panel } from '../common/ui';
+import { InlineAlert, MobileRecordCard, Panel } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 /**
  * WS-4 R5 / R6 — payslips and the bank payment file.
@@ -25,6 +26,8 @@ export const BankFileExport: React.FC = () => {
   const [format, setFormat] = useState<'csv' | 'txt'>(preferredFormat);
   const [payslips, setPayslips] = useState<Payslip[]>([]);
   const [downloading, setDownloading] = useState(false);
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
 
   const loadPayslips = useCallback(async (id: number) => {
     try {
@@ -88,8 +91,8 @@ export const BankFileExport: React.FC = () => {
           </button>
         }
       >
-        <div className="grid gap-3 sm:grid-cols-3">
-          <label className="block text-xs sm:col-span-1">
+        <div className="grid gap-3 min-[600px]:grid-cols-3">
+          <label className="block text-xs min-[600px]:col-span-1">
             <span className="font-semibold text-slate-700 dark:text-slate-300">Pay run</span>
             <select
               value={runId}
@@ -144,6 +147,35 @@ export const BankFileExport: React.FC = () => {
           <p className="py-6 text-center text-xs text-slate-500">
             {runId ? 'No payslips for this run.' : 'Select a pay run to see payslips.'}
           </p>
+        ) : isMobileLayout ? (
+          <div className="space-y-2.5">
+            {payslips.map(p => (
+              <MobileRecordCard
+                key={`${p.employeeName}-${p.runNumber}`}
+                title={p.employeeName}
+                subtitle={p.runNumber}
+                amount={formatCurrency(p.netPay, currency)}
+                amountLabel="Net Pay"
+                fields={[
+                  { label: 'Gross', value: formatCurrency(p.grossPay, currency), mono: true },
+                  { label: 'PAYE', value: formatCurrency(p.paye, currency), mono: true },
+                  { label: 'Pension', value: formatCurrency(p.pensionEmployee, currency), mono: true },
+                  { label: 'Other', value: formatCurrency(p.otherDeductions, currency), mono: true },
+                ]}
+                actions={
+                  <a
+                    href={payrollConfigApi.payslipPrintUrl(Number(runId), p.employeeId)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-secondary px-2.5 py-1.5 text-xs"
+                  >
+                    <Printer className="h-3 w-3" />
+                    Print
+                  </a>
+                }
+              />
+            ))}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table">

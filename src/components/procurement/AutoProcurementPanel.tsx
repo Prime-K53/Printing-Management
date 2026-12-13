@@ -22,6 +22,7 @@ import {
   type ApiVendor,
 } from '../../services/commercialApi';
 import { formatCurrency } from '../../utils/currency';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   Button,
   EmptyState,
@@ -29,6 +30,7 @@ import {
   InlineAlert,
   Input,
   LoadingState,
+  MobileRecordCard,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -108,6 +110,8 @@ export const AutoProcurementPanel: React.FC<AutoProcurementPanelProps> = ({
   onChanged,
   onPlanSummaryChange,
 }) => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const [horizonDays, setHorizonDays] = useState<number>(21);
   const [includeHealthy, setIncludeHealthy] = useState<boolean>(false);
   const [outputMode, setOutputMode] = useState<'requisition' | 'draft_po'>('requisition');
@@ -394,7 +398,7 @@ export const AutoProcurementPanel: React.FC<AutoProcurementPanelProps> = ({
 
       {/* KPI Summary Strip — PrimeERPsystem Rounding Analytics card design (shared StatCard) */}
       {summary && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2 min-[1200px]:grid-cols-4">
           <StatCard
             label="Detected Shortages"
             value={summary.shortagesDetectedCount}
@@ -428,17 +432,17 @@ export const AutoProcurementPanel: React.FC<AutoProcurementPanelProps> = ({
 
       {/* Step 1-4: Shortage Forecast, Qty Calculation, Supplier Selection & Execution */}
       <Panel bodyClassName="p-0">
-        <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
+        <div className="register-toolbar flex-col items-stretch justify-between gap-3 min-[900px]:flex-row min-[900px]:items-center">
           <div className="flex min-w-0 items-center gap-2">
             <Sparkles className="h-4 w-4 shrink-0 text-brand-600 dark:text-brand-400" aria-hidden="true" />
             <span
-              className="section-title min-w-0 truncate whitespace-nowrap"
+              className="section-title min-w-0 truncate"
               title="Automated Shortage Forecast & Supplier Selection"
             >
               Automated Shortage Forecast &amp; Supplier Selection
             </span>
           </div>
-          <div className="flex min-w-0 flex-nowrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <label className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
@@ -452,7 +456,7 @@ export const AutoProcurementPanel: React.FC<AutoProcurementPanelProps> = ({
               aria-label="Forecast horizon"
               value={String(horizonDays)}
               onChange={e => setHorizonDays(Number(e.target.value))}
-              className="w-36 shrink-0"
+              className="w-full min-[600px]:w-36 shrink-0"
             >
               <option value="14">14-day horizon</option>
               <option value="21">21-day horizon</option>
@@ -463,7 +467,7 @@ export const AutoProcurementPanel: React.FC<AutoProcurementPanelProps> = ({
               aria-label="Replenishment document mode"
               value={outputMode}
               onChange={e => setOutputMode(e.target.value as 'requisition' | 'draft_po')}
-              className="w-48 shrink-0"
+              className="w-full min-[600px]:w-48 shrink-0"
             >
               <option value="requisition">Generate Purchase Requisitions</option>
               <option value="draft_po">Generate Draft POs (Per Supplier)</option>
@@ -509,6 +513,147 @@ export const AutoProcurementPanel: React.FC<AutoProcurementPanelProps> = ({
             <Button variant="secondary" size="sm" className="shrink-0" onClick={() => setIncludeHealthy(true)}>
               Inspect all stocked materials
             </Button>
+          </div>
+        ) : isMobileLayout ? (
+          <div className="p-3 space-y-3">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                aria-label="Select all forecast items"
+                checked={allChecked}
+                onChange={() => {
+                  const next: Record<number, boolean> = {};
+                  for (const r of recommendations) next[r.itemId] = !allChecked;
+                  setSelectedIds(next);
+                }}
+              />
+              <span>Select all forecast items ({recommendations.length})</span>
+            </label>
+            <div className="record-card-list">
+              {recommendations.map(rec => {
+                const chosenVendorId = vendorOverrides[rec.itemId] ?? rec.selectedVendor?.vendorId ?? 0;
+                const chosenVendor =
+                  rec.candidateVendors.find(c => c.vendorId === chosenVendorId) ?? rec.selectedVendor;
+                const qtyNum = Number(qtyOverrides[rec.itemId] ?? rec.recommendedPurchaseQty);
+                const unitPrice = chosenVendor?.estimatedPurchaseUnitCost ?? rec.estimatedPurchaseUnitCost;
+                const rowTotal = Math.max(0, (Number.isFinite(qtyNum) ? qtyNum : 0) * unitPrice);
+
+                return (
+                  <MobileRecordCard
+                    key={rec.itemId}
+                    recordId={`forecast-${rec.itemId}`}
+                    title={rec.name}
+                    subtitle={`${rec.sku} · 1 ${rec.purchaseUnit} = ${rec.conversionFactor} ${rec.usageUnit}`}
+                    selected={Boolean(selectedIds[rec.itemId])}
+                    selectLabel={`Select ${rec.name}`}
+                    onToggleSelect={() =>
+                      setSelectedIds(prev => ({ ...prev, [rec.itemId]: !prev[rec.itemId] }))
+                    }
+                    badge={
+                      <div className="flex flex-wrap items-center gap-1">
+                        <StatusBadge tone={rec.shortageDetected ? URGENCY_TONE[rec.urgency] : 'success'}>
+                          {rec.shortageDetected ? rec.urgency.toUpperCase() : 'HEALTHY'}
+                        </StatusBadge>
+                        {rec.hasActiveReplenishmentRun && (
+                          <StatusBadge tone="purple">Active Run</StatusBadge>
+                        )}
+                        {rec.alreadyCoveredByRequisition && (
+                          <StatusBadge tone="info">Covered by Req</StatusBadge>
+                        )}
+                      </div>
+                    }
+                    amount={formatCurrency(rowTotal, currency)}
+                    amountLabel="Est. cost"
+                    fields={[
+                      {
+                        label: 'Supply Position',
+                        value: `Avail ${rec.availableUsage.toLocaleString()} · Net ${rec.netSupplyPositionUsage.toLocaleString()} ${rec.usageUnit}`,
+                        mono: true,
+                      },
+                      {
+                        label: 'Burn & Cover',
+                        value: `${rec.dailyBurnRateUsage}/day · ${rec.daysOfCover !== null ? `${rec.daysOfCover}d` : '—'}`,
+                        mono: true,
+                      },
+                      ...(rec.shortageReasons[0]
+                        ? [{ label: 'Alert', value: rec.shortageReasons[0], fullWidth: true }]
+                        : []),
+                    ]}
+                    detailsLabel="Order Qty & Supplier"
+                    details={
+                      <div className="space-y-3 pt-1">
+                        <div>
+                          <label className="app-label">Order Qty ({rec.purchaseUnit})</label>
+                          <div className="flex items-center gap-2">
+                            <Input
+                              type="number"
+                              min="0.01"
+                              step="any"
+                              mono
+                              disabled={!canWrite}
+                              aria-label={`Order quantity for ${rec.name}`}
+                              value={qtyOverrides[rec.itemId] ?? String(rec.recommendedPurchaseQty)}
+                              onChange={e =>
+                                setQtyOverrides(prev => ({ ...prev, [rec.itemId]: e.target.value }))
+                              }
+                              className="flex-1 text-right tabular-nums"
+                            />
+                            <span className="font-mono text-2xs text-slate-500 dark:text-slate-400">
+                              = {Math.round((Number.isFinite(qtyNum) ? qtyNum : 0) * rec.conversionFactor).toLocaleString()} {rec.usageUnit}
+                            </span>
+                          </div>
+                        </div>
+                        <div>
+                          <label className="app-label">Selected Supplier</label>
+                          {rec.candidateVendors.length === 0 ? (
+                            <span className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                              No active supplier configured
+                            </span>
+                          ) : (
+                            <>
+                              <Select
+                                aria-label={`Supplier for ${rec.name}`}
+                                disabled={!canWrite}
+                                value={String(chosenVendorId)}
+                                onChange={e =>
+                                  setVendorOverrides(prev => ({
+                                    ...prev,
+                                    [rec.itemId]: Number(e.target.value),
+                                  }))
+                                }
+                              >
+                                {rec.candidateVendors.map(v => (
+                                  <option key={v.vendorId} value={String(v.vendorId)}>
+                                    {v.vendorName} — {v.compositeScore}/100 ({v.tier})
+                                  </option>
+                                ))}
+                              </Select>
+                              {chosenVendor && (
+                                <p className="mt-1 text-2xs text-slate-500 dark:text-slate-400">
+                                  {chosenVendor.reasonSummary} · Est {formatCurrency(unitPrice, currency)}/{rec.purchaseUnit}
+                                </p>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    }
+                    actions={
+                      canWrite ? (
+                        <button
+                          type="button"
+                          onClick={() => openPolicyModal(rec)}
+                          title="Configure lead time, MOQ, safety days & preferred supplier"
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-2xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.08]"
+                        >
+                          <Settings2 className="h-3.5 w-3.5" /> Policy
+                        </button>
+                      ) : undefined
+                    }
+                  />
+                );
+              })}
+            </div>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -774,111 +919,68 @@ export const AutoProcurementPanel: React.FC<AutoProcurementPanelProps> = ({
             </div>
 
             <div className="surface overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
-                    <tr>
-                      <th className="px-4 py-3">RUN &amp; ITEM</th>
-                      <th className="px-4 py-3">SUPPLIER &amp; SCORE</th>
-                      <th className="px-4 py-3">LINKED DOCUMENTS</th>
-                      <th className="px-4 py-3">PIPELINE STAGE</th>
-                      <th className="px-4 py-3">DELIVERY PROGRESS</th>
-                      <th className="px-4 py-3">EXPECTED ETA &amp; HEALTH</th>
-                      <th className="px-4 py-3 text-right">NEXT ACTION</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {trackingItems.map(item => (
-                      <tr key={item.id} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                        <td className="px-4 py-3">
-                          <div className="font-mono text-2xs font-bold text-slate-500 dark:text-slate-400">
-                            {item.runNumber}
-                          </div>
-                          <div className="font-semibold text-slate-900 dark:text-white">{item.itemName}</div>
-                          <div className="font-mono text-2xs text-slate-500 dark:text-slate-400">
-                            {item.itemSku} · {formatCurrency(item.estimatedTotal, currency)}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="font-semibold text-slate-800 dark:text-slate-200">{item.vendorName}</div>
-                          <div className="font-mono text-2xs text-slate-500 dark:text-slate-400">
-                            Score: {item.supplierScore}/100
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs">
-                          <div className="flex flex-col items-start gap-1">
-                            {item.requisitionId && item.requisitionNumber && (
-                              <button
-                                type="button"
-                                onClick={() => onOpenRequisition?.(item.requisitionId!)}
-                                className="text-brand-600 hover:underline dark:text-brand-400 font-semibold"
-                              >
-                                {item.requisitionNumber} ({item.requisitionStatus})
-                              </button>
-                            )}
-                            {item.purchaseOrderId && item.poNumber && (
-                              <button
-                                type="button"
-                                onClick={() => onOpenPurchaseOrder?.(item.purchaseOrderId!)}
-                                className="text-emerald-700 hover:underline dark:text-emerald-400 font-semibold"
-                              >
-                                {item.poNumber} ({item.poStatus})
-                              </button>
-                            )}
-                            {!item.requisitionId && !item.purchaseOrderId && (
-                              <span className="text-2xs text-slate-400">—</span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
+              {isMobileLayout ? (
+                <div className="record-card-list p-3">
+                  {trackingItems.map(item => (
+                    <MobileRecordCard
+                      key={item.id}
+                      recordId={`track-${item.id}`}
+                      title={item.itemName}
+                      subtitle={`${item.runNumber} · ${item.vendorName} (${item.supplierScore}/100)`}
+                      badge={
+                        <div className="flex flex-wrap items-center gap-1">
                           <StatusBadge tone={STAGE_TONE[item.stage]}>
                             {STAGE_LABEL[item.stage]}
                           </StatusBadge>
-                        </td>
-                        <td className="px-4 py-3 min-w-[160px]">
-                          <div className="flex items-center justify-between font-mono text-2xs tabular-nums text-slate-700 dark:text-slate-300">
-                            <span>
-                              {item.receivedPurchaseQty} / {item.orderedPurchaseQty} {item.purchaseUnit}
-                            </span>
-                            <span>{item.receiptProgressPct}%</span>
-                          </div>
-                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/10">
-                            <div
-                              className={`h-full rounded-full transition-all ${
-                                item.receiptProgressPct >= 100
-                                  ? 'bg-emerald-500'
-                                  : item.receiptProgressPct > 0
-                                  ? 'bg-amber-500'
-                                  : 'bg-brand-500'
-                              }`}
-                              style={{ width: `${Math.max(item.receiptProgressPct, item.stage === 'po_ordered' ? 6 : 0)}%` }}
-                            />
-                          </div>
-                          {item.lastReceiptDate && (
-                            <div className="mt-1 text-2xs text-slate-500 dark:text-slate-400">
-                              Last GR: {item.lastReceiptDate} ({item.receiptCount})
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="font-mono text-xs text-slate-700 dark:text-slate-300">
-                            {item.expectedDeliveryDate || '—'}
-                          </div>
-                          <div className="mt-1 flex items-center gap-1.5">
-                            <StatusBadge tone={DELIVERY_HEALTH_TONE[item.deliveryHealth]}>
-                              {DELIVERY_HEALTH_LABEL[item.deliveryHealth]}
-                            </StatusBadge>
-                            {item.daysUntilExpected !== null &&
-                              ['on_track', 'due_soon', 'overdue'].includes(item.deliveryHealth) && (
-                                <span className="font-mono text-2xs text-slate-500 dark:text-slate-400">
-                                  {item.daysUntilExpected < 0
-                                    ? `${Math.abs(item.daysUntilExpected)}d late`
-                                    : `${item.daysUntilExpected}d left`}
-                                </span>
-                              )}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-right">
+                          <StatusBadge tone={DELIVERY_HEALTH_TONE[item.deliveryHealth]}>
+                            {DELIVERY_HEALTH_LABEL[item.deliveryHealth]}
+                          </StatusBadge>
+                        </div>
+                      }
+                      amount={formatCurrency(item.estimatedTotal, currency)}
+                      amountLabel="Est. total"
+                      fields={[
+                        {
+                          label: 'Progress',
+                          value: `${item.receivedPurchaseQty} / ${item.orderedPurchaseQty} ${item.purchaseUnit} (${item.receiptProgressPct}%)`,
+                          mono: true,
+                        },
+                        {
+                          label: 'Expected ETA',
+                          value: item.expectedDeliveryDate || '—',
+                          mono: true,
+                        },
+                        ...(item.requisitionId && item.requisitionNumber
+                          ? [{
+                              label: 'Requisition',
+                              value: (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenRequisition?.(item.requisitionId!)}
+                                  className="font-mono font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                                >
+                                  {item.requisitionNumber} ({item.requisitionStatus})
+                                </button>
+                              ),
+                            }]
+                          : []),
+                        ...(item.purchaseOrderId && item.poNumber
+                          ? [{
+                              label: 'Purchase Order',
+                              value: (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenPurchaseOrder?.(item.purchaseOrderId!)}
+                                  className="font-mono font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                                >
+                                  {item.poNumber} ({item.poStatus})
+                                </button>
+                              ),
+                            }]
+                          : []),
+                      ]}
+                      actions={
+                        <>
                           {canWrite && item.stage === 'draft_po_pending_approval' && item.purchaseOrderId && (
                             <Button
                               variant="secondary"
@@ -909,12 +1011,154 @@ export const AutoProcurementPanel: React.FC<AutoProcurementPanelProps> = ({
                               <CheckCircle2 className="h-3.5 w-3.5" /> Fulfilled
                             </span>
                           )}
-                        </td>
+                        </>
+                      }
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                      <tr>
+                        <th className="px-4 py-3">RUN &amp; ITEM</th>
+                        <th className="px-4 py-3">SUPPLIER &amp; SCORE</th>
+                        <th className="px-4 py-3">LINKED DOCUMENTS</th>
+                        <th className="px-4 py-3">PIPELINE STAGE</th>
+                        <th className="px-4 py-3">DELIVERY PROGRESS</th>
+                        <th className="px-4 py-3">EXPECTED ETA &amp; HEALTH</th>
+                        <th className="px-4 py-3 text-right">NEXT ACTION</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {trackingItems.map(item => (
+                        <tr key={item.id} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50">
+                          <td className="px-4 py-3">
+                            <div className="font-mono text-2xs font-bold text-slate-500 dark:text-slate-400">
+                              {item.runNumber}
+                            </div>
+                            <div className="font-semibold text-slate-900 dark:text-white">{item.itemName}</div>
+                            <div className="font-mono text-2xs text-slate-500 dark:text-slate-400">
+                              {item.itemSku} · {formatCurrency(item.estimatedTotal, currency)}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-slate-800 dark:text-slate-200">{item.vendorName}</div>
+                            <div className="font-mono text-2xs text-slate-500 dark:text-slate-400">
+                              Score: {item.supplierScore}/100
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs">
+                            <div className="flex flex-col items-start gap-1">
+                              {item.requisitionId && item.requisitionNumber && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenRequisition?.(item.requisitionId!)}
+                                  className="text-brand-600 hover:underline dark:text-brand-400 font-semibold"
+                                >
+                                  {item.requisitionNumber} ({item.requisitionStatus})
+                                </button>
+                              )}
+                              {item.purchaseOrderId && item.poNumber && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenPurchaseOrder?.(item.purchaseOrderId!)}
+                                  className="text-emerald-700 hover:underline dark:text-emerald-400 font-semibold"
+                                >
+                                  {item.poNumber} ({item.poStatus})
+                                </button>
+                              )}
+                              {!item.requisitionId && !item.purchaseOrderId && (
+                                <span className="text-2xs text-slate-400">—</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <StatusBadge tone={STAGE_TONE[item.stage]}>
+                              {STAGE_LABEL[item.stage]}
+                            </StatusBadge>
+                          </td>
+                          <td className="px-4 py-3 min-w-[160px]">
+                            <div className="flex items-center justify-between font-mono text-2xs tabular-nums text-slate-700 dark:text-slate-300">
+                              <span>
+                                {item.receivedPurchaseQty} / {item.orderedPurchaseQty} {item.purchaseUnit}
+                              </span>
+                              <span>{item.receiptProgressPct}%</span>
+                            </div>
+                            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/10">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  item.receiptProgressPct >= 100
+                                    ? 'bg-emerald-500'
+                                    : item.receiptProgressPct > 0
+                                    ? 'bg-amber-500'
+                                    : 'bg-brand-500'
+                                }`}
+                                style={{ width: `${Math.max(item.receiptProgressPct, item.stage === 'po_ordered' ? 6 : 0)}%` }}
+                              />
+                            </div>
+                            {item.lastReceiptDate && (
+                              <div className="mt-1 text-2xs text-slate-500 dark:text-slate-400">
+                                Last GR: {item.lastReceiptDate} ({item.receiptCount})
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-mono text-xs text-slate-700 dark:text-slate-300">
+                              {item.expectedDeliveryDate || '—'}
+                            </div>
+                            <div className="mt-1 flex items-center gap-1.5">
+                              <StatusBadge tone={DELIVERY_HEALTH_TONE[item.deliveryHealth]}>
+                                {DELIVERY_HEALTH_LABEL[item.deliveryHealth]}
+                              </StatusBadge>
+                              {item.daysUntilExpected !== null &&
+                                ['on_track', 'due_soon', 'overdue'].includes(item.deliveryHealth) && (
+                                  <span className="font-mono text-2xs text-slate-500 dark:text-slate-400">
+                                    {item.daysUntilExpected < 0
+                                      ? `${Math.abs(item.daysUntilExpected)}d late`
+                                      : `${item.daysUntilExpected}d left`}
+                                  </span>
+                                )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {canWrite && item.stage === 'draft_po_pending_approval' && item.purchaseOrderId && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() => void handleReleaseDraftPo(item.purchaseOrderId!, item.poNumber || 'PO')}
+                                icon={<ArrowRight className="h-3.5 w-3.5" />}
+                              >
+                                Release PO
+                              </Button>
+                            )}
+                            {canWrite &&
+                              (item.stage === 'po_ordered' || item.stage === 'partially_delivered') &&
+                              item.purchaseOrderId &&
+                              item.purchaseOrderLineId && (
+                                <Button
+                                  variant="emerald"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => openReceiptModal(item)}
+                                  icon={<PackageCheck className="h-3.5 w-3.5" />}
+                                >
+                                  Record Delivery
+                                </Button>
+                              )}
+                            {item.stage === 'delivered' && (
+                              <span className="inline-flex items-center gap-1 text-2xs font-semibold text-emerald-700 dark:text-emerald-400">
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Fulfilled
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </>
         )}
@@ -930,7 +1174,7 @@ export const AutoProcurementPanel: React.FC<AutoProcurementPanelProps> = ({
         />
         <form onSubmit={handleSavePolicy}>
           <ModalBody columns={1}>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-2">
               <FormField label="Supplier Lead Time (days)" required>
                 <Input
                   type="number"
@@ -1022,7 +1266,7 @@ export const AutoProcurementPanel: React.FC<AutoProcurementPanelProps> = ({
         />
         <form onSubmit={handleRecordReceipt}>
           <ModalBody columns={1}>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-2">
               <FormField
                 label={`Quantity Received (${receiptTarget?.purchaseUnit || 'Unit'})`}
                 hint={`Remaining open: ${receiptTarget?.remainingPurchaseQty ?? 0} ${receiptTarget?.purchaseUnit || ''}`}

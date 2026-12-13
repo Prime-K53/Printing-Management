@@ -5,6 +5,7 @@ import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { appDialog } from '../../design-system';
 import { ModalHeader, ModalShell } from '../common/ui';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import type { ContractAssessmentMilestone } from '../../types/accounting';
 import {
   ArrowLeft,
@@ -62,6 +63,8 @@ export const NewContractModal: React.FC<{
   const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
   const currencySymbol = getCurrencySymbol(currency);
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const customerById = useMemo(() => new Map(customers.map(c => [String(c.id), c])), [customers]);
   const bankAccounts = useMemo(() => accounts.filter(a => a.type === 'Bank'), [accounts]);
   const rawMaterials = useMemo(
@@ -585,14 +588,14 @@ export const NewContractModal: React.FC<{
           }}
         />
         <form id="new-contract-form" onSubmit={handleCreateContract} className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 overflow-y-auto p-5 text-body">
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 min-[600px]:p-5 text-body">
             {contractSubmitError && (
               <div role="alert" className="mb-4 flex items-start gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs font-medium text-danger dark:bg-danger/10">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>{contractSubmitError}</span>
               </div>
             )}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_272px]">
+            <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_272px]">
               <div className="space-y-5">
               {/* Title */}
               <div className="space-y-1">
@@ -612,7 +615,7 @@ export const NewContractModal: React.FC<{
               {/* Parties & Type */}
               <section className="space-y-3">
                 <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Parties &amp; Type</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
                   <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Customer <span className="text-danger">*</span></label>
                     <select
@@ -653,7 +656,7 @@ export const NewContractModal: React.FC<{
               {/* Candidature */}
               <section className="space-y-3">
                 <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Candidature</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
                   <div className="space-y-1">
                     <label htmlFor="contract-expected-candidates" className="font-semibold text-ink-2 dark:text-ink-2">Expected candidates</label>
                     <input id="contract-expected-candidates" type="number" min="0" step="1" value={expectedCandidates} onChange={e => setExpectedCandidates(Math.max(0, parseInt(e.target.value, 10) || 0))} placeholder="e.g. 450" className="app-input app-input-mono min-w-0" />
@@ -668,7 +671,7 @@ export const NewContractModal: React.FC<{
               {/* Pricing Rules */}
               <section className="space-y-3">
                 <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Pricing Rules</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
                   <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Pricing model</label>
                     <select value={pricingModel} onChange={e => setPricingModel(e.target.value as '' | 'per_candidate')} className="app-input">
@@ -705,7 +708,7 @@ export const NewContractModal: React.FC<{
               <section className="space-y-3">
                 <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Commercials &amp; Period</h3>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
                   <div>
                     <label htmlFor="contract-raw-paper" className="app-label">
                       Raw paper ({currencySymbol}{paperUnitCost.toFixed(4)}/sh)
@@ -765,6 +768,92 @@ export const NewContractModal: React.FC<{
                     </span>
                   </div>
                   <div className="surface overflow-hidden">
+                    {isMobileLayout ? (
+                      <div className="divide-y divide-hairline dark:divide-white/[0.06]">
+                        {assessmentRows.map((row, idx) => {
+                          const sheetsPerLrnr = Math.max(1, Math.trunc(Number(row.sheetsPerLearner) || 1));
+                          const pagesPerLrnr = Math.max(1, Math.trunc(Number(row.printedPagesPerLearner) || 1));
+                          const totalRowSheets = learnersPerAssessment * sheetsPerLrnr;
+                          const totalRowImps = learnersPerAssessment * pagesPerLrnr;
+                          const rowMatCost = totalRowSheets * paperUnitCost + totalRowImps * tonerUnitCost;
+                          const rowCps = totalRowSheets > 0 ? rowMatCost / totalRowSheets : 0;
+                          return (
+                            <div key={row.id} className="space-y-2.5 p-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1 space-y-1">
+                                  <span className="text-2xs font-semibold uppercase tracking-wider text-ink-3">
+                                    Assessment #{idx + 1} · {learnersPerAssessment.toLocaleString()} learners
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={row.className}
+                                    onChange={e => handleUpdateAssessmentRow(row.id, 'className', e.target.value)}
+                                    placeholder={`e.g. Assessment ${idx + 1} — Term Exams`}
+                                    aria-label={`Assessment row ${idx + 1}`}
+                                    className="app-input min-w-0"
+                                    required
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setAssessmentRows(prev => prev.filter(x => x.id !== row.id))}
+                                  disabled={assessmentRows.length <= 2}
+                                  aria-label={`Remove assessment row ${idx + 1}`}
+                                  className="mt-5 rounded p-1.5 text-ink-4 hover:bg-danger/10 hover:text-danger disabled:opacity-30 dark:hover:bg-danger/10"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-1 gap-2 min-[390px]:grid-cols-3">
+                                <div className="space-y-1">
+                                  <label className="text-2xs font-medium text-ink-3">Rate / Lrnr ({currencySymbol})</label>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    value={row.pricePerLearner}
+                                    onChange={e => handleUpdateAssessmentRow(row.id, 'pricePerLearner', Math.max(0, parseFloat(e.target.value) || 0))}
+                                    aria-label={`Rate per learner row ${idx + 1}`}
+                                    className="app-input app-input-mono min-w-0 text-right tabular-nums"
+                                    required
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <label className="text-2xs font-medium text-ink-3">Sheets / Lrnr</label>
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    step="1"
+                                    value={row.sheetsPerLearner}
+                                    onChange={e => handleUpdateAssessmentRow(row.id, 'sheetsPerLearner', Math.max(1, parseInt(e.target.value, 10) || 1))}
+                                    aria-label={`Sheets per learner row ${idx + 1}`}
+                                    className="app-input app-input-mono min-w-0 text-right tabular-nums"
+                                    required
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <label className="text-2xs font-medium text-ink-3">Pages / Lrnr</label>
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    step="1"
+                                    value={row.printedPagesPerLearner}
+                                    onChange={e => handleUpdateAssessmentRow(row.id, 'printedPagesPerLearner', Math.max(1, parseInt(e.target.value, 10) || 1))}
+                                    aria-label={`Printed pages per learner row ${idx + 1}`}
+                                    className="app-input app-input-mono min-w-0 text-right tabular-nums"
+                                    required
+                                  />
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-2xs font-mono text-ink-3">
+                                <span>CPS: {currencySymbol}{rowCps.toFixed(4)} ({totalRowSheets.toLocaleString()} sh)</span>
+                                <span className="font-semibold text-warning">Cost: {formatCurrency(rowMatCost, currency)}</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
                     <div className="overflow-x-auto">
                       <table className="w-full min-w-[740px] table-fixed border-collapse text-left">
                         <thead>
@@ -870,6 +959,7 @@ export const NewContractModal: React.FC<{
                         </tbody>
                       </table>
                     </div>
+                    )}
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline bg-paper-subtle px-3 py-2 dark:border-white/10 dark:bg-paper/[0.02]">
                       <button
                         type="button"
@@ -899,12 +989,12 @@ export const NewContractModal: React.FC<{
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-3 gap-4">
                   <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Start date</label>
                     <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="app-input app-input-mono" required />
                   </div>
-                  <div className="sm:col-span-2 space-y-1">
+                  <div className="min-[600px]:col-span-2 space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">End date (may cross FY)</label>
                     <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="app-input app-input-mono" required />
                   </div>
@@ -922,7 +1012,7 @@ export const NewContractModal: React.FC<{
               {/* Printing Specification */}
               <section className="space-y-3">
                 <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Printing Specification</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-3 gap-4">
                   <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Paper size</label>
                     <select value={paperSize} onChange={e => setPaperSize(e.target.value)} className="app-input">
@@ -971,7 +1061,7 @@ export const NewContractModal: React.FC<{
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Finishing</label>
                     <input type="text" value={finishing} onChange={e => setFinishing(e.target.value)} placeholder="e.g. Stapling, Binding, Lamination" className="app-input" />
                   </div>
-                  <div className="space-y-1 sm:col-span-2">
+                  <div className="space-y-1 min-[600px]:col-span-2">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Packaging (print)</label>
                     <input type="text" value={packaging} onChange={e => setPackaging(e.target.value)} placeholder="e.g. Boxed per class" className="app-input" />
                   </div>
@@ -985,7 +1075,7 @@ export const NewContractModal: React.FC<{
               {/* Delivery Terms */}
               <section className="space-y-3">
                 <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Delivery Terms</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
                   <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Delivery method</label>
                     <select value={deliveryMethod} onChange={e => setDeliveryMethod(e.target.value)} className="app-input">
@@ -997,7 +1087,7 @@ export const NewContractModal: React.FC<{
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Delivery timeline</label>
                     <input type="text" value={deliveryTimeline} onChange={e => setDeliveryTimeline(e.target.value)} placeholder="e.g. 3 days before exam date" className="app-input" />
                   </div>
-                  <div className="space-y-1 sm:col-span-2">
+                  <div className="space-y-1 min-[600px]:col-span-2">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Delivery address</label>
                     <input type="text" value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)} placeholder="School / collection point address" className="app-input" />
                   </div>
@@ -1028,7 +1118,7 @@ export const NewContractModal: React.FC<{
               </div>
 
               {/* Right column: Live Contract & Paper Costing Preview */}
-              <aside className="modal-paper h-fit space-y-3 p-4 lg:sticky lg:top-0">
+              <aside className="modal-paper h-fit space-y-3 p-4 min-[900px]:sticky min-[900px]:top-0">
                 <div className="modal-section-title">Contract Preview</div>
                 <div className="space-y-1.5 text-caption">
                   <div className="font-semibold text-ink-heading">

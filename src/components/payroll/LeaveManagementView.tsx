@@ -13,11 +13,20 @@ import {
   Check,
   Ban,
 } from 'lucide-react';
-import { PageHeader } from '../common/ui';
+import {
+  Button,
+  MobileRecordCard,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalShell,
+  PageHeader,
+} from '../common/ui';
 import { leaveApi } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { appDialog, StatusBadge } from '../../design-system';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 interface LeaveType {
   id: number;
@@ -63,6 +72,8 @@ export const LeaveManagementView: React.FC = () => {
   const { employees, triggerShortcutNotice } = useAccounting();
   const { hasPermission } = useAuth();
   const canWrite = hasPermission('payroll:write');
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
 
   const [types, setTypes] = useState<LeaveType[]>([]);
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
@@ -250,7 +261,7 @@ export const LeaveManagementView: React.FC = () => {
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="p-4 min-[600px]:p-6 space-y-6 max-w-7xl mx-auto">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <PageHeader
@@ -259,7 +270,7 @@ export const LeaveManagementView: React.FC = () => {
           icon={<Calendar className="h-5 w-5" />}
         />
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={loadData}
             disabled={loading}
@@ -358,7 +369,7 @@ export const LeaveManagementView: React.FC = () => {
       </div>
 
       {/* Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs font-medium w-fit">
+      <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs font-medium w-full min-[600px]:w-fit overflow-x-auto">
         {[
           { id: 'all', label: `All Requests (${requests.length})` },
           { id: 'pending', label: `Pending (${pendingCount})` },
@@ -380,412 +391,397 @@ export const LeaveManagementView: React.FC = () => {
         ))}
       </div>
 
-      {/* Requests Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800">
-              <tr>
-                <th className="px-4 py-3">Employee</th>
-                <th className="px-4 py-3">Leave Type</th>
-                <th className="px-4 py-3">Dates</th>
-                <th className="px-4 py-3">Days</th>
-                <th className="px-4 py-3">Reason</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filteredRequests.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                    No leave requests found matching current filter.
-                  </td>
-                </tr>
-              ) : (
-                filteredRequests.map(req => (
-                  <tr key={req.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
-                    <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">
-                      {req.employeeName || getEmpName(req.employeeId)}
-                    </td>
-                    <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                      <span className="font-medium">{req.leaveTypeName || 'Leave'}</span>
-                    </td>
-                    <td className="px-4 py-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                      {req.startDate} → {req.endDate}
-                    </td>
-                    <td className="px-4 py-3 font-mono font-bold text-slate-900 dark:text-white">
-                      {req.daysRequested} d
-                    </td>
-                    <td className="px-4 py-3 text-slate-500 max-w-xs truncate">
-                      {req.reason || '—'}
-                      {req.rejectionReason && (
-                        <div className="text-2xs text-rose-500 italic mt-0.5">
-                          Reason: {req.rejectionReason}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      {renderBadge(req.status)}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {canWrite && req.status === 'pending' && (
-                          <>
-                            <button
-                              onClick={() => handleApprove(req)}
-                              className="px-2.5 py-1 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 font-semibold hover:bg-emerald-100 text-2xs transition-colors flex items-center gap-1"
-                            >
-                              <Check className="w-3 h-3" /> Approve
-                            </button>
-                            <button
-                              onClick={() => {
-                                setRejectingRequest(req);
-                                setRejectReason('');
-                              }}
-                              className="px-2.5 py-1 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-600 font-semibold hover:bg-rose-100 text-2xs transition-colors flex items-center gap-1"
-                            >
-                              <Ban className="w-3 h-3" /> Reject
-                            </button>
-                          </>
-                        )}
-                        {canWrite && req.status !== 'cancelled' && req.status !== 'rejected' && (
-                          <button
-                            onClick={() => handleCancel(req)}
-                            className="px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 text-2xs transition-colors"
+      {/* Requests Table / Mobile Cards */}
+      {isMobileLayout ? (
+        <div className="space-y-3">
+          {filteredRequests.length === 0 ? (
+            <div className="surface p-6 text-center text-xs text-slate-400">
+              No leave requests found matching current filter.
+            </div>
+          ) : (
+            filteredRequests.map(req => (
+              <MobileRecordCard
+                key={req.id}
+                title={req.employeeName || getEmpName(req.employeeId)}
+                subtitle={req.leaveTypeName || 'Leave'}
+                badge={renderBadge(req.status)}
+                amount={`${req.daysRequested} d`}
+                amountLabel="Duration"
+                fields={[
+                  { label: 'Dates', value: `${req.startDate} → ${req.endDate}`, mono: true, fullWidth: true },
+                  ...(req.reason ? [{ label: 'Reason', value: req.reason, fullWidth: true }] : []),
+                  ...(req.rejectionReason
+                    ? [{ label: 'Rejection Note', value: req.rejectionReason, fullWidth: true }]
+                    : []),
+                ]}
+                actions={
+                  canWrite ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {req.status === 'pending' && (
+                        <>
+                          <Button size="sm" variant="emerald" onClick={() => handleApprove(req)} icon={<Check className="w-3 h-3" />}>
+                            Approve
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={() => {
+                              setRejectingRequest(req);
+                              setRejectReason('');
+                            }}
+                            icon={<Ban className="w-3 h-3" />}
                           >
-                            Cancel
-                          </button>
-                        )}
-                      </div>
+                            Reject
+                          </Button>
+                        </>
+                      )}
+                      {req.status !== 'cancelled' && req.status !== 'rejected' && (
+                        <Button size="sm" variant="secondary" onClick={() => handleCancel(req)}>
+                          Cancel
+                        </Button>
+                      )}
+                    </div>
+                  ) : undefined
+                }
+              />
+            ))
+          )}
+        </div>
+      ) : (
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800">
+                <tr>
+                  <th className="px-4 py-3">Employee</th>
+                  <th className="px-4 py-3">Leave Type</th>
+                  <th className="px-4 py-3">Dates</th>
+                  <th className="px-4 py-3">Days</th>
+                  <th className="px-4 py-3">Reason</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredRequests.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                      No leave requests found matching current filter.
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  filteredRequests.map(req => (
+                    <tr key={req.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
+                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">
+                        {req.employeeName || getEmpName(req.employeeId)}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                        <span className="font-medium">{req.leaveTypeName || 'Leave'}</span>
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {req.startDate} → {req.endDate}
+                      </td>
+                      <td className="px-4 py-3 font-mono font-bold text-slate-900 dark:text-white">
+                        {req.daysRequested} d
+                      </td>
+                      <td className="px-4 py-3 text-slate-500 max-w-xs truncate">
+                        {req.reason || '—'}
+                        {req.rejectionReason && (
+                          <div className="text-2xs text-rose-500 italic mt-0.5">
+                            Reason: {req.rejectionReason}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        {renderBadge(req.status)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {canWrite && req.status === 'pending' && (
+                            <>
+                              <button
+                                onClick={() => handleApprove(req)}
+                                className="px-2.5 py-1 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 font-semibold hover:bg-emerald-100 text-2xs transition-colors flex items-center gap-1"
+                              >
+                                <Check className="w-3 h-3" /> Approve
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setRejectingRequest(req);
+                                  setRejectReason('');
+                                }}
+                                className="px-2.5 py-1 rounded bg-rose-50 dark:bg-rose-950/50 text-rose-600 font-semibold hover:bg-rose-100 text-2xs transition-colors flex items-center gap-1"
+                              >
+                                <Ban className="w-3 h-3" /> Reject
+                              </button>
+                            </>
+                          )}
+                          {canWrite && req.status !== 'cancelled' && req.status !== 'rejected' && (
+                            <button
+                              onClick={() => handleCancel(req)}
+                              className="px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 text-2xs transition-colors"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* New Request Modal */}
-      {showRequestModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" aria-label="Leave request" className="modal-themed flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900">
-            <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-                  <Calendar className="h-5 w-5" strokeWidth={1.8} />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-[22px] leading-tight tracking-[0.2px]">Submit Leave Request</h2>
-                  <p className="mt-0.5 text-caption leading-relaxed opacity-80">
-                    Request paid or unpaid absence and route it for approval
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowRequestModal(false)}
-                aria-label="Close"
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-white transition-colors"
+      <ModalShell
+        open={showRequestModal}
+        onClose={() => setShowRequestModal(false)}
+        size="md"
+        variant="sheet"
+        titleId="leave-request-title"
+      >
+        <ModalHeader
+          title="Submit Leave Request"
+          subtitle="Request paid or unpaid absence and route it for approval"
+          icon={<Calendar className="h-5 w-5" strokeWidth={1.8} />}
+          onClose={() => setShowRequestModal(false)}
+          titleId="leave-request-title"
+        />
+        <form onSubmit={handleCreateRequest} className="flex min-h-0 flex-1 flex-col">
+          <ModalBody className="space-y-4 text-body">
+            <div>
+              <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
+                Employee *
+              </label>
+              <select
+                value={newRequest.employeeId}
+                onChange={e => setNewRequest({ ...newRequest, employeeId: e.target.value })}
+                className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
+                required
               >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+                {employees.map(emp => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.firstName} {emp.lastName} ({emp.department})
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <form onSubmit={handleCreateRequest} className="space-y-4 p-5 text-body">
+            <div>
+              <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
+                Leave Type *
+              </label>
+              <select
+                value={newRequest.leaveTypeId}
+                onChange={e => setNewRequest({ ...newRequest, leaveTypeId: e.target.value })}
+                className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
+                required
+              >
+                {types.map(t => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({t.accrualDays} days/yr)
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
-                  Employee *
+                  Start Date *
                 </label>
-                <select
-                  value={newRequest.employeeId}
-                  onChange={e => setNewRequest({ ...newRequest, employeeId: e.target.value })}
+                <input
+                  type="date"
+                  value={newRequest.startDate}
+                  onChange={e => setNewRequest({ ...newRequest, startDate: e.target.value })}
                   className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
                   required
-                >
-                  {employees.map(emp => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.firstName} {emp.lastName} ({emp.department})
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
 
               <div>
                 <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
-                  Leave Type *
+                  End Date *
                 </label>
-                <select
-                  value={newRequest.leaveTypeId}
-                  onChange={e => setNewRequest({ ...newRequest, leaveTypeId: e.target.value })}
+                <input
+                  type="date"
+                  value={newRequest.endDate}
+                  onChange={e => setNewRequest({ ...newRequest, endDate: e.target.value })}
                   className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
                   required
-                >
-                  {types.map(t => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({t.accrualDays} days/yr)
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
+            </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
-                    Start Date *
-                  </label>
-                  <input
-                    type="date"
-                    value={newRequest.startDate}
-                    onChange={e => setNewRequest({ ...newRequest, startDate: e.target.value })}
-                    className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
-                    required
-                  />
-                </div>
+            <div>
+              <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
+                Working Days Requested *
+              </label>
+              <input
+                type="number"
+                min={0.5}
+                step={0.5}
+                value={newRequest.daysRequested}
+                onChange={e => setNewRequest({ ...newRequest, daysRequested: Number(e.target.value) })}
+                className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
+                required
+              />
+            </div>
 
-                <div>
-                  <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
-                    End Date *
-                  </label>
-                  <input
-                    type="date"
-                    value={newRequest.endDate}
-                    onChange={e => setNewRequest({ ...newRequest, endDate: e.target.value })}
-                    className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
-                    required
-                  />
-                </div>
-              </div>
+            <div>
+              <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
+                Reason / Handover Note
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Reason for absence or coverage details..."
+                value={newRequest.reason}
+                onChange={e => setNewRequest({ ...newRequest, reason: e.target.value })}
+                className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
+              />
+            </div>
+          </ModalBody>
 
+          <ModalFooter
+            left={<span className="modal-status">Approval is routed to the reporting line</span>}
+            onCancel={() => setShowRequestModal(false)}
+            submitLabel="Submit Request"
+          />
+        </form>
+      </ModalShell>
+
+      {/* Reject Modal */}
+      <ModalShell
+        open={!!rejectingRequest}
+        onClose={() => setRejectingRequest(null)}
+        size="sm"
+        variant="sheet"
+        titleId="reject-leave-title"
+      >
+        <ModalHeader
+          title="Reject Leave Request"
+          subtitle={rejectingRequest ? `Record a reason for ${rejectingRequest.employeeName}` : undefined}
+          icon={<Ban className="h-5 w-5" strokeWidth={1.8} />}
+          onClose={() => setRejectingRequest(null)}
+          titleId="reject-leave-title"
+        />
+        <form onSubmit={handleConfirmReject} className="flex min-h-0 flex-1 flex-col">
+          <ModalBody className="space-y-4 text-body">
+            <textarea
+              rows={3}
+              placeholder="State the operational reason, for example conflicting leave dates…"
+              value={rejectReason}
+              onChange={e => setRejectReason(e.target.value)}
+              className="app-input"
+              required
+            />
+          </ModalBody>
+          <ModalFooter
+            left={<span className="modal-status">The employee is notified</span>}
+            onCancel={() => setRejectingRequest(null)}
+            submitLabel="Confirm Rejection"
+            tone="rose"
+          />
+        </form>
+      </ModalShell>
+
+      {/* New Type Modal */}
+      <ModalShell
+        open={showTypeModal}
+        onClose={() => setShowTypeModal(false)}
+        size="sm"
+        variant="sheet"
+        titleId="add-leave-type-title"
+      >
+        <ModalHeader
+          title="Add Leave Type"
+          subtitle="Define an absence category with accrual and carry-forward rules"
+          icon={<FileText className="h-5 w-5" strokeWidth={1.8} />}
+          onClose={() => setShowTypeModal(false)}
+          titleId="add-leave-type-title"
+        />
+        <form onSubmit={handleCreateType} className="flex min-h-0 flex-1 flex-col">
+          <ModalBody className="space-y-4 text-body">
+            <div>
+              <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
+                Code *
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. SICK, STUDY, MATERNITY"
+                value={newType.code}
+                onChange={e => setNewType({ ...newType, code: e.target.value })}
+                className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white font-mono uppercase"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
+                Name *
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Paid Sick Leave"
+                value={newType.name}
+                onChange={e => setNewType({ ...newType, name: e.target.value })}
+                className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
+                required
+              />
+            </div>
+
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3">
               <div>
                 <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
-                  Working Days Requested *
+                  Accrual Days/Yr
                 </label>
                 <input
                   type="number"
-                  min={0.5}
-                  step={0.5}
-                  value={newRequest.daysRequested}
-                  onChange={e => setNewRequest({ ...newRequest, daysRequested: Number(e.target.value) })}
+                  min={0}
+                  value={newType.accrualDays}
+                  onChange={e => setNewType({ ...newType, accrualDays: Number(e.target.value) })}
                   className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
-                  required
                 />
               </div>
 
               <div>
                 <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
-                  Reason / Handover Note
+                  Max Carry Fwd
                 </label>
-                <textarea
-                  rows={2}
-                  placeholder="Reason for absence or coverage details..."
-                  value={newRequest.reason}
-                  onChange={e => setNewRequest({ ...newRequest, reason: e.target.value })}
+                <input
+                  type="number"
+                  min={0}
+                  value={newType.maxCarryForward}
+                  onChange={e => setNewType({ ...newType, maxCarryForward: Number(e.target.value) })}
                   className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
                 />
               </div>
-
-              <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-white/10">
-                <span className="modal-status">Approval is routed to the reporting line</span>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowRequestModal(false)}
-                    className="btn btn-secondary modal-btn-secondary"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="btn modal-btn-primary"
-                  >
-                    Submit Request
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Reject Modal */}
-      {rejectingRequest && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" aria-label="Leave dialog" className="modal-themed flex max-h-[92vh] w-full max-w-sm flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900">
-            <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-                  <Ban className="h-5 w-5" strokeWidth={1.8} />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-[22px] leading-tight tracking-[0.2px]">Reject Leave Request</h2>
-                  <p className="mt-0.5 text-caption leading-relaxed opacity-80">
-                    Record a reason for {rejectingRequest.employeeName}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setRejectingRequest(null)}
-                aria-label="Close"
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-white transition-colors"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
             </div>
 
-            <form onSubmit={handleConfirmReject} className="space-y-4 p-5 text-body">
-              <textarea
-                rows={3}
-                placeholder="State the operational reason, for example conflicting leave dates…"
-                value={rejectReason}
-                onChange={e => setRejectReason(e.target.value)}
-                className="app-input"
-                required
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="checkbox"
+                id="isPaidCheck"
+                checked={newType.isPaid}
+                onChange={e => setNewType({ ...newType, isPaid: e.target.checked })}
+                className="rounded text-indigo-600"
               />
-
-              <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-white/10">
-                <span className="modal-status">The employee is notified</span>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setRejectingRequest(null)}
-                    className="btn btn-secondary modal-btn-secondary"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="btn modal-btn-danger"
-                  >
-                    Confirm Rejection
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* New Type Modal */}
-      {showTypeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" aria-label="Leave dialog" className="modal-themed flex max-h-[92vh] w-full max-w-sm flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900">
-            <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-                  <FileText className="h-5 w-5" strokeWidth={1.8} />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-[22px] leading-tight tracking-[0.2px]">Add Leave Type</h2>
-                  <p className="mt-0.5 text-caption leading-relaxed opacity-80">
-                    Define an absence category with accrual and carry-forward rules
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowTypeModal(false)}
-                aria-label="Close"
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-white transition-colors"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              <label htmlFor="isPaidCheck" className="text-slate-700 dark:text-slate-300">
+                Fully paid absence
+              </label>
             </div>
+          </ModalBody>
 
-            <form onSubmit={handleCreateType} className="space-y-4 p-5 text-body">
-              <div>
-                <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
-                  Code *
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. SICK, STUDY, MATERNITY"
-                  value={newType.code}
-                  onChange={e => setNewType({ ...newType, code: e.target.value })}
-                  className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white font-mono uppercase"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
-                  Name *
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Paid Sick Leave"
-                  value={newType.name}
-                  onChange={e => setNewType({ ...newType, name: e.target.value })}
-                  className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
-                  required
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
-                    Accrual Days/Yr
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={newType.accrualDays}
-                    onChange={e => setNewType({ ...newType, accrualDays: Number(e.target.value) })}
-                    className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
-                    Max Carry Fwd
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={newType.maxCarryForward}
-                    onChange={e => setNewType({ ...newType, maxCarryForward: Number(e.target.value) })}
-                    className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="isPaidCheck"
-                  checked={newType.isPaid}
-                  onChange={e => setNewType({ ...newType, isPaid: e.target.checked })}
-                  className="rounded text-indigo-600"
-                />
-                <label htmlFor="isPaidCheck" className="text-slate-700 dark:text-slate-300">
-                  Fully paid absence
-                </label>
-              </div>
-
-              <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-white/10">
-                <span className="modal-status">Available to new leave requests</span>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowTypeModal(false)}
-                    className="btn btn-secondary modal-btn-secondary"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="btn modal-btn-primary"
-                  >
-                    Create Leave Type
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+          <ModalFooter
+            left={<span className="modal-status">Available to new leave requests</span>}
+            onCancel={() => setShowTypeModal(false)}
+            submitLabel="Create Leave Type"
+          />
+        </form>
+      </ModalShell>
     </div>
   );
 };

@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CalendarClock, Plus, RefreshCw, Truck, User } from 'lucide-react';
 import { deliveryApi, DeliverySchedule, Driver, Vehicle } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
-import { InlineAlert, Panel, StatusBadge } from '../common/ui';
+import { InlineAlert, MobileRecordCard, Panel, StatusBadge } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 /**
  * WS-5 D1 / D3 — scheduling with conflict detection.
@@ -11,6 +12,8 @@ import { InlineAlert, Panel, StatusBadge } from '../common/ui';
  * overlapping window (409), so a double-booking cannot be saved from here.
  */
 export const DeliveryScheduling: React.FC = () => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const { triggerShortcutNotice } = useAccounting();
   const [schedules, setSchedules] = useState<DeliverySchedule[]>([]);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
@@ -94,7 +97,7 @@ export const DeliveryScheduling: React.FC = () => {
         </button>
       }
     >
-      <div className="grid gap-3 sm:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2 min-[900px]:grid-cols-5">
         <label className="block text-xs">
           <span className="font-semibold text-slate-700 dark:text-slate-300">Delivery note</span>
           <input
@@ -167,6 +170,27 @@ export const DeliveryScheduling: React.FC = () => {
       <div className="mt-4">
         {schedules.length === 0 ? (
           <InlineAlert tone="info">No deliveries scheduled yet.</InlineAlert>
+        ) : isMobileLayout ? (
+          <div className="record-card-list">
+            {schedules.map(s => (
+              <MobileRecordCard
+                key={s.id}
+                title={`Delivery Note #${s.deliveryNoteId}`}
+                subtitle={`${s.scheduledDate}${s.timeWindow ? ` · ${s.timeWindow}` : ' · No time window'}`}
+                badge={
+                  <StatusBadge
+                    tone={s.status === 'delivered' ? 'success' : s.status === 'failed' ? 'danger' : 'info'}
+                  >
+                    {s.status}
+                  </StatusBadge>
+                }
+                fields={[
+                  { label: 'Vehicle', value: s.assignedVehicleId ? vehicleLabel.get(s.assignedVehicleId) || '—' : 'Unassigned' },
+                  { label: 'Driver', value: s.assignedDriverId ? driverLabel.get(s.assignedDriverId) || '—' : 'Unassigned' },
+                ]}
+              />
+            ))}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table">

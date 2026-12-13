@@ -473,7 +473,7 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
       onClose={close}
       size="3xl"
       titleId="pay-bills-modal-title"
-      className="!max-w-[920px]"
+      className="min-[600px]:!max-w-[920px]"
     >
       <ModalHeader
         title="Pay Supplier Bills"
@@ -516,8 +516,8 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
             </p>
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto p-5">
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 min-[600px]:p-5">
+            <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_320px]">
               {/* Left Form Column — mirrors ReceivePaymentModal */}
               <div className="space-y-3">
                 <div>
@@ -579,7 +579,7 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
                   <div>
                     <label htmlFor="pay-bills-date" className="app-label">
                       Payment date <span className="text-rose-600">*</span>
@@ -624,7 +624,7 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
                   <div
                     role="radiogroup"
                     aria-label="Supplier payment method"
-                    className="mt-1 grid grid-cols-2 gap-1.5 sm:grid-cols-3"
+                    className="mt-1 grid grid-cols-2 gap-1.5 min-[600px]:grid-cols-3"
                   >
                     {PAYMENT_METHOD_OPTIONS.map(opt => {
                       const Icon = opt.icon;
@@ -654,7 +654,7 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
                   <div>
                     <label htmlFor="pay-bills-reference" className="app-label">
                       {currentMethodMeta.refLabel}
@@ -788,7 +788,7 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
               </div>
 
               {/* Right Allocation & Disbursement Preview Column — mirrors ReceivePaymentModal */}
-              <div className="modal-paper space-y-2.5 p-3.5 text-caption lg:sticky lg:top-0 lg:self-start">
+              <div className="modal-paper space-y-2.5 p-3.5 text-caption min-[900px]:sticky min-[900px]:top-0 min-[900px]:self-start">
                 <div className="modal-section-title">
                   <span>Allocation &amp; disbursement preview</span>
                 </div>
@@ -972,17 +972,17 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
           </div>
         )}
 
-        <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+        <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 min-[600px]:px-[22px] py-3.5 dark:border-white/10">
           <span className="modal-status">
             {checkedCount > 0
               ? `${formatCurrency(totalAllocated, displayCurrency)} · ${checkedCount} bill${checkedCount === 1 ? '' : 's'} selected · ${paymentMethod}`
               : 'Select a supplier and at least one open bill'}
           </span>
-          <div className="flex items-center gap-2.5">
+          <div className="flex w-full min-[600px]:w-auto items-center gap-2.5">
             <button
               type="button"
               onClick={close}
-              className="btn btn-secondary modal-btn-secondary"
+              className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial"
             >
               Cancel
             </button>
@@ -990,7 +990,7 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
               type="submit"
               form="pay-bills-form"
               disabled={!canSubmit || submitting}
-              className="btn modal-btn-primary"
+              className="btn modal-btn-primary flex-1 min-[600px]:flex-initial"
             >
               <Save className="h-3.5 w-3.5" />
               {submitting ? 'Disbursing…' : 'Record bill payment'}

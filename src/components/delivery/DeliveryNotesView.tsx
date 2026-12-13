@@ -20,7 +20,8 @@ import {
   Printer,
   ShieldAlert,
 } from 'lucide-react';
-import { PageHeader } from '../common/ui';
+import { MobileRecordCard, ModalBody, ModalHeader, ModalShell, PageHeader, PageShell } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { deliveryApi, Driver, GpsReadingPayload, Vehicle } from '../../services/v2Api';
 import { commercialApi } from '../../services/commercialApi';
 import { useAccounting } from '../../context/AccountingContext';
@@ -98,6 +99,8 @@ interface DeliveryNote {
 }
 
 export const DeliveryNotesView: React.FC = () => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const { customers, triggerShortcutNotice } = useAccounting();
   const { activeCompany, hasPermission } = useAuth();
   const companyId = activeCompany?.id ?? 1;
@@ -692,25 +695,17 @@ export const DeliveryNotesView: React.FC = () => {
 
       {/* Assign Driver & Vehicle Modal */}
       {assignModalNote && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" aria-label="Assign Driver and Vehicle" className="modal-themed flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900">
-            <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-                  <UserCheck className="h-5 w-5" />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-[20px] leading-tight">Assign Driver &amp; Vehicle</h2>
-                  <p className="mt-0.5 text-caption opacity-85">
-                    {assignModalNote.deliveryNumber} — status remains Prepared until dispatched
-                  </p>
-                </div>
-              </div>
-              <button type="button" onClick={() => setAssignModalNote(null)} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-[9px] text-white">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleAssignSubmit} className="space-y-4 p-5 text-body">
+        <ModalShell open onClose={() => setAssignModalNote(null)} titleId="assign-dn-modal-title" size="md">
+          <ModalHeader
+            titleId="assign-dn-modal-title"
+            title="Assign Driver & Vehicle"
+            subtitle={`${assignModalNote.deliveryNumber} — status remains Prepared until dispatched`}
+            icon={<UserCheck className="h-5 w-5" />}
+            tone="brand"
+            onClose={() => setAssignModalNote(null)}
+          />
+          <ModalBody>
+            <form id="assign-dn-form" onSubmit={handleAssignSubmit} className="space-y-4 text-body">
               <div>
                 <label className="app-label">Assigned Driver</label>
                 <select
@@ -751,38 +746,30 @@ export const DeliveryNotesView: React.FC = () => {
                   placeholder="Optional loading or gate instructions"
                 />
               </div>
-              <div className="modal-foot flex items-center justify-end gap-2.5 border-t border-slate-200 pt-3 dark:border-white/10">
-                <button type="button" onClick={() => setAssignModalNote(null)} className="btn btn-secondary modal-btn-secondary">Cancel</button>
-                <button type="submit" disabled={assignSaving} className="btn modal-btn-primary">
-                  {assignSaving ? 'Saving…' : 'Save Assignment'}
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
+          </ModalBody>
+          <footer className="modal-foot flex items-center justify-end gap-2.5">
+            <button type="button" onClick={() => setAssignModalNote(null)} className="btn btn-secondary modal-btn-secondary">Cancel</button>
+            <button type="submit" form="assign-dn-form" disabled={assignSaving} className="btn modal-btn-primary">
+              {assignSaving ? 'Saving…' : 'Save Assignment'}
+            </button>
+          </footer>
+        </ModalShell>
       )}
 
       {/* Dispatch Confirmation Modal */}
       {dispatchModalNote && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" aria-label="Confirm Dispatch" className="modal-themed flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900">
-            <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-                  <Send className="h-5 w-5" />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-[20px] leading-tight">Start Delivery / Dispatch</h2>
-                  <p className="mt-0.5 text-caption opacity-85">
-                    Confirm departure for {dispatchModalNote.deliveryNumber} (Prepared → In Transit)
-                  </p>
-                </div>
-              </div>
-              <button type="button" onClick={() => setDispatchModalNote(null)} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-[9px] text-white">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleDispatchSubmit} className="space-y-4 p-5 text-body">
+        <ModalShell open onClose={() => setDispatchModalNote(null)} titleId="dispatch-dn-modal-title" size="md">
+          <ModalHeader
+            titleId="dispatch-dn-modal-title"
+            title="Start Delivery / Dispatch"
+            subtitle={`Confirm departure for ${dispatchModalNote.deliveryNumber} (Prepared → In Transit)`}
+            icon={<Send className="h-5 w-5" />}
+            tone="brand"
+            onClose={() => setDispatchModalNote(null)}
+          />
+          <ModalBody>
+            <form id="dispatch-dn-form" onSubmit={handleDispatchSubmit} className="space-y-4 text-body">
               <div className="modal-paper p-3 text-xs space-y-1">
                 <div className="font-semibold text-slate-900 dark:text-white">
                   {getCustomerName(dispatchModalNote.customerId, dispatchModalNote.customerName)}
@@ -830,38 +817,30 @@ export const DeliveryNotesView: React.FC = () => {
                 />
                 Capture departure GPS location if available
               </label>
-              <div className="modal-foot flex items-center justify-end gap-2.5 border-t border-slate-200 pt-3 dark:border-white/10">
-                <button type="button" onClick={() => setDispatchModalNote(null)} className="btn btn-secondary modal-btn-secondary">Cancel</button>
-                <button type="submit" disabled={dispatchSaving} className="btn modal-btn-primary">
-                  {dispatchSaving ? 'Dispatching…' : 'Confirm Dispatch'}
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
+          </ModalBody>
+          <footer className="modal-foot flex items-center justify-end gap-2.5">
+            <button type="button" onClick={() => setDispatchModalNote(null)} className="btn btn-secondary modal-btn-secondary">Cancel</button>
+            <button type="submit" form="dispatch-dn-form" disabled={dispatchSaving} className="btn modal-btn-primary">
+              {dispatchSaving ? 'Dispatching…' : 'Confirm Dispatch'}
+            </button>
+          </footer>
+        </ModalShell>
       )}
 
       {/* Unsuccessful Delivery Attempt Modal */}
       {attemptModalNote && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" aria-label="Record Delivery Attempt" className="modal-themed flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900">
-            <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-                  <AlertTriangle className="h-5 w-5" />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-[20px] leading-tight">Record Unsuccessful Attempt</h2>
-                  <p className="mt-0.5 text-caption opacity-85">
-                    {attemptModalNote.deliveryNumber} remains In Transit for redelivery
-                  </p>
-                </div>
-              </div>
-              <button type="button" onClick={() => setAttemptModalNote(null)} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-[9px] text-white">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleRecordAttemptSubmit} className="space-y-4 p-5 text-body">
+        <ModalShell open onClose={() => setAttemptModalNote(null)} titleId="attempt-dn-modal-title" size="md">
+          <ModalHeader
+            titleId="attempt-dn-modal-title"
+            title="Record Unsuccessful Attempt"
+            subtitle={`${attemptModalNote.deliveryNumber} remains In Transit for redelivery`}
+            icon={<AlertTriangle className="h-5 w-5" />}
+            tone="amber"
+            onClose={() => setAttemptModalNote(null)}
+          />
+          <ModalBody>
+            <form id="attempt-dn-form" onSubmit={handleRecordAttemptSubmit} className="space-y-4 text-body">
               <div>
                 <label className="app-label">Attempt Outcome</label>
                 <select
@@ -907,38 +886,30 @@ export const DeliveryNotesView: React.FC = () => {
                 />
                 Attach current GPS coordinates at attempt site
               </label>
-              <div className="modal-foot flex items-center justify-end gap-2.5 border-t border-slate-200 pt-3 dark:border-white/10">
-                <button type="button" onClick={() => setAttemptModalNote(null)} className="btn btn-secondary modal-btn-secondary">Cancel</button>
-                <button type="submit" disabled={attemptSaving} className="btn modal-btn-primary">
-                  {attemptSaving ? 'Recording…' : 'Log Delivery Attempt'}
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
+          </ModalBody>
+          <footer className="modal-foot flex items-center justify-end gap-2.5">
+            <button type="button" onClick={() => setAttemptModalNote(null)} className="btn btn-secondary modal-btn-secondary">Cancel</button>
+            <button type="submit" form="attempt-dn-form" disabled={attemptSaving} className="btn modal-btn-primary">
+              {attemptSaving ? 'Recording…' : 'Log Delivery Attempt'}
+            </button>
+          </footer>
+        </ModalShell>
       )}
 
       {/* Reasoned Cancellation Modal */}
       {cancelModalNote && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" aria-label="Cancel Delivery Note" className="modal-themed flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900">
-            <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-                  <Ban className="h-5 w-5" />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-[20px] leading-tight">Cancel Delivery Note</h2>
-                  <p className="mt-0.5 text-caption opacity-85">
-                    {cancelModalNote.deliveryNumber} · Reason is logged permanently
-                  </p>
-                </div>
-              </div>
-              <button type="button" onClick={() => setCancelModalNote(null)} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-[9px] text-white">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleCancelSubmit} className="space-y-4 p-5 text-body">
+        <ModalShell open onClose={() => setCancelModalNote(null)} titleId="cancel-dn-modal-title" size="md">
+          <ModalHeader
+            titleId="cancel-dn-modal-title"
+            title="Cancel Delivery Note"
+            subtitle={`${cancelModalNote.deliveryNumber} · Reason is logged permanently`}
+            icon={<Ban className="h-5 w-5" />}
+            tone="rose"
+            onClose={() => setCancelModalNote(null)}
+          />
+          <ModalBody>
+            <form id="cancel-dn-form" onSubmit={handleCancelSubmit} className="space-y-4 text-body">
               {cancelModalNote.status === 'in_transit' && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
                   Cancelling an <strong>In Transit</strong> dispatch requires supervisor authorisation and records a permanent audit entry.
@@ -958,15 +929,15 @@ export const DeliveryNotesView: React.FC = () => {
                   className="app-input"
                 />
               </div>
-              <div className="modal-foot flex items-center justify-end gap-2.5 border-t border-slate-200 pt-3 dark:border-white/10">
-                <button type="button" onClick={() => setCancelModalNote(null)} className="btn btn-secondary modal-btn-secondary">Back</button>
-                <button type="submit" disabled={cancelSaving} className="btn bg-rose-600 hover:bg-rose-500 text-white">
-                  {cancelSaving ? 'Cancelling…' : 'Confirm Cancellation'}
-                </button>
-              </div>
             </form>
-          </div>
-        </div>
+          </ModalBody>
+          <footer className="modal-foot flex items-center justify-end gap-2.5">
+            <button type="button" onClick={() => setCancelModalNote(null)} className="btn btn-secondary modal-btn-secondary">Back</button>
+            <button type="submit" form="cancel-dn-form" disabled={cancelSaving} className="btn bg-rose-600 hover:bg-rose-500 text-white">
+              {cancelSaving ? 'Cancelling…' : 'Confirm Cancellation'}
+            </button>
+          </footer>
+        </ModalShell>
       )}
     </>
   );
@@ -1031,44 +1002,42 @@ export const DeliveryNotesView: React.FC = () => {
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <PageHeader
-          title="Delivery & Dispatch Management"
-          subtitle="Manage Prepared dispatches, In Transit tracking, GPS-verified Proof of Delivery (POD), and offline field sync."
-          icon={<Truck className="h-5 w-5" />}
-        />
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => void loadData()}
-            disabled={loading}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
-            title="Refresh list"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-          {canWrite && (
-            <>
-              <button
-                onClick={openFromInvoiceModal}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs shadow-sm transition-all"
-              >
-                <FileText className="w-4 h-4" />
-                <span>From Invoice</span>
-              </button>
-              <button
-                onClick={() => setShowCreateModal(true)}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-sm transition-all"
-              >
-                <Plus className="w-4 h-4" />
-                <span>New Delivery Note</span>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Delivery & Dispatch Management"
+        subtitle="Manage Prepared dispatches, In Transit tracking, GPS-verified Proof of Delivery (POD), and offline field sync."
+        icon={<Truck className="h-5 w-5" />}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => void loadData()}
+              disabled={loading}
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+              title="Refresh list"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            {canWrite && (
+              <>
+                <button
+                  onClick={openFromInvoiceModal}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs shadow-sm transition-all whitespace-nowrap"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>From Invoice</span>
+                </button>
+                <button
+                  onClick={() => setShowCreateModal(true)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-sm transition-all whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>New Delivery Note</span>
+                </button>
+              </>
+            )}
+          </div>
+        }
+      />
 
       {/* Offline Queue & Sync Status Banner */}
       {(!isOnline || pendingOps.length > 0 || failedOps.length > 0) && (
@@ -1135,7 +1104,7 @@ export const DeliveryNotesView: React.FC = () => {
       )}
 
       {/* KPI Cards — PrimeERPsystem Rounding Analytics card design */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+      <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
         {[
           {
             label: 'Prepared',
@@ -1205,31 +1174,33 @@ export const DeliveryNotesView: React.FC = () => {
 
       {/* Filter Tabs & Search */}
       <div className="surface overflow-hidden">
-        <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
-          <div className="flex flex-nowrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs font-medium w-fit shrink-0">
-            {[
-              { id: 'all', label: `All (${mergedNotes.length})` },
-              { id: 'prepared', label: `Prepared (${preparedCount})` },
-              { id: 'in_transit', label: `In Transit (${inTransitCount})` },
-              { id: 'delivered', label: `Delivered (${deliveredCount})` },
-              { id: 'cancelled', label: `Cancelled (${cancelledCount})` },
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setFilterStatus(tab.id)}
-                className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap ${
-                  filterStatus === tab.id
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+        <div className="register-toolbar justify-between gap-3">
+          <div className="max-w-full overflow-x-auto">
+            <div className="flex flex-nowrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs font-medium w-fit shrink-0">
+              {[
+                { id: 'all', label: `All (${mergedNotes.length})` },
+                { id: 'prepared', label: `Prepared (${preparedCount})` },
+                { id: 'in_transit', label: `In Transit (${inTransitCount})` },
+                { id: 'delivered', label: `Delivered (${deliveredCount})` },
+                { id: 'cancelled', label: `Cancelled (${cancelledCount})` },
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  onClick={() => setFilterStatus(tab.id)}
+                  className={`px-3 py-1.5 rounded-md transition-colors whitespace-nowrap ${
+                    filterStatus === tab.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="flex min-w-0 flex-nowrap items-center gap-2">
-            <div className="relative w-64 min-w-44">
+          <div className="flex w-full min-w-0 flex-col gap-2 min-[600px]:w-auto min-[600px]:flex-row min-[600px]:items-center">
+            <div className="relative w-full min-[600px]:w-64">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -1250,7 +1221,7 @@ export const DeliveryNotesView: React.FC = () => {
                 </button>
               )}
             </div>
-            <div className="w-40 min-w-28">
+            <div className="w-full min-[600px]:w-44">
               <select
                 aria-label="Sort delivery notes"
                 value={sortBy}
@@ -1266,6 +1237,124 @@ export const DeliveryNotesView: React.FC = () => {
           </div>
         </div>
 
+        {isMobileLayout ? (
+          <div className="record-card-list">
+            {filteredNotes.length === 0 ? (
+              <div className="px-4 py-10 text-center text-xs text-slate-500">
+                No delivery notes found matching current filters.
+              </div>
+            ) : (
+              filteredNotes.map(note => {
+                const address = getCustomerAddress(note);
+                const pod = note.podSummary;
+                const actionButtons = (
+                  <div className="flex flex-wrap items-center gap-1.5" onClick={e => e.stopPropagation()}>
+                    {canAssign && note.status === 'prepared' && (
+                      <button
+                        onClick={() => openAssignModal(note)}
+                        className="px-2.5 py-1.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold hover:bg-slate-200 text-2xs transition-colors"
+                      >
+                        Assign
+                      </button>
+                    )}
+                    {canWrite && note.status === 'prepared' && (
+                      <button
+                        onClick={() => openDispatchModal(note)}
+                        className="px-2.5 py-1.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 font-semibold hover:bg-blue-100 text-2xs transition-colors"
+                      >
+                        Start Delivery
+                      </button>
+                    )}
+                    {canWrite && note.status === 'in_transit' && (
+                      <>
+                        <button
+                          onClick={() => setPodConfirmNote(note)}
+                          className="px-2.5 py-1.5 rounded bg-emerald-600 text-white font-semibold hover:bg-emerald-500 text-2xs transition-colors"
+                        >
+                          Confirm Delivery
+                        </button>
+                        <button
+                          onClick={() => openAttemptModal(note)}
+                          className="px-2.5 py-1.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-semibold hover:bg-amber-100 text-2xs transition-colors"
+                        >
+                          Failed Attempt
+                        </button>
+                        <button
+                          onClick={() => void handleRecordTransitGps(note)}
+                          title="Log current transit GPS coordinate"
+                          className="p-1.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 transition-colors"
+                        >
+                          <Navigation className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                    {note.status === 'delivered' && (
+                      <button
+                        onClick={() =>
+                          void printVerifiedBackendDocument('delivery_note', note.id).catch(err =>
+                            triggerShortcutNotice(err?.message || 'Unable to print POD', 'error')
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold hover:bg-slate-200 text-2xs transition-colors"
+                      >
+                        <Printer className="h-3 w-3" />
+                        Print POD
+                      </button>
+                    )}
+                    {canWrite &&
+                      (note.status === 'prepared' ||
+                        (note.status === 'in_transit' && canCancelInTransit)) && (
+                        <button
+                          onClick={() => openCancelModal(note)}
+                          className="px-2.5 py-1.5 rounded hover:bg-rose-50 dark:hover:bg-rose-950/50 text-rose-600 font-semibold text-2xs transition-colors"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                  </div>
+                );
+                return (
+                  <MobileRecordCard
+                    key={note.id}
+                    title={note.deliveryNumber}
+                    subtitle={`${getCustomerName(note.customerId, note.customerName)}${address ? ` · ${address}` : ''}`}
+                    onClick={() => openNoteWorkspace(note.id)}
+                    badge={
+                      <div className="flex flex-wrap items-center gap-1">
+                        {renderStatusBadge(note.status)}
+                        {note.localPendingSync || note.syncStatus === 'pending_offline_sync' ? (
+                          <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                            <WifiOff className="h-2.5 w-2.5" /> Pending Sync
+                          </span>
+                        ) : null}
+                      </div>
+                    }
+                    fields={[
+                      { label: 'Dispatch', value: note.dispatchDate },
+                      { label: 'Driver', value: note.driverName || 'Unassigned' },
+                      { label: 'Vehicle', value: note.vehicleReg || '—' },
+                      {
+                        label: 'POD / Outcome',
+                        value:
+                          note.status === 'delivered'
+                            ? note.recipientName || pod?.recipientName || 'Signed'
+                            : note.status === 'cancelled'
+                            ? note.cancellationReason || 'Cancelled'
+                            : 'Awaiting POD',
+                      },
+                    ]}
+                    footerMeta={
+                      [note.invoiceNumber ? `Inv ${note.invoiceNumber}` : null, note.salesOrderNumber ? `SO ${note.salesOrderNumber}` : null]
+                        .filter(Boolean)
+                        .join(' · ') || undefined
+                    }
+                    actions={actionButtons}
+                  />
+                );
+              })
+            )}
+          </div>
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
@@ -1274,7 +1363,7 @@ export const DeliveryNotesView: React.FC = () => {
                 <th className="px-4 py-3">Customer &amp; Address</th>
                 <th className="px-4 py-3">Dispatch / Transit</th>
                 <th className="px-4 py-3">Driver / Vehicle</th>
-                <th className="px-4 py-3">POD / Location / Outcome</th>
+                <th className="px-4 py-3 hidden min-[900px]:table-cell">POD / Location / Outcome</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
@@ -1306,7 +1395,7 @@ export const DeliveryNotesView: React.FC = () => {
                         )}
                       </td>
 
-                      <td className="px-4 py-3 align-top">
+                      <td className="px-4 py-3 align-top hidden min-[900px]:table-cell">
                         <div className="font-semibold text-slate-900 dark:text-slate-100">
                           {getCustomerName(note.customerId, note.customerName)}
                         </div>
@@ -1470,36 +1559,23 @@ export const DeliveryNotesView: React.FC = () => {
             </tbody>
           </table>
         </div>
+        )}
       </div>
 
       {/* Create Delivery Note Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" aria-label="Delivery note" className="modal-themed flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900">
-            <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-                  <Truck className="h-5 w-5" strokeWidth={1.8} />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-[22px] leading-tight tracking-[0.2px]">New Delivery Note</h2>
-                  <p className="mt-0.5 text-caption leading-relaxed opacity-80">
-                    Create a Prepared delivery note for dispatch and signed proof of delivery
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(false)}
-                aria-label="Close"
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-white transition-colors"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateNote} className="space-y-4 overflow-y-auto p-5 text-body">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <ModalShell open onClose={() => setShowCreateModal(false)} titleId="create-dn-modal-title" size="xl">
+          <ModalHeader
+            titleId="create-dn-modal-title"
+            title="New Delivery Note"
+            subtitle="Create a Prepared delivery note for dispatch and signed proof of delivery"
+            icon={<Truck className="h-5 w-5" />}
+            tone="brand"
+            onClose={() => setShowCreateModal(false)}
+          />
+          <ModalBody>
+            <form id="create-dn-form" onSubmit={handleCreateNote} className="space-y-4 text-body">
+              <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
                     Customer *
@@ -1567,7 +1643,7 @@ export const DeliveryNotesView: React.FC = () => {
                   </select>
                 </div>
 
-                <div className="sm:col-span-2">
+                <div className="min-[600px]:col-span-2">
                   <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">
                     Delivery Address (optional override)
                   </label>
@@ -1595,13 +1671,13 @@ export const DeliveryNotesView: React.FC = () => {
                 </div>
 
                 {newNote.lines.map((line, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
+                  <div key={idx} className="flex flex-wrap items-center gap-2">
                     <input
                       type="text"
                       placeholder="Item description (e.g. Exam papers batch A)"
                       value={line.description}
                       onChange={e => updateLine(idx, 'description', e.target.value)}
-                      className="flex-1 p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
+                      className="min-w-0 flex-1 p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
                       required
                     />
                     <input
@@ -1638,49 +1714,43 @@ export const DeliveryNotesView: React.FC = () => {
                   className="w-full p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-850 text-slate-900 dark:text-white"
                 />
               </div>
-
-              <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-white/10">
-                <span className="modal-status">{newNote.lines.length} line{newNote.lines.length === 1 ? '' : 's'} to dispatch</span>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowCreateModal(false)}
-                    className="btn btn-secondary modal-btn-secondary"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="btn modal-btn-primary"
-                  >
-                    Create Delivery Note
-                  </button>
-                </div>
-              </div>
             </form>
-          </div>
-        </div>
+          </ModalBody>
+          <footer className="modal-foot flex flex-wrap items-center justify-between gap-3">
+            <span className="modal-status">{newNote.lines.length} line{newNote.lines.length === 1 ? '' : 's'} to dispatch</span>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowCreateModal(false)}
+                className="btn btn-secondary modal-btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="create-dn-form"
+                className="btn modal-btn-primary"
+              >
+                Create Delivery Note
+              </button>
+            </div>
+          </footer>
+        </ModalShell>
       )}
 
       {/* Create From Invoice Modal */}
       {showFromInvoiceModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" aria-label="Create delivery note from invoice" className="modal-themed flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900">
-            <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-              <div className="flex min-w-0 items-start gap-3">
-                <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-                  <FileText className="h-5 w-5" strokeWidth={1.8} />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-[22px] leading-tight tracking-[0.2px]">Generate Delivery Note</h2>
-                  <p className="mt-0.5 text-caption leading-relaxed opacity-80">Create a prepared delivery note from an existing invoice.</p>
-                </div>
-              </div>
-              <button type="button" onClick={() => setShowFromInvoiceModal(false)} aria-label="Close" className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-white transition-colors">
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateFromInvoice} className="space-y-4 p-5 text-body">
+        <ModalShell open onClose={() => setShowFromInvoiceModal(false)} titleId="from-inv-dn-modal-title" size="lg">
+          <ModalHeader
+            titleId="from-inv-dn-modal-title"
+            title="Generate Delivery Note"
+            subtitle="Create a prepared delivery note from an existing invoice."
+            icon={<FileText className="h-5 w-5" />}
+            tone="brand"
+            onClose={() => setShowFromInvoiceModal(false)}
+          />
+          <ModalBody>
+            <form id="from-inv-dn-form" onSubmit={handleCreateFromInvoice} className="space-y-4 text-body">
               <div>
                 <label className="block text-slate-600 dark:text-slate-300 font-medium mb-1">Invoice *</label>
                 <select
@@ -1716,19 +1786,19 @@ export const DeliveryNotesView: React.FC = () => {
                   placeholder="Optional delivery instructions"
                 />
               </div>
-              <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-white/10">
-                <span className="modal-status">Invoice lines will be copied to the delivery note</span>
-                <div className="flex items-center gap-2.5">
-                  <button type="button" onClick={() => setShowFromInvoiceModal(false)} className="btn btn-secondary modal-btn-secondary">Cancel</button>
-                  <button type="submit" className="btn modal-btn-primary">Generate Delivery Note</button>
-                </div>
-              </div>
             </form>
-          </div>
-        </div>
+          </ModalBody>
+          <footer className="modal-foot flex flex-wrap items-center justify-between gap-3">
+            <span className="modal-status">Invoice lines will be copied to the delivery note</span>
+            <div className="flex items-center gap-2.5">
+              <button type="button" onClick={() => setShowFromInvoiceModal(false)} className="btn btn-secondary modal-btn-secondary">Cancel</button>
+              <button type="submit" form="from-inv-dn-form" className="btn modal-btn-primary">Generate Delivery Note</button>
+            </div>
+          </footer>
+        </ModalShell>
       )}
 
       {renderLifecycleModals()}
-    </div>
+    </PageShell>
   );
 };

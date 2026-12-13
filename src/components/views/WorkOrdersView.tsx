@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, Search, Wrench } from 'lucide-react';
-import { Button, EmptyState, LoadingState, PageHeader, PageShell } from '../common/ui';
+import { Button, EmptyState, LoadingState, MobileRecordCard, PageHeader, PageShell } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { requestJson } from '../../services/http';
 import { commercialApi } from '../../services/commercialApi';
 import { useAccounting } from '../../context/AccountingContext';
@@ -20,6 +21,8 @@ const NEXT_STATUSES: Record<string, string[]> = {
 };
 
 export const WorkOrdersView: React.FC = () => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const { triggerShortcutNotice } = useAccounting();
   const { hasPermission } = useAuth();
   const canWrite = hasPermission('work_orders:write');
@@ -121,7 +124,7 @@ export const WorkOrdersView: React.FC = () => {
 
       <div className="register-shell">
         <div className="register-toolbar">
-          <div className="relative w-full sm:w-72">
+          <div className="relative w-full min-[600px]:w-72">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
             <input
               value={soFilter}
@@ -144,6 +147,43 @@ export const WorkOrdersView: React.FC = () => {
             description={soFilter ? 'No work orders match the Sales Order filter.' : 'Custom-print lines on confirmed sales orders will create work orders here.'}
             icon={<Wrench className="h-5 w-5" />}
           />
+        ) : isMobileLayout ? (
+          <div className="record-card-list">
+            {filtered.map((r) => (
+              <MobileRecordCard
+                key={r.id}
+                title={r.work_order_number}
+                subtitle={`${r.customer_name || `Customer #${r.customer_id}`} · SO ${r.sales_order_number || `#${r.sales_order_id}`}`}
+                onClick={() => void openWorkspace(Number(r.id))}
+                badge={
+                  <StatusBadge tone={r.status === 'delivered' ? 'success' : r.status === 'cancelled' ? 'neutral' : r.status === 'ready' ? 'info' : 'warning'}>
+                    {r.status}
+                  </StatusBadge>
+                }
+                fields={[
+                  { label: 'Ordered', value: Number(r.quantity_ordered) },
+                  { label: 'Completed', value: Number(r.quantity_completed) },
+                  { label: 'Delivered', value: Number(r.quantity_delivered) },
+                ]}
+                actions={
+                  canWrite && (NEXT_STATUSES[r.status] || []).length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      {(NEXT_STATUSES[r.status] || []).map((s) => (
+                        <Button
+                          key={s}
+                          variant={s === 'cancelled' ? 'danger' : 'secondary'}
+                          size="sm"
+                          onClick={() => setStatus(Number(r.id), s)}
+                        >
+                          {s.replace(/_/g, ' ')}
+                        </Button>
+                      ))}
+                    </div>
+                  ) : undefined
+                }
+              />
+            ))}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table">
@@ -153,8 +193,8 @@ export const WorkOrdersView: React.FC = () => {
                   <th>SO</th>
                   <th>Customer</th>
                   <th className="numeric-cell">Ordered</th>
-                  <th className="numeric-cell">Completed</th>
-                  <th className="numeric-cell">Delivered</th>
+                  <th className="numeric-cell hidden min-[900px]:table-cell">Completed</th>
+                  <th className="numeric-cell hidden min-[900px]:table-cell">Delivered</th>
                   <th>Status</th>
                   <th className="text-right">Actions</th>
                 </tr>
@@ -170,8 +210,8 @@ export const WorkOrdersView: React.FC = () => {
                     <td className="font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">{r.sales_order_number || `#${r.sales_order_id}`}</td>
                     <td className="font-medium">{r.customer_name || `Customer #${r.customer_id}`}</td>
                     <td className="numeric-cell font-mono">{Number(r.quantity_ordered)}</td>
-                    <td className="numeric-cell font-mono">{Number(r.quantity_completed)}</td>
-                    <td className="numeric-cell font-mono">{Number(r.quantity_delivered)}</td>
+                    <td className="numeric-cell font-mono hidden min-[900px]:table-cell">{Number(r.quantity_completed)}</td>
+                    <td className="numeric-cell font-mono hidden min-[900px]:table-cell">{Number(r.quantity_delivered)}</td>
                     <td>
                       <StatusBadge tone={r.status === 'delivered' ? 'success' : r.status === 'cancelled' ? 'neutral' : r.status === 'ready' ? 'info' : 'warning'}>
                         {r.status}

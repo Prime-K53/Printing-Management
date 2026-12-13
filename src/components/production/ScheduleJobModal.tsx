@@ -238,7 +238,7 @@ export const ScheduleJobModal: React.FC<ScheduleJobModalProps> = ({
             </InlineAlert>
           )}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-2">
             <FormField label="Production Job" required>
               <Select
                 value={String(jobId)}
@@ -269,7 +269,7 @@ export const ScheduleJobModal: React.FC<ScheduleJobModalProps> = ({
           </div>
 
           {selectedForecast && (
-            <div className="surface grid grid-cols-2 gap-3 p-3 text-xs sm:grid-cols-4">
+            <div className="surface grid grid-cols-2 gap-3 p-3 text-xs min-[600px]:grid-cols-4">
               <div>
                 <div className="text-2xs font-bold uppercase tracking-wide text-slate-400">Workload</div>
                 <div className="mt-0.5 font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
@@ -297,7 +297,7 @@ export const ScheduleJobModal: React.FC<ScheduleJobModalProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-2">
             <FormField label="Scheduled Start (UTC)" hint="Finite shift allocation advances automatically across working shifts.">
               <Input
                 type="datetime-local"
@@ -322,7 +322,7 @@ export const ScheduleJobModal: React.FC<ScheduleJobModalProps> = ({
             </FormField>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-3">
             <FormField label="Due Date">
               <Input
                 type="date"
@@ -422,7 +422,7 @@ export const ScheduleJobModal: React.FC<ScheduleJobModalProps> = ({
           </div>
         }
         right={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="secondary"
               size="sm"

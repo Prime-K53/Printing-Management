@@ -13,6 +13,7 @@ import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModa
 import { aiApi, AiProposedAction } from '../../services/v2Api';
 import { useFxRates } from '../../hooks/useFxRates';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 type Line = {
   id: string;
@@ -202,6 +203,8 @@ export const NewInvoiceModal: React.FC<{
     showTransactionSuccess,
   } = useAccounting();
   const { baseCurrency, rateFor, loading: fxLoading } = useFxRates();
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const open = openProp !== undefined ? openProp : isNewInvoiceOpen;
   const isQuoteMode = docMode === 'quote' || (openProp === undefined && newInvoiceMode === 'quote');
 
@@ -998,7 +1001,7 @@ export const NewInvoiceModal: React.FC<{
       beforeClose={beforeClose}
       size="4xl"
       titleId="invoice-modal-title"
-      className="!max-w-[1040px]"
+      className="min-[600px]:!max-w-[1040px]"
     >
       <ModalHeader
         title={isQuoteMode ? 'New Quotation' : isReceiptDefault ? 'Create Sales Receipt' : 'Create Invoice'}
@@ -1018,9 +1021,9 @@ export const NewInvoiceModal: React.FC<{
         titleId="invoice-modal-title"
       />
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto min-[900px]:flex-row min-[900px]:overflow-hidden">
         {/* Sidebar */}
-        <aside className="space-y-5 border-b border-slate-200 bg-slate-50/70 p-5 text-body dark:border-white/[0.08] dark:bg-slate-900/50 lg:min-h-0 lg:w-[290px] lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-r">
+        <aside className="space-y-5 border-b border-slate-200 bg-slate-50/70 p-4 min-[600px]:p-5 text-body dark:border-white/[0.08] dark:bg-slate-900/50 min-[900px]:min-h-0 min-[900px]:w-[290px] min-[900px]:shrink-0 min-[900px]:overflow-y-auto min-[900px]:border-b-0 min-[900px]:border-r">
           <div className="space-y-2.5">
             <div className="flex items-center gap-2 text-2xs font-bold uppercase tracking-[0.1em] text-brand-600 dark:text-brand-400">
               <span>Customer</span>
@@ -1213,7 +1216,7 @@ export const NewInvoiceModal: React.FC<{
         </aside>
 
         {/* Line items */}
-        <section className="min-w-0 space-y-4 p-5 sm:p-6 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+        <section className="min-w-0 space-y-4 p-4 min-[600px]:p-6 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:overflow-y-auto">
           <div className="flex items-center gap-2 text-2xs font-bold uppercase tracking-[0.1em] text-brand-600 dark:text-brand-400">
             <span>Line items</span>
             <span className="h-px flex-1 bg-slate-200 dark:bg-white/[0.08]" />
@@ -1242,7 +1245,7 @@ export const NewInvoiceModal: React.FC<{
 
           {mode === 'ai' && (
             <div className="rounded-lg border border-amber-300/70 bg-amber-50/70 p-3 dark:border-amber-500/30 dark:bg-amber-500/10">
-              <div className="flex gap-2">
+              <div className="flex flex-col min-[480px]:flex-row gap-2">
                 <input
                   value={aiRequest}
                   aria-label="Describe the invoice"
@@ -1250,7 +1253,7 @@ export const NewInvoiceModal: React.FC<{
                   placeholder="Describe the invoice (e.g. 500 A4 flyers + 2 reams A4 80gsm)"
                   className="app-input flex-1"
                 />
-                <Button variant="primary" size="sm" onClick={aiDraft} disabled={aiBusy}>
+                <Button variant="primary" size="sm" onClick={aiDraft} disabled={aiBusy} className="shrink-0">
                   {aiBusy ? 'Working…' : 'AI draft'}
                 </Button>
               </div>
@@ -1300,7 +1303,115 @@ export const NewInvoiceModal: React.FC<{
             <span className="text-brand-600 dark:text-brand-400">Alt+F2 · Item History</span>
           </div>
 
-          <div className="surface relative z-0 overflow-x-auto">
+          <div className="surface relative z-0 overflow-hidden">
+            {isMobileLayout ? (
+              <div className="divide-y divide-slate-200/80 dark:divide-white/[0.08]">
+                {lines.map((line, idx) => {
+                  const catItem = line.itemId ? catalog.find(c => c.id === line.itemId) : undefined;
+                  const variants = catItem?.variants || [];
+                  return (
+                    <div key={line.id} className="space-y-2.5 p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-2xs font-semibold text-slate-500 dark:bg-white/[0.06] dark:text-slate-300">
+                          #{idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeLine(line.id)}
+                          aria-label={`Remove line ${idx + 1}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <input
+                        value={line.description}
+                        aria-label={`Description for line ${idx + 1}`}
+                        onChange={e => updateLine(line.id, { description: e.target.value })}
+                        placeholder="Description"
+                        readOnly={!!line.quickPrint}
+                        className="app-input"
+                      />
+                      {!line.quickPrint && variants.length > 0 && (
+                        <select
+                          aria-label={`Variant for line ${idx + 1}`}
+                          value={line.variantId ? String(line.variantId) : ''}
+                          onChange={e => {
+                            const picked = variants.find(v => String(v.id) === e.target.value);
+                            if (!picked || !catItem) return;
+                            updateLine(line.id, {
+                              variantId: picked.id,
+                              variantName: picked.variantName,
+                              description: `${catItem.name} — ${picked.variantName}`,
+                              rate: picked.salesPrice > 0 ? picked.salesPrice : catItem.price,
+                              unitCost: picked.cost,
+                            });
+                          }}
+                          className="app-input"
+                        >
+                          {variants.map(v => (
+                            <option key={v.id} value={String(v.id)}>
+                              {v.variantName} ({fmt(v.salesPrice > 0 ? v.salesPrice : catItem?.price ?? 0)})
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <div className="grid grid-cols-3 gap-2 items-end">
+                        <div>
+                          <label className="mb-1 block text-2xs font-medium text-slate-500 dark:text-slate-400">Qty</label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            aria-label={`Quantity for line ${idx + 1}`}
+                            value={lineNumberDrafts[line.id]?.quantity ?? String(line.quantity)}
+                            readOnly={!!line.quickPrint}
+                            onChange={e => {
+                              if (/^\d*$/.test(e.target.value)) {
+                                setLineNumberDraft(line.id, 'quantity', e.target.value);
+                              }
+                            }}
+                            onBlur={() => commitLineNumber(line.id, 'quantity', line.quantity)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') e.currentTarget.blur();
+                            }}
+                            className="app-input app-input-mono text-right"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-2xs font-medium text-slate-500 dark:text-slate-400">Price</label>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            pattern="[0-9]*[.]?[0-9]*"
+                            aria-label={`Price for line ${idx + 1}`}
+                            value={lineNumberDrafts[line.id]?.rate ?? String(line.rate)}
+                            readOnly={!!line.quickPrint}
+                            onChange={e => {
+                              if (/^\d*(?:\.\d*)?$/.test(e.target.value)) {
+                                setLineNumberDraft(line.id, 'rate', e.target.value);
+                              }
+                            }}
+                            onBlur={() => commitLineNumber(line.id, 'rate', line.rate)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') e.currentTarget.blur();
+                            }}
+                            className="app-input app-input-mono text-right"
+                          />
+                        </div>
+                        <div className="text-right pb-2">
+                          <div className="text-2xs text-slate-500 dark:text-slate-400">Amount</div>
+                          <div className="font-mono text-xs font-bold tabular-nums text-slate-900 dark:text-white">
+                            {fmt(line.quantity * line.rate)}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+            <div className="overflow-x-auto">
             <table className="data-table min-w-[620px]">
               <thead>
                 <tr>
@@ -1414,6 +1525,8 @@ export const NewInvoiceModal: React.FC<{
                 ))}
               </tbody>
             </table>
+            </div>
+            )}
             {validLineCount === 0 && (
               <div className="border-t border-slate-200/80 px-3 py-3 text-center text-caption text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
                 Search for an item above, or type a description to add the first line
@@ -1435,7 +1548,7 @@ export const NewInvoiceModal: React.FC<{
             </div>
           </div>
 
-          <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-[1fr_320px]">
+          <div className="grid grid-cols-1 items-start gap-5 min-[768px]:grid-cols-[1fr_320px]">
             <div className="flex flex-col gap-3">
               <label className="flex cursor-pointer items-center gap-2 text-body text-slate-700 dark:text-slate-200">
                 <input
@@ -1595,17 +1708,17 @@ export const NewInvoiceModal: React.FC<{
         </div>
       )}
 
-      <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+      <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 min-[600px]:px-[22px] py-3.5 dark:border-white/10">
         <span className="modal-status">
           {loading
             ? 'Loading customers & items…'
             : `${fmt(total)} · ${selectedCustomer?.companyName || companyProfile?.name || 'No customer selected'}`}
         </span>
-        <div className="flex items-center gap-2.5">
+        <div className="flex w-full min-[600px]:w-auto flex-wrap items-center justify-end gap-2">
           <button
             type="button"
             onClick={beforeClose}
-            className="btn btn-secondary modal-btn-secondary"
+            className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial"
           >
             Cancel
           </button>
@@ -1614,7 +1727,7 @@ export const NewInvoiceModal: React.FC<{
               type="button"
               onClick={() => handleSave(true)}
               disabled={saveDisabled || !bankAccountId}
-              className="btn btn-secondary"
+              className="btn btn-secondary flex-1 min-[600px]:flex-initial"
             >
               Save &amp; Pay
             </button>
@@ -1623,7 +1736,7 @@ export const NewInvoiceModal: React.FC<{
             type="button"
             onClick={() => (isQuoteMode ? submitQuote() : isEstimate ? submitEstimate() : handleSave(false))}
             disabled={saveDisabled}
-            className="btn modal-btn-primary"
+            className="btn modal-btn-primary w-full min-[480px]:w-auto"
           >
             {isQuoteMode ? 'Save Quotation' : isEstimate ? 'Save Estimate' : isReceiptDefault ? 'Save Receipt' : 'Save & Finalise'}
           </button>

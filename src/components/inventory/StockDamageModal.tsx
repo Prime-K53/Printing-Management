@@ -243,12 +243,12 @@ export const StockDamageModal: React.FC<StockDamageModalProps> = ({
             </div>
           </FormSection>
 
-          <div className="lg:col-span-2">
+          <div className="min-[900px]:col-span-2">
             <SummaryRow label="Journal impact" value="Inventory asset credited, shrinkage/expense debited" />
           </div>
 
           {error && (
-            <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-body text-rose-700 lg:col-span-2 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+            <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-body text-rose-700 min-[900px]:col-span-2 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{error}</span>
             </div>

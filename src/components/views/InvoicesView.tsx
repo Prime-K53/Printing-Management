@@ -32,6 +32,7 @@ import {
   FormField,
   InlineAlert,
   MetricTile,
+  MobileRecordCard,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -41,6 +42,7 @@ import {
   StatusBadge,
   Tabs,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { AdvancedActionsMenu } from '../actions/AdvancedActionsMenu';
 import { resolveActions, isActionExecutable } from '../../actions/evaluateActions';
 import type {
@@ -309,6 +311,8 @@ function CustomerPaymentsInner({
   reload,
   notify,
 }: CustomerPaymentsTableProps) {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const selection = useTransactionSelection();
   const [paymentSearch, setPaymentSearch] = useState('');
   const [paymentSort, setPaymentSort] = useState<'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc' | 'number_asc'>('date_desc');
@@ -518,6 +522,95 @@ function CustomerPaymentsInner({
             {headerAction}
           </div>
         </div>
+        {isMobileLayout ? (
+          <div className="record-card-list">
+            {filteredPayments.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-500">
+                {payments.length === 0 ? 'No payments posted yet.' : 'No payments match your search.'}
+              </div>
+            ) : (
+              filteredPayments.map((p) => {
+                const ctx = ctxFor(p);
+                const resolved = resolveActions(buildActions(p), ctx);
+                const isSelected = selection.isSelected(p.id);
+                const isHighlighted = highlightedId === p.id;
+                return (
+                  <MobileRecordCard
+                    key={p.id}
+                    recordId={`payment-${p.id}`}
+                    selected={isSelected}
+                    onToggleSelect={() => selection.toggle(p.id)}
+                    selectLabel={`Select ${p.paymentNumber}`}
+                    onClick={() => (onOpenWorkspace ? onOpenWorkspace(p.id) : setDetail(p))}
+                    className={`${p.isVoided ? 'opacity-65' : ''} ${
+                      isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
+                    }`}
+                    title={
+                      <RecordNumberLink
+                        number={p.paymentNumber}
+                        title={`Inspect payment ${p.paymentNumber}`}
+                        onClick={() => (onOpenWorkspace ? onOpenWorkspace(p.id) : setDetail(p))}
+                      />
+                    }
+                    subtitle={p.customerName}
+                    badge={
+                      <StatusBadge tone={p.isVoided ? 'neutral' : 'success'}>
+                        {p.isVoided ? 'Voided' : 'Posted'}
+                      </StatusBadge>
+                    }
+                    amount={
+                      <span className="text-emerald-600 dark:text-emerald-400">
+                        {formatCurrency(p.amount, currency)}
+                      </span>
+                    }
+                    amountLabel="Amount"
+                    fields={[
+                      { label: 'Date', value: p.paymentDate, mono: true },
+                      { label: 'Method', value: `${p.paymentMethod} · ${p.depositAccountName || '—'}` },
+                      {
+                        label: 'Applied Invoices',
+                        fullWidth: true,
+                        value:
+                          (p.allocations || []).length === 0 ? (
+                            'Unapplied / Prepayment'
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              {(p.allocations || []).map((a, idx) => (
+                                <span key={`${a.invoiceNumber}-${idx}`} className="inline-flex items-center gap-1">
+                                  {onOpenInvoiceNumber ? (
+                                    <RecordNumberLink
+                                      number={a.invoiceNumber}
+                                      onClick={() =>
+                                        onOpenInvoiceNumber({ invoiceId: a.invoiceId, invoiceNumber: a.invoiceNumber })
+                                      }
+                                    />
+                                  ) : (
+                                    <span className="font-mono font-semibold">{a.invoiceNumber}</span>
+                                  )}
+                                  <span className="text-slate-400">({formatCurrency(a.amount, currency)})</span>
+                                </span>
+                              ))}
+                            </div>
+                          ),
+                      },
+                    ]}
+                    actions={
+                      resolved.length > 0 ? (
+                        <TransactionActionMenu
+                          label={`Actions for ${p.paymentNumber}`}
+                          actions={resolved}
+                          executionContext={ctx}
+                          idempotencyRecordKey={p.id}
+                          notify={notify}
+                        />
+                      ) : undefined
+                    }
+                  />
+                );
+              })
+            )}
+          </div>
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
@@ -533,8 +626,8 @@ function CustomerPaymentsInner({
                 <th className="px-4 py-3">PAYMENT #</th>
                 <th className="px-4 py-3">CUSTOMER</th>
                 <th className="px-4 py-3">DATE</th>
-                <th className="px-4 py-3">METHOD / DEPOSIT ACCT</th>
-                <th className="px-4 py-3">APPLIED INVOICES</th>
+                <th className="hidden min-[900px]:table-cell px-4 py-3">METHOD / DEPOSIT ACCT</th>
+                <th className="hidden min-[900px]:table-cell px-4 py-3">APPLIED INVOICES</th>
                 <th className="px-4 py-3 text-right">AMOUNT</th>
                 <th className="px-4 py-3 text-center">STATUS</th>
                 <th className="px-4 py-3 text-right">ACTIONS</th>
@@ -582,10 +675,10 @@ function CustomerPaymentsInner({
                       </td>
                       <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white align-top">{p.customerName}</td>
                       <td className="px-4 py-3 text-slate-500 align-top whitespace-nowrap">{p.paymentDate}</td>
-                      <td className="px-4 py-3 font-sans text-slate-600 dark:text-slate-300 align-top">
+                      <td className="hidden min-[900px]:table-cell px-4 py-3 font-sans text-slate-600 dark:text-slate-300 align-top">
                         {p.paymentMethod} · {p.depositAccountName || '—'}
                       </td>
-                      <td className="px-4 py-3 font-sans text-slate-600 dark:text-slate-300 align-top">
+                      <td className="hidden min-[900px]:table-cell px-4 py-3 font-sans text-slate-600 dark:text-slate-300 align-top">
                         {(p.allocations || []).length === 0 ? (
                           'Unapplied / Prepayment'
                         ) : (
@@ -632,6 +725,7 @@ function CustomerPaymentsInner({
             </tbody>
           </table>
         </div>
+        )}
       </div>
 
       <TransactionDetailDrawer
@@ -752,6 +846,10 @@ interface InvoicesTableProps {
   emptyMessage: string;
   renderHeader: () => React.ReactNode;
   renderCells: (inv: ApiInvoice) => React.ReactNode;
+  renderMobileCard?: (
+    inv: ApiInvoice,
+    selectionState: { selected: boolean; onToggle: () => void }
+  ) => React.ReactNode;
   onRowClick: (inv: ApiInvoice) => void;
   onRowContextMenu: (inv: ApiInvoice, point: { x: number; y: number }) => void;
   selectedId: number | null;
@@ -767,6 +865,7 @@ function InvoicesTableInner({
   emptyMessage,
   renderHeader,
   renderCells,
+  renderMobileCard,
   onRowClick,
   onRowContextMenu,
   selectedId,
@@ -775,6 +874,8 @@ function InvoicesTableInner({
   footer,
   notify,
 }: InvoicesTableProps) {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const selection = useTransactionSelection();
   useEffect(() => {
     selection.setOrderedIds(rows.map((r) => r.id));
@@ -808,6 +909,20 @@ function InvoicesTableInner({
       />
       <div className="surface overflow-hidden">
         {toolbar}
+        {isMobileLayout && renderMobileCard ? (
+          <div className="record-card-list">
+            {rows.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-500">{emptyMessage}</div>
+            ) : (
+              rows.map((inv) =>
+                renderMobileCard(inv, {
+                  selected: selection.isSelected(inv.id),
+                  onToggle: () => selection.toggle(inv.id),
+                })
+              )
+            )}
+          </div>
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
@@ -873,6 +988,7 @@ function InvoicesTableInner({
             </tbody>
           </table>
         </div>
+        )}
         {footer}
       </div>
     </>
@@ -912,6 +1028,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     setActiveFinancialYearId,
   } = useAccounting();
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('invoices:write');
   const { options: fxOptions, baseCurrency, rateFor: fxRateFor } = useFxRates();
@@ -2664,7 +2782,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
           (hidden in locked standalone sections). On the invoices and estimates
           tabs this row is part of the table card (see `toolbarRow` uses). */}
       {!lockedTab && activeTab !== 'invoices' && activeTab !== 'estimates' && (
-      <div className="flex flex-nowrap items-center justify-between gap-3 border-b border-slate-200 px-1 pb-3 dark:border-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-1 pb-3 dark:border-slate-800">
         {toolbarRow}
       </div>
       )}
@@ -2711,7 +2829,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                         <span>DATE</span> <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="px-4 py-3">
+                    <th className="hidden min-[900px]:table-cell px-4 py-3">
                       <button type="button" onClick={() => toggleSort('dueDate')} className="inline-flex items-center gap-1">
                         <span>DUE DATE</span> <ArrowUpDown className="w-3 h-3" />
                       </button>
@@ -2721,13 +2839,75 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                         <span>TOTAL</span> <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="px-4 py-3 text-right">COST</th>
-                    <th className="px-4 py-3 text-right">GROSS PROFIT</th>
+                    <th className="hidden min-[900px]:table-cell px-4 py-3 text-right">COST</th>
+                    <th className="hidden min-[900px]:table-cell px-4 py-3 text-right">GROSS PROFIT</th>
                     <th className="px-4 py-3 text-right">BALANCE DUE</th>
                     <th className="px-4 py-3 text-center">STATUS</th>
                     <th className="px-4 py-3 text-right">ACTIONS</th>
                   </>
                 )}
+                renderMobileCard={(inv, selectionState) => {
+                  const margin = inv.subtotal > 0 ? (inv.grossProfit / inv.subtotal) * 100 : 0;
+                  const isHighlighted = highlightedInvoiceId === inv.id;
+                  return (
+                    <MobileRecordCard
+                      key={inv.id}
+                      recordId={`invoice-${inv.id}`}
+                      selected={selectionState.selected}
+                      onToggleSelect={selectionState.onToggle}
+                      selectLabel={`Select ${inv.invoiceNumber}`}
+                      className={`${inv.status === 'voided' ? 'opacity-65' : ''} ${
+                        isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
+                      }`}
+                      onClick={() => {
+                        setHighlightedInvoiceId(null);
+                        setSelectedInvoiceId(inv.id);
+                        void openWorkspace(inv.id);
+                      }}
+                      title={
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                          <RecordNumberLink
+                            number={inv.invoiceNumber}
+                            title={`Open ${inv.invoiceNumber}`}
+                            onClick={() => {
+                              setHighlightedInvoiceId(null);
+                              setSelectedInvoiceId(inv.id);
+                              void openWorkspace(inv.id);
+                            }}
+                          />
+                          {inv.currencyCode && inv.currencyCode !== baseCurrency && (
+                            <span className="text-2xs px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                              {inv.currencyCode}
+                            </span>
+                          )}
+                        </span>
+                      }
+                      subtitle={inv.customerName}
+                      badge={getStatusBadge(inv)}
+                      amount={
+                        <span className="text-brand-600 dark:text-brand-400">
+                          {formatCurrency(inv.balanceDue, currency)}
+                        </span>
+                      }
+                      amountLabel="Balance Due"
+                      fields={[
+                        { label: 'Total', value: formatCurrency(inv.total, currency), mono: true },
+                        { label: 'Date / Due', value: `${inv.invoiceDate} · ${inv.dueDate || '—'}`, mono: true },
+                        { label: 'Cost', value: formatCurrency(inv.totalCost, currency), mono: true },
+                        {
+                          label: 'Gross Profit',
+                          mono: true,
+                          value: (
+                            <span className={inv.grossProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                              {formatCurrency(inv.grossProfit, currency)} ({margin.toFixed(1)}%)
+                            </span>
+                          ),
+                        },
+                      ]}
+                      actions={renderInvoiceActions(inv)}
+                    />
+                  );
+                }}
                 renderCells={(inv) => {
                   const cellPad = tableDensity === 'compact' ? 'px-4 py-2' : 'px-4 py-3';
                   const margin = inv.subtotal > 0 ? (inv.grossProfit / inv.subtotal) * 100 : 0;
@@ -2753,14 +2933,14 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                         {inv.customerName}
                       </td>
                       <td className={`${cellPad} text-slate-500 whitespace-nowrap`}>{inv.invoiceDate}</td>
-                      <td className={`${cellPad} text-slate-500 whitespace-nowrap`}>{inv.dueDate}</td>
+                      <td className={`${cellPad} hidden min-[900px]:table-cell text-slate-500 whitespace-nowrap`}>{inv.dueDate}</td>
                       <td className={`${cellPad} text-right font-bold text-slate-900 dark:text-white tabular-nums`}>
                         {formatCurrency(inv.total, currency)}
                       </td>
-                      <td className={`${cellPad} text-right text-slate-500 tabular-nums`}>
+                      <td className={`${cellPad} hidden min-[900px]:table-cell text-right text-slate-500 tabular-nums`}>
                         {formatCurrency(inv.totalCost, currency)}
                       </td>
-                      <td className={`${cellPad} text-right font-bold tabular-nums`}>
+                      <td className={`${cellPad} hidden min-[900px]:table-cell text-right font-bold tabular-nums`}>
                         <span className={inv.grossProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
                           {formatCurrency(inv.grossProfit, currency)}
                         </span>
@@ -2868,13 +3048,93 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                   )}
                 </div>
               </div>
+              {isMobileLayout ? (
+                <div className="record-card-list">
+                  {filteredCreditMemos.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-slate-500">
+                      {creditMemos.length === 0 ? 'No credit memos issued.' : 'No credit memos match your search.'}
+                    </div>
+                  ) : (
+                    filteredCreditMemos.map(cm => {
+                      const isHighlighted = highlightedCreditMemoId === cm.id;
+                      return (
+                        <MobileRecordCard
+                          key={cm.id}
+                          recordId={`cm-${cm.id}`}
+                          className={isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''}
+                          onClick={() => void openCreditMemoWorkspace(cm.id)}
+                          title={
+                            <RecordNumberLink
+                              number={cm.creditNumber}
+                              title={`Open ${cm.creditNumber} workspace`}
+                              onClick={() => void openCreditMemoWorkspace(cm.id)}
+                            />
+                          }
+                          subtitle={cm.customerName}
+                          badge={
+                            <StatusBadge tone={cm.status === 'voided' ? 'neutral' : cm.status === 'open' ? 'info' : 'success'}>
+                              {cm.status}
+                            </StatusBadge>
+                          }
+                          amount={
+                            <span className="text-emerald-600 dark:text-emerald-400">
+                              {formatCurrency(cm.remainingCredit, currency)}
+                            </span>
+                          }
+                          amountLabel="Remaining"
+                          fields={[
+                            { label: 'Credit Date', value: cm.creditDate, mono: true },
+                            { label: 'Total Credit', value: formatCurrency(cm.total, currency), mono: true },
+                          ]}
+                          actions={
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => handleOpenPreview('credit_memo', cm.id)}
+                                icon={<Printer className="w-3 h-3" />}
+                              >
+                                Preview
+                              </Button>
+                              {canWrite && cm.status === 'open' && cm.remainingCredit > 0 && (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() => {
+                                    const custOpen = invoices.filter(i => i.customerId === cm.customerId && i.status !== 'voided' && i.balanceDue > 0);
+                                    setApplyCmTarget(cm);
+                                    setApplyCmInvoiceId(custOpen[0]?.id || 0);
+                                    setApplyCmAmount(String(Math.min(cm.remainingCredit, custOpen[0]?.balanceDue || cm.remainingCredit)));
+                                  }}
+                                >
+                                  Apply to Invoice
+                                </Button>
+                              )}
+                              {canWrite && cm.status !== 'voided' && (
+                                <Button
+                                  variant="danger"
+                                  size="sm"
+                                  onClick={() => void handleVoidCreditMemo(cm)}
+                                  icon={<Ban className="w-3 h-3" />}
+                                >
+                                  Void
+                                </Button>
+                              )}
+                            </div>
+                          }
+                        />
+                      );
+                    })
+                  )}
+                </div>
+              ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
                     <tr>
                       <th className="px-4 py-3">CREDIT #</th>
                       <th className="px-4 py-3">CUSTOMER</th>
-                      <th className="px-4 py-3">DATE</th>
+                      <th className="hidden min-[900px]:table-cell px-4 py-3">DATE</th>
                       <th className="px-4 py-3 text-right">TOTAL CREDIT</th>
                       <th className="px-4 py-3 text-right">REMAINING</th>
                       <th className="px-4 py-3 text-center">STATUS</th>
@@ -2903,7 +3163,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                             />
                           </td>
                           <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white">{cm.customerName}</td>
-                          <td className="px-4 py-3 text-slate-500">{cm.creditDate}</td>
+                          <td className="hidden min-[900px]:table-cell px-4 py-3 text-slate-500">{cm.creditDate}</td>
                           <td className="px-4 py-3 text-right font-bold tabular-nums">{formatCurrency(cm.total, currency)}</td>
                           <td className="px-4 py-3 text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{formatCurrency(cm.remainingCredit, currency)}</td>
                           <td className="px-4 py-3 text-center font-sans">
@@ -2954,6 +3214,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           )}
 
@@ -2985,6 +3246,55 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                     </select>
                   </div>
                 </div>
+                {isMobileLayout ? (
+                  <div className="record-card-list">
+                    {filteredEstimates.length === 0 ? (
+                      <div className="py-10 text-center text-xs text-slate-500">
+                        {estimates.length === 0 ? 'No estimates or quotes created yet.' : 'No estimates match your search.'}
+                      </div>
+                    ) : (
+                      filteredEstimates.map(est => (
+                        <MobileRecordCard
+                          key={est.id}
+                          onClick={() => setSelectedEstimateId(est.id)}
+                          title={
+                            <RecordNumberLink
+                              number={est.estimateNumber}
+                              title={`Preview ${est.estimateNumber}`}
+                              onClick={() => handleOpenPreview('estimate', est.id)}
+                            />
+                          }
+                          subtitle={est.customerName}
+                          badge={
+                            <StatusBadge tone={est.status === 'invoiced' || est.status === 'approved' ? 'success' : est.status === 'rejected' ? 'danger' : 'purple'}>
+                              {est.status}
+                            </StatusBadge>
+                          }
+                          amount={formatCurrency(Number(est.totalNum ?? est.total), currency)}
+                          amountLabel="Total"
+                          fields={[
+                            { label: 'Date / Expiry', value: `${est.estimateDate} · ${est.expiryDate || '—'}`, mono: true },
+                            ...(costDetailsIncluded
+                              ? [
+                                  { label: 'Est. Cost', value: formatCurrency(Number(est.totalCostNum ?? est.totalCost ?? 0), currency), mono: true },
+                                  {
+                                    label: 'Est. Profit',
+                                    mono: true,
+                                    value: (
+                                      <span className="text-emerald-600 dark:text-emerald-400">
+                                        {formatCurrency(Number(est.estimatedProfitNum ?? est.estimatedProfit ?? 0), currency)}
+                                      </span>
+                                    ),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                          actions={renderEstimateActions(est)}
+                        />
+                      ))
+                    )}
+                  </div>
+                ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
@@ -2992,10 +3302,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                         <th className="px-4 py-3">ESTIMATE #</th>
                         <th className="px-4 py-3">CUSTOMER</th>
                         <th className="px-4 py-3">DATE</th>
-                        <th className="px-4 py-3">EXPIRY</th>
+                        <th className="hidden min-[900px]:table-cell px-4 py-3">EXPIRY</th>
                         <th className="px-4 py-3 text-right">TOTAL</th>
-                        {costDetailsIncluded && <th className="px-4 py-3 text-right">EST. COST</th>}
-                        {costDetailsIncluded && <th className="px-4 py-3 text-right">EST. PROFIT</th>}
+                        {costDetailsIncluded && <th className="hidden min-[900px]:table-cell px-4 py-3 text-right">EST. COST</th>}
+                        {costDetailsIncluded && <th className="hidden min-[900px]:table-cell px-4 py-3 text-right">EST. PROFIT</th>}
                         <th className="px-4 py-3 text-center">STATUS</th>
                         <th className="px-4 py-3 text-right">ACTIONS</th>
                       </tr>
@@ -3024,15 +3334,15 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                             </td>
                             <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white">{est.customerName}</td>
                             <td className="px-4 py-3 text-slate-500">{est.estimateDate}</td>
-                            <td className="px-4 py-3 text-slate-500">{est.expiryDate}</td>
+                            <td className="hidden min-[900px]:table-cell px-4 py-3 text-slate-500">{est.expiryDate}</td>
                             <td className="px-4 py-3 text-right font-bold tabular-nums">{formatCurrency(Number(est.totalNum ?? est.total), currency)}</td>
                             {costDetailsIncluded && (
-                              <td className="px-4 py-3 text-right text-slate-500 tabular-nums">
+                              <td className="hidden min-[900px]:table-cell px-4 py-3 text-right text-slate-500 tabular-nums">
                                 {formatCurrency(Number(est.totalCostNum ?? est.totalCost ?? 0), currency)}
                               </td>
                             )}
                             {costDetailsIncluded && (
-                              <td className="px-4 py-3 text-right font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                              <td className="hidden min-[900px]:table-cell px-4 py-3 text-right font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
                                 {formatCurrency(Number(est.estimatedProfitNum ?? est.estimatedProfit ?? 0), currency)}
                               </td>
                             )}
@@ -3050,6 +3360,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                     </tbody>
                   </table>
                 </div>
+                )}
               </div>
             </div>
           )}
@@ -3061,7 +3372,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                   <Repeat className="w-4 h-4 text-brand-600 dark:text-brand-400" strokeWidth={1.75} />
                   <span>Recurring Invoice Schedules</span>
                 </span>
-                <div className="flex min-w-0 flex-nowrap items-center gap-2">
+                <div className="flex min-w-0 flex-wrap min-[900px]:flex-nowrap items-center gap-2">
                   <div className="relative w-64 min-w-44">
                     <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
                     <input
@@ -3087,7 +3398,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                     </select>
                   </div>
                 {canWrite && (
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex flex-wrap shrink-0 items-center gap-2">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -3116,6 +3427,34 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 )}
                 </div>
               </div>
+              {isMobileLayout ? (
+                <div className="record-card-list">
+                  {filteredRecurring.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-slate-500">
+                      {recurringList.length === 0 ? 'No recurring invoice schedules configured.' : 'No recurring schedules match your search.'}
+                    </div>
+                  ) : (
+                    filteredRecurring.map(r => (
+                      <MobileRecordCard
+                        key={r.id}
+                        title={r.customerName}
+                        subtitle={<span className="capitalize">{r.frequency}</span>}
+                        badge={
+                          <StatusBadge tone={r.isActive ? 'success' : 'neutral'}>
+                            {r.isActive ? 'Active' : 'Completed'}
+                          </StatusBadge>
+                        }
+                        amount={r.generatedCount}
+                        amountLabel="Generated"
+                        fields={[
+                          { label: 'Next Due', value: r.nextDue, mono: true },
+                          { label: 'Last Generated', value: r.lastGeneratedDate || '—', mono: true },
+                        ]}
+                      />
+                    ))
+                  )}
+                </div>
+              ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
@@ -3123,7 +3462,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                       <th className="px-4 py-3">CUSTOMER</th>
                       <th className="px-4 py-3">FREQUENCY</th>
                       <th className="px-4 py-3">NEXT DUE DATE</th>
-                      <th className="px-4 py-3">LAST GENERATED</th>
+                      <th className="hidden min-[900px]:table-cell px-4 py-3">LAST GENERATED</th>
                       <th className="px-4 py-3 text-right">GENERATED</th>
                       <th className="px-4 py-3">STATUS</th>
                     </tr>
@@ -3137,7 +3476,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                           <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white">{r.customerName}</td>
                           <td className="px-4 py-3 capitalize">{r.frequency}</td>
                           <td className="px-4 py-3 text-brand-600 font-bold dark:text-brand-400">{r.nextDue}</td>
-                          <td className="px-4 py-3 text-slate-500">{r.lastGeneratedDate || '—'}</td>
+                          <td className="hidden min-[900px]:table-cell px-4 py-3 text-slate-500">{r.lastGeneratedDate || '—'}</td>
                           <td className="px-4 py-3 text-right tabular-nums">{r.generatedCount}</td>
                           <td className="px-4 py-3 font-sans">
                             <StatusBadge tone={r.isActive ? 'success' : 'neutral'}>
@@ -3150,6 +3489,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           )}
 
@@ -3157,14 +3497,14 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
             <>
               <div className="surface p-4">
                 <div className="section-title mb-2">Reminder Rules</div>
-                <div className="grid grid-cols-1 gap-2 md:grid-cols-4">
+                <div className="grid grid-cols-1 gap-2 min-[600px]:grid-cols-2 min-[900px]:grid-cols-4">
                   <input type="number" value={ruleForm.daysFromDue} onChange={e => setRuleForm(f => ({ ...f, daysFromDue: e.target.value }))} className="app-input" aria-label="Days from due" />
                   <select value={ruleForm.channel} onChange={e => setRuleForm(f => ({ ...f, channel: e.target.value }))} className="app-input" aria-label="Channel">
                     <option value="whatsapp">WhatsApp</option>
                     <option value="email">Email</option>
                   </select>
                   <input type="text" value={ruleForm.subject} onChange={e => setRuleForm(f => ({ ...f, subject: e.target.value }))} className="app-input" aria-label="Subject" />
-                  <input type="text" value={ruleForm.body} onChange={e => setRuleForm(f => ({ ...f, body: e.target.value }))} className="app-input md:col-span-2" aria-label="Body" />
+                  <input type="text" value={ruleForm.body} onChange={e => setRuleForm(f => ({ ...f, body: e.target.value }))} className="app-input min-[600px]:col-span-2" aria-label="Body" />
                 </div>
                 <div className="mt-2 flex justify-end">
                   <button
@@ -3186,7 +3526,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 <div className="mt-2 divide-y divide-slate-100 dark:divide-white/5">
                   {comms.reminderRules.length === 0 && <div className="py-2 text-2xs text-slate-500">No reminder rules yet.</div>}
                   {comms.reminderRules.map((r: any) => (
-                    <div key={r.id} className="flex items-center justify-between py-1.5 text-2xs">
+                    <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-2xs">
                       <span className="font-semibold text-slate-700 dark:text-slate-200">{r.daysFromDue}d · {r.subject} · {r.channel || 'whatsapp'}</span>
                       <button
                         type="button"
@@ -3207,13 +3547,13 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                   ))}
                 </div>
               </div>
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 min-[900px]:grid-cols-2 gap-6">
                 <div className="surface overflow-hidden">
-                <div className="surface-header flex items-center justify-between gap-2">
+                <div className="surface-header flex flex-wrap items-center justify-between gap-2">
                   <span className="section-title">Collections &amp; Payment Reminders Dispatched</span>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="btn btn-secondary btn-sm shrink-0"
                     onClick={async () => {
                       try {
                         const r = await commercialApi.processDueReminders();
@@ -3232,8 +3572,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                     <div className="p-6 text-center text-slate-500 dark:text-slate-400">No invoice reminders sent yet. Use Row Actions on any Open Invoice.</div>
                   ) : (
                     comms.remindersSent.map(rem => (
-                      <div key={rem.id} className="p-3.5 flex items-center justify-between gap-3">
-                        <div>
+                      <div key={rem.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
                           <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
                             <RecordNumberLink
                               number={rem.invoiceNumber}
@@ -3261,7 +3601,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
               </div>
 
               <div className="surface overflow-hidden">
-                <div className="surface-header flex items-center justify-between gap-2">
+                <div className="surface-header flex flex-wrap items-center justify-between gap-2">
                   <span className="section-title">Outbound Communications Audit Log</span>
                   <div className="w-36 min-w-28">
                     <select
@@ -3284,8 +3624,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                     comms.emailLog
                       .filter(em => (logFilter === 'all' ? true : em.status === logFilter))
                       .map(em => (
-                      <div key={em.id} className="p-3.5 flex items-center justify-between gap-3">
-                        <div>
+                      <div key={em.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
                           <div className="font-semibold text-slate-900 dark:text-white">{em.subject}</div>
                           <div className="text-2xs text-slate-500">
                             {em.recipient} · {new Date(em.sentAt).toLocaleString()}
@@ -3295,6 +3635,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                             <div className="text-2xs text-rose-600 dark:text-rose-400">{em.lastError}</div>
                           )}
                         </div>
+                        <div className="flex items-center gap-2 shrink-0">
                         <StatusBadge
                           tone={
                             em.status === 'sent'
@@ -3311,7 +3652,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                         {(em.status === 'failed' || em.status === 'sent') && (
                           <button
                             type="button"
-                            className="btn btn-secondary btn-sm ml-2"
+                            className="btn btn-secondary btn-sm"
                             onClick={() => {
                               const matchedCust = customers.find(
                                 (c) =>
@@ -3346,6 +3687,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                             Resend
                           </button>
                         )}
+                        </div>
                       </div>
                     ))
                   )}
@@ -3455,8 +3797,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 </Button>
               </div>
               {docLines.map((line, idx) => (
-                <div key={idx} className="grid grid-cols-12 gap-2 items-center p-2.5 rounded-lg bg-slate-50 dark:bg-white/[0.03] border border-slate-200 dark:border-white/[0.07]">
-                  <div className="col-span-3">
+                <div key={idx} className="grid grid-cols-1 min-[600px]:grid-cols-12 gap-2 items-center p-2.5 rounded-lg bg-slate-50 dark:bg-white/[0.03] border border-slate-200 dark:border-white/[0.07]">
+                  <div className="min-[600px]:col-span-3">
                     <select value={line.itemId} onChange={e => handleSelectItemOnLine(idx, e.target.value)} className="app-input">
                       <option value="">Custom / Freeform</option>
                       {invoiceableItems.map(it => (
@@ -3464,17 +3806,19 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                       ))}
                     </select>
                   </div>
-                  <div className="col-span-4">
+                  <div className="min-[600px]:col-span-4">
                     <input type="text" placeholder="Description" value={line.description} onChange={e => setDocLines(prev => prev.map((x, i) => (i === idx ? { ...x, description: e.target.value } : x)))} className="app-input" required />
                   </div>
-                  <div className="col-span-2">
-                    <input type="number" step="0.01" placeholder="Qty" value={line.quantity} onChange={e => setDocLines(prev => prev.map((x, i) => (i === idx ? { ...x, quantity: e.target.value } : x)))} className="app-input app-input-mono text-right" />
-                  </div>
-                  <div className="col-span-2">
-                    <input type="number" step="0.01" placeholder="Rate" value={line.rate} onChange={e => setDocLines(prev => prev.map((x, i) => (i === idx ? { ...x, rate: e.target.value } : x)))} className="app-input app-input-mono text-right" />
-                  </div>
-                  <div className="col-span-1 text-center">
-                    <input type="checkbox" checked={line.taxable} title="Taxable" aria-label={`Line ${idx + 1} taxable`} onChange={e => setDocLines(prev => prev.map((x, i) => (i === idx ? { ...x, taxable: e.target.checked } : x)))} />
+                  <div className="min-[600px]:col-span-5 grid grid-cols-12 gap-2 items-center">
+                    <div className="col-span-5">
+                      <input type="number" step="0.01" placeholder="Qty" value={line.quantity} onChange={e => setDocLines(prev => prev.map((x, i) => (i === idx ? { ...x, quantity: e.target.value } : x)))} className="app-input app-input-mono text-right" />
+                    </div>
+                    <div className="col-span-5">
+                      <input type="number" step="0.01" placeholder="Rate" value={line.rate} onChange={e => setDocLines(prev => prev.map((x, i) => (i === idx ? { ...x, rate: e.target.value } : x)))} className="app-input app-input-mono text-right" />
+                    </div>
+                    <div className="col-span-2 text-center">
+                      <input type="checkbox" checked={line.taxable} title="Taxable" aria-label={`Line ${idx + 1} taxable`} onChange={e => setDocLines(prev => prev.map((x, i) => (i === idx ? { ...x, taxable: e.target.checked } : x)))} />
+                    </div>
                   </div>
                 </div>
               ))}
@@ -3551,8 +3895,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                   <div className="p-4 text-center text-slate-500 dark:text-slate-400">No open invoices for this customer (amount posts as unapplied credit).</div>
                 ) : (
                   openInvoicesForPmtCust.map(inv => (
-                    <div key={inv.id} className="p-2.5 flex items-center justify-between gap-3">
-                      <div>
+                    <div key={inv.id} className="p-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
                         <RecordNumberLink
                           number={inv.invoiceNumber}
                           onClick={() => {
@@ -3562,7 +3906,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                         />
                         <div className="text-2xs text-slate-500">Due {inv.dueDate} · Balance: {formatCurrency(inv.balanceDue, currency)}</div>
                       </div>
-                      <input type="number" step="0.01" value={pmtAllocations[inv.id] || ''} placeholder="0.00" onChange={e => setPmtAllocations(prev => ({ ...prev, [inv.id]: e.target.value }))} className="app-input app-input-mono w-32 text-right" />
+                      <input type="number" step="0.01" value={pmtAllocations[inv.id] || ''} placeholder="0.00" onChange={e => setPmtAllocations(prev => ({ ...prev, [inv.id]: e.target.value }))} className="app-input app-input-mono w-full min-[480px]:w-32 text-right" />
                     </div>
                   ))
                 )}
@@ -3597,7 +3941,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
             <FormField label="Reason / Line Description" required>
               <input type="text" value={cmDescription} onChange={e => setCmDescription(e.target.value)} className="app-input" required />
             </FormField>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 min-[480px]:grid-cols-3 gap-2">
               <FormField label="Qty"><input type="number" value={cmQuantity} onChange={e => setCmQuantity(e.target.value)} className="app-input app-input-mono" /></FormField>
               <FormField label="Unit Credit"><input type="number" step="0.01" value={cmRate} onChange={e => setCmRate(e.target.value)} className="app-input app-input-mono" /></FormField>
               <FormField label="Tax %"><input type="number" step="0.01" value={cmTaxRate} onChange={e => setCmTaxRate(e.target.value)} className="app-input app-input-mono" /></FormField>
@@ -3662,7 +4006,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 {customers.map(c => <option key={c.id} value={c.id}>{c.companyName}</option>)}
               </select>
             </FormField>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-2">
               <FormField label="Frequency">
                 <select value={recFreq} onChange={e => setRecFreq(e.target.value as any)} className="app-input">
                   <option value="weekly">Weekly</option>
@@ -3679,7 +4023,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
             <FormField label="Line Description" required>
               <input type="text" value={recDesc} onChange={e => setRecDesc(e.target.value)} className="app-input" required />
             </FormField>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 min-[480px]:grid-cols-3 gap-2">
               <FormField label="Qty"><input type="number" value={recQty} onChange={e => setRecQty(e.target.value)} className="app-input app-input-mono" /></FormField>
               <FormField label="Rate"><input type="number" step="0.01" value={recRate} onChange={e => setRecRate(e.target.value)} className="app-input app-input-mono" /></FormField>
               <FormField label="Tax %"><input type="number" step="0.01" value={recTaxRate} onChange={e => setRecTaxRate(e.target.value)} className="app-input app-input-mono" /></FormField>

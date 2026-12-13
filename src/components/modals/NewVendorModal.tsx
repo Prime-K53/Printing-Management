@@ -141,10 +141,10 @@ export const NewVendorModal: React.FC = () => {
       onClose={close}
       size="4xl"
       titleId="new-vendor-title"
-      className="!max-h-[min(73.6vh,568px)] !max-w-[728px]"
+      className="min-[600px]:!max-h-[min(73.6vh,568px)] min-[600px]:!max-w-[728px]"
     >
       {/* Header */}
-      <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
+      <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-4 min-[600px]:px-[22px] py-4 dark:border-white/10">
         <div className="flex min-w-0 items-start gap-3">
           <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
             <Building2 className="h-5 w-5" strokeWidth={1.8} />
@@ -171,10 +171,10 @@ export const NewVendorModal: React.FC = () => {
       <form
         id="new-vendor-form"
         onSubmit={handleSubmit}
-        className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto min-[768px]:flex-row min-[768px]:overflow-hidden"
       >
         {/* Sidebar */}
-        <aside className="modal-aside w-full shrink-0 space-y-5 overflow-auto border-b border-slate-200 bg-slate-50/80 p-5 dark:border-white/[0.06] dark:bg-white/[0.02] md:w-[260px] md:border-b-0 md:border-r">
+        <aside className="modal-aside w-full shrink-0 space-y-5 border-b border-slate-200 bg-slate-50/80 p-4 min-[600px]:p-5 dark:border-white/[0.06] dark:bg-white/[0.02] min-[768px]:w-[260px] min-[768px]:overflow-auto min-[768px]:border-b-0 min-[768px]:border-r">
           <div className="border-b border-slate-200 pb-4 dark:border-white/[0.06]">
             <p className="mb-2 text-2xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Supplier setup
@@ -285,12 +285,12 @@ export const NewVendorModal: React.FC = () => {
         </aside>
 
         {/* Main details */}
-        <section className="min-h-0 min-w-0 flex-1 overflow-auto p-5">
+        <section className="min-w-0 flex-1 p-4 min-[600px]:p-5 min-[768px]:min-h-0 min-[768px]:overflow-auto">
           <p className="mb-2 text-2xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Vendor details
           </p>
 
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3.5 min-[600px]:grid-cols-2">
             <div>
               <label className="mb-1 block text-caption text-slate-500 dark:text-slate-400">
                 Vendor / company name <span className="text-rose-500">*</span>
@@ -318,7 +318,7 @@ export const NewVendorModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="mt-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+          <div className="mt-3.5 grid grid-cols-1 gap-3.5 min-[600px]:grid-cols-2">
             <div>
               <label className="mb-1 block text-caption text-slate-500 dark:text-slate-400">
                 Email
@@ -345,7 +345,7 @@ export const NewVendorModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="mt-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+          <div className="mt-3.5 grid grid-cols-1 gap-3.5 min-[600px]:grid-cols-2">
             <div>
               <label className="mb-1 block text-caption text-slate-500 dark:text-slate-400">
                 Tax ID / TPIN
@@ -410,7 +410,7 @@ export const NewVendorModal: React.FC = () => {
             <label className="mb-1 block text-caption text-slate-500 dark:text-slate-400">
               Bank details
             </label>
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3.5 min-[600px]:grid-cols-2">
               <input
                 type="text"
                 value={bankName}
@@ -512,21 +512,21 @@ export const NewVendorModal: React.FC = () => {
       )}
 
       {/* Footer */}
-      <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+      <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 min-[600px]:px-[22px] py-3.5 dark:border-white/10">
         <span className="modal-status">
           {canWriteVendors
             ? 'Vendor code is assigned automatically on save.'
             : 'Your role cannot create vendors (vendors:write).'}
         </span>
-        <div className="flex items-center gap-2.5">
-          <button type="button" onClick={close} className="btn btn-secondary modal-btn-secondary">
+        <div className="flex w-full min-[600px]:w-auto items-center gap-2.5">
+          <button type="button" onClick={close} className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial">
             Cancel
           </button>
           <button
             type="submit"
             form="new-vendor-form"
             disabled={!canSubmit || !canWriteVendors || submitting}
-            className="btn modal-btn-primary"
+            className="btn modal-btn-primary flex-1 min-[600px]:flex-initial"
           >
             <Save className="h-3.5 w-3.5" />
             {submitting ? 'Saving…' : 'Save Vendor'}

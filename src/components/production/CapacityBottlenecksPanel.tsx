@@ -4,9 +4,11 @@ import {
   Button,
   DataTableShell,
   EmptyState,
+  MobileRecordCard,
   Panel,
   StatusBadge,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   delayRiskMeta,
   formatMinutesAsHours,
@@ -26,6 +28,8 @@ export const CapacityBottlenecksPanel: React.FC<CapacityBottlenecksPanelProps> =
   overview,
   onOpenScheduleModal,
 }) => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const slotById = new Map(overview.slots.map(s => [s.id, s]));
 
   return (
@@ -42,6 +46,62 @@ export const CapacityBottlenecksPanel: React.FC<CapacityBottlenecksPanelProps> =
             title="No machines found"
             description="Register printing presses to evaluate shift capacity and bottlenecks."
           />
+        ) : isMobileLayout ? (
+          <div className="record-card-list">
+            {overview.machines.map(m => {
+              const statusTone =
+                m.bottleneckSeverity === 'critical'
+                  ? 'danger'
+                  : m.bottleneckSeverity === 'warning'
+                  ? 'warning'
+                  : 'success';
+              const statusLabel =
+                m.bottleneckSeverity === 'critical'
+                  ? 'Critical Bottleneck'
+                  : m.bottleneckSeverity === 'warning'
+                  ? 'Tight Capacity'
+                  : 'Healthy';
+
+              return (
+                <MobileRecordCard
+                  key={m.machineId}
+                  title={m.name}
+                  subtitle={`${m.machineCode} · ${m.effectiveSpeedPpm} ppm · ${m.machineType.replace(/_/g, ' ')} · ${m.status}`}
+                  badge={<StatusBadge tone={statusTone} showIcon>{statusLabel}</StatusBadge>}
+                  amount={`${m.utilisationPct}%`}
+                  amountLabel="Utilisation"
+                  fields={[
+                    { label: 'Net Avail', value: `${m.netAvailableHours.toFixed(1)}h` },
+                    { label: 'Scheduled', value: `${m.scheduledHours.toFixed(1)}h` },
+                    { label: 'Backlog', value: `${m.backlogUnscheduledHours.toFixed(1)}h` },
+                    { label: 'Blocked', value: `${m.blockedDowntimeHours.toFixed(1)}h` },
+                  ]}
+                  details={
+                    <div className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                      {m.bottleneckReasons.length > 0 ? (
+                        <>
+                          {m.bottleneckReasons.map((r, idx) => (
+                            <div key={idx} className="flex items-start gap-1">
+                              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                              <span>{r}</span>
+                            </div>
+                          ))}
+                          {m.recommendation && (
+                            <div className="text-2xs font-medium text-brand-700 dark:text-brand-300">
+                              Recommendation: {m.recommendation}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-slate-400">Balanced load · {m.remainingFreeHours.toFixed(1)}h free</span>
+                      )}
+                    </div>
+                  }
+                  detailsLabel="Findings & Action"
+                />
+              );
+            })}
+          </div>
         ) : (
           <DataTableShell>
             <table className="w-full border-collapse text-left text-xs">
@@ -148,6 +208,49 @@ export const CapacityBottlenecksPanel: React.FC<CapacityBottlenecksPanelProps> =
             title="No active production jobs"
             description="Active jobs will appear here with finite-capacity completion ETAs and delay risks."
           />
+        ) : isMobileLayout ? (
+          <div className="record-card-list">
+            {overview.jobForecasts.map(job => {
+              const risk = delayRiskMeta(job.delayRisk);
+              const slot = job.slotId ? slotById.get(job.slotId) : undefined;
+              return (
+                <MobileRecordCard
+                  key={job.jobId}
+                  title={job.jobNumber}
+                  subtitle={`${job.title || '(untitled)'} · ${job.customerName || '—'} · ${job.isScheduled ? 'Scheduled' : 'Simulated queue'}`}
+                  badge={
+                    <div className="flex flex-wrap items-center gap-1">
+                      <StatusBadge tone={priorityTone(job.priorityLevel)}>{job.priorityLevel}</StatusBadge>
+                      <StatusBadge tone={risk.tone} showIcon>{risk.label}</StatusBadge>
+                    </div>
+                  }
+                  fields={[
+                    { label: 'Machine', value: job.assignedMachineName || 'Unassigned' },
+                    { label: 'Work Time', value: formatMinutesAsHours(job.estimatedTotalMinutes) },
+                    { label: 'Due Date', value: formatUtcDateShort(job.dueDate) },
+                    {
+                      label: 'Variance',
+                      value:
+                        job.varianceHours == null
+                          ? '—'
+                          : job.varianceHours > 0
+                          ? `+${job.varianceHours.toFixed(1)}h late`
+                          : `${Math.abs(job.varianceHours).toFixed(1)}h slack`,
+                    },
+                  ]}
+                  actions={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => onOpenScheduleModal({ jobId: job.jobId, slot })}
+                    >
+                      {job.isScheduled ? 'Reschedule' : 'Schedule'}
+                    </Button>
+                  }
+                />
+              );
+            })}
+          </div>
         ) : (
           <DataTableShell>
             <table className="w-full border-collapse text-left text-xs">

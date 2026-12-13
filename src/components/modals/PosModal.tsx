@@ -17,6 +17,7 @@ import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../utils/currency';
 import { InlineAlert, ModalHeader, ModalShell } from '../common/ui';
 import { OnlineStatusBanner } from '../pos/OnlineStatusBanner';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { printingApi } from '../../services/printingApi';
 import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModal';
 import { normalizePhoneToInternational, type WhatsAppDeliveryState } from '../../shared/whatsapp';
@@ -71,6 +72,11 @@ export const PosModal: React.FC = () => {
   // Catalog Browse / Orders History Tab
   const [catalogTab, setCatalogTab] = useState<'all' | 'printing_service' | 'printed_product' | 'stationery' | 'orders'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  const { width } = useResponsiveHeader();
+  const isCompactPos = width < 900;
+  const isPhoneTicket = width < 768;
+  const [mobilePane, setMobilePane] = useState<'catalog' | 'checkout'>('catalog');
 
   // Quick Photocopy / Print job capture
   const [showQuickPrint, setShowQuickPrint] = useState(false);
@@ -779,7 +785,7 @@ export const PosModal: React.FC = () => {
       onClose={() => setIsPosModalOpen(false)}
       size="5xl"
       titleId="pos-modal-title"
-      className="!max-w-[1120px]"
+      className="min-[600px]:!max-w-[1120px]"
     >
       <ModalHeader
         titleId="pos-modal-title"
@@ -861,7 +867,7 @@ export const PosModal: React.FC = () => {
                   >
                     Recipient phone
                   </label>
-                  <div className="min-w-[200px] flex-1">
+                  <div className="min-w-0 w-full min-[600px]:flex-1">
                     <input
                       id="pos-receipt-phone"
                       type="tel"
@@ -961,12 +967,42 @@ export const PosModal: React.FC = () => {
         </>
       ) : (
         <>
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+          {isCompactPos && (
+            <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 bg-slate-50 px-4 py-2 dark:border-white/[0.08] dark:bg-slate-900/60">
+              <button
+                type="button"
+                onClick={() => setMobilePane('catalog')}
+                aria-pressed={mobilePane === 'catalog'}
+                className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                  mobilePane === 'catalog'
+                    ? 'bg-brand-600 text-white shadow-sm'
+                    : 'bg-white text-slate-600 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-white/10'
+                }`}
+              >
+                Catalog &amp; Ticket ({cart.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobilePane('checkout')}
+                aria-pressed={mobilePane === 'checkout'}
+                className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                  mobilePane === 'checkout'
+                    ? 'bg-brand-600 text-white shadow-sm'
+                    : 'bg-white text-slate-600 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-white/10'
+                }`}
+              >
+                Pay &amp; Total · {formatCurrency(totalDue, currency)}
+              </button>
+            </div>
+          )}
+
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden min-[900px]:flex-row">
             {/* LEFT WORKSPACE: SEARCH TOOLBAR, TICKET ITEMS TABLE, CATALOG OR RECEIPTS */}
-            <section className="flex min-h-0 min-w-0 flex-1 flex-col lg:overflow-hidden">
-              <div className="shrink-0 space-y-2.5 border-b border-slate-200 px-5 py-3.5 dark:border-white/[0.08]">
+            {(!isCompactPos || mobilePane === 'catalog') && (
+            <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <div className="shrink-0 space-y-2.5 border-b border-slate-200 px-4 py-3 min-[600px]:px-5 min-[600px]:py-3.5 dark:border-white/[0.08]">
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="min-w-[200px] flex-1">
+                  <div className="min-w-0 w-full min-[600px]:flex-1">
                     <input
                       type="text"
                       className="app-input"
@@ -1011,7 +1047,7 @@ export const PosModal: React.FC = () => {
                 {showCustomForm && (
                   <form
                     onSubmit={handleAddCustomLine}
-                    className="modal-paper grid grid-cols-1 gap-2 p-2.5 sm:grid-cols-[1fr_84px_104px_auto]"
+                    className="modal-paper grid grid-cols-1 gap-2 p-2.5 min-[600px]:grid-cols-[1fr_84px_104px_auto]"
                   >
                     <input
                       type="text"
@@ -1047,91 +1083,85 @@ export const PosModal: React.FC = () => {
                 )}
               </div>
 
-              <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+              <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 min-[600px]:p-5">
                 {/* Ticket ledger table */}
                 <div className="space-y-2.5">
                   <div className="modal-section-title">
                     <span>Ticket items</span>
                   </div>
 
-                  <div className="surface overflow-x-auto">
-                    <table className="data-table min-w-[540px]">
-                      <thead>
-                        <tr>
-                          <th className="w-10 text-center">SN</th>
-                          <th>Item</th>
-                          <th className="w-28 text-center">Qty</th>
-                          <th className="w-24 text-right numeric-cell">Price</th>
-                          <th className="w-28 text-right numeric-cell">Amount</th>
-                          <th className="w-10" />
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {cart.length === 0 ? (
-                          <tr>
-                            <td
-                              colSpan={6}
-                              className="py-6 text-center text-caption text-slate-500 dark:text-slate-400"
-                            >
-                              Ticket is empty — scan, search, or tap a product below to add it.
-                            </td>
-                          </tr>
-                        ) : (
-                          cart.map((line, idx) => (
-                            <tr key={line.key}>
-                              <td className="text-center font-mono tabular-nums text-slate-500">
-                                {idx + 1}
-                              </td>
-                              <td>
-                                <div className="truncate font-medium text-slate-900 dark:text-white">
+                  {isPhoneTicket ? (
+                    <div className="space-y-2">
+                      {cart.length === 0 ? (
+                        <div className="surface py-6 px-3 text-center text-caption text-slate-500 dark:text-slate-400">
+                          Ticket is empty — scan, search, or tap a product below to add it.
+                        </div>
+                      ) : (
+                        cart.map((line, idx) => (
+                          <div key={line.key} className="surface space-y-2 p-3 text-xs">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="font-semibold text-slate-900 dark:text-white">
+                                  <span className="mr-1.5 font-mono text-slate-400">#{idx + 1}</span>
                                   {line.description}
                                 </div>
                                 {line.quickPrint ? (
-                                  <div className="truncate text-2xs text-brand-700 dark:text-brand-300">
+                                  <div className="mt-0.5 text-2xs text-brand-700 dark:text-brand-300">
                                     Print job · {line.quickPrint.estimate.sheetsUsed.toLocaleString()} sheets · cost{' '}
                                     {formatCurrency(line.quickPrint.estimate.totalCost, currency)}
                                   </div>
                                 ) : (
                                   line.sku !== 'CUSTOM' && (
-                                    <div className="font-mono text-2xs text-slate-400 dark:text-slate-500">
+                                    <div className="mt-0.5 font-mono text-2xs text-slate-400 dark:text-slate-500">
                                       {line.sku}
                                     </div>
                                   )
                                 )}
-                              </td>
-                              <td className="text-center">
+                              </div>
+                              <button
+                                type="button"
+                                aria-label={`Remove ${line.description}`}
+                                title={`Remove ${line.description}`}
+                                onClick={() => setCart(prev => prev.filter(x => x.key !== line.key))}
+                                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                              >
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-white/[0.06]">
+                              <div>
                                 {line.quickPrint ? (
                                   <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-100">
-                                    {line.quantity}
+                                    Qty: {line.quantity}
                                   </span>
                                 ) : (
-                                  <div className="inline-flex items-center justify-center gap-0.5">
+                                  <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 p-0.5 dark:border-white/10">
                                     <button
                                       type="button"
                                       aria-label={`Decrease quantity for ${line.description}`}
                                       onClick={() => updateCartQty(line.key, -1)}
-                                      className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10"
                                     >
                                       <Minus className="h-3 w-3" />
                                     </button>
-                                    <span className="w-7 text-center font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-100">
+                                    <span className="w-7 text-center font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
                                       {line.quantity}
                                     </span>
                                     <button
                                       type="button"
                                       aria-label={`Increase quantity for ${line.description}`}
                                       onClick={() => updateCartQty(line.key, 1)}
-                                      className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10"
                                     >
                                       <Plus className="h-3 w-3" />
                                     </button>
                                   </div>
                                 )}
-                              </td>
-                              <td className="text-right numeric-cell">
+                              </div>
+                              <div className="flex items-center gap-2">
                                 {line.quickPrint ? (
-                                  <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
-                                    {plainAmount(line.unitPrice)}
+                                  <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                                    @{plainAmount(line.unitPrice)}
                                   </span>
                                 ) : (
                                   <input
@@ -1139,32 +1169,133 @@ export const PosModal: React.FC = () => {
                                     min="0"
                                     step="0.01"
                                     aria-label={`Rate for ${line.description}`}
-                                    className="w-full rounded border-0 bg-transparent px-1 py-1 text-right font-mono tabular-nums text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
+                                    className="app-input app-input-mono w-24 text-right text-xs"
                                     value={line.unitPrice}
                                     onChange={e => updateCartPrice(line.key, Number(e.target.value) || 0)}
                                   />
                                 )}
-                              </td>
-                              <td className="text-right numeric-cell font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                                {plainAmount(line.quantity * line.unitPrice)}
-                              </td>
-                              <td className="text-center">
-                                <button
-                                  type="button"
-                                  aria-label={`Remove ${line.description}`}
-                                  title={`Remove ${line.description}`}
-                                  onClick={() => setCart(prev => prev.filter(x => x.key !== line.key))}
-                                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-                                >
-                                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                                </button>
+                                <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                                  {formatCurrency(line.quantity * line.unitPrice, currency)}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  ) : (
+                    <div className="surface overflow-x-auto">
+                      <table className="data-table min-w-[540px]">
+                        <thead>
+                          <tr>
+                            <th className="w-10 text-center">SN</th>
+                            <th>Item</th>
+                            <th className="w-28 text-center">Qty</th>
+                            <th className="w-24 text-right numeric-cell">Price</th>
+                            <th className="w-28 text-right numeric-cell">Amount</th>
+                            <th className="w-10" />
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {cart.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={6}
+                                className="py-6 text-center text-caption text-slate-500 dark:text-slate-400"
+                              >
+                                Ticket is empty — scan, search, or tap a product below to add it.
                               </td>
                             </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
+                          ) : (
+                            cart.map((line, idx) => (
+                              <tr key={line.key}>
+                                <td className="text-center font-mono tabular-nums text-slate-500">
+                                  {idx + 1}
+                                </td>
+                                <td>
+                                  <div className="truncate font-medium text-slate-900 dark:text-white">
+                                    {line.description}
+                                  </div>
+                                  {line.quickPrint ? (
+                                    <div className="truncate text-2xs text-brand-700 dark:text-brand-300">
+                                      Print job · {line.quickPrint.estimate.sheetsUsed.toLocaleString()} sheets · cost{' '}
+                                      {formatCurrency(line.quickPrint.estimate.totalCost, currency)}
+                                    </div>
+                                  ) : (
+                                    line.sku !== 'CUSTOM' && (
+                                      <div className="font-mono text-2xs text-slate-400 dark:text-slate-500">
+                                        {line.sku}
+                                      </div>
+                                    )
+                                  )}
+                                </td>
+                                <td className="text-center">
+                                  {line.quickPrint ? (
+                                    <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-100">
+                                      {line.quantity}
+                                    </span>
+                                  ) : (
+                                    <div className="inline-flex items-center justify-center gap-0.5">
+                                      <button
+                                        type="button"
+                                        aria-label={`Decrease quantity for ${line.description}`}
+                                        onClick={() => updateCartQty(line.key, -1)}
+                                        className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                                      >
+                                        <Minus className="h-3 w-3" />
+                                      </button>
+                                      <span className="w-7 text-center font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-100">
+                                        {line.quantity}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        aria-label={`Increase quantity for ${line.description}`}
+                                        onClick={() => updateCartQty(line.key, 1)}
+                                        className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                                      >
+                                        <Plus className="h-3 w-3" />
+                                      </button>
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="text-right numeric-cell">
+                                  {line.quickPrint ? (
+                                    <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                                      {plainAmount(line.unitPrice)}
+                                    </span>
+                                  ) : (
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      aria-label={`Rate for ${line.description}`}
+                                      className="w-full rounded border-0 bg-transparent px-1 py-1 text-right font-mono tabular-nums text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
+                                      value={line.unitPrice}
+                                      onChange={e => updateCartPrice(line.key, Number(e.target.value) || 0)}
+                                    />
+                                  )}
+                                </td>
+                                <td className="text-right numeric-cell font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                                  {plainAmount(line.quantity * line.unitPrice)}
+                                </td>
+                                <td className="text-center">
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${line.description}`}
+                                    title={`Remove ${line.description}`}
+                                    onClick={() => setCart(prev => prev.filter(x => x.key !== line.key))}
+                                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                                  >
+                                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
 
                   {cart.length > 0 && (
                     <div className="flex items-center justify-between text-caption text-slate-500 dark:text-slate-400">
@@ -1304,7 +1435,7 @@ export const PosModal: React.FC = () => {
                         No matching catalog items found. Try another search or add a custom line.
                       </div>
                     ) : (
-                      <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-2.5 min-[390px]:grid-cols-2 xl:grid-cols-3">
                         {filteredItems.map(item =>
                           item.variants.length > 0 ? (
                             <div
@@ -1376,10 +1507,24 @@ export const PosModal: React.FC = () => {
                   </div>
                 )}
               </div>
+              {isCompactPos && cart.length > 0 && (
+                <div className="shrink-0 border-t border-slate-200 bg-white px-4 py-2.5 dark:border-white/[0.08] dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => setMobilePane('checkout')}
+                    className="btn modal-btn-primary w-full justify-between"
+                  >
+                    <span>Review &amp; Pay ({totalQty})</span>
+                    <span className="font-mono font-bold tabular-nums">{formatCurrency(totalDue, currency)}</span>
+                  </button>
+                </div>
+              )}
             </section>
+            )}
 
             {/* RIGHT SIDEBAR: SUMMARY, CUSTOMER, DISCOUNTS & SETTLEMENT */}
-            <aside className="space-y-4 border-t border-slate-200 bg-slate-50/70 p-5 text-body dark:border-white/[0.08] dark:bg-slate-900/50 lg:min-h-0 lg:w-[340px] lg:shrink-0 lg:overflow-y-auto lg:border-t-0 lg:border-l">
+            {(!isCompactPos || mobilePane === 'checkout') && (
+            <aside className="min-h-0 flex-1 space-y-4 overflow-y-auto border-t border-slate-200 bg-slate-50/70 p-4 text-body min-[600px]:p-5 dark:border-white/[0.08] dark:bg-slate-900/50 min-[900px]:w-[340px] min-[900px]:flex-none min-[900px]:shrink-0 min-[900px]:border-t-0 min-[900px]:border-l">
               {/* Total summary card */}
               <div className="modal-paper space-y-2 p-3.5 text-caption">
                 <div className="modal-section-title">
@@ -1443,7 +1588,7 @@ export const PosModal: React.FC = () => {
                   </select>
                 </div>
                 {!customerId && (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-2 min-[600px]:grid-cols-2">
                     <div>
                       <label className="app-label" htmlFor="pos-walkin-name">
                         Walk-in name
@@ -1671,7 +1816,7 @@ export const PosModal: React.FC = () => {
                     {splitTenders.map((row, idx) => (
                       <div
                         key={row.key}
-                        className="grid grid-cols-[96px_1fr_84px] items-center gap-1.5"
+                        className="grid grid-cols-1 items-center gap-1.5 min-[600px]:grid-cols-[96px_1fr_84px]"
                       >
                         <select
                           className="app-input"
@@ -1779,6 +1924,7 @@ export const PosModal: React.FC = () => {
                 </div>
               </div>
             </aside>
+            )}
           </div>
 
           {error && (

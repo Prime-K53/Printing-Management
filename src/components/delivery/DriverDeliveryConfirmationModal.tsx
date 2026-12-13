@@ -18,6 +18,7 @@ import {
   enqueueAndTrySyncDeliveryOp,
   generateClientOpId,
 } from '../../services/deliveryOfflineSync';
+import { ModalBody, ModalHeader, ModalShell } from '../common/ui';
 
 export interface DriverDeliveryConfirmationProps {
   open: boolean;
@@ -403,43 +404,21 @@ export const DriverDeliveryConfirmationModal: React.FC<DriverDeliveryConfirmatio
   const resolvedAddress = customerAddress || note.deliveryAddress || 'Address not specified';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 sm:p-4 backdrop-blur-sm">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Driver Delivery Confirmation"
-        className="modal-themed flex max-h-[94vh] w-full max-w-2xl flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900"
-      >
-        {/* Header */}
-        <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-              <CheckCircle2 className="h-5 w-5" strokeWidth={1.8} />
-            </span>
-            <div className="min-w-0">
-              <h2 className="text-[20px] leading-tight tracking-[0.2px]">
-                Driver Delivery Confirmation — {note.deliveryNumber}
-              </h2>
-              <p className="mt-0.5 text-caption leading-relaxed opacity-85">
-                {step === 'capture'
-                  ? 'Capture recipient name, digital signature, GPS location, and delivery timestamp'
-                  : 'Review and verify all proof-of-delivery details before locking'}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={submitting}
-            aria-label="Close"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-white transition-colors"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
+    <ModalShell open={open} onClose={() => { if (!submitting) onClose(); }} titleId="driver-pod-modal-title" size="2xl">
+      <ModalHeader
+        titleId="driver-pod-modal-title"
+        title={`Driver Delivery Confirmation — ${note.deliveryNumber}`}
+        subtitle={
+          step === 'capture'
+            ? 'Capture recipient name, digital signature, GPS location, and delivery timestamp'
+            : 'Review and verify all proof-of-delivery details before locking'
+        }
+        icon={<CheckCircle2 className="h-5 w-5" />}
+        tone="emerald"
+        onClose={() => { if (!submitting) onClose(); }}
+      />
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 text-body space-y-4">
+      <ModalBody className="text-body space-y-4">
           {/* Context summary */}
           <div className="modal-paper rounded-xl p-3.5 flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-0.5">
@@ -472,7 +451,7 @@ export const DriverDeliveryConfirmationModal: React.FC<DriverDeliveryConfirmatio
           {step === 'capture' ? (
             <form id="driver-pod-form" onSubmit={handleProceedToReview} className="space-y-4">
               {/* Recipient + Actual Delivery Timestamp */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3.5">
                 <div>
                   <label htmlFor="pod-recipient-name" className="app-label">
                     Recipient&apos;s Full Name <span className="text-rose-600">*</span>
@@ -628,7 +607,7 @@ export const DriverDeliveryConfirmationModal: React.FC<DriverDeliveryConfirmatio
               </div>
 
               {/* Optional Photograph & Remarks */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3.5">
                 <div>
                   <label className="app-label flex items-center gap-1.5">
                     <Camera className="h-3.5 w-3.5 text-slate-500" />
@@ -687,7 +666,7 @@ export const DriverDeliveryConfirmationModal: React.FC<DriverDeliveryConfirmatio
                 <div className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
                   Confirmation Summary
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
                   <div>
                     <div className="text-slate-500">Recipient Name</div>
                     <div className="font-semibold text-slate-900 dark:text-white">{recipientName.trim()}</div>
@@ -698,7 +677,7 @@ export const DriverDeliveryConfirmationModal: React.FC<DriverDeliveryConfirmatio
                       {new Date(deliveredAtLocal).toLocaleString()}
                     </div>
                   </div>
-                  <div className="sm:col-span-2">
+                  <div className="min-[600px]:col-span-2">
                     <div className="text-slate-500">GPS Verification</div>
                     {gps && !useGpsException ? (
                       <div className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">
@@ -711,14 +690,14 @@ export const DriverDeliveryConfirmationModal: React.FC<DriverDeliveryConfirmatio
                     )}
                   </div>
                   {remarks.trim() && (
-                    <div className="sm:col-span-2">
+                    <div className="min-[600px]:col-span-2">
                       <div className="text-slate-500">Remarks</div>
                       <div className="text-slate-800 dark:text-slate-200">{remarks.trim()}</div>
                     </div>
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 pt-2">
                   <div>
                     <div className="text-[11px] font-semibold text-slate-500 mb-1">Captured Signature</div>
                     <div className="rounded-lg border border-slate-200 bg-white p-2 flex items-center justify-center">
@@ -742,10 +721,9 @@ export const DriverDeliveryConfirmationModal: React.FC<DriverDeliveryConfirmatio
               </div>
             </div>
           )}
-        </div>
+      </ModalBody>
 
-        {/* Footer */}
-        <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+      <footer className="modal-foot flex flex-wrap items-center justify-between gap-3">
           <span className="modal-status">
             {step === 'capture'
               ? 'Step 1 of 2 · Capture proof of delivery'
@@ -796,8 +774,7 @@ export const DriverDeliveryConfirmationModal: React.FC<DriverDeliveryConfirmatio
               </>
             )}
           </div>
-        </div>
-      </div>
-    </div>
+      </footer>
+    </ModalShell>
   );
 };

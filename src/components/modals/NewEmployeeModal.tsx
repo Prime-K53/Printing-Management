@@ -4,7 +4,8 @@ import { useAuth } from '../../context/AuthContext';
 import { commercialApi } from '../../services/commercialApi';
 import { EmployeeFilingStatus } from '../../types/accounting';
 import { getCurrencySymbol } from '../../utils/currency';
-import { Loader2, Save, Users, X } from 'lucide-react';
+import { Save, Users } from 'lucide-react';
+import { ModalBody, ModalFooter, ModalHeader, ModalShell } from '../common/ui';
 
 export const NewEmployeeModal: React.FC = () => {
   const { isNewEmployeeOpen, setIsNewEmployeeOpen, companyProfile, triggerShortcutNotice } = useAccounting();
@@ -83,40 +84,24 @@ export const NewEmployeeModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="new-employee-title"
-        className="modal-themed flex max-h-[92vh] w-full max-w-xl flex-col overflow-hidden rounded-[18px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(8,40,38,0.28)] dark:border-white/10 dark:bg-slate-900"
-      >
-        <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-[22px] py-4 dark:border-white/10">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="head-icon grid h-10 w-10 shrink-0 place-items-center rounded-[11px] border border-white/25 bg-white/15 text-white">
-              <Users className="h-5 w-5" strokeWidth={1.8} />
-            </span>
-            <div className="min-w-0">
-              <h2 id="new-employee-title" className="text-[22px] leading-tight tracking-[0.2px]">
-                Add Employee
-              </h2>
-              <p className="mt-0.5 text-caption leading-relaxed opacity-80">
-                Enroll an employee in payroll with tax and pay details
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setIsNewEmployeeOpen(false)}
-            aria-label="Close"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-white transition-colors"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
+    <ModalShell
+      open={isNewEmployeeOpen}
+      onClose={() => setIsNewEmployeeOpen(false)}
+      size="lg"
+      variant="sheet"
+      titleId="new-employee-title"
+    >
+      <ModalHeader
+        title="Add Employee"
+        subtitle="Enroll an employee in payroll with tax and pay details"
+        icon={<Users className="h-5 w-5" strokeWidth={1.8} />}
+        onClose={() => setIsNewEmployeeOpen(false)}
+        titleId="new-employee-title"
+      />
 
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-body">
-          <div className="grid grid-cols-2 gap-4">
+      <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+        <ModalBody className="space-y-4 text-body">
+          <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
             <div className="space-y-1">
               <label htmlFor="employee-first-name" className="app-label">First name</label>
               <input
@@ -143,7 +128,7 @@ export const NewEmployeeModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
             <div className="space-y-1">
               <label htmlFor="employee-job-title" className="app-label">Job title</label>
               <input
@@ -169,7 +154,7 @@ export const NewEmployeeModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-white/10 dark:bg-white/[0.03]">
+          <div className="grid grid-cols-1 min-[600px]:grid-cols-3 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-white/10 dark:bg-white/[0.03]">
             <div className="space-y-1">
               <label htmlFor="employee-pay-type" className="app-label">Pay type</label>
               <select
@@ -220,7 +205,7 @@ export const NewEmployeeModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
             <div className="space-y-1">
               <label htmlFor="employee-filing-status" className="app-label">W-4 filing status</label>
               <select
@@ -249,7 +234,7 @@ export const NewEmployeeModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
             <div className="space-y-1">
               <label htmlFor="employee-routing" className="app-label">Routing number (ACH)</label>
               <input
@@ -274,37 +259,21 @@ export const NewEmployeeModal: React.FC = () => {
               />
             </div>
           </div>
-          </div>
+        </ModalBody>
 
-          <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+        <ModalFooter
+          left={
             <span className={`modal-status ${errorMsg ? '!text-rose-600 dark:!text-rose-400' : ''}`}>
               {errorMsg || 'Employee details are saved to the HR directory'}
             </span>
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setIsNewEmployeeOpen(false)}
-                className="btn btn-secondary modal-btn-secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || !canWriteEmployees}
-                className="btn modal-btn-primary"
-                title={
-                  canWriteEmployees
-                    ? 'Save this employee to the server HR directory'
-                    : 'Requires employees:write permission'
-                }
-              >
-                {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                <span>{submitting ? 'Saving…' : 'Enroll Employee'}</span>
-              </button>
-            </div>
-          </div>
-        </form>
-      </div>
-    </div>
+          }
+          onCancel={() => setIsNewEmployeeOpen(false)}
+          submitLabel="Enroll Employee"
+          submitIcon={<Save className="h-3.5 w-3.5" />}
+          busy={submitting}
+          disabled={!canWriteEmployees}
+        />
+      </form>
+    </ModalShell>
   );
 };

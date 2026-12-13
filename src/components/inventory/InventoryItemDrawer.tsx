@@ -21,6 +21,8 @@ import { commercialApi } from '../../services/commercialApi';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { SendDocumentModal } from '../modals/SendDocumentModal';
 import { printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
+import { MobileRecordCard, ModalShell } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 /**
  * Centered detail modal for a single inventory item.
@@ -119,6 +121,8 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
   onClose,
   onChanged,
 }) => {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const [tab, setTab] = useState<TabId>('overview');
   const [sendOpen, setSendOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -130,11 +134,6 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
   const [consumption, setConsumption] = useState<any>(null);
   const [transactions, setTransactions] = useState<any>(null);
   const [suppliers, setSuppliers] = useState<any>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const restoreFocusRef = useRef<HTMLElement | null>(null);
-  // Tracks which tabs have already been fetched. A ref rather than state so the
-  // loader identity stays stable — otherwise clearing a cache entry would not
-  // change `load` and a refresh would silently skip the refetch.
   const loadedRef = useRef<Set<string>>(new Set());
 
   const open = itemId != null && Number.isInteger(itemId) && itemId > 0;
@@ -237,40 +236,6 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
     load();
   }, [open, tab, itemId, load]);
 
-  useEffect(() => {
-    if (!open) return;
-    restoreFocusRef.current = document.activeElement as HTMLElement;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-      if (e.key === 'Tab' && panelRef.current) {
-        const focusable = panelRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        );
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    document.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('keydown', onKey, true);
-      document.body.style.overflow = prev;
-      restoreFocusRef.current?.focus?.();
-    };
-  }, [open, onClose]);
-
   if (!open) return null;
 
   const symbol = getCurrencySymbol();
@@ -279,35 +244,22 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
   const isValued = Boolean(item.is_valued);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
-      onMouseDown={e => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={name ? `${name} detail` : sku ? `${sku} detail` : 'Inventory item detail'}
-        tabIndex={-1}
-        className="flex max-h-[calc(100dvh-2rem)] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-pop outline-none dark:border-white/[0.08] dark:bg-slate-900"
-      >
-        {/* Header (Quotation Workspace Style) */}
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5 dark:border-white/10 dark:bg-slate-900">
-          <div className="flex min-w-0 flex-1 items-start gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="btn btn-secondary shrink-0"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" /> Inventory
-            </button>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="truncate text-[16px] font-semibold text-slate-900 dark:text-white">
-                  {item.name || name || 'Inventory item'}
-                </h2>
+    <ModalShell open={open} onClose={onClose} titleId="item-drawer-title" size="5xl">
+      {/* Header (Quotation Workspace Style) */}
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3.5 min-[600px]:px-5 dark:border-white/10 dark:bg-slate-900">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="btn btn-secondary shrink-0"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Inventory
+          </button>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="item-drawer-title" className="truncate text-[16px] font-semibold text-slate-900 dark:text-white">
+                {item.name || name || 'Inventory item'}
+              </h2>
                 {item.item_type && (
                   <span className="rounded-full bg-brand-50 px-2 py-0.5 text-2xs font-bold capitalize text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
                     {String(item.item_type).replace(/_/g, ' ')}
@@ -390,14 +342,14 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 overflow-y-auto p-4 min-[600px]:p-5">
           {error && <div className="mb-4"><ErrorBox message={error} /></div>}
 
           {tab === 'overview' && (
             <div className="space-y-4">
               {loading && !detail ? <Spinner /> : detail ? (
                 <>
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-3 min-[600px]:grid-cols-4">
                     <div className="surface p-3">
                       <div className="text-2xs font-bold uppercase tracking-wide text-slate-500">On hand</div>
                       <div className="mt-1 font-mono text-base font-bold text-slate-900 dark:text-white">
@@ -483,33 +435,53 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
                       <div className="border-b border-slate-200/70 px-4 py-2 text-2xs font-bold uppercase tracking-[0.09em] text-slate-500 dark:border-white/[0.06]">
                         Variants ({detail.variants.length})
                       </div>
-                      <table className="w-full text-body">
-                        <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
-                          <tr>
-                            <th className="px-4 py-2 text-left font-semibold">Variant</th>
-                            <th className="px-4 py-2 text-right font-semibold">On hand</th>
-                            <th className="px-4 py-2 text-right font-semibold">Cost</th>
-                          </tr>
-                        </thead>
-                        <tbody>
+                      {isMobileLayout ? (
+                        <div className="record-card-list p-3">
                           {detail.variants.map((v: any) => {
                             const vBomCount = Number(v.bomComponentCount ?? v.bomLines?.length ?? 0);
                             return (
-                              <tr key={v.id} className="border-t border-slate-100 dark:border-white/[0.05]">
-                                <td className="px-4 py-2">
-                                  <div className="font-medium text-slate-800 dark:text-slate-200">{v.variant_name}</div>
-                                  <div className="font-mono text-2xs text-slate-400">
-                                    {v.sku}
-                                    {vBomCount > 0 ? ` · BOM (${vBomCount})` : ''}
-                                  </div>
-                                </td>
-                                <td className="px-4 py-2 text-right font-mono">{num(v.on_hand)}</td>
-                                <td className="px-4 py-2 text-right font-mono">{fmt(v.unit_cost)}</td>
-                              </tr>
+                              <MobileRecordCard
+                                key={v.id}
+                                title={v.variant_name}
+                                subtitle={`${v.sku}${vBomCount > 0 ? ` · BOM (${vBomCount})` : ''}`}
+                                amount={fmt(v.unit_cost)}
+                                amountLabel="Unit cost"
+                                fields={[{ label: 'On hand', value: String(num(v.on_hand)), mono: true }]}
+                              />
                             );
                           })}
-                        </tbody>
-                      </table>
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-body">
+                            <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
+                              <tr>
+                                <th className="px-4 py-2 text-left font-semibold">Variant</th>
+                                <th className="px-4 py-2 text-right font-semibold">On hand</th>
+                                <th className="px-4 py-2 text-right font-semibold">Cost</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {detail.variants.map((v: any) => {
+                                const vBomCount = Number(v.bomComponentCount ?? v.bomLines?.length ?? 0);
+                                return (
+                                  <tr key={v.id} className="border-t border-slate-100 dark:border-white/[0.05]">
+                                    <td className="px-4 py-2">
+                                      <div className="font-medium text-slate-800 dark:text-slate-200">{v.variant_name}</div>
+                                      <div className="font-mono text-2xs text-slate-400">
+                                        {v.sku}
+                                        {vBomCount > 0 ? ` · BOM (${vBomCount})` : ''}
+                                      </div>
+                                    </td>
+                                    <td className="px-4 py-2 text-right font-mono">{num(v.on_hand)}</td>
+                                    <td className="px-4 py-2 text-right font-mono">{fmt(v.unit_cost)}</td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -518,33 +490,53 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
                       <div className="border-b border-slate-200/70 px-4 py-2 text-2xs font-bold uppercase tracking-[0.09em] text-slate-500 dark:border-white/[0.06]">
                         BOM components ({detail.bom.length})
                       </div>
-                      <table className="w-full text-body">
-                        <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
-                          <tr>
-                            <th className="px-4 py-2 text-left font-semibold">Raw material</th>
-                            <th className="px-4 py-2 text-right font-semibold">Qty / unit</th>
-                            <th className="px-4 py-2 text-right font-semibold">Unit cost</th>
-                            <th className="px-4 py-2 text-right font-semibold">Ext.</th>
-                          </tr>
-                        </thead>
-                        <tbody>
+                      {isMobileLayout ? (
+                        <div className="record-card-list p-3">
                           {detail.bom.map((b: any) => (
-                            <tr key={b.id} className="border-t border-slate-100 dark:border-white/[0.05]">
-                              <td className="px-4 py-2">
-                                <div className="font-medium text-slate-800 dark:text-slate-200">{b.raw_material_name}</div>
-                                <div className="font-mono text-2xs text-slate-400">{b.raw_material_sku}</div>
-                              </td>
-                              <td className="px-4 py-2 text-right font-mono">
-                                {num(b.quantity_per_unit)} {b.usage_unit || b.raw_material_usage_unit || 'Unit'}
-                              </td>
-                              <td className="px-4 py-2 text-right font-mono">
-                                {fmt(b.raw_material_usage_unit_cost ?? b.raw_material_unit_cost ?? b.raw_material_avg_cost)}
-                              </td>
-                              <td className="px-4 py-2 text-right font-mono font-semibold">{fmt(b.extended_unit_cost)}</td>
-                            </tr>
+                            <MobileRecordCard
+                              key={b.id}
+                              title={b.raw_material_name}
+                              subtitle={b.raw_material_sku}
+                              amount={fmt(b.extended_unit_cost)}
+                              amountLabel="Extended"
+                              fields={[
+                                { label: 'Qty / unit', value: `${num(b.quantity_per_unit)} ${b.usage_unit || b.raw_material_usage_unit || 'Unit'}`, mono: true },
+                                { label: 'Unit cost', value: fmt(b.raw_material_usage_unit_cost ?? b.raw_material_unit_cost ?? b.raw_material_avg_cost), mono: true },
+                              ]}
+                            />
                           ))}
-                        </tbody>
-                      </table>
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-body">
+                            <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
+                              <tr>
+                                <th className="px-4 py-2 text-left font-semibold">Raw material</th>
+                                <th className="px-4 py-2 text-right font-semibold">Qty / unit</th>
+                                <th className="px-4 py-2 text-right font-semibold">Unit cost</th>
+                                <th className="px-4 py-2 text-right font-semibold">Ext.</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {detail.bom.map((b: any) => (
+                                <tr key={b.id} className="border-t border-slate-100 dark:border-white/[0.05]">
+                                  <td className="px-4 py-2">
+                                    <div className="font-medium text-slate-800 dark:text-slate-200">{b.raw_material_name}</div>
+                                    <div className="font-mono text-2xs text-slate-400">{b.raw_material_sku}</div>
+                                  </td>
+                                  <td className="px-4 py-2 text-right font-mono">
+                                    {num(b.quantity_per_unit)} {b.usage_unit || b.raw_material_usage_unit || 'Unit'}
+                                  </td>
+                                  <td className="px-4 py-2 text-right font-mono">
+                                    {fmt(b.raw_material_usage_unit_cost ?? b.raw_material_unit_cost ?? b.raw_material_avg_cost)}
+                                  </td>
+                                  <td className="px-4 py-2 text-right font-mono font-semibold">{fmt(b.extended_unit_cost)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -575,7 +567,7 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
             <div>
               {loading && !ledger ? <Spinner /> : ledger ? (
                 <div className="space-y-3">
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
                     <div className="surface p-3">
                       <div className="text-2xs font-bold uppercase tracking-wide text-slate-500">Receipts</div>
                       <div className="mt-1 font-mono text-body font-bold text-emerald-600 dark:text-emerald-400">
@@ -597,8 +589,21 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
                   </div>
                   {ledger.ledger.length === 0 ? (
                     <EmptyTab label="No stock ledger entries yet." />
+                  ) : isMobileLayout ? (
+                    <div className="record-card-list">
+                      {ledger.ledger.map((row: any) => (
+                        <MobileRecordCard
+                          key={row.id}
+                          title={MOVEMENT_LABELS[row.movement_type] ?? row.movement_type}
+                          subtitle={String(row.movement_at).slice(0, 10)}
+                          amount={row.direction === 'in' ? `+${num(row.quantity_delta)}` : `-${Math.abs(num(row.quantity_delta))}`}
+                          amountLabel="Qty"
+                          fields={[{ label: 'Balance', value: String(num(row.balance_qty)), mono: true }]}
+                        />
+                      ))}
+                    </div>
                   ) : (
-                    <div className="surface overflow-hidden">
+                    <div className="surface overflow-x-auto">
                       <table className="w-full text-body">
                         <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
                           <tr>
@@ -709,37 +714,55 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
                         {fmt(bom.computedUnitCost)}
                       </span>
                     </div>
-                    <div className="surface overflow-hidden">
-                      <table className="w-full text-body">
-                        <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
-                          <tr>
-                            <th className="px-3 py-2 text-left font-semibold">Raw material</th>
-                            <th className="px-3 py-2 text-right font-semibold">Qty/unit</th>
-                            <th className="px-3 py-2 text-right font-semibold">Unit cost</th>
-                            <th className="px-3 py-2 text-right font-semibold">Ext.</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {bom.components.map((c: any) => (
-                            <tr key={c.id} className="border-t border-slate-100 dark:border-white/[0.05]">
-                              <td className="px-3 py-1.5">
-                                <div className="font-medium text-slate-800 dark:text-slate-200">{c.raw_material_name}</div>
-                                <div className="font-mono text-2xs text-slate-400">{c.raw_material_sku}</div>
-                              </td>
-                              <td className="px-3 py-1.5 text-right font-mono">
-                                {num(c.quantity_per_unit)} {c.usage_unit || c.raw_material_usage_unit || 'Unit'}
-                              </td>
-                              <td className="px-3 py-1.5 text-right font-mono">
-                                {fmt(c.raw_material_usage_unit_cost ?? c.raw_material_unit_cost ?? c.raw_material_avg_cost)}
-                              </td>
-                              <td className="px-3 py-1.5 text-right font-mono font-semibold">
-                                {fmt(c.extended_unit_cost)}
-                              </td>
+                    {isMobileLayout ? (
+                      <div className="record-card-list">
+                        {bom.components.map((c: any) => (
+                          <MobileRecordCard
+                            key={c.id}
+                            title={c.raw_material_name}
+                            subtitle={c.raw_material_sku}
+                            amount={fmt(c.extended_unit_cost)}
+                            amountLabel="Extended"
+                            fields={[
+                              { label: 'Qty/unit', value: `${num(c.quantity_per_unit)} ${c.usage_unit || c.raw_material_usage_unit || 'Unit'}`, mono: true },
+                              { label: 'Unit cost', value: fmt(c.raw_material_usage_unit_cost ?? c.raw_material_unit_cost ?? c.raw_material_avg_cost), mono: true },
+                            ]}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="surface overflow-x-auto">
+                        <table className="w-full text-body">
+                          <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
+                            <tr>
+                              <th className="px-3 py-2 text-left font-semibold">Raw material</th>
+                              <th className="px-3 py-2 text-right font-semibold">Qty/unit</th>
+                              <th className="px-3 py-2 text-right font-semibold">Unit cost</th>
+                              <th className="px-3 py-2 text-right font-semibold">Ext.</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                          </thead>
+                          <tbody>
+                            {bom.components.map((c: any) => (
+                              <tr key={c.id} className="border-t border-slate-100 dark:border-white/[0.05]">
+                                <td className="px-3 py-1.5">
+                                  <div className="font-medium text-slate-800 dark:text-slate-200">{c.raw_material_name}</div>
+                                  <div className="font-mono text-2xs text-slate-400">{c.raw_material_sku}</div>
+                                </td>
+                                <td className="px-3 py-1.5 text-right font-mono">
+                                  {num(c.quantity_per_unit)} {c.usage_unit || c.raw_material_usage_unit || 'Unit'}
+                                </td>
+                                <td className="px-3 py-1.5 text-right font-mono">
+                                  {fmt(c.raw_material_usage_unit_cost ?? c.raw_material_unit_cost ?? c.raw_material_avg_cost)}
+                                </td>
+                                <td className="px-3 py-1.5 text-right font-mono font-semibold">
+                                  {fmt(c.extended_unit_cost)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 )
               ) : null}
@@ -753,7 +776,7 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
                   <EmptyTab label="No job consumption recorded for this item." />
                 ) : (
                   <div className="space-y-3">
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div className="grid grid-cols-2 gap-3 min-[600px]:grid-cols-4">
                       <div className="surface p-3">
                         <div className="text-2xs font-bold uppercase tracking-wide text-slate-500">Issued</div>
                         <div className="mt-1 font-mono text-body font-bold">{num(consumption.summary.totalIssued)}</div>
@@ -776,37 +799,56 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
                         <div className="mt-1 font-mono text-body font-bold">{consumption.summary.jobCount}</div>
                       </div>
                     </div>
-                    <div className="surface overflow-hidden">
-                      <table className="w-full text-body">
-                        <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
-                          <tr>
-                            <th className="px-3 py-2 text-left font-semibold">Job</th>
-                            <th className="px-3 py-2 text-right font-semibold">Issued</th>
-                            <th className="px-3 py-2 text-right font-semibold">Good</th>
-                            <th className="px-3 py-2 text-right font-semibold">Waste</th>
-                            <th className="px-3 py-2 text-right font-semibold">Returned</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {consumption.jobs.map((j: any) => (
-                            <tr key={j.id} className="border-t border-slate-100 dark:border-white/[0.05]">
-                              <td className="px-3 py-1.5">
-                                <div className="font-medium text-slate-800 dark:text-slate-200">{j.job_number}</div>
-                                <div className="text-2xs capitalize text-slate-400">
-                                  {String(j.job_status ?? '').replace('_', ' ')}
-                                </div>
-                              </td>
-                              <td className="px-3 py-1.5 text-right font-mono">{num(j.issued_usage_qty)}</td>
-                              <td className="px-3 py-1.5 text-right font-mono">{num(j.actual_good_usage_qty)}</td>
-                              <td className="px-3 py-1.5 text-right font-mono text-rose-600 dark:text-rose-400">
-                                {num(j.waste_usage_qty)}
-                              </td>
-                              <td className="px-3 py-1.5 text-right font-mono">{num(j.returned_usage_qty)}</td>
+                    {isMobileLayout ? (
+                      <div className="record-card-list">
+                        {consumption.jobs.map((j: any) => (
+                          <MobileRecordCard
+                            key={j.id}
+                            title={j.job_number}
+                            subtitle={String(j.job_status ?? '').replace('_', ' ')}
+                            amount={String(num(j.issued_usage_qty))}
+                            amountLabel="Issued"
+                            fields={[
+                              { label: 'Good', value: String(num(j.actual_good_usage_qty)), mono: true },
+                              { label: 'Waste', value: String(num(j.waste_usage_qty)), mono: true },
+                              { label: 'Returned', value: String(num(j.returned_usage_qty)), mono: true },
+                            ]}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="surface overflow-x-auto">
+                        <table className="w-full text-body">
+                          <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
+                            <tr>
+                              <th className="px-3 py-2 text-left font-semibold">Job</th>
+                              <th className="px-3 py-2 text-right font-semibold">Issued</th>
+                              <th className="px-3 py-2 text-right font-semibold">Good</th>
+                              <th className="px-3 py-2 text-right font-semibold">Waste</th>
+                              <th className="px-3 py-2 text-right font-semibold">Returned</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                          </thead>
+                          <tbody>
+                            {consumption.jobs.map((j: any) => (
+                              <tr key={j.id} className="border-t border-slate-100 dark:border-white/[0.05]">
+                                <td className="px-3 py-1.5">
+                                  <div className="font-medium text-slate-800 dark:text-slate-200">{j.job_number}</div>
+                                  <div className="text-2xs capitalize text-slate-400">
+                                    {String(j.job_status ?? '').replace('_', ' ')}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-1.5 text-right font-mono">{num(j.issued_usage_qty)}</td>
+                                <td className="px-3 py-1.5 text-right font-mono">{num(j.actual_good_usage_qty)}</td>
+                                <td className="px-3 py-1.5 text-right font-mono text-rose-600 dark:text-rose-400">
+                                  {num(j.waste_usage_qty)}
+                                </td>
+                                <td className="px-3 py-1.5 text-right font-mono">{num(j.returned_usage_qty)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 )
               ) : null}
@@ -823,29 +865,42 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
                     </div>
                     {transactions.transactions.length === 0 ? (
                       <EmptyTab label="No journal entries touch this item." />
+                    ) : isMobileLayout ? (
+                      <div className="record-card-list p-3">
+                        {transactions.transactions.map((t: any) => (
+                          <MobileRecordCard
+                            key={t.id}
+                            title={t.entry_number}
+                            subtitle={String(t.txn_date).slice(0, 10)}
+                            fields={[{ label: 'Description', value: t.description || '—' }]}
+                          />
+                        ))}
+                      </div>
                     ) : (
-                      <table className="w-full text-body">
-                        <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
-                          <tr>
-                            <th className="px-3 py-2 text-left font-semibold">Entry</th>
-                            <th className="px-3 py-2 text-left font-semibold">Date</th>
-                            <th className="px-3 py-2 text-left font-semibold">Description</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {transactions.transactions.map((t: any) => (
-                            <tr key={t.id} className="border-t border-slate-100 dark:border-white/[0.05]">
-                              <td className="px-3 py-1.5 font-mono font-semibold">{t.entry_number}</td>
-                              <td className="px-3 py-1.5 text-slate-500">
-                                {String(t.txn_date).slice(0, 10)}
-                              </td>
-                              <td className="px-3 py-1.5 text-slate-700 dark:text-slate-300">
-                                {t.description}
-                              </td>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-body">
+                          <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
+                            <tr>
+                              <th className="px-3 py-2 text-left font-semibold">Entry</th>
+                              <th className="px-3 py-2 text-left font-semibold">Date</th>
+                              <th className="px-3 py-2 text-left font-semibold">Description</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody>
+                            {transactions.transactions.map((t: any) => (
+                              <tr key={t.id} className="border-t border-slate-100 dark:border-white/[0.05]">
+                                <td className="px-3 py-1.5 font-mono font-semibold">{t.entry_number}</td>
+                                <td className="px-3 py-1.5 text-slate-500">
+                                  {String(t.txn_date).slice(0, 10)}
+                                </td>
+                                <td className="px-3 py-1.5 text-slate-700 dark:text-slate-300">
+                                  {t.description}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     )}
                   </div>
 
@@ -855,34 +910,52 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
                     </div>
                     {transactions.damages.length === 0 ? (
                       <EmptyTab label="No damage write-offs recorded." />
+                    ) : isMobileLayout ? (
+                      <div className="record-card-list p-3">
+                        {transactions.damages.map((d: any) => (
+                          <MobileRecordCard
+                            key={d.id}
+                            title={d.reason_code || 'Damage'}
+                            subtitle={String(d.damage_date).slice(0, 10)}
+                            amount={fmt(d.value)}
+                            amountLabel="Value"
+                            fields={[
+                              { label: 'Qty', value: String(num(d.quantity)), mono: true },
+                              ...(d.reason ? [{ label: 'Notes', value: d.reason }] : []),
+                            ]}
+                          />
+                        ))}
+                      </div>
                     ) : (
-                      <table className="w-full text-body">
-                        <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
-                          <tr>
-                            <th className="px-3 py-2 text-left font-semibold">Date</th>
-                            <th className="px-3 py-2 text-right font-semibold">Qty</th>
-                            <th className="px-3 py-2 text-right font-semibold">Value</th>
-                            <th className="px-3 py-2 text-left font-semibold">Reason</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {transactions.damages.map((d: any) => (
-                            <tr key={d.id} className="border-t border-slate-100 dark:border-white/[0.05]">
-                              <td className="px-3 py-1.5 text-slate-500">{String(d.damage_date).slice(0, 10)}</td>
-                              <td className="px-3 py-1.5 text-right font-mono">{num(d.quantity)}</td>
-                              <td className="px-3 py-1.5 text-right font-mono text-rose-600 dark:text-rose-400">
-                                {fmt(d.value)}
-                              </td>
-                              <td className="px-3 py-1.5 text-slate-700 dark:text-slate-300">
-                                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-2xs font-semibold dark:bg-white/10">
-                                  {d.reason_code}
-                                </span>
-                                {d.reason ? <span className="ml-1.5 text-slate-500">{d.reason}</span> : null}
-                              </td>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-body">
+                          <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
+                            <tr>
+                              <th className="px-3 py-2 text-left font-semibold">Date</th>
+                              <th className="px-3 py-2 text-right font-semibold">Qty</th>
+                              <th className="px-3 py-2 text-right font-semibold">Value</th>
+                              <th className="px-3 py-2 text-left font-semibold">Reason</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody>
+                            {transactions.damages.map((d: any) => (
+                              <tr key={d.id} className="border-t border-slate-100 dark:border-white/[0.05]">
+                                <td className="px-3 py-1.5 text-slate-500">{String(d.damage_date).slice(0, 10)}</td>
+                                <td className="px-3 py-1.5 text-right font-mono">{num(d.quantity)}</td>
+                                <td className="px-3 py-1.5 text-right font-mono text-rose-600 dark:text-rose-400">
+                                  {fmt(d.value)}
+                                </td>
+                                <td className="px-3 py-1.5 text-slate-700 dark:text-slate-300">
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-2xs font-semibold dark:bg-white/10">
+                                    {d.reason_code}
+                                  </span>
+                                  {d.reason ? <span className="ml-1.5 text-slate-500">{d.reason}</span> : null}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -901,32 +974,49 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
                       <div className="border-b border-slate-200/70 px-4 py-2 text-2xs font-bold uppercase tracking-[0.09em] text-slate-500 dark:border-white/[0.06]">
                         By vendor
                       </div>
-                      <table className="w-full text-body">
-                        <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
-                          <tr>
-                            <th className="px-3 py-2 text-left font-semibold">Vendor</th>
-                            <th className="px-3 py-2 text-right font-semibold">Orders</th>
-                            <th className="px-3 py-2 text-right font-semibold">Qty</th>
-                            <th className="px-3 py-2 text-right font-semibold">Total</th>
-                            <th className="px-3 py-2 text-left font-semibold">Last</th>
-                          </tr>
-                        </thead>
-                        <tbody>
+                      {isMobileLayout ? (
+                        <div className="record-card-list p-3">
                           {suppliers.vendors.map((v: any) => (
-                            <tr key={v.vendorId} className="border-t border-slate-100 dark:border-white/[0.05]">
-                              <td className="px-3 py-1.5 font-medium text-slate-800 dark:text-slate-200">
-                                {v.vendorName}
-                              </td>
-                              <td className="px-3 py-1.5 text-right font-mono">{v.orders}</td>
-                              <td className="px-3 py-1.5 text-right font-mono">{num(v.totalQuantity)}</td>
-                              <td className="px-3 py-1.5 text-right font-mono font-semibold">{fmt(v.totalValue)}</td>
-                              <td className="px-3 py-1.5 text-slate-500">
-                                {v.lastPurchaseDate ? String(v.lastPurchaseDate).slice(0, 10) : '—'}
-                              </td>
-                            </tr>
+                            <MobileRecordCard
+                              key={v.vendorId}
+                              title={v.vendorName}
+                              subtitle={`${v.orders} orders · Last ${v.lastPurchaseDate ? String(v.lastPurchaseDate).slice(0, 10) : '—'}`}
+                              amount={fmt(v.totalValue)}
+                              amountLabel="Total"
+                              fields={[{ label: 'Qty', value: String(num(v.totalQuantity)), mono: true }]}
+                            />
                           ))}
-                        </tbody>
-                      </table>
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-body">
+                            <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
+                              <tr>
+                                <th className="px-3 py-2 text-left font-semibold">Vendor</th>
+                                <th className="px-3 py-2 text-right font-semibold">Orders</th>
+                                <th className="px-3 py-2 text-right font-semibold">Qty</th>
+                                <th className="px-3 py-2 text-right font-semibold">Total</th>
+                                <th className="px-3 py-2 text-left font-semibold">Last</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {suppliers.vendors.map((v: any) => (
+                                <tr key={v.vendorId} className="border-t border-slate-100 dark:border-white/[0.05]">
+                                  <td className="px-3 py-1.5 font-medium text-slate-800 dark:text-slate-200">
+                                    {v.vendorName}
+                                  </td>
+                                  <td className="px-3 py-1.5 text-right font-mono">{v.orders}</td>
+                                  <td className="px-3 py-1.5 text-right font-mono">{num(v.totalQuantity)}</td>
+                                  <td className="px-3 py-1.5 text-right font-mono font-semibold">{fmt(v.totalValue)}</td>
+                                  <td className="px-3 py-1.5 text-slate-500">
+                                    {v.lastPurchaseDate ? String(v.lastPurchaseDate).slice(0, 10) : '—'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                     </div>
 
                     <div className="surface overflow-hidden">
@@ -935,34 +1025,52 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
                       </div>
                       {suppliers.purchases.length === 0 ? (
                         <EmptyTab label="No bills reference this item." />
+                      ) : isMobileLayout ? (
+                        <div className="record-card-list p-3">
+                          {suppliers.purchases.map((p: any) => (
+                            <MobileRecordCard
+                              key={p.bill_id}
+                              title={p.bill_number}
+                              subtitle={`${p.vendor_name} · ${String(p.bill_date).slice(0, 10)}`}
+                              amount={fmt(p.line_amount)}
+                              amountLabel="Amount"
+                              fields={[
+                                { label: 'Qty', value: String(num(p.quantity)), mono: true },
+                                { label: 'Unit cost', value: fmt(p.unit_cost), mono: true },
+                              ]}
+                            />
+                          ))}
+                        </div>
                       ) : (
-                        <table className="w-full text-body">
-                          <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
-                            <tr>
-                              <th className="px-3 py-2 text-left font-semibold">Bill</th>
-                              <th className="px-3 py-2 text-left font-semibold">Vendor</th>
-                              <th className="px-3 py-2 text-right font-semibold">Qty</th>
-                              <th className="px-3 py-2 text-right font-semibold">Unit cost</th>
-                              <th className="px-3 py-2 text-right font-semibold">Amount</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {suppliers.purchases.map((p: any) => (
-                              <tr key={p.bill_id} className="border-t border-slate-100 dark:border-white/[0.05]">
-                                <td className="px-3 py-1.5">
-                                  <div className="font-mono font-semibold">{p.bill_number}</div>
-                                  <div className="text-2xs text-slate-400">
-                                    {String(p.bill_date).slice(0, 10)}
-                                  </div>
-                                </td>
-                                <td className="px-3 py-1.5 text-slate-700 dark:text-slate-300">{p.vendor_name}</td>
-                                <td className="px-3 py-1.5 text-right font-mono">{num(p.quantity)}</td>
-                                <td className="px-3 py-1.5 text-right font-mono">{fmt(p.unit_cost)}</td>
-                                <td className="px-3 py-1.5 text-right font-mono font-semibold">{fmt(p.line_amount)}</td>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-body">
+                            <thead className="bg-slate-50 text-2xs uppercase tracking-wide text-slate-500 dark:bg-white/[0.03]">
+                              <tr>
+                                <th className="px-3 py-2 text-left font-semibold">Bill</th>
+                                <th className="px-3 py-2 text-left font-semibold">Vendor</th>
+                                <th className="px-3 py-2 text-right font-semibold">Qty</th>
+                                <th className="px-3 py-2 text-right font-semibold">Unit cost</th>
+                                <th className="px-3 py-2 text-right font-semibold">Amount</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                            </thead>
+                            <tbody>
+                              {suppliers.purchases.map((p: any) => (
+                                <tr key={p.bill_id} className="border-t border-slate-100 dark:border-white/[0.05]">
+                                  <td className="px-3 py-1.5">
+                                    <div className="font-mono font-semibold">{p.bill_number}</div>
+                                    <div className="text-2xs text-slate-400">
+                                      {String(p.bill_date).slice(0, 10)}
+                                    </div>
+                                  </td>
+                                  <td className="px-3 py-1.5 text-slate-700 dark:text-slate-300">{p.vendor_name}</td>
+                                  <td className="px-3 py-1.5 text-right font-mono">{num(p.quantity)}</td>
+                                  <td className="px-3 py-1.5 text-right font-mono">{fmt(p.unit_cost)}</td>
+                                  <td className="px-3 py-1.5 text-right font-mono font-semibold">{fmt(p.line_amount)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -973,7 +1081,7 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-200/80 bg-slate-50/70 px-5 py-3 dark:border-white/[0.06] dark:bg-white/[0.02]">
+        <footer className="modal-foot justify-between">
           <p className="flex items-center gap-1.5 text-2xs text-slate-400">
             <BarChart3 className="h-3 w-3" />
             Values from the server ledger
@@ -991,9 +1099,8 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
             <RefreshCw className="h-3.5 w-3.5" />
             Refresh
           </button>
-        </div>
-      </div>
-    </div>
+        </footer>
+    </ModalShell>
   );
 };
 

@@ -28,6 +28,8 @@ import {
   useStableIdempotencyKey,
   mutationErrorMessage,
 } from './ContractModalShared';
+import { MobileRecordCard, StatusBadge } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 /* ---------------------------------------------------------------- Amend */
 export const AmendContractModal: React.FC<{ contract: PrintingContract; onClose: () => void }> = ({
@@ -104,7 +106,7 @@ export const AmendContractModal: React.FC<{ contract: PrintingContract; onClose:
         <Field label="Agreement Title">
           <input value={title} onChange={e => setTitle(e.target.value)} className={inputCls} required />
         </Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
           <Field label="Academic Year">
             <input value={academicYear} onChange={e => setAcademicYear(e.target.value)} className={inputCls} />
           </Field>
@@ -229,7 +231,7 @@ export const AddAssessmentModal: React.FC<{ contract: PrintingContract; onClose:
             {error}
           </p>
         )}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
           <Field label="Assessment Label">
             <input value={label} onChange={e => setLabel(e.target.value)} className={inputCls} required />
           </Field>
@@ -254,7 +256,7 @@ export const AddAssessmentModal: React.FC<{ contract: PrintingContract; onClose:
             Amount exceeds the {remainingAllocatable.toFixed(2)} still allocatable against the prepaid total.
           </p>
         )}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
           <Field label="Paper Raw Material">
             <select value={rawPaperItemId} onChange={e => setRawPaperItemId(e.target.value)} className={inputCls}>
               {(rawMaterials || []).map((rm: any) => (
@@ -268,7 +270,7 @@ export const AddAssessmentModal: React.FC<{ contract: PrintingContract; onClose:
             <input type="number" min="0" value={estimatedSheets} onChange={e => setEstimatedSheets(e.target.value)} className={`${inputCls} text-right font-mono`} />
           </Field>
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
           <Field label="Toner Raw Material">
             <select value={rawTonerItemId} onChange={e => setRawTonerItemId(e.target.value)} className={inputCls}>
               {(rawMaterials || []).map((rm: any) => (
@@ -390,6 +392,8 @@ export const ContractInfoModal: React.FC<{
   const { customers, bankTransactions, getAssessmentActualStats, companyProfile } = useAccounting();
   const currency = companyProfile.currency || 'K';
   const school = customers.find(c => c.id === contract.schoolCustomerId);
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
 
   const [walletTx, setWalletTx] = useState<any[] | null>(null);
   const [walletLoading, setWalletLoading] = useState(false);
@@ -504,7 +508,7 @@ export const ContractInfoModal: React.FC<{
     >
       {mode === 'financials' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
             <div className="rounded-lg border border-hairline bg-paper-subtle p-3 bg-paper-inset">
               <div className="text-2xs font-bold uppercase text-ink-3">Prepaid</div>
               <div className="mt-1 font-mono text-base font-bold text-ink-heading">
@@ -579,6 +583,29 @@ export const ContractInfoModal: React.FC<{
                 );
               }
               let running = contract.totalPrepaidAmount;
+              const rowsWithBalance = txs.map((t: any) => {
+                const isDeposit = String(t.type || '').toLowerCase().includes('deposit') || Number(t.amount) > 0;
+                running += isDeposit ? Number(t.amount || 0) : -Math.abs(Number(t.amount || 0));
+                return { t, isDeposit, balance: running };
+              });
+              if (isMobileLayout) {
+                return (
+                  <div className="record-card-list">
+                    {rowsWithBalance.map(({ t, isDeposit, balance }) => (
+                      <MobileRecordCard
+                        key={t.id}
+                        title={t.payee || t.memo || t.type}
+                        subtitle={t.date}
+                        amount={`${isDeposit ? '+' : '−'}${formatCurrency(Number(t.amount || 0), currency)}`}
+                        fields={[
+                          { label: 'Balance', value: formatCurrency(balance, currency), mono: true },
+                          ...(t.memo ? [{ label: 'Memo', value: t.memo, fullWidth: true }] : []),
+                        ]}
+                      />
+                    ))}
+                  </div>
+                );
+              }
               return (
                 <div className="overflow-hidden rounded-lg border border-hairline">
                   <table className="w-full text-left text-2xs">
@@ -591,10 +618,7 @@ export const ContractInfoModal: React.FC<{
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-hairline font-mono">
-                      {txs.map((t: any) => {
-                        const isDeposit = String(t.type || '').toLowerCase().includes('deposit') || Number(t.amount) > 0;
-                        running += isDeposit ? Number(t.amount || 0) : -Math.abs(Number(t.amount || 0));
-                        return (
+                      {rowsWithBalance.map(({ t, isDeposit, balance }) => (
                           <tr key={t.id}>
                             <td className="whitespace-nowrap px-3 py-2">{t.date}</td>
                             <td className="px-3 py-2 font-sans">
@@ -605,10 +629,9 @@ export const ContractInfoModal: React.FC<{
                               {isDeposit ? '+' : '−'}
                               {formatCurrency(Number(t.amount || 0), currency)}
                             </td>
-                            <td className="px-3 py-2 text-right text-ink-2 dark:text-ink-2">{formatCurrency(running, currency)}</td>
+                            <td className="px-3 py-2 text-right text-ink-2 dark:text-ink-2">{formatCurrency(balance, currency)}</td>
                           </tr>
-                        );
-                      })}
+                        ))}
                     </tbody>
                   </table>
                 </div>
@@ -638,6 +661,34 @@ export const ContractInfoModal: React.FC<{
       )}
 
       {mode === 'progress' && (
+        isMobileLayout ? (
+          <div className="record-card-list">
+            {(contract.assessments || []).map(a => {
+              const s = getAssessmentActualStats(contract.id, a.assessmentNumber);
+              return (
+                <MobileRecordCard
+                  key={a.assessmentNumber}
+                  title={`#${a.assessmentNumber} · ${a.label}`}
+                  subtitle={`Scheduled ${a.scheduledDate}`}
+                  badge={
+                    a.status === 'completed' ? (
+                      <StatusBadge tone="success">Deducted</StatusBadge>
+                    ) : (
+                      <StatusBadge tone="warning">Pending</StatusBadge>
+                    )
+                  }
+                  amount={formatCurrency(s.totalCost, currency)}
+                  amountLabel="Cost"
+                  fields={[
+                    { label: 'Jobs', value: String(s.papersCount), mono: true },
+                    { label: 'Sheets', value: s.sheets.toLocaleString(), mono: true },
+                    { label: 'Impressions', value: s.impressions.toLocaleString(), mono: true },
+                  ]}
+                />
+              );
+            })}
+          </div>
+        ) : (
         <div className="overflow-hidden rounded-lg border border-hairline">
           <table className="w-full text-left text-2xs">
             <thead className="bg-paper-subtle text-2xs font-bold uppercase text-ink-3 bg-paper-inset">
@@ -682,6 +733,7 @@ export const ContractInfoModal: React.FC<{
             </tbody>
           </table>
         </div>
+        )
       )}
     </ModalFrame>
   );

@@ -296,7 +296,7 @@ export const ReceivePaymentModal: React.FC = () => {
   const toWallet = Math.max(0, Number((amountPaid - totalAllocated).toFixed(2)));
 
   return (
-    <ModalShell open={isReceivePaymentOpen} onClose={close} size="3xl" titleId="payment-modal-title" className="!max-w-[920px]">
+    <ModalShell open={isReceivePaymentOpen} onClose={close} size="3xl" titleId="payment-modal-title" className="min-[600px]:!max-w-[920px]">
       <ModalHeader
         title="Receive Customer Payment"
         subtitle="Choose a customer, then tick the invoices this payment covers"
@@ -318,8 +318,8 @@ export const ReceivePaymentModal: React.FC = () => {
             <p className="mt-1 max-w-sm text-caption text-slate-500 dark:text-slate-400">All customer invoices are paid or voided. Create a new invoice first.</p>
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto p-5">
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 min-[600px]:p-5">
+          <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_320px]">
             <div className="space-y-3">
               <div>
                 <label className="app-label">Receipt mode</label>
@@ -378,7 +378,7 @@ export const ReceivePaymentModal: React.FC = () => {
               ) : (
                 <div>
                   <label className="app-label">Amount paid <span className="text-rose-600">*</span></label>
-                  <div className="flex gap-2">
+                  <div className="flex flex-col min-[420px]:flex-row gap-2">
                     <div className="relative flex-1">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-caption font-semibold text-brand-600">{displaySymbol}</span>
                       <input type="number" min="0" step="0.01" value={amountPaid || ''} onChange={e => setAmountPaid(parseFloat(e.target.value) || 0)} placeholder="0.00" className="app-input app-input-mono pl-8 text-right font-semibold" />
@@ -433,7 +433,7 @@ export const ReceivePaymentModal: React.FC = () => {
               <AiAssistPanel context={`Customer: ${selectedCustomer?.companyName || '—'} · Allocated: ${formatCurrency(totalAllocated, displayCurrency)}`} suggestions={['How much does this customer owe?', 'Is this invoice overdue?']} />
             </div>
 
-            <div className="modal-paper space-y-2.5 p-3.5 text-caption lg:sticky lg:top-0 lg:self-start">
+            <div className="modal-paper space-y-2.5 p-3.5 text-caption min-[900px]:sticky min-[900px]:top-0 min-[900px]:self-start">
               <div className="modal-section-title">
                 <span>{mode === 'wallet' ? 'Customer wallet preview' : 'Allocation & receipt preview'}</span>
               </div>
@@ -827,15 +827,15 @@ export const ReceivePaymentModal: React.FC = () => {
 
         {error && <div className="px-5 pb-2"><InlineAlert tone="error">{error}</InlineAlert></div>}
 
-        <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+        <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 min-[600px]:px-[22px] py-3.5 dark:border-white/10">
           <span className="modal-status">
             {mode === 'wallet'
               ? `${formatCurrency(walletAmount, baseCurrency)} · Wallet deposit`
               : `${formatCurrency(totalAllocated, displayCurrency)} · ${checkedCount} invoice${checkedCount === 1 ? '' : 's'} selected`}
           </span>
-          <div className="flex items-center gap-2.5">
-            <button type="button" onClick={close} className="btn btn-secondary modal-btn-secondary">Cancel</button>
-            <button type="submit" form="payment-form" disabled={!canSubmit || submitting} className="btn modal-btn-primary">
+          <div className="flex w-full min-[600px]:w-auto flex-wrap items-center justify-end gap-2">
+            <button type="button" onClick={close} className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial">Cancel</button>
+            <button type="submit" form="payment-form" disabled={!canSubmit || submitting} className="btn modal-btn-primary flex-1 min-[600px]:flex-initial">
               <Save className="h-3.5 w-3.5" />
               {submitting ? 'Saving…' : mode === 'wallet' ? 'Deposit to Wallet' : 'Record payment & deposit'}
             </button>

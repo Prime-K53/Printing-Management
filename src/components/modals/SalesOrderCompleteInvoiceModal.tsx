@@ -20,6 +20,7 @@ import {
 import { commercialApi } from '../../services/commercialApi';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 export interface SalesOrderCompleteInvoiceModalProps {
   open: boolean;
@@ -63,6 +64,8 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
   const titleId = useId();
   const formId = useId();
   const { companyProfile, refreshFinancialData, triggerShortcutNotice } = useAccounting();
+  const { width: viewportWidth } = useResponsiveHeader();
+  const isMobileView = viewportWidth < 768;
 
   const [workspace, setWorkspace] = useState<any | null>(initialWorkspace);
   const [loadingWs, setLoadingWs] = useState(false);
@@ -461,114 +464,168 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                           <StatusBadge tone="purple">Printed Product BOM</StatusBadge>
                         </div>
 
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-left text-xs">
-                            <thead className="border-b border-slate-100 bg-slate-50/40 text-[11px] font-semibold text-slate-500 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-slate-400">
-                              <tr>
-                                <th className="px-3 py-2">Raw Material</th>
-                                <th className="px-3 py-2 text-right">Planned</th>
-                                <th className="px-3 py-2 text-right">Avail</th>
-                                <th className="w-28 px-3 py-2 text-right">Wastage Qty</th>
-                                <th className="w-40 px-3 py-2">Reason</th>
-                                <th className="px-3 py-2 text-right">Total Used</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                              {line.bomComponents.map((comp: any) => {
-                                const rmId = Number(comp.rawMaterialItemId);
-                                const key = `${line.id}:${rmId}`;
-                                const entry = wastageMap[key] || { wasteQty: '', wasteReason: '' };
-                                const planned = Number(comp.plannedTotalQty || 0) * ratio;
-                                const avail = Number(comp.availableQty ?? comp.onHand ?? 0);
-                                const parsedWaste =
-                                  entry.wasteQty.trim() === '' ? 0 : Number(entry.wasteQty);
-                                const wasteVal =
-                                  Number.isFinite(parsedWaste) && parsedWaste >= 0 ? parsedWaste : 0;
-                                const totalUsed = planned + wasteVal;
-                                const isShort = totalUsed > avail + 1e-6;
-                                const unitCost =
-                                  comp.usageUnitCost != null && comp.usageUnitCost !== ''
-                                    ? Number(comp.usageUnitCost)
-                                    : null;
+                        {isMobileView ? (
+                          <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                            {line.bomComponents.map((comp: any) => {
+                              const rmId = Number(comp.rawMaterialItemId);
+                              const key = `${line.id}:${rmId}`;
+                              const entry = wastageMap[key] || { wasteQty: '', wasteReason: '' };
+                              const planned = Number(comp.plannedTotalQty || 0) * ratio;
+                              const avail = Number(comp.availableQty ?? comp.onHand ?? 0);
+                              const parsedWaste = entry.wasteQty.trim() === '' ? 0 : Number(entry.wasteQty);
+                              const wasteVal = Number.isFinite(parsedWaste) && parsedWaste >= 0 ? parsedWaste : 0;
+                              const totalUsed = planned + wasteVal;
+                              const isShort = totalUsed > avail + 1e-6;
+                              return (
+                                <div key={key} className="space-y-2 p-3 text-xs">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div>
+                                      <div className="font-semibold text-slate-900 dark:text-slate-100">{comp.name}</div>
+                                      <div className="font-mono text-2xs text-slate-500">{comp.sku}</div>
+                                    </div>
+                                    <span className={`font-mono font-semibold ${isShort ? 'text-rose-600' : 'text-slate-900 dark:text-white'}`}>
+                                      Total {fmtQtyCompact(totalUsed)} {comp.usageUnit}
+                                    </span>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-2 text-2xs">
+                                    <div>Planned: <strong className="font-mono">{fmtQtyCompact(planned)} {comp.usageUnit}</strong></div>
+                                    <div className="text-right">Avail: <strong className={`font-mono ${isShort ? 'text-rose-600' : ''}`}>{fmtQtyCompact(avail)}</strong></div>
+                                  </div>
+                                  <div className="grid grid-cols-1 gap-2 min-[480px]:grid-cols-2">
+                                    <Input
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      mono
+                                      disabled={alreadyInvoiced || submitting}
+                                      placeholder="Wastage qty (0)"
+                                      aria-label={`Wastage quantity for ${comp.name}`}
+                                      value={entry.wasteQty}
+                                      onChange={ev => updateWastage(line.id, rmId, { wasteQty: ev.target.value })}
+                                    />
+                                    <Input
+                                      type="text"
+                                      disabled={alreadyInvoiced || submitting}
+                                      placeholder="Reason (optional)"
+                                      aria-label={`Wastage reason for ${comp.name}`}
+                                      value={entry.wasteReason}
+                                      onChange={ev => updateWastage(line.id, rmId, { wasteReason: ev.target.value })}
+                                    />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-xs">
+                              <thead className="border-b border-slate-100 bg-slate-50/40 text-[11px] font-semibold text-slate-500 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-slate-400">
+                                <tr>
+                                  <th className="px-3 py-2">Raw Material</th>
+                                  <th className="px-3 py-2 text-right">Planned</th>
+                                  <th className="px-3 py-2 text-right">Avail</th>
+                                  <th className="w-28 px-3 py-2 text-right">Wastage Qty</th>
+                                  <th className="w-40 px-3 py-2">Reason</th>
+                                  <th className="px-3 py-2 text-right">Total Used</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                                {line.bomComponents.map((comp: any) => {
+                                  const rmId = Number(comp.rawMaterialItemId);
+                                  const key = `${line.id}:${rmId}`;
+                                  const entry = wastageMap[key] || { wasteQty: '', wasteReason: '' };
+                                  const planned = Number(comp.plannedTotalQty || 0) * ratio;
+                                  const avail = Number(comp.availableQty ?? comp.onHand ?? 0);
+                                  const parsedWaste =
+                                    entry.wasteQty.trim() === '' ? 0 : Number(entry.wasteQty);
+                                  const wasteVal =
+                                    Number.isFinite(parsedWaste) && parsedWaste >= 0 ? parsedWaste : 0;
+                                  const totalUsed = planned + wasteVal;
+                                  const isShort = totalUsed > avail + 1e-6;
+                                  const unitCost =
+                                    comp.usageUnitCost != null && comp.usageUnitCost !== ''
+                                      ? Number(comp.usageUnitCost)
+                                      : null;
 
-                                return (
-                                  <tr key={key} className="align-middle">
-                                    <td className="px-3 py-2">
-                                      <div className="font-medium text-slate-900 dark:text-slate-100">
-                                        {comp.name}
-                                      </div>
-                                      <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                                        {comp.sku}
-                                        {unitCost != null ? ` · ${fmtMoney(unitCost)}/${comp.usageUnit}` : ''}
-                                      </div>
-                                    </td>
-                                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                                      {fmtQtyCompact(planned)} {comp.usageUnit}
-                                    </td>
-                                    <td
-                                      className={`px-3 py-2 text-right font-mono tabular-nums ${
-                                        isShort
-                                          ? 'font-bold text-rose-600 dark:text-rose-400'
-                                          : 'text-slate-500 dark:text-slate-400'
-                                      }`}
-                                    >
-                                      {fmtQtyCompact(avail)}
-                                    </td>
-                                    <td className="px-3 py-1.5 text-right">
-                                      <Input
-                                        type="number"
-                                        min="0"
-                                        step="any"
-                                        mono
-                                        disabled={alreadyInvoiced || submitting}
-                                        placeholder="0"
-                                        aria-label={`Wastage quantity for ${comp.name}`}
-                                        value={entry.wasteQty}
-                                        onChange={ev =>
-                                          updateWastage(line.id, rmId, {
-                                            wasteQty: ev.target.value,
-                                          })
-                                        }
-                                        className="h-8 text-right text-xs"
-                                      />
-                                    </td>
-                                    <td className="px-3 py-1.5">
-                                      <Input
-                                        type="text"
-                                        disabled={alreadyInvoiced || submitting}
-                                        placeholder="Optional reason (e.g. jam)"
-                                        aria-label={`Wastage reason for ${comp.name}`}
-                                        value={entry.wasteReason}
-                                        onChange={ev =>
-                                          updateWastage(line.id, rmId, {
-                                            wasteReason: ev.target.value,
-                                          })
-                                        }
-                                        className="h-8 text-xs"
-                                      />
-                                    </td>
-                                    <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums">
-                                      <span
-                                        className={
-                                          isShort
-                                            ? 'text-rose-600 dark:text-rose-400'
-                                            : 'text-slate-900 dark:text-white'
-                                        }
-                                      >
-                                        {fmtQtyCompact(totalUsed)}
-                                      </span>
-                                      {unitCost != null && wasteVal > 0 && (
-                                        <div className="text-[10px] font-normal text-amber-700 dark:text-amber-300">
-                                          +{fmtMoney(wasteVal * unitCost)} waste
+                                  return (
+                                    <tr key={key} className="align-middle">
+                                      <td className="px-3 py-2">
+                                        <div className="font-medium text-slate-900 dark:text-slate-100">
+                                          {comp.name}
                                         </div>
-                                      )}
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
-                        </div>
+                                        <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                                          {comp.sku}
+                                          {unitCost != null ? ` · ${fmtMoney(unitCost)}/${comp.usageUnit}` : ''}
+                                        </div>
+                                      </td>
+                                      <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                                        {fmtQtyCompact(planned)} {comp.usageUnit}
+                                      </td>
+                                      <td
+                                        className={`px-3 py-2 text-right font-mono tabular-nums ${
+                                          isShort
+                                            ? 'font-bold text-rose-600 dark:text-rose-400'
+                                            : 'text-slate-500 dark:text-slate-400'
+                                        }`}
+                                      >
+                                        {fmtQtyCompact(avail)}
+                                      </td>
+                                      <td className="px-3 py-1.5 text-right">
+                                        <Input
+                                          type="number"
+                                          min="0"
+                                          step="any"
+                                          mono
+                                          disabled={alreadyInvoiced || submitting}
+                                          placeholder="0"
+                                          aria-label={`Wastage quantity for ${comp.name}`}
+                                          value={entry.wasteQty}
+                                          onChange={ev =>
+                                            updateWastage(line.id, rmId, {
+                                              wasteQty: ev.target.value,
+                                            })
+                                          }
+                                          className="h-8 text-right text-xs"
+                                        />
+                                      </td>
+                                      <td className="px-3 py-1.5">
+                                        <Input
+                                          type="text"
+                                          disabled={alreadyInvoiced || submitting}
+                                          placeholder="Optional reason (e.g. jam)"
+                                          aria-label={`Wastage reason for ${comp.name}`}
+                                          value={entry.wasteReason}
+                                          onChange={ev =>
+                                            updateWastage(line.id, rmId, {
+                                              wasteReason: ev.target.value,
+                                            })
+                                          }
+                                          className="h-8 text-xs"
+                                        />
+                                      </td>
+                                      <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums">
+                                        <span
+                                          className={
+                                            isShort
+                                              ? 'text-rose-600 dark:text-rose-400'
+                                              : 'text-slate-900 dark:text-white'
+                                          }
+                                        >
+                                          {fmtQtyCompact(totalUsed)}
+                                        </span>
+                                        {unitCost != null && wasteVal > 0 && (
+                                          <div className="text-[10px] font-normal text-amber-700 dark:text-amber-300">
+                                            +{fmtMoney(wasteVal * unitCost)} waste
+                                          </div>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -582,42 +639,44 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                 icon={<Package className="h-3.5 w-3.5" />}
               >
                 <div className="overflow-hidden rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                      <tr>
-                        <th className="px-3 py-2">Item</th>
-                        <th className="px-3 py-2">Type</th>
-                        <th className="px-3 py-2 text-right">To Deliver</th>
-                        <th className="px-3 py-2 text-right">To Invoice</th>
-                        <th className="px-3 py-2 text-right">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                      {stockOrServiceLines.map(line => (
-                        <tr key={line.id}>
-                          <td className="px-3 py-2 font-medium text-slate-900 dark:text-slate-100">
-                            {line.description}
-                          </td>
-                          <td className="px-3 py-2 text-slate-500 dark:text-slate-400">
-                            {line.fulfillmentType === 'stock'
-                              ? 'Stock'
-                              : line.fulfillmentType === 'custom_print'
-                                ? 'Custom Print'
-                                : 'Service'}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono tabular-nums">
-                            {fmtQtyCompact(line.remainingDeliverQty)}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold">
-                            {fmtQtyCompact(line.billableQty)}
-                          </td>
-                          <td className="px-3 py-2 text-right font-mono tabular-nums">
-                            {fmtMoney(Number(line.amount || 0))}
-                          </td>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
+                        <tr>
+                          <th className="px-3 py-2">Item</th>
+                          <th className="px-3 py-2">Type</th>
+                          <th className="px-3 py-2 text-right">To Deliver</th>
+                          <th className="px-3 py-2 text-right">To Invoice</th>
+                          <th className="px-3 py-2 text-right">Amount</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                        {stockOrServiceLines.map(line => (
+                          <tr key={line.id}>
+                            <td className="px-3 py-2 font-medium text-slate-900 dark:text-slate-100">
+                              {line.description}
+                            </td>
+                            <td className="px-3 py-2 text-slate-500 dark:text-slate-400">
+                              {line.fulfillmentType === 'stock'
+                                ? 'Stock'
+                                : line.fulfillmentType === 'custom_print'
+                                  ? 'Custom Print'
+                                  : 'Service'}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono tabular-nums">
+                              {fmtQtyCompact(line.remainingDeliverQty)}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold">
+                              {fmtQtyCompact(line.billableQty)}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono tabular-nums">
+                              {fmtMoney(Number(line.amount || 0))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </FormSection>
             )}

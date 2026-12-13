@@ -146,7 +146,7 @@ export const ShiftManager: React.FC<ShiftManagerProps> = ({ onShiftChange }) => 
           icon={<CheckCircle2 className="h-4 w-4 text-emerald-600" />}
           actions={<StatusBadge tone="success">Open</StatusBadge>}
         >
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-3 min-[600px]:grid-cols-2 min-[1200px]:grid-cols-4">
             <StatCard
               label="Opening float"
               value={formatCurrency(Number(currentShift.openingFloat || 0), currency)}
@@ -183,7 +183,7 @@ export const ShiftManager: React.FC<ShiftManagerProps> = ({ onShiftChange }) => 
             />
           </div>
 
-          <div className="mt-5 grid gap-5 lg:grid-cols-2">
+          <div className="mt-5 grid gap-5 min-[900px]:grid-cols-2">
             <div className="space-y-3">
               <h4 className="section-title flex items-center gap-1.5">
                 <Landmark className="h-3.5 w-3.5 text-slate-400" />
@@ -331,7 +331,7 @@ export const ShiftManager: React.FC<ShiftManagerProps> = ({ onShiftChange }) => 
       description="Open a shift before taking payments so every tender is reconciled to a drawer."
       icon={<Wallet className="h-4 w-4 text-brand-600" />}
     >
-      <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
+      <div className="grid gap-5 min-[900px]:grid-cols-[1fr_320px]">
         <div className="space-y-3">
           <FormField
             label="Opening float"

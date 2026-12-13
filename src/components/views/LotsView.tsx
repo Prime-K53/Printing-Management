@@ -7,6 +7,7 @@ import {
   FormField,
   InlineAlert,
   LoadingState,
+  MobileRecordCard,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -15,6 +16,7 @@ import {
   PageShell,
   Panel,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { Layers, Pencil, Plus, Search, X } from 'lucide-react';
 
 function getLotStatus(lot: any): { label: string; tone: 'danger' | 'warning' | 'success' | 'neutral' } {
@@ -37,6 +39,8 @@ function getLotStatus(lot: any): { label: string; tone: 'danger' | 'warning' | '
 export const LotsView: React.FC = () => {
   const { triggerShortcutNotice, companyProfile } = useAccounting();
   const currency = companyProfile.currency || 'ZMW';
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
 
   const [lots, setLots] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
@@ -185,7 +189,7 @@ export const LotsView: React.FC = () => {
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
 
       <Panel className="p-4">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2 min-[900px]:grid-cols-5">
           <FormField label="Item" required>
             <select value={form.itemId} onChange={e => setForm(f => ({ ...f, itemId: e.target.value }))} className="app-input">
               <option value="">Select item…</option>
@@ -219,7 +223,7 @@ export const LotsView: React.FC = () => {
           <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
             {filteredLots.length} of {lots.length} lot{lots.length === 1 ? '' : 's'}
           </div>
-          <div className="relative w-full sm:w-64">
+          <div className="relative w-full min-[600px]:w-64">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -248,20 +252,66 @@ export const LotsView: React.FC = () => {
           <div className="p-10 text-center text-body text-slate-500 dark:text-slate-400">
             {lots.length === 0 ? 'No lots yet. Create one above.' : 'No lots match your search.'}
           </div>
+        ) : isMobileLayout ? (
+          <div className="record-card-list p-3">
+            {filteredLots.map(l => {
+              const status = getLotStatus(l);
+              const remaining = Number(l.remaining_qty_base ?? l.remainingQtyBase ?? l.quantity_on_hand ?? 0);
+              const orig = Number(l.original_qty_base ?? l.originalQtyBase ?? remaining);
+              const reserved = Number(l.reserved_qty_base ?? l.reservedQtyBase ?? 0);
+              const unitCost = l.landed_unit_cost_base ?? l.landedUnitCostBase;
+              return (
+                <MobileRecordCard
+                  key={l.id}
+                  title={l.lot_number || l.lotNumber}
+                  subtitle={`${l.item_name || itemName(l.item_id)} · #${l.receipt_seq ?? l.receiptSeq ?? l.id}`}
+                  badge={<StatusBadge tone={status.tone}>{status.label}</StatusBadge>}
+                  amount={remaining}
+                  amountLabel="Remaining"
+                  fields={[
+                    { label: 'Location', value: l.location || 'Main' },
+                    { label: 'Orig Qty', value: orig, mono: true },
+                    { label: 'Reserved', value: reserved > 0 ? reserved : '—', mono: true },
+                    { label: 'Landed Cost', value: unitCost != null ? `${currency} ${Number(unitCost).toFixed(4)}` : '—', mono: true },
+                    { label: 'Received', value: String(l.receipt_date || l.receiptDate || '').slice(0, 10) || '—', mono: true },
+                    { label: 'Expires', value: String(l.expiry_date || l.expiryDate || '').slice(0, 10) || '—', mono: true },
+                  ]}
+                  actions={
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => openEditModal(l)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm text-rose-600"
+                        onClick={() => void handleVoidLot(l)}
+                      >
+                        Void
+                      </button>
+                    </>
+                  }
+                />
+              );
+            })}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table w-full">
               <thead>
                 <tr>
-                  <th className="text-left">Seq</th>
+                  <th className="text-left hidden min-[900px]:table-cell">Seq</th>
                   <th className="text-left">Lot #</th>
                   <th className="text-left">Item</th>
-                  <th className="text-left">Location</th>
-                  <th className="text-right">Orig Qty</th>
+                  <th className="text-left hidden min-[900px]:table-cell">Location</th>
+                  <th className="text-right hidden min-[900px]:table-cell">Orig Qty</th>
                   <th className="text-right">Remaining</th>
-                  <th className="text-right">Reserved</th>
-                  <th className="text-right">Landed Unit Cost</th>
-                  <th className="text-left">Received</th>
+                  <th className="text-right hidden min-[900px]:table-cell">Reserved</th>
+                  <th className="text-right hidden min-[900px]:table-cell">Landed Unit Cost</th>
+                  <th className="text-left hidden min-[900px]:table-cell">Received</th>
                   <th className="text-left">Expires</th>
                   <th className="text-left">Status</th>
                   <th className="text-right">Actions</th>
@@ -276,17 +326,17 @@ export const LotsView: React.FC = () => {
                   const unitCost = l.landed_unit_cost_base ?? l.landedUnitCostBase;
                   return (
                     <tr key={l.id}>
-                      <td className="font-mono text-xs text-slate-500">#{l.receipt_seq ?? l.receiptSeq ?? l.id}</td>
+                      <td className="font-mono text-xs text-slate-500 hidden min-[900px]:table-cell">#{l.receipt_seq ?? l.receiptSeq ?? l.id}</td>
                       <td className="font-mono font-semibold">{l.lot_number || l.lotNumber}</td>
                       <td>{l.item_name || itemName(l.item_id)}</td>
-                      <td className="text-xs">{l.location || 'Main'}</td>
-                      <td className="text-right font-mono tabular-nums text-slate-500">{orig}</td>
+                      <td className="text-xs hidden min-[900px]:table-cell">{l.location || 'Main'}</td>
+                      <td className="text-right font-mono tabular-nums text-slate-500 hidden min-[900px]:table-cell">{orig}</td>
                       <td className="text-right font-mono font-semibold tabular-nums">{remaining}</td>
-                      <td className="text-right font-mono tabular-nums text-amber-600">{reserved > 0 ? reserved : '—'}</td>
-                      <td className="text-right font-mono tabular-nums">
+                      <td className="text-right font-mono tabular-nums text-amber-600 hidden min-[900px]:table-cell">{reserved > 0 ? reserved : '—'}</td>
+                      <td className="text-right font-mono tabular-nums hidden min-[900px]:table-cell">
                         {unitCost != null ? `${currency} ${Number(unitCost).toFixed(4)}` : '—'}
                       </td>
-                      <td className="font-mono">{String(l.receipt_date || l.receiptDate || '').slice(0, 10) || '—'}</td>
+                      <td className="font-mono hidden min-[900px]:table-cell">{String(l.receipt_date || l.receiptDate || '').slice(0, 10) || '—'}</td>
                       <td className="font-mono">{String(l.expiry_date || l.expiryDate || '').slice(0, 10) || '—'}</td>
                       <td>
                         <StatusBadge tone={status.tone}>{status.label}</StatusBadge>

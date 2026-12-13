@@ -22,11 +22,13 @@ import {
   ModalFooter,
   ModalHeader,
   ModalShell,
+  MobileRecordCard,
   PageHeader,
   PageShell,
   StatusBadge,
   Tabs,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { AdvancedActionsMenu } from '../actions/AdvancedActionsMenu';
 import { resolveActions } from '../../actions/evaluateActions';
 import type {
@@ -316,6 +318,8 @@ function JournalLedgerInner({
   onOpenWorkspace,
   notify,
 }: JournalLedgerTableProps) {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const selection = useTransactionSelection();
   const [detail, setDetail] = useState<ApiJournalEntry | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -485,111 +489,68 @@ function JournalLedgerInner({
         />
       )}
 
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800">
-              <tr>
-                <th className="px-3 py-2.5 w-8">
-                  <input
-                    type="checkbox"
-                    aria-label="Select all journals"
-                    checked={allSelected}
-                    onChange={() => (allSelected ? selection.clear() : selection.selectAll(journals.map((j) => j.id)))}
-                  />
-                </th>
-                <th className="px-4 py-2.5">ENTRY #</th>
-                <th className="px-4 py-2.5">DATE</th>
-                <th className="px-4 py-2.5">SOURCE / DESCRIPTION</th>
-                <th className="px-4 py-2.5">SPLIT LINES</th>
-                <th className="px-4 py-2.5 text-right">AMOUNT</th>
-                <th className="px-4 py-2.5 text-right">ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {journals.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                    No journal transactions posted yet.
-                  </td>
-                </tr>
-              ) : (
-                journals.map((je) => {
-                  const ctx = ctxFor(je);
-                  const resolved = resolveActions(buildActions(je), ctx);
-                  const isSelected = selection.isSelected(je.id);
-                  const isHighlighted = highlightedId === je.id;
-                  return (
-                    <tr
-                      key={je.id}
-                      data-record-id={`journal-${je.id}`}
-                      data-highlighted={isHighlighted ? 'true' : undefined}
-                      onClick={() => (onOpenWorkspace ? onOpenWorkspace(je.id) : setDetail(je))}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        setContextMenu({ point: { x: e.clientX, y: e.clientY }, entry: je, resolved, ctx });
-                      }}
-                      className={`cursor-pointer transition-colors ${
-                        je.status === 'voided' ? 'bg-slate-50/70 dark:bg-slate-850/40 opacity-75' : ''
-                      } ${
-                        isHighlighted
-                          ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80'
-                          : isSelected
-                          ? 'bg-blue-50 dark:bg-blue-950/40'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-850/50'
-                      }`}
-                    >
-                      <td className="px-3 py-3 align-top" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${je.entryNumber}`}
-                          checked={isSelected}
-                          onChange={(e) => selection.toggle(je.id, { shiftKey: (e.nativeEvent as MouseEvent).shiftKey })}
-                        />
-                      </td>
-                      <td className="px-4 py-3 font-mono font-bold text-slate-900 dark:text-white align-top whitespace-nowrap">
-                        <div>
-                          <RecordNumberLink
-                            number={je.entryNumber}
-                            title={`Inspect journal ${je.entryNumber}`}
-                            onClick={() => (onOpenWorkspace ? onOpenWorkspace(je.id) : setDetail(je))}
-                          />
-                        </div>
-                        <div className="text-2xs font-normal text-slate-500">
-                          {je.status.toUpperCase()}
-                          {je.isAdjusting ? ' · ADJ' : ''}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300 align-top whitespace-nowrap">
-                        <div>{je.txnDate}</div>
-                        {je.reference && (
-                          <div className="text-2xs text-slate-400">
-                            Ref:{' '}
-                            {onOpenReference ? (
-                              <RecordNumberLink
-                                number={je.reference}
-                                onClick={() => onOpenReference(je.reference || '')}
-                              />
-                            ) : (
-                              je.reference
-                            )}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 align-top max-w-xs">
-                        <div className="font-semibold text-slate-900 dark:text-white">{je.description || '—'}</div>
-                        <div className="text-2xs text-slate-500 mt-0.5">
-                          Source: {je.sourceType}
-                          {je.postedByUsername ? ` · Posted by ${je.postedByUsername}` : ''}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 align-top">
-                        <div className="space-y-1 font-mono text-2xs">
+      {isMobileLayout ? (
+        <div className="space-y-2.5">
+          {journals.length > 0 && (
+            <div className="surface px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+              <label className="inline-flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  aria-label="Select all journals"
+                  checked={allSelected}
+                  onChange={() => (allSelected ? selection.clear() : selection.selectAll(journals.map((j) => j.id)))}
+                />
+                <span>Select all journals ({journals.length})</span>
+              </label>
+            </div>
+          )}
+          {journals.length === 0 ? (
+            <div className="surface px-4 py-8 text-center text-xs text-slate-400">
+              No journal transactions posted yet.
+            </div>
+          ) : (
+            journals.map((je) => {
+              const ctx = ctxFor(je);
+              const resolved = resolveActions(buildActions(je), ctx);
+              const isSelected = selection.isSelected(je.id);
+              const isHighlighted = highlightedId === je.id;
+              return (
+                <MobileRecordCard
+                  key={je.id}
+                  recordId={`journal-${je.id}`}
+                  title={je.entryNumber}
+                  subtitle={je.description || '—'}
+                  badge={
+                    <StatusBadge tone={je.status === 'posted' ? 'success' : je.status === 'voided' ? 'danger' : 'neutral'}>
+                      {je.status.toUpperCase()}{je.isAdjusting ? ' · ADJ' : ''}
+                    </StatusBadge>
+                  }
+                  amount={formatCurrency(Number(je.totalDebits), currency)}
+                  amountLabel="Amount"
+                  selected={isSelected}
+                  onToggleSelect={() => selection.toggle(je.id)}
+                  selectLabel={`Select ${je.entryNumber}`}
+                  onClick={() => (onOpenWorkspace ? onOpenWorkspace(je.id) : setDetail(je))}
+                  className={
+                    isHighlighted
+                      ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80'
+                      : je.status === 'voided'
+                      ? 'opacity-75'
+                      : undefined
+                  }
+                  fields={[
+                    { label: 'Date', value: je.txnDate, mono: true },
+                    { label: 'Source', value: `${je.sourceType}${je.postedByUsername ? ` · ${je.postedByUsername}` : ''}` },
+                    ...(je.reference ? [{ label: 'Reference', value: je.reference, mono: true }] : []),
+                    {
+                      label: 'Split lines',
+                      fullWidth: true,
+                      value: (
+                        <div className="space-y-1 font-mono text-2xs mt-0.5">
                           {je.lines.map((l) => (
-                            <div key={l.id} className="flex items-center justify-between gap-4">
-                              <span className="font-sans text-slate-700 dark:text-slate-300">
-                                {l.accountCode ? `${l.accountCode} ` : ''}
-                                {l.accountName}
+                            <div key={l.id} className="flex items-center justify-between gap-3">
+                              <span className="font-sans text-slate-700 dark:text-slate-300 truncate">
+                                {l.accountCode ? `${l.accountCode} ` : ''}{l.accountName}
                               </span>
                               <span className="tabular-nums shrink-0">
                                 {l.debitNum > 0 ? (
@@ -601,30 +562,168 @@ function JournalLedgerInner({
                             </div>
                           ))}
                         </div>
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums font-bold align-top whitespace-nowrap">
-                        {formatCurrency(Number(je.totalDebits), currency)}
-                      </td>
-                      <td className="px-4 py-3 text-right align-top" onClick={(e) => e.stopPropagation()}>
-                        {resolved.length > 0 && (
-                          <TransactionActionMenu
-                            label={`Actions for ${je.entryNumber}`}
-                            actions={resolved}
-                            executionContext={ctx}
-                            idempotencyRecordKey={je.id}
-                            notify={notify}
-                            onExecuteAction={executeFrom(ctx)}
-                          />
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                      ),
+                    },
+                  ]}
+                  actions={
+                    resolved.length > 0 ? (
+                      <TransactionActionMenu
+                        label={`Actions for ${je.entryNumber}`}
+                        actions={resolved}
+                        executionContext={ctx}
+                        idempotencyRecordKey={je.id}
+                        notify={notify}
+                        onExecuteAction={executeFrom(ctx)}
+                      />
+                    ) : undefined
+                  }
+                />
+              );
+            })
+          )}
         </div>
-      </div>
+      ) : (
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800">
+                <tr>
+                  <th className="px-3 py-2.5 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all journals"
+                      checked={allSelected}
+                      onChange={() => (allSelected ? selection.clear() : selection.selectAll(journals.map((j) => j.id)))}
+                    />
+                  </th>
+                  <th className="px-4 py-2.5">ENTRY #</th>
+                  <th className="px-4 py-2.5">DATE</th>
+                  <th className="px-4 py-2.5">SOURCE / DESCRIPTION</th>
+                  <th className="px-4 py-2.5">SPLIT LINES</th>
+                  <th className="px-4 py-2.5 text-right">AMOUNT</th>
+                  <th className="px-4 py-2.5 text-right">ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {journals.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                      No journal transactions posted yet.
+                    </td>
+                  </tr>
+                ) : (
+                  journals.map((je) => {
+                    const ctx = ctxFor(je);
+                    const resolved = resolveActions(buildActions(je), ctx);
+                    const isSelected = selection.isSelected(je.id);
+                    const isHighlighted = highlightedId === je.id;
+                    return (
+                      <tr
+                        key={je.id}
+                        data-record-id={`journal-${je.id}`}
+                        data-highlighted={isHighlighted ? 'true' : undefined}
+                        onClick={() => (onOpenWorkspace ? onOpenWorkspace(je.id) : setDetail(je))}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setContextMenu({ point: { x: e.clientX, y: e.clientY }, entry: je, resolved, ctx });
+                        }}
+                        className={`cursor-pointer transition-colors ${
+                          je.status === 'voided' ? 'bg-slate-50/70 dark:bg-slate-850/40 opacity-75' : ''
+                        } ${
+                          isHighlighted
+                            ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80'
+                            : isSelected
+                            ? 'bg-blue-50 dark:bg-blue-950/40'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-850/50'
+                        }`}
+                      >
+                        <td className="px-3 py-3 align-top" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${je.entryNumber}`}
+                            checked={isSelected}
+                            onChange={(e) => selection.toggle(je.id, { shiftKey: (e.nativeEvent as MouseEvent).shiftKey })}
+                          />
+                        </td>
+                        <td className="px-4 py-3 font-mono font-bold text-slate-900 dark:text-white align-top whitespace-nowrap">
+                          <div>
+                            <RecordNumberLink
+                              number={je.entryNumber}
+                              title={`Inspect journal ${je.entryNumber}`}
+                              onClick={() => (onOpenWorkspace ? onOpenWorkspace(je.id) : setDetail(je))}
+                            />
+                          </div>
+                          <div className="text-2xs font-normal text-slate-500">
+                            {je.status.toUpperCase()}
+                            {je.isAdjusting ? ' · ADJ' : ''}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300 align-top whitespace-nowrap">
+                          <div>{je.txnDate}</div>
+                          {je.reference && (
+                            <div className="text-2xs text-slate-400">
+                              Ref:{' '}
+                              {onOpenReference ? (
+                                <RecordNumberLink
+                                  number={je.reference}
+                                  onClick={() => onOpenReference(je.reference || '')}
+                                />
+                              ) : (
+                                je.reference
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 align-top max-w-xs">
+                          <div className="font-semibold text-slate-900 dark:text-white">{je.description || '—'}</div>
+                          <div className="text-2xs text-slate-500 mt-0.5">
+                            Source: {je.sourceType}
+                            {je.postedByUsername ? ` · Posted by ${je.postedByUsername}` : ''}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 align-top">
+                          <div className="space-y-1 font-mono text-2xs">
+                            {je.lines.map((l) => (
+                              <div key={l.id} className="flex items-center justify-between gap-4">
+                                <span className="font-sans text-slate-700 dark:text-slate-300">
+                                  {l.accountCode ? `${l.accountCode} ` : ''}
+                                  {l.accountName}
+                                </span>
+                                <span className="tabular-nums shrink-0">
+                                  {l.debitNum > 0 ? (
+                                    <span className="text-blue-600 dark:text-blue-400">Dr {formatCurrency(l.debitNum, currency)}</span>
+                                  ) : (
+                                    <span className="text-emerald-600 dark:text-emerald-400">Cr {formatCurrency(l.creditNum, currency)}</span>
+                                  )}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono tabular-nums font-bold align-top whitespace-nowrap">
+                          {formatCurrency(Number(je.totalDebits), currency)}
+                        </td>
+                        <td className="px-4 py-3 text-right align-top" onClick={(e) => e.stopPropagation()}>
+                          {resolved.length > 0 && (
+                            <TransactionActionMenu
+                              label={`Actions for ${je.entryNumber}`}
+                              actions={resolved}
+                              executionContext={ctx}
+                              idempotencyRecordKey={je.id}
+                              notify={notify}
+                              onExecuteAction={executeFrom(ctx)}
+                            />
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       <TransactionDetailDrawer
         open={Boolean(detail)}
@@ -705,6 +804,8 @@ export const JournalLedgerTable: React.FC<JournalLedgerTableProps> = (props) => 
 );
 
 export const ChartOfAccountsView: React.FC = () => {
+  const { width: viewportWidth } = useResponsiveHeader();
+  const isMobileLayout = viewportWidth < 768;
   const {
     companyProfile,
     setCurrentView,
@@ -889,7 +990,7 @@ export const ChartOfAccountsView: React.FC = () => {
       if (canReadJournals) setActiveTab('journals');
       setHighlightedJournalId(match.id);
       window.setTimeout(() => {
-        const el = document.querySelector(`tr[data-record-id="journal-${match.id}"]`);
+        const el = document.querySelector(`[data-record-id="journal-${match.id}"]`);
         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 90);
     },
@@ -1330,10 +1431,10 @@ export const ChartOfAccountsView: React.FC = () => {
 
       {/* TAB 1: CHART OF ACCOUNTS & LIVE REGISTER */}
       {activeTab === 'accounts' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-7 surface overflow-hidden">
+        <div className="grid grid-cols-1 min-[900px]:grid-cols-12 gap-6 items-start">
+          <div className="min-[900px]:col-span-7 surface overflow-hidden">
             <div className="surface-header flex-wrap gap-2">
-              <div className="relative flex-1 min-w-[180px]">
+              <div className="relative w-full min-[600px]:flex-1 min-[600px]:min-w-[180px]">
                 <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
@@ -1347,7 +1448,7 @@ export const ChartOfAccountsView: React.FC = () => {
               <select
                 value={filterType}
                 onChange={e => setFilterType(e.target.value)}
-                className="app-input !w-auto min-w-[160px]"
+                className="app-input w-full min-[600px]:!w-auto min-[600px]:min-w-[160px]"
               >
                 <option value="all">All Account Types</option>
                 {ACCOUNT_TYPE_OPTIONS.map(o => (
@@ -1368,87 +1469,120 @@ export const ChartOfAccountsView: React.FC = () => {
               </label>
             </div>
 
-            <div className="overflow-x-auto max-h-[620px] overflow-y-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs sticky top-0 border-b border-slate-200 dark:border-slate-800">
-                  <tr>
-                    <th className="px-4 py-2.5 w-16">CODE</th>
-                    <th className="px-4 py-2.5">ACCOUNT NAME</th>
-                    <th className="px-4 py-2.5">TYPE / NORMAL</th>
-                    <th className="px-4 py-2.5 text-right">BALANCE</th>
-                    <th className="px-4 py-2.5 text-right">ACTIONS</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {loading ? (
+            {isMobileLayout ? (
+              <div className="p-3 space-y-2.5 max-h-[620px] overflow-y-auto">
+                {loading ? (
+                  <div className="px-4 py-8 text-center text-xs text-slate-400">Loading Chart of Accounts...</div>
+                ) : filteredAccounts.length === 0 ? (
+                  <div className="px-4 py-8 text-center text-xs text-slate-400">No accounts match your filter.</div>
+                ) : (
+                  filteredAccounts.map(acc => {
+                    const isSelected = acc.id === selectedAccount?.id;
+                    return (
+                      <MobileRecordCard
+                        key={acc.id}
+                        title={`${acc.parent_id ? '↳ ' : ''}${acc.name}`}
+                        subtitle={`${acc.code || 'No Code'} · ${acc.account_type.replace(/([A-Z])/g, ' $1').trim()}`}
+                        badge={
+                          <div className="flex items-center gap-1">
+                            {acc.is_control && <StatusBadge tone="warning">Control</StatusBadge>}
+                            {!acc.is_active && <StatusBadge tone="neutral">Inactive</StatusBadge>}
+                          </div>
+                        }
+                        amount={formatCurrency(acc.balanceNum, currency)}
+                        amountLabel={`Balance (${acc.normal_balance})`}
+                        selected={isSelected}
+                        onClick={() => setSelectedAccountId(acc.id)}
+                        className={!acc.is_active ? 'opacity-65' : undefined}
+                        actions={renderAccountActions(acc)}
+                      />
+                    );
+                  })
+                )}
+              </div>
+            ) : (
+              <div className="overflow-x-auto max-h-[620px] overflow-y-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs sticky top-0 border-b border-slate-200 dark:border-slate-800">
                     <tr>
-                      <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                        Loading Chart of Accounts...
-                      </td>
+                      <th className="px-4 py-2.5 w-16">CODE</th>
+                      <th className="px-4 py-2.5">ACCOUNT NAME</th>
+                      <th className="px-4 py-2.5">TYPE / NORMAL</th>
+                      <th className="px-4 py-2.5 text-right">BALANCE</th>
+                      <th className="px-4 py-2.5 text-right">ACTIONS</th>
                     </tr>
-                  ) : filteredAccounts.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                        No accounts match your filter.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredAccounts.map(acc => {
-                      const isSelected = acc.id === selectedAccount?.id;
-                      return (
-                        <tr
-                          key={acc.id}
-                          onClick={() => setSelectedAccountId(acc.id)}
-                          className={`cursor-pointer transition-colors ${
-                            !acc.is_active ? 'opacity-55' : ''
-                          } ${
-                            isSelected
-                              ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-100'
-                              : 'hover:bg-slate-50 dark:hover:bg-slate-850/50'
-                          }`}
-                        >
-                          <td className="px-4 py-2.5 font-mono font-bold text-slate-500">
-                            {acc.code || '—'}
-                          </td>
-                          <td className="px-4 py-2.5">
-                            <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                              {acc.parent_id ? <span className="text-slate-400">↳</span> : null}
-                              <span>{acc.name}</span>
-                              {acc.is_control && (
-                                <span className="text-2xs font-mono text-amber-700 dark:text-amber-400">
-                                  [Control]
-                                </span>
-                              )}
-                              {!acc.is_active && (
-                                <span className="text-2xs font-mono text-slate-400">[Inactive]</span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-4 py-2.5 text-2xs text-slate-500">
-                            {acc.account_type.replace(/([A-Z])/g, ' $1').trim()} ·{' '}
-                            <span className="uppercase">{acc.normal_balance}</span>
-                          </td>
-                          <td
-                            className={`px-4 py-2.5 text-right font-mono tabular-nums font-bold ${
-                              acc.balanceNum < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {loading ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                          Loading Chart of Accounts...
+                        </td>
+                      </tr>
+                    ) : filteredAccounts.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                          No accounts match your filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredAccounts.map(acc => {
+                        const isSelected = acc.id === selectedAccount?.id;
+                        return (
+                          <tr
+                            key={acc.id}
+                            onClick={() => setSelectedAccountId(acc.id)}
+                            className={`cursor-pointer transition-colors ${
+                              !acc.is_active ? 'opacity-55' : ''
+                            } ${
+                              isSelected
+                                ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-100'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-850/50'
                             }`}
                           >
-                            {formatCurrency(acc.balanceNum, currency)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right" onClick={e => e.stopPropagation()}>
-                            {renderAccountActions(acc)}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
+                            <td className="px-4 py-2.5 font-mono font-bold text-slate-500">
+                              {acc.code || '—'}
+                            </td>
+                            <td className="px-4 py-2.5">
+                              <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                                {acc.parent_id ? <span className="text-slate-400">↳</span> : null}
+                                <span>{acc.name}</span>
+                                {acc.is_control && (
+                                  <span className="text-2xs font-mono text-amber-700 dark:text-amber-400">
+                                    [Control]
+                                  </span>
+                                )}
+                                {!acc.is_active && (
+                                  <span className="text-2xs font-mono text-slate-400">[Inactive]</span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 py-2.5 text-2xs text-slate-500">
+                              {acc.account_type.replace(/([A-Z])/g, ' $1').trim()} ·{' '}
+                              <span className="uppercase">{acc.normal_balance}</span>
+                            </td>
+                            <td
+                              className={`px-4 py-2.5 text-right font-mono tabular-nums font-bold ${
+                                acc.balanceNum < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'
+                              }`}
+                            >
+                              {formatCurrency(acc.balanceNum, currency)}
+                            </td>
+                            <td className="px-4 py-2.5 text-right" onClick={e => e.stopPropagation()}>
+                              {renderAccountActions(acc)}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           {/* Right Column: Live General Ledger Register Drill-Down */}
-          <div className="lg:col-span-5">
+          <div className="min-[900px]:col-span-5">
             {selectedAccount ? (
               <div className="surface p-5 space-y-4">
                 <div className="border-b border-slate-200 dark:border-white/[0.08] pb-3 flex items-start justify-between gap-3">
@@ -1626,39 +1760,68 @@ export const ChartOfAccountsView: React.FC = () => {
             </div>
           </div>
 
-          <div className="overflow-x-auto max-h-[420px] overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/70 text-2xs uppercase font-bold text-slate-500 sticky top-0 border-b border-slate-200 dark:border-slate-800">
-                <tr>
-                  <th className="px-4 py-2.5">CODE</th>
-                  <th className="px-4 py-2.5">BALANCE SHEET ACCOUNT</th>
-                  <th className="px-4 py-2.5">NORMAL SIDE</th>
-                  <th className="px-4 py-2.5 text-right w-44">OPENING AMOUNT ({currency})</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {bsAccounts.map(acc => (
-                  <tr key={acc.id}>
-                    <td className="px-4 py-2 font-mono text-slate-500">{acc.code || '—'}</td>
-                    <td className="px-4 py-2 font-semibold text-slate-900 dark:text-white">{acc.name}</td>
-                    <td className="px-4 py-2 text-2xs uppercase font-mono text-slate-500">
-                      {acc.normal_balance}
-                    </td>
-                    <td className="px-4 py-2 text-right">
-                      <input
-                        type="number"
-                        step="0.01"
-                        placeholder="0.00"
-                        value={obAmounts[acc.id] ?? ''}
-                        onChange={e => setObAmounts(prev => ({ ...prev, [acc.id]: e.target.value }))}
-                        className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2.5 py-1 text-right font-mono tabular-nums outline-none"
-                      />
-                    </td>
+          {isMobileLayout ? (
+            <div className="space-y-2.5 max-h-[460px] overflow-y-auto">
+              {bsAccounts.map(acc => (
+                <MobileRecordCard
+                  key={acc.id}
+                  title={acc.name}
+                  subtitle={`${acc.code || 'No Code'} · Normal: ${acc.normal_balance.toUpperCase()}`}
+                  fields={[
+                    {
+                      label: `Opening Amount (${currency})`,
+                      fullWidth: true,
+                      value: (
+                        <input
+                          type="number"
+                          step="0.01"
+                          placeholder="0.00"
+                          aria-label={`Opening amount for ${acc.name}`}
+                          value={obAmounts[acc.id] ?? ''}
+                          onChange={e => setObAmounts(prev => ({ ...prev, [acc.id]: e.target.value }))}
+                          className="app-input app-input-mono text-right font-mono tabular-nums mt-1"
+                        />
+                      ),
+                    },
+                  ]}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="overflow-x-auto max-h-[420px] overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-800/70 text-2xs uppercase font-bold text-slate-500 sticky top-0 border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="px-4 py-2.5">CODE</th>
+                    <th className="px-4 py-2.5">BALANCE SHEET ACCOUNT</th>
+                    <th className="px-4 py-2.5">NORMAL SIDE</th>
+                    <th className="px-4 py-2.5 text-right w-44">OPENING AMOUNT ({currency})</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {bsAccounts.map(acc => (
+                    <tr key={acc.id}>
+                      <td className="px-4 py-2 font-mono text-slate-500">{acc.code || '—'}</td>
+                      <td className="px-4 py-2 font-semibold text-slate-900 dark:text-white">{acc.name}</td>
+                      <td className="px-4 py-2 text-2xs uppercase font-mono text-slate-500">
+                        {acc.normal_balance}
+                      </td>
+                      <td className="px-4 py-2 text-right">
+                        <input
+                          type="number"
+                          step="0.01"
+                          placeholder="0.00"
+                          value={obAmounts[acc.id] ?? ''}
+                          onChange={e => setObAmounts(prev => ({ ...prev, [acc.id]: e.target.value }))}
+                          className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2.5 py-1 text-right font-mono tabular-nums outline-none"
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4 text-xs">
             <div className="flex flex-wrap items-center gap-5 font-mono tabular-nums">
@@ -1747,9 +1910,9 @@ export const ChartOfAccountsView: React.FC = () => {
           {canClosePeriods && (
             <form
               onSubmit={handleCreatePeriod}
-              className="surface p-4 flex flex-wrap items-end gap-3 text-xs"
+              className="surface p-4 grid grid-cols-1 min-[600px]:grid-cols-2 min-[900px]:grid-cols-[minmax(0,1fr)_auto_auto_auto] items-end gap-3 text-xs"
             >
-              <div className="flex-1 min-w-[180px] space-y-1">
+              <div className="min-[600px]:col-span-2 min-[900px]:col-span-1 space-y-1">
                 <label className="font-semibold text-slate-700 dark:text-slate-300">Period Name</label>
                 <input
                   type="text"
@@ -1780,52 +1943,81 @@ export const ChartOfAccountsView: React.FC = () => {
                   required
                 />
               </div>
-              <Button type="submit" variant="primary" size="sm">
+              <Button type="submit" variant="primary" size="sm" className="w-full min-[900px]:w-auto justify-center">
                 Create Fiscal Period
               </Button>
             </form>
           )}
 
-          <div className="surface overflow-hidden">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>PERIOD</th>
-                  <th>DATE RANGE</th>
-                  <th>STATUS</th>
-                  <th>CLOSING NOTES</th>
-                  <th className="text-right">ACTIONS</th>
-                </tr>
-              </thead>
-              <tbody>
-                {periods.length === 0 ? (
+          {isMobileLayout ? (
+            <div className="space-y-2.5">
+              {periods.length === 0 ? (
+                <div className="surface px-4 py-8 text-center text-xs text-slate-400">
+                  No fiscal periods defined yet. Create a period above to enforce soft-close or hard-close accounting locks.
+                </div>
+              ) : (
+                periods.map(p => (
+                  <MobileRecordCard
+                    key={p.id}
+                    title={p.period_name}
+                    subtitle={`${p.start_date} to ${p.end_date}`}
+                    badge={
+                      p.status === 'closed' ? (
+                        <StatusBadge tone="danger">Closed (Locked)</StatusBadge>
+                      ) : p.status === 'soft_closed' ? (
+                        <StatusBadge tone="warning">Soft-Closed</StatusBadge>
+                      ) : (
+                        <StatusBadge tone="success">Open</StatusBadge>
+                      )
+                    }
+                    fields={p.notes ? [{ label: 'Closing Notes', value: p.notes, fullWidth: true }] : []}
+                    actions={renderPeriodActions(p)}
+                  />
+                ))
+              )}
+            </div>
+          ) : (
+            <div className="surface overflow-hidden">
+              <table className="data-table">
+                <thead>
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
-                      No fiscal periods defined yet. Create a period above to enforce soft-close or hard-close accounting locks.
-                    </td>
+                    <th>PERIOD</th>
+                    <th>DATE RANGE</th>
+                    <th>STATUS</th>
+                    <th>CLOSING NOTES</th>
+                    <th className="text-right">ACTIONS</th>
                   </tr>
-                ) : (
-                  periods.map(p => (
-                    <tr key={p.id}>
-                      <td className="font-semibold text-slate-900 dark:text-white">{p.period_name}</td>
-                      <td className="font-mono text-slate-600 dark:text-slate-300">
-                        {p.start_date} to {p.end_date}
-                      </td>
-                      <td>
-                        {p.status === 'closed' && <StatusBadge tone="danger">Closed (Locked)</StatusBadge>}
-                        {p.status === 'soft_closed' && <StatusBadge tone="warning">Soft-Closed</StatusBadge>}
-                        {p.status === 'open' && <StatusBadge tone="success">Open</StatusBadge>}
-                      </td>
-                      <td className="text-slate-500">{p.notes || '—'}</td>
-                      <td className="text-right">
-                        {renderPeriodActions(p)}
+                </thead>
+                <tbody>
+                  {periods.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                        No fiscal periods defined yet. Create a period above to enforce soft-close or hard-close accounting locks.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ) : (
+                    periods.map(p => (
+                      <tr key={p.id}>
+                        <td className="font-semibold text-slate-900 dark:text-white">{p.period_name}</td>
+                        <td className="font-mono text-slate-600 dark:text-slate-300">
+                          {p.start_date} to {p.end_date}
+                        </td>
+                        <td>
+                          {p.status === 'closed' && <StatusBadge tone="danger">Closed (Locked)</StatusBadge>}
+                          {p.status === 'soft_closed' && <StatusBadge tone="warning">Soft-Closed</StatusBadge>}
+                          {p.status === 'open' && <StatusBadge tone="success">Open</StatusBadge>}
+                        </td>
+                        <td className="text-slate-500">{p.notes || '—'}</td>
+                        <td className="text-right">
+                          {renderPeriodActions(p)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
@@ -1839,7 +2031,7 @@ export const ChartOfAccountsView: React.FC = () => {
         />
         <form onSubmit={handleSaveAccount} className="flex min-h-0 flex-1 flex-col">
           <ModalBody className="space-y-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
               <FormField label="Account Code">
                 <input
                   type="text"
@@ -1949,39 +2141,57 @@ export const ChartOfAccountsView: React.FC = () => {
         {viewingJournal && (
           <>
             <ModalBody className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-slate-300">
+              <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-slate-300">
                 <div><span className="font-semibold text-slate-900 dark:text-white">Date:</span> <span className="font-mono">{viewingJournal.txnDate}</span></div>
                 <div><span className="font-semibold text-slate-900 dark:text-white">Source:</span> {viewingJournal.sourceType}</div>
                 <div><span className="font-semibold text-slate-900 dark:text-white">Status:</span> <span className="uppercase font-mono">{viewingJournal.status}</span></div>
                 <div><span className="font-semibold text-slate-900 dark:text-white">Reference:</span> {viewingJournal.reference || '—'}</div>
               </div>
-              <div className="surface overflow-hidden">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Account</th>
-                      <th className="text-right">Debit</th>
-                      <th className="text-right">Credit</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {viewingJournal.lines.map(l => (
-                      <tr key={l.id}>
-                        <td>
-                          {l.accountCode ? `${l.accountCode} ` : ''}{l.accountName}
-                          {l.basis !== 'both' ? ` [${l.basis}]` : ''}
-                        </td>
-                        <td className="text-right font-mono tabular-nums text-brand-600 dark:text-brand-400">
-                          {l.debitNum > 0 ? formatCurrency(l.debitNum, currency) : ''}
-                        </td>
-                        <td className="text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                          {l.creditNum > 0 ? formatCurrency(l.creditNum, currency) : ''}
-                        </td>
+              {isMobileLayout ? (
+                <div className="space-y-2">
+                  {viewingJournal.lines.map(l => (
+                    <MobileRecordCard
+                      key={l.id}
+                      title={`${l.accountCode ? `${l.accountCode} ` : ''}${l.accountName}`}
+                      subtitle={l.basis !== 'both' ? `Basis: ${l.basis}` : undefined}
+                      amount={
+                        l.debitNum > 0
+                          ? `Dr ${formatCurrency(l.debitNum, currency)}`
+                          : `Cr ${formatCurrency(l.creditNum, currency)}`
+                      }
+                      amountLabel={l.debitNum > 0 ? 'Debit' : 'Credit'}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="surface overflow-hidden">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Account</th>
+                        <th className="text-right">Debit</th>
+                        <th className="text-right">Credit</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {viewingJournal.lines.map(l => (
+                        <tr key={l.id}>
+                          <td>
+                            {l.accountCode ? `${l.accountCode} ` : ''}{l.accountName}
+                            {l.basis !== 'both' ? ` [${l.basis}]` : ''}
+                          </td>
+                          <td className="text-right font-mono tabular-nums text-brand-600 dark:text-brand-400">
+                            {l.debitNum > 0 ? formatCurrency(l.debitNum, currency) : ''}
+                          </td>
+                          <td className="text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                            {l.creditNum > 0 ? formatCurrency(l.creditNum, currency) : ''}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </ModalBody>
             <ModalFooter right={<Button variant="secondary" onClick={() => setViewingJournal(null)}>Close</Button>} />
           </>

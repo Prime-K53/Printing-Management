@@ -24,9 +24,10 @@ import {
   Eye,
   Settings,
 } from 'lucide-react';
-import { Button, MetricTile, PageHeader, PageShell, Tabs } from '../common/ui';
+import { Button, MetricTile, MobileRecordCard, PageHeader, PageShell, Tabs } from '../common/ui';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
 import { computeQuickPrintEstimate } from '../../utils/quickPrintCalc';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 const JOB_TYPE_LABELS: Record<QuickPrintJobType, string> = {
   quick_photocopy: 'Quick Photocopy',
@@ -52,6 +53,8 @@ export const QuickPrintView: React.FC = () => {
     openSettingsDestination,
   } = useAccounting();
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const canInvoice = hasPermission('invoices:write');
   const canReadCosts = hasPermission('estimates:read_costs');
   const currency = companyProfile.currency || 'K';
@@ -511,17 +514,17 @@ export const QuickPrintView: React.FC = () => {
       {/* Job Costing Calculator & Posting Panel */}
       <form
         onSubmit={handleSubmitJob}
-        className="surface grid grid-cols-1 gap-5 p-5 lg:grid-cols-12"
+        className="surface grid grid-cols-1 gap-5 p-4 min-[600px]:p-5 min-[900px]:grid-cols-12"
       >
         {/* Left: Production Specs */}
-        <div className="lg:col-span-8 space-y-4 text-xs">
+        <div className="space-y-4 text-xs min-[900px]:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-white/10">
             <div className="flex items-center gap-2 section-title">
               <Keyboard className="h-4 w-4 text-brand-600 dark:text-brand-400" />
               <span>New Quick Photocopy / Type & Printing Job</span>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
               {(['quick_photocopy', 'type_and_printing'] as QuickPrintJobType[]).map(
                 t => (
                   <button
@@ -541,8 +544,8 @@ export const QuickPrintView: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2 space-y-1">
+          <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
+            <div className="space-y-1 min-[600px]:col-span-2">
               <label className="font-semibold text-slate-700 dark:text-slate-300">Job Title / Description</label>
               <input
                 type="text"
@@ -566,7 +569,7 @@ export const QuickPrintView: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
             <div className="space-y-1">
               <label className="font-semibold text-slate-700 dark:text-slate-300">Account Customer (Optional)</label>
               <select
@@ -635,7 +638,7 @@ export const QuickPrintView: React.FC = () => {
             />
           )}
 
-          <div className={jobType === 'type_and_printing' ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-2 gap-3'}>
+          <div className={jobType === 'type_and_printing' ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-1 gap-3 min-[360px]:grid-cols-2'}>
             <div className="space-y-1">
               <label className="font-semibold text-slate-700 dark:text-slate-300">
                 {jobType === 'type_and_printing' ? 'Number of Pages' : 'Pages in Document'}
@@ -700,7 +703,7 @@ export const QuickPrintView: React.FC = () => {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
             <div className="space-y-1">
               <label className="font-semibold text-slate-700 dark:text-slate-300">
                 Paper Raw Material ({currencySymbol}{paperUnitCost.toFixed(4)} / {selectedPaperMat?.usageUnit || 'Sheet'})
@@ -740,7 +743,7 @@ export const QuickPrintView: React.FC = () => {
         </div>
 
         {/* Right: Real-Time Costing & Profit Summary */}
-        <div className="lg:col-span-4 flex flex-col justify-between p-4 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 space-y-4">
+        <div className="flex flex-col justify-between space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-850 min-[900px]:col-span-4">
           <div className="space-y-2.5 text-xs">
             <div className="font-bold text-slate-900 dark:text-white uppercase tracking-wider text-2xs border-b border-slate-200 dark:border-slate-700 pb-2">
               Real Material Cost & Profit Check
@@ -847,91 +850,124 @@ export const QuickPrintView: React.FC = () => {
             ariaLabel="Quick print job type filter"
           />
         </div>
-        <div className="overflow-x-auto">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>JOB # / DATE</th>
-                <th>SERVICE &amp; DESCRIPTION</th>
-                <th>CUSTOMER</th>
-                <th className="numeric-cell">SHEETS / IMP</th>
-                <th className="numeric-cell">PAPER + TONER COST</th>
-                <th className="numeric-cell">SELLING PRICE</th>
-                <th className="numeric-cell">REAL PROFIT</th>
-                <th className="text-right">ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-              {filteredJobs.map(job => {
+        {isMobileLayout ? (
+          <div className="record-card-list p-3">
+            {filteredJobs.length === 0 ? (
+              <div className="py-8 text-center text-body text-slate-400">No quick print jobs recorded yet.</div>
+            ) : (
+              filteredJobs.map(job => {
                 const margin =
                   job.sellingPriceTotal > 0 ? (job.profit / job.sellingPriceTotal) * 100 : 0;
                 return (
-                  <tr key={job.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <div className="font-bold text-slate-900 dark:text-white">{job.jobNumber}</div>
-                      <div className="text-2xs text-slate-500">{job.date}</div>
-                    </td>
-                    <td className="px-4 py-3 font-sans">
-                      <div className="font-semibold text-slate-900 dark:text-white">{job.title}</div>
-                      <div className="text-2xs text-slate-500">
-                        {JOB_TYPE_LABELS[job.jobType]} · {job.pages}pp × {job.copies} copies ({job.printSide})
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 font-sans text-slate-700 dark:text-slate-300">
-                      <div>{job.customerName}</div>
-                      <div className="text-2xs text-slate-400">
-                        {job.invoiceId || job.backendInvoiceId
-                          ? `Posted to Invoice${job.linkedInvoiceNumber ? ` · ${job.linkedInvoiceNumber}` : ''}`
-                          : 'Cash Counter Sale'}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-slate-600 dark:text-slate-400">
-                      <div>{job.sheetsUsed.toLocaleString()} shts</div>
-                      <div className="text-2xs text-slate-400">
-                        {job.impressionsUsed.toLocaleString()} imp
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-amber-700 dark:text-amber-400">
-                      <div className="font-semibold">{formatCurrency(job.totalCost, currency)}</div>
-                      <div className="text-2xs text-slate-400">
-                        P:{formatCurrency(job.paperCost, currency)} · T:{formatCurrency(job.tonerCost, currency)}
-                        {(job.typingFee || 0) + (job.extraCost || 0) > 0
-                          ? ` · Typing/Fin:${formatCurrency((job.typingFee || 0) + (job.extraCost || 0), currency)}`
-                          : ''}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-900 dark:text-white">
-                      <div>{formatCurrency(job.sellingPriceTotal, currency)}</div>
-                      <div className="text-2xs font-normal text-slate-400">
-                        {currencySymbol}
-                        {(
-                          job.sellingPricePerSheet ??
-                          (job.sheetsUsed > 0 ? job.sellingPriceTotal / job.sheetsUsed : 0)
-                        ).toFixed(2)}
-                        /sht
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-right font-bold tabular-nums">
-                      <div
-                        className={
-                          job.profit >= 0
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                        }
-                      >
-                        {formatCurrency(job.profit, currency)}
-                      </div>
-                      <div className="text-2xs text-slate-500">{margin.toFixed(1)}%</div>
-                    </td>
-                    <td className="px-4 py-3 text-right font-sans">
-                      {renderJobActions(job)}
-                    </td>
-                  </tr>
+                  <MobileRecordCard
+                    key={job.id}
+                    title={job.title}
+                    subtitle={`${job.jobNumber} · ${job.date} · ${job.customerName}`}
+                    badge={
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-white/10 dark:text-slate-300">
+                        {JOB_TYPE_LABELS[job.jobType]}
+                      </span>
+                    }
+                    amount={formatCurrency(job.sellingPriceTotal, currency)}
+                    amountLabel={`Profit ${formatCurrency(job.profit, currency)} (${margin.toFixed(1)}%)`}
+                    fields={[
+                      { label: 'Sheets / Imp', value: `${job.sheetsUsed.toLocaleString()} shts · ${job.impressionsUsed.toLocaleString()} imp`, mono: true },
+                      { label: 'Mat. Cost', value: formatCurrency(job.totalCost, currency), mono: true },
+                      { label: 'Specs', value: `${job.pages}pp × ${job.copies} (${job.printSide})` },
+                    ]}
+                    actions={renderJobActions(job)}
+                  />
                 );
-              })}
-            </tbody>
-          </table>
-        </div>
+              })
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>JOB # / DATE</th>
+                  <th>SERVICE &amp; DESCRIPTION</th>
+                  <th>CUSTOMER</th>
+                  <th className="hidden numeric-cell min-[900px]:table-cell">SHEETS / IMP</th>
+                  <th className="hidden numeric-cell min-[900px]:table-cell">PAPER + TONER COST</th>
+                  <th className="numeric-cell">SELLING PRICE</th>
+                  <th className="hidden numeric-cell min-[900px]:table-cell">REAL PROFIT</th>
+                  <th className="text-right">ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                {filteredJobs.map(job => {
+                  const margin =
+                    job.sellingPriceTotal > 0 ? (job.profit / job.sellingPriceTotal) * 100 : 0;
+                  return (
+                    <tr key={job.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50">
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <div className="font-bold text-slate-900 dark:text-white">{job.jobNumber}</div>
+                        <div className="text-2xs text-slate-500">{job.date}</div>
+                      </td>
+                      <td className="px-4 py-3 font-sans">
+                        <div className="font-semibold text-slate-900 dark:text-white">{job.title}</div>
+                        <div className="text-2xs text-slate-500">
+                          {JOB_TYPE_LABELS[job.jobType]} · {job.pages}pp × {job.copies} copies ({job.printSide})
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 font-sans text-slate-700 dark:text-slate-300">
+                        <div>{job.customerName}</div>
+                        <div className="text-2xs text-slate-400">
+                          {job.invoiceId || job.backendInvoiceId
+                            ? `Posted to Invoice${job.linkedInvoiceNumber ? ` · ${job.linkedInvoiceNumber}` : ''}`
+                            : 'Cash Counter Sale'}
+                        </div>
+                      </td>
+                      <td className="hidden px-4 py-3 text-right tabular-nums text-slate-600 dark:text-slate-400 min-[900px]:table-cell">
+                        <div>{job.sheetsUsed.toLocaleString()} shts</div>
+                        <div className="text-2xs text-slate-400">
+                          {job.impressionsUsed.toLocaleString()} imp
+                        </div>
+                      </td>
+                      <td className="hidden px-4 py-3 text-right tabular-nums text-amber-700 dark:text-amber-400 min-[900px]:table-cell">
+                        <div className="font-semibold">{formatCurrency(job.totalCost, currency)}</div>
+                        <div className="text-2xs text-slate-400">
+                          P:{formatCurrency(job.paperCost, currency)} · T:{formatCurrency(job.tonerCost, currency)}
+                          {(job.typingFee || 0) + (job.extraCost || 0) > 0
+                            ? ` · Typing/Fin:${formatCurrency((job.typingFee || 0) + (job.extraCost || 0), currency)}`
+                            : ''}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-900 dark:text-white">
+                        <div>{formatCurrency(job.sellingPriceTotal, currency)}</div>
+                        <div className="text-2xs font-normal text-slate-400">
+                          {currencySymbol}
+                          {(
+                            job.sellingPricePerSheet ??
+                            (job.sheetsUsed > 0 ? job.sellingPriceTotal / job.sheetsUsed : 0)
+                          ).toFixed(2)}
+                          /sht
+                        </div>
+                      </td>
+                      <td className="hidden px-4 py-3 text-right font-bold tabular-nums min-[900px]:table-cell">
+                        <div
+                          className={
+                            job.profit >= 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }
+                        >
+                          {formatCurrency(job.profit, currency)}
+                        </div>
+                        <div className="text-2xs text-slate-500">{margin.toFixed(1)}%</div>
+                      </td>
+                      <td className="px-4 py-3 text-right font-sans">
+                        {renderJobActions(job)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </PageShell>
   );

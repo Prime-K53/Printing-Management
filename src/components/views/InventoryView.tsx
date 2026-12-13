@@ -57,7 +57,8 @@ import { ItemDetailsWorkspace } from '../inventory/ItemDetailsWorkspace';
 import { NewItemModal } from '../modals/NewItemModal';
 import { ExcelImportModal } from '../modals/ExcelImportModal';
 import { excelApi } from '../../services/excelApi';
-import { Button, ModalHeader, ModalShell, PageHeader, PageShell, Tabs } from '../common/ui';
+import { Button, MobileRecordCard, ModalHeader, ModalShell, PageHeader, PageShell, Tabs } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { TableSelectionBar } from '../common/TableSelectionBar';
 import { RecordNumberLink } from '../common/RecordNumberLink';
 import {
@@ -104,6 +105,14 @@ interface InventoryTableProps<TRow extends { id: string | number }> {
   emptyMessage: string;
   renderHeader: () => React.ReactNode;
   renderCells: (row: TRow) => React.ReactNode;
+  renderMobileCard?: (
+    row: TRow,
+    helpers: {
+      isSelected: boolean;
+      isHighlighted: boolean;
+      toggleSelect: (shiftKey?: boolean) => void;
+    }
+  ) => React.ReactNode;
   onRowClick: (row: TRow) => void;
   onRowContextMenu: (row: TRow, point: { x: number; y: number }) => void;
   selectedId: string | number | null;
@@ -120,6 +129,7 @@ function InventoryTableInner<TRow extends { id: string | number }>({
   emptyMessage,
   renderHeader,
   renderCells,
+  renderMobileCard,
   onRowClick,
   onRowContextMenu,
   selectedId,
@@ -129,6 +139,8 @@ function InventoryTableInner<TRow extends { id: string | number }>({
   exportHeader,
   exportRows,
 }: InventoryTableProps<TRow>) {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = Boolean(renderMobileCard) && width < 768;
   const selection = useTransactionSelection();
   useEffect(() => {
     selection.setOrderedIds(rows.map((r) => r.id));
@@ -149,68 +161,106 @@ function InventoryTableInner<TRow extends { id: string | number }>({
         onClear={() => selection.clear()}
         className="mx-1"
       />
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800">
-            <tr>
-              <th className="px-3 py-3 w-8">
-                <input
-                  type="checkbox"
-                  aria-label="Select all items"
-                  checked={allSelected}
-                  onChange={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
-                />
-              </th>
-              {renderHeader()}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-            {rows.length === 0 ? (
-              <tr>
-                <td colSpan={colSpan + 1} className="px-4 py-10 text-center text-slate-500 font-sans">
-                  {emptyMessage}
-                </td>
-              </tr>
-            ) : (
-              rows.map((row) => {
+      {isMobileLayout && renderMobileCard ? (
+        <div className="space-y-3 p-3">
+          {rows.length > 0 && (
+            <label className="inline-flex min-h-[36px] items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <input
+                type="checkbox"
+                aria-label="Select all items"
+                checked={allSelected}
+                onChange={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
+                className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+              />
+              <span>Select all items ({rows.length})</span>
+            </label>
+          )}
+          {rows.length === 0 ? (
+            <div className="px-4 py-10 text-center text-xs text-slate-500 font-sans">
+              {emptyMessage}
+            </div>
+          ) : (
+            <div className="record-card-list">
+              {rows.map((row) => {
                 const isSelected = selection.isSelected(row.id);
                 const isHighlighted = highlightedId != null && String(highlightedId) === String(row.id);
                 return (
-                  <tr
-                    key={row.id}
-                    data-record-id={`inv-item-${row.id}`}
-                    data-highlighted={isHighlighted ? 'true' : undefined}
-                    onClick={() => onRowClick(row)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      onRowContextMenu(row, { x: e.clientX, y: e.clientY });
-                    }}
-                    className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-850/50 ${
-                      isHighlighted
-                        ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80'
-                        : isSelected
-                        ? 'bg-blue-50/70 dark:bg-blue-900/20'
-                        : selectedId === row.id
-                        ? 'bg-blue-50/70 dark:bg-blue-900/20 ring-1 ring-inset ring-blue-200 dark:ring-blue-800'
-                        : ''
-                    }`}
-                  >
-                    <td className="px-3 py-3 align-top" onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${row.id}`}
-                        checked={isSelected}
-                        onChange={(e) => selection.toggle(row.id, { shiftKey: (e.nativeEvent as MouseEvent).shiftKey })}
-                      />
-                    </td>
-                    {renderCells(row)}
-                  </tr>
+                  <React.Fragment key={row.id}>
+                    {renderMobileCard(row, {
+                      isSelected,
+                      isHighlighted,
+                      toggleSelect: (shiftKey?: boolean) => selection.toggle(row.id, { shiftKey }),
+                    })}
+                  </React.Fragment>
                 );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800">
+              <tr>
+                <th className="px-3 py-3 w-8">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all items"
+                    checked={allSelected}
+                    onChange={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
+                  />
+                </th>
+                {renderHeader()}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+              {rows.length === 0 ? (
+                <tr>
+                  <td colSpan={colSpan + 1} className="px-4 py-10 text-center text-slate-500 font-sans">
+                    {emptyMessage}
+                  </td>
+                </tr>
+              ) : (
+                rows.map((row) => {
+                  const isSelected = selection.isSelected(row.id);
+                  const isHighlighted = highlightedId != null && String(highlightedId) === String(row.id);
+                  return (
+                    <tr
+                      key={row.id}
+                      data-record-id={`inv-item-${row.id}`}
+                      data-highlighted={isHighlighted ? 'true' : undefined}
+                      onClick={() => onRowClick(row)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        onRowContextMenu(row, { x: e.clientX, y: e.clientY });
+                      }}
+                      className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-850/50 ${
+                        isHighlighted
+                          ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80'
+                          : isSelected
+                          ? 'bg-blue-50/70 dark:bg-blue-900/20'
+                          : selectedId === row.id
+                          ? 'bg-blue-50/70 dark:bg-blue-900/20 ring-1 ring-inset ring-blue-200 dark:ring-blue-800'
+                          : ''
+                      }`}
+                    >
+                      <td className="px-3 py-3 align-top" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${row.id}`}
+                          checked={isSelected}
+                          onChange={(e) => selection.toggle(row.id, { shiftKey: (e.nativeEvent as MouseEvent).shiftKey })}
+                        />
+                      </td>
+                      {renderCells(row)}
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }
@@ -244,6 +294,8 @@ export const InventoryView: React.FC = () => {
   const canDeactivateItem = hasPermission('inventory:deactivate');
   const currency = companyProfile.currency || 'K';
   const currencySymbol = getCurrencySymbol(currency);
+  const { width: viewportWidth } = useResponsiveHeader();
+  const isPhoneViewport = viewportWidth < 600;
 
   // Advanced operations: detail drawer plus the stock damage / transfer / count dialogs.
   const [detailItemId, setDetailItemId] = useState<number | null>(null);
@@ -337,7 +389,7 @@ export const InventoryView: React.FC = () => {
       setSelectedItemId(Number(match.id));
       setHighlightedItemId(String(match.id));
       window.setTimeout(() => {
-        const el = document.querySelector(`tr[data-record-id="inv-item-${match.id}"]`);
+        const el = document.querySelector(`[data-record-id="inv-item-${match.id}"]`);
         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 80);
     },
@@ -1021,7 +1073,7 @@ export const InventoryView: React.FC = () => {
       />
 
       {/* KPI strip — PrimeERPsystem Rounding Analytics card design */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+      <div className="kpi-strip">
         {[
           {
             label: 'Stock Asset Valuation',
@@ -1116,7 +1168,7 @@ export const InventoryView: React.FC = () => {
               { id: 'printing_service', label: 'Printing Services', badge: inventoryItems.filter(i => i.type === 'printing_service').length },
             ]}
           />
-          <div className="relative w-full sm:w-64">
+          <div className="relative w-full min-[600px]:w-64">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
             <input
               type="text"
@@ -1149,16 +1201,124 @@ export const InventoryView: React.FC = () => {
             setSelectedItemId(Number(item.id));
             setContextMenu({ x: pt.x, y: pt.y, item });
           }}
+          renderMobileCard={(item, { isSelected, isHighlighted, toggleSelect }) => {
+            const isStocked = STOCKED_ITEM_TYPES.includes(item.type);
+            const isInvoiceable = INVOICEABLE_ITEM_TYPES.includes(item.type);
+            const variantOnHandTotal = item.variants?.reduce((sum, v) => sum + (Number(v.onHand) || 0), 0) ?? 0;
+            const effectiveOnHand =
+              item.type === 'stationery' && item.variants?.length ? variantOnHandTotal : (Number(item.onHand) || 0);
+            const isLow = isStocked && effectiveOnHand <= item.reorderPoint;
+            const liveUnitCost = getItemUnitCost(item);
+            const variantPrices = (item.variants || [])
+              .map(v => Number(v.salesPrice))
+              .filter(n => Number.isFinite(n));
+            const uniqueVariantPrices = Array.from(new Set(variantPrices.map(n => n.toFixed(4))));
+            const hasVariantPriceRange = (item.variants?.length || 0) > 0 && uniqueVariantPrices.length > 1;
+            const minVariantPrice = variantPrices.length > 0 ? Math.min(...variantPrices) : (Number(item.salesPrice) || 0);
+            const unitProfit = isInvoiceable ? item.salesPrice - liveUnitCost : 0;
+            const unitMarginPct = isInvoiceable && item.salesPrice > 0 ? (unitProfit / item.salesPrice) * 100 : 0;
+            const conv = item.conversionFactor && item.conversionFactor > 0 ? item.conversionFactor : 1;
+            const isStationeryMultiUnit =
+              item.type === 'stationery' &&
+              (conv > 1 ||
+                (Boolean(item.purchaseUnit) && Boolean(item.usageUnit) && item.purchaseUnit !== item.usageUnit));
+            const usageCost = item.type === 'raw_material' ? getRawUsageUnitCost(item.id) : liveUnitCost;
+            const onHandLabel =
+              item.type === 'raw_material' || isStationeryMultiUnit
+                ? `${Number(effectiveOnHand || 0).toLocaleString()} ${item.usageUnit || (item.type === 'stationery' ? 'Pieces' : 'Units')}`
+                : item.type === 'stationery'
+                  ? Number(effectiveOnHand || 0).toLocaleString()
+                  : 'No Stock';
+
+            return (
+              <MobileRecordCard
+                recordId={`inv-item-${item.id}`}
+                selected={isSelected || selectedItemId === item.id}
+                className={isHighlighted ? 'ring-2 ring-brand-500/80 bg-brand-50/40 dark:bg-brand-900/20' : ''}
+                selectLabel={`Select ${item.id}`}
+                onToggleSelect={() => toggleSelect()}
+                onClick={() => {
+                  setHighlightedItemId(null);
+                  setSelectedItemId(Number(item.id));
+                  void openItemWorkspace(Number(item.id));
+                }}
+                title={item.name}
+                subtitle={
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
+                    <RecordNumberLink
+                      number={item.sku}
+                      title={`Open workspace for ${item.sku}`}
+                      onClick={() => {
+                        setSelectedItemId(Number(item.id));
+                        void openItemWorkspace(Number(item.id));
+                      }}
+                    />
+                    <span>· {ITEM_TYPE_LABELS[item.type]}</span>
+                  </span>
+                }
+                badge={
+                  isLow ? (
+                    <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
+                      Low Stock
+                    </span>
+                  ) : item.variants && item.variants.length > 0 ? (
+                    <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-slate-300">
+                      {item.variants.length} variants
+                    </span>
+                  ) : null
+                }
+                amount={
+                  isInvoiceable
+                    ? hasVariantPriceRange
+                      ? `From ${formatCurrency(minVariantPrice, currency)}`
+                      : formatCurrency(item.salesPrice, currency)
+                    : formatCurrency(usageCost, currency)
+                }
+                amountLabel={isInvoiceable ? 'Selling price' : `Cost / ${item.usageUnit || 'Unit'}`}
+                fields={[
+                  {
+                    label: 'Cost price',
+                    value: `${formatCurrency(item.type === 'raw_material' || isStationeryMultiUnit ? usageCost : liveUnitCost, currency)}`,
+                    mono: true,
+                  },
+                  {
+                    label: 'On hand',
+                    value: onHandLabel,
+                    mono: true,
+                  },
+                  ...(isInvoiceable
+                    ? [
+                        {
+                          label: 'Unit profit',
+                          value: `${formatCurrency(unitProfit, currency)} (${unitMarginPct.toFixed(1)}%)`,
+                          mono: true,
+                        },
+                      ]
+                    : []),
+                  ...(item.type === 'raw_material' || isStationeryMultiUnit
+                    ? [
+                        {
+                          label: 'Unit conversion',
+                          value: `1 ${item.purchaseUnit || (item.type === 'stationery' ? 'Box' : 'Unit')} = ${conv.toLocaleString()} ${item.usageUnit || (item.type === 'stationery' ? 'Piece' : 'Unit')}s`,
+                          mono: true,
+                        },
+                      ]
+                    : []),
+                ]}
+                actions={renderInventoryActions(item)}
+              />
+            );
+          }}
           renderHeader={() => (
             <>
               <th className="px-4 py-3">SKU</th>
               <th className="px-4 py-3">ITEM / CONVERSION / VARIANTS</th>
-              <th className="px-4 py-3">CATEGORY</th>
+              <th className="px-4 py-3 hidden min-[900px]:table-cell">CATEGORY</th>
               <th className="px-4 py-3 text-right">COST PRICE</th>
               <th className="px-4 py-3 text-right">SELLING PRICE</th>
-              <th className="px-4 py-3 text-right">UNIT PROFIT</th>
+              <th className="px-4 py-3 text-right hidden min-[900px]:table-cell">UNIT PROFIT</th>
               <th className="px-4 py-3 text-right">ON HAND</th>
-              <th className="px-4 py-3 text-center">STOCK / BILLING</th>
+              <th className="px-4 py-3 text-center hidden min-[900px]:table-cell">STOCK / BILLING</th>
               <th className="px-4 py-3 text-right">ACTIONS</th>
             </>
           )}
@@ -1244,7 +1404,7 @@ export const InventoryView: React.FC = () => {
                     <div className="mt-1 text-2xs text-slate-400">Standard</div>
                   )}
                 </td>
-                <td className="px-4 py-3 font-sans text-slate-700 dark:text-slate-300 text-2xs font-medium whitespace-nowrap">{ITEM_TYPE_LABELS[item.type]}</td>
+                <td className="px-4 py-3 font-sans text-slate-700 dark:text-slate-300 text-2xs font-medium whitespace-nowrap hidden min-[900px]:table-cell">{ITEM_TYPE_LABELS[item.type]}</td>
                 <td className="px-4 py-3 text-right tabular-nums text-slate-600 dark:text-slate-400">
                   {item.type === 'raw_material' || isStationeryMultiUnit ? (
                     <div>
@@ -1271,7 +1431,7 @@ export const InventoryView: React.FC = () => {
                     )
                   ) : '—'}
                 </td>
-                <td className="px-4 py-3 text-right tabular-nums">
+                <td className="px-4 py-3 text-right tabular-nums hidden min-[900px]:table-cell">
                   {isInvoiceable ? (
                     <div>
                       <div className={`font-bold ${unitProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{formatCurrency(unitProfit, currency)}</div>
@@ -1289,7 +1449,7 @@ export const InventoryView: React.FC = () => {
                     </div>
                   ) : item.type === 'stationery' ? Number(effectiveOnHand || 0).toLocaleString() : 'No Stock'}
                 </td>
-                <td className="px-4 py-3 text-center font-sans text-2xs">
+                <td className="px-4 py-3 text-center font-sans text-2xs hidden min-[900px]:table-cell">
                   {item.type === 'raw_material' ? (
                     <div className="space-y-0.5">
                       <div className={isLow ? 'font-bold text-rose-600 dark:text-rose-400' : 'font-semibold text-emerald-700 dark:text-emerald-400'}>{isLow ? `Reorder (${item.reorderPoint} min)` : 'Stock OK'}</div>
@@ -1688,8 +1848,8 @@ export const InventoryView: React.FC = () => {
                   const rm = rawMaterials.find(r => r.id === row.rawMaterialId);
                   const usageCost = rm ? getRawUsageUnitCost(rm.id) : 0;
                   return (
-                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                      <div className="col-span-6">
+                    <div key={idx} className="grid grid-cols-1 min-[600px]:grid-cols-12 gap-2 items-center rounded-lg border border-slate-200/70 p-2 min-[600px]:border-0 min-[600px]:p-0 dark:border-white/[0.06]">
+                      <div className="min-[600px]:col-span-6">
                         <select
                           value={row.rawMaterialId}
                           onChange={e =>
@@ -1708,41 +1868,43 @@ export const InventoryView: React.FC = () => {
                           ))}
                         </select>
                       </div>
-                      <div className="col-span-3 flex items-center gap-1">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          value={row.quantityPerUnit}
-                          onChange={e =>
-                            setDraftBomLines(prev =>
-                              prev.map((r, i) =>
-                                i === idx
-                                  ? { ...r, quantityPerUnit: parseFloat(e.target.value) || 0 }
-                                  : r
+                      <div className="flex items-center justify-between gap-2 min-[600px]:col-span-6 min-[600px]:grid min-[600px]:grid-cols-6 min-[600px]:gap-2">
+                        <div className="min-[600px]:col-span-3 flex flex-1 items-center gap-1">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            value={row.quantityPerUnit}
+                            onChange={e =>
+                              setDraftBomLines(prev =>
+                                prev.map((r, i) =>
+                                  i === idx
+                                    ? { ...r, quantityPerUnit: parseFloat(e.target.value) || 0 }
+                                    : r
+                                )
                               )
-                            )
-                          }
-                          className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2 py-1.5 text-xs text-right font-mono text-slate-900 dark:text-slate-100 outline-none"
-                        />
-                        <span className="text-2xs text-slate-500">{rm?.usageUnit || 'Unit'}s</span>
-                      </div>
-                      <div className="col-span-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                        <div>{formatCurrency(usageCost * row.quantityPerUnit, currency)}</div>
-                        <div className="text-[10px] text-slate-400">
-                          @ {formatCurrency(usageCost, currency)}/{rm?.usageUnit || 'Unit'}
+                            }
+                            className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2 py-1.5 text-xs text-right font-mono text-slate-900 dark:text-slate-100 outline-none"
+                          />
+                          <span className="text-2xs text-slate-500 shrink-0">{rm?.usageUnit || 'Unit'}s</span>
                         </div>
-                      </div>
-                      <div className="col-span-1 text-right">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDraftBomLines(prev => prev.filter((_, i) => i !== idx))
-                          }
-                          className="p-1 text-slate-400 hover:text-rose-500"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="min-[600px]:col-span-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                          <div>{formatCurrency(usageCost * row.quantityPerUnit, currency)}</div>
+                          <div className="text-[10px] text-slate-400">
+                            @ {formatCurrency(usageCost, currency)}/{rm?.usageUnit || 'Unit'}
+                          </div>
+                        </div>
+                        <div className="min-[600px]:col-span-1 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraftBomLines(prev => prev.filter((_, i) => i !== idx))
+                            }
+                            className="p-1 text-slate-400 hover:text-rose-500"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1839,7 +2001,7 @@ export const InventoryView: React.FC = () => {
             onClose={() => setVariantEditItem(null)}
           />
             <form onSubmit={handleSaveVariants} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-body">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-2xs text-slate-500">
                   {variantEditItem.type === 'stationery'
                     ? 'Stationery variants track separate SKUs, purchase costs, manual selling prices, and shelf stock.'
@@ -1867,14 +2029,245 @@ export const InventoryView: React.FC = () => {
                       },
                     ])
                   }
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold whitespace-nowrap"
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Variant</span>
                 </button>
               </div>
 
-              <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+              {isPhoneViewport ? (
+                <div className="space-y-2.5">
+                  {draftVariants.map((v, idx) => {
+                    const vBomLines = v.bomLines || [];
+                    const vCost =
+                      variantEditItem.type === 'printed_product' && vBomLines.length > 0
+                        ? computeBomUnitCost(vBomLines)
+                        : v.cost;
+                    const vProfit = v.salesPrice - vCost;
+                    const isExpanded = variantEditItem.type === 'printed_product' && expandedVariantIdx === idx;
+                    return (
+                      <div key={v.id} className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-2.5">
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="col-span-2 text-2xs font-semibold text-slate-600 dark:text-slate-300">
+                            Variant name
+                            <input
+                              type="text"
+                              value={v.name}
+                              onChange={e =>
+                                setDraftVariants(prev =>
+                                  prev.map((row, i) => (i === idx ? { ...row, name: e.target.value } : row))
+                                )
+                              }
+                              className="app-input mt-1"
+                              required
+                            />
+                          </label>
+                          <label className="text-2xs font-semibold text-slate-600 dark:text-slate-300">
+                            SKU
+                            <input
+                              type="text"
+                              value={v.sku}
+                              onChange={e =>
+                                setDraftVariants(prev =>
+                                  prev.map((row, i) => (i === idx ? { ...row, sku: e.target.value } : row))
+                                )
+                              }
+                              className="app-input mt-1 font-mono"
+                              required
+                            />
+                          </label>
+                          <label className="text-2xs font-semibold text-slate-600 dark:text-slate-300">
+                            Unit cost
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={Number(vCost.toFixed(4))}
+                              readOnly={variantEditItem.type === 'printed_product'}
+                              onChange={e =>
+                                setDraftVariants(prev =>
+                                  prev.map((row, i) =>
+                                    i === idx ? { ...row, cost: parseFloat(e.target.value) || 0 } : row
+                                  )
+                                )
+                              }
+                              className="app-input mt-1 font-mono text-right"
+                            />
+                          </label>
+                          <label className="text-2xs font-semibold text-slate-600 dark:text-slate-300">
+                            Selling price
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={v.salesPrice}
+                              onChange={e =>
+                                setDraftVariants(prev =>
+                                  prev.map((row, i) =>
+                                    i === idx ? { ...row, salesPrice: parseFloat(e.target.value) || 0 } : row
+                                  )
+                                )
+                              }
+                              className="app-input mt-1 font-mono font-bold text-right"
+                            />
+                          </label>
+                          {variantEditItem.type === 'stationery' ? (
+                            <label className="text-2xs font-semibold text-slate-600 dark:text-slate-300">
+                              On hand
+                              <input
+                                type="number"
+                                min="0"
+                                value={v.onHand}
+                                onChange={e =>
+                                  setDraftVariants(prev =>
+                                    prev.map((row, i) =>
+                                      i === idx ? { ...row, onHand: parseFloat(e.target.value) || 0 } : row
+                                    )
+                                  )
+                                }
+                                className="app-input mt-1 font-mono text-right"
+                              />
+                            </label>
+                          ) : (
+                            <div className="flex items-end">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedVariantIdx(isExpanded ? null : idx)}
+                                className={`w-full rounded-md px-2 py-2 text-2xs font-semibold transition-colors ${
+                                  isExpanded
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300'
+                                }`}
+                              >
+                                BOM ({vBomLines.length})
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between border-t border-slate-100 pt-2 dark:border-slate-800">
+                          <span className="font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                            Profit {formatCurrency(vProfit, currency)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDraftVariants(prev => prev.filter((_, i) => i !== idx));
+                              setExpandedVariantIdx(prev => (prev === idx ? null : prev));
+                            }}
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Remove
+                          </button>
+                        </div>
+                        {isExpanded && (
+                          <div className="space-y-2 rounded-lg bg-slate-50/90 p-2.5 dark:bg-slate-800/40">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-2xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                                Materials · {formatCurrency(vCost, currency)}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {variantEditItem.bomLines && variantEditItem.bomLines.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDraftVariants(prev =>
+                                        prev.map((row, i) =>
+                                          i === idx ? { ...row, bomLines: (variantEditItem.bomLines || []).map(b => ({ ...b })) } : row
+                                        )
+                                      )
+                                    }
+                                    className="rounded border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:border-indigo-500/30 dark:bg-slate-900 dark:text-indigo-300"
+                                  >
+                                    Copy Base BOM
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    rawMaterials[0] &&
+                                    setDraftVariants(prev =>
+                                      prev.map((row, i) =>
+                                        i === idx
+                                          ? { ...row, bomLines: [...(row.bomLines || []), { rawMaterialId: rawMaterials[0].id, quantityPerUnit: 1 }] }
+                                          : row
+                                      )
+                                    )
+                                  }
+                                  className="flex items-center gap-1 rounded bg-indigo-600 px-2 py-0.5 text-[11px] font-semibold text-white"
+                                >
+                                  <Plus className="h-3 w-3" /> Add
+                                </button>
+                              </div>
+                            </div>
+                            {vBomLines.map((bLine, bIdx) => {
+                              const rm = rawMaterials.find(r => r.id === bLine.rawMaterialId);
+                              const uCost = rm ? getRawUsageUnitCost(rm.id) : 0;
+                              return (
+                                <div key={bIdx} className="space-y-1.5 rounded border border-slate-200/70 bg-white p-2 dark:border-slate-700 dark:bg-slate-900">
+                                  <select
+                                    value={bLine.rawMaterialId}
+                                    onChange={e =>
+                                      setDraftVariants(prev =>
+                                        prev.map((row, i) =>
+                                          i === idx
+                                            ? { ...row, bomLines: (row.bomLines || []).map((b, bi) => (bi === bIdx ? { ...b, rawMaterialId: e.target.value } : b)) }
+                                            : row
+                                        )
+                                      )
+                                    }
+                                    className="app-input text-xs"
+                                  >
+                                    {rawMaterials.map(mat => (
+                                      <option key={mat.id} value={mat.id}>
+                                        {mat.sku} · {mat.name} ({currencySymbol}{getRawUsageUnitCost(mat.id).toFixed(4)}/{mat.usageUnit || 'Unit'})
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex flex-1 items-center gap-1">
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0.01"
+                                        value={bLine.quantityPerUnit}
+                                        onChange={e =>
+                                          setDraftVariants(prev =>
+                                            prev.map((row, i) =>
+                                              i === idx
+                                                ? { ...row, bomLines: (row.bomLines || []).map((b, bi) => (bi === bIdx ? { ...b, quantityPerUnit: parseFloat(e.target.value) || 0 } : b)) }
+                                                : row
+                                            )
+                                          )
+                                        }
+                                        className="app-input text-right font-mono text-xs"
+                                      />
+                                      <span className="text-2xs text-slate-500">{rm?.usageUnit || 'Unit'}s</span>
+                                    </div>
+                                    <span className="font-mono text-2xs text-slate-700 dark:text-slate-300">{formatCurrency(uCost * bLine.quantityPerUnit, currency)}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setDraftVariants(prev =>
+                                          prev.map((row, i) =>
+                                            i === idx ? { ...row, bomLines: (row.bomLines || []).filter((_, bi) => bi !== bIdx) } : row
+                                          )
+                                        )
+                                      }
+                                      className="p-1 text-slate-400 hover:text-rose-500"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+              <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase text-2xs font-bold border-b border-slate-200 dark:border-slate-800">
                     <tr>
@@ -2169,6 +2562,7 @@ export const InventoryView: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+              )}
 
               <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-white/10">
                 <span className="modal-status">{draftVariants.length} variant{draftVariants.length === 1 ? '' : 's'}</span>

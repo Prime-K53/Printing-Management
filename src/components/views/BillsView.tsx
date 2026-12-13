@@ -7,6 +7,7 @@ import { ACCOUNTING_UPDATED_EVENT, accountingApi, ApiAccount } from '../../servi
 import { ApiBill, ApiPurchaseOrder, ApiVendor, commercialApi } from '../../services/commercialApi';
 import { printingApi, type ApiPrintingJob } from '../../services/printingApi';
 import { useFxRates } from '../../hooks/useFxRates';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { Pagination, pageSlice } from '../common/Pagination';
 import { FinancialDataNotice } from '../common/FinancialDataNotice';
 import { resolveFinancialFigureState } from '../common/financialDataState';
@@ -30,6 +31,7 @@ import {
   FormField,
   InlineAlert,
   MetricTile,
+  MobileRecordCard,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -122,6 +124,15 @@ interface BillsTableProps<TRow extends { id: number }> {
   emptyMessage: string;
   renderHeader: () => React.ReactNode;
   renderCells: (row: TRow) => React.ReactNode;
+  renderMobileCard?: (
+    row: TRow,
+    ctx: {
+      selected: boolean;
+      onToggleSelect: () => void;
+      isHighlighted: boolean;
+      voided: boolean;
+    }
+  ) => React.ReactNode;
   onRowClick: (row: TRow) => void;
   onRowContextMenu?: (row: TRow, point: { x: number; y: number }) => void;
   selectedId?: number | null;
@@ -142,6 +153,7 @@ function BillsTableInner<TRow extends { id: number }>({
   emptyMessage,
   renderHeader,
   renderCells,
+  renderMobileCard,
   onRowClick,
   onRowContextMenu,
   selectedId = null,
@@ -155,6 +167,8 @@ function BillsTableInner<TRow extends { id: number }>({
   exportRows,
   exportHeader,
 }: BillsTableProps<TRow>) {
+  const { width } = useResponsiveHeader();
+  const isMobileLayout = width < 768;
   const selection = useTransactionSelection();
   useEffect(() => {
     selection.setOrderedIds(rows.map((r) => r.id));
@@ -176,75 +190,108 @@ function BillsTableInner<TRow extends { id: number }>({
       />
       <div className="surface overflow-hidden">
         {toolbar}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
-              <tr>
-                <th className="px-3 py-3 w-8">
-                  <input
-                    type="checkbox"
-                    aria-label="Select all rows"
-                    checked={allSelected}
-                    onChange={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
-                  />
-                </th>
-                {renderHeader()}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-              {rows.length === 0 ? (
-                <tr>
-                  <td colSpan={colSpan + 1} className="px-4 py-10 text-center text-slate-500 font-sans">
-                    {emptyMessage}
-                  </td>
-                </tr>
-              ) : (
-                rows.map((row) => {
+        {isMobileLayout && renderMobileCard ? (
+          rows.length === 0 ? (
+            <div className="px-4 py-10 text-center text-xs text-slate-500">
+              {emptyMessage}
+            </div>
+          ) : (
+            <div className="space-y-2 p-2.5">
+              <label className="flex items-center gap-2 px-1 py-1 text-2xs font-semibold text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  aria-label="Select all rows"
+                  checked={allSelected}
+                  onChange={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
+                />
+                Select all on page ({rows.length})
+              </label>
+              <div className="record-card-list">
+                {rows.map((row) => {
                   const isSelected = selection.isSelected(row.id);
                   const isHighlighted = highlightedId === row.id;
                   const voided = isRowVoided ? isRowVoided(row) : false;
-                  return (
-                    <tr
-                      key={row.id}
-                      data-record-id={`${recordIdPrefix}-${row.id}`}
-                      data-highlighted={isHighlighted ? 'true' : undefined}
-                      onClick={() => onRowClick(row)}
-                      onContextMenu={
-                        onRowContextMenu
-                          ? (e) => {
-                              e.preventDefault();
-                              onRowContextMenu(row, { x: e.clientX, y: e.clientY });
-                            }
-                          : undefined
-                      }
-                      className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50 ${
-                        voided ? 'opacity-60' : ''
-                      } ${
-                        isHighlighted
-                          ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80'
-                          : isSelected
-                          ? 'bg-blue-50/70 dark:bg-blue-900/20'
-                          : selectedId === row.id
-                          ? 'bg-blue-50/70 dark:bg-blue-900/20 ring-1 ring-inset ring-blue-200 dark:ring-blue-800'
-                          : ''
-                      }`}
-                    >
-                      <td className="px-3 py-3 align-top" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          aria-label={`Select row ${row.id}`}
-                          checked={isSelected}
-                          onChange={(e) => selection.toggle(row.id, { shiftKey: (e.nativeEvent as MouseEvent).shiftKey })}
-                        />
-                      </td>
-                      {renderCells(row)}
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                  return renderMobileCard(row, {
+                    selected: isSelected,
+                    onToggleSelect: () => selection.toggle(row.id),
+                    isHighlighted,
+                    voided,
+                  });
+                })}
+              </div>
+            </div>
+          )
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                <tr>
+                  <th className="px-3 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all rows"
+                      checked={allSelected}
+                      onChange={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
+                    />
+                  </th>
+                  {renderHeader()}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                {rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={colSpan + 1} className="px-4 py-10 text-center text-slate-500 font-sans">
+                      {emptyMessage}
+                    </td>
+                  </tr>
+                ) : (
+                  rows.map((row) => {
+                    const isSelected = selection.isSelected(row.id);
+                    const isHighlighted = highlightedId === row.id;
+                    const voided = isRowVoided ? isRowVoided(row) : false;
+                    return (
+                      <tr
+                        key={row.id}
+                        data-record-id={`${recordIdPrefix}-${row.id}`}
+                        data-highlighted={isHighlighted ? 'true' : undefined}
+                        onClick={() => onRowClick(row)}
+                        onContextMenu={
+                          onRowContextMenu
+                            ? (e) => {
+                                e.preventDefault();
+                                onRowContextMenu(row, { x: e.clientX, y: e.clientY });
+                              }
+                            : undefined
+                        }
+                        className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50 ${
+                          voided ? 'opacity-60' : ''
+                        } ${
+                          isHighlighted
+                            ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80'
+                            : isSelected
+                            ? 'bg-blue-50/70 dark:bg-blue-900/20'
+                            : selectedId === row.id
+                            ? 'bg-blue-50/70 dark:bg-blue-900/20 ring-1 ring-inset ring-blue-200 dark:ring-blue-800'
+                            : ''
+                        }`}
+                      >
+                        <td className="px-3 py-3 align-top" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select row ${row.id}`}
+                            checked={isSelected}
+                            onChange={(e) => selection.toggle(row.id, { shiftKey: (e.nativeEvent as MouseEvent).shiftKey })}
+                          />
+                        </td>
+                        {renderCells(row)}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
         {footer}
       </div>
     </>
@@ -314,6 +361,8 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
     setCurrentView,
   } = useAccounting();
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
+  const { width: billsViewportWidth } = useResponsiveHeader();
+  const isBillsMobile = billsViewportWidth < 768;
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('bills:write');
   const cellPad = tableDensity === 'compact' ? 'px-4 py-2' : 'px-4 py-3';
@@ -849,7 +898,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
       setHighlightedBillPaymentId(null);
       setHighlightedVcId(null);
       setHighlightedBillId(bill.id);
-      scrollBillRowIntoView(`tr[data-record-id="bill-${bill.id}"]`);
+      scrollBillRowIntoView(`[data-record-id="bill-${bill.id}"]`);
       return true;
     },
     [
@@ -1951,7 +2000,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
         onRetry={loadData}
       />
       {effectiveTab === 'bills' && (purchasingFigureState === 'ready' || purchasingFigureState === 'stale') && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 min-[600px]:grid-cols-3">
           <MetricTile
             label="Total Outstanding A/P"
             value={formatCurrency(totalAp, currency)}
@@ -1994,10 +2043,10 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
               recordIdPrefix="bill"
               isRowVoided={b => b.status === 'voided'}
               toolbar={
-                <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
+                <div className="register-toolbar flex-col min-[900px]:flex-row min-[900px]:items-center justify-between gap-3">
                   <span className="section-title min-w-0 truncate whitespace-nowrap">Supplier Bills</span>
-                  <div className="flex min-w-0 flex-nowrap items-center gap-2">
-                    <div className="relative w-64 min-w-44">
+                  <div className="flex w-full min-[900px]:w-auto min-w-0 flex-col min-[600px]:flex-row min-[600px]:flex-wrap min-[900px]:flex-nowrap items-stretch min-[600px]:items-center gap-2">
+                    <div className="relative w-full min-[600px]:w-64 min-[600px]:min-w-44">
                       <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
                       <input
                         type="text"
@@ -2011,7 +2060,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                         className="app-input pl-9"
                       />
                     </div>
-                    <div className="flex min-w-0 flex-nowrap items-center gap-1.5 text-xs">
+                    <div className="flex min-w-0 flex-wrap min-[900px]:flex-nowrap items-center gap-1.5 text-xs">
                     {(['open', 'all', 'paid', 'voided'] as const).map(f => (
                       <button
                         key={f}
@@ -2031,7 +2080,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                       </button>
                     ))}
                     {activeFinancialYear && (
-                      <span className="ml-2 inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-2xs text-slate-500 dark:text-slate-400">
+                      <span className="ml-1 inline-flex shrink-0 items-center gap-2 whitespace-nowrap text-2xs text-slate-500 dark:text-slate-400">
                         <span>
                           Period: <strong className="font-mono text-slate-700 dark:text-slate-200">{activeFinancialYear.code}</strong>
                         </span>
@@ -2099,6 +2148,50 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                   <th className="px-4 py-3 text-center">STATUS</th>
                   <th className="px-4 py-3 text-right">ACTIONS</th>
                 </>
+              )}
+              renderMobileCard={(bill, { selected, onToggleSelect, isHighlighted, voided }) => (
+                <MobileRecordCard
+                  key={bill.id}
+                  recordId={`bill-${bill.id}`}
+                  selected={selected}
+                  onToggleSelect={onToggleSelect}
+                  selectLabel={`Select row ${bill.id}`}
+                  className={`${voided ? 'opacity-60' : ''} ${
+                    isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
+                  }`}
+                  onClick={() => {
+                    setHighlightedBillId(null);
+                    void openProcWorkspace('bill', bill.id);
+                  }}
+                  title={
+                    <span className="inline-flex items-center gap-1.5">
+                      <RecordNumberLink
+                        number={bill.billNumber}
+                        title={`Inspect bill ${bill.billNumber}`}
+                        onClick={() => {
+                          setHighlightedBillId(null);
+                          void openProcWorkspace('bill', bill.id);
+                        }}
+                      />
+                      {bill.currencyCode !== baseCurrency && (
+                        <span className="text-2xs px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono">
+                          {bill.currencyCode}
+                        </span>
+                      )}
+                    </span>
+                  }
+                  subtitle={bill.vendorName}
+                  badge={getBillStatusBadge(bill)}
+                  amount={formatCurrency(bill.balanceDue, currency)}
+                  amountLabel="Balance Due"
+                  fields={[
+                    { label: 'Bill Date', value: bill.billDate, mono: true },
+                    { label: 'Due Date', value: bill.dueDate, mono: true },
+                    { label: 'Total', value: formatCurrency(bill.total, currency), mono: true },
+                    { label: 'Paid', value: formatCurrency(bill.amountPaid, currency), mono: true },
+                  ]}
+                  actions={renderBillActions(bill)}
+                />
               )}
               renderCells={(bill) => (
                 <>
@@ -2168,10 +2261,10 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                 void openPoWorkspace(po.id);
               }}
               toolbar={
-                <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
+                <div className="register-toolbar flex-col min-[900px]:flex-row min-[900px]:items-center justify-between gap-3">
                   <span className="section-title min-w-0 truncate whitespace-nowrap">Supplier Purchase Orders</span>
-                  <div className="flex min-w-0 flex-nowrap items-center gap-2">
-                    <div className="relative w-64 min-w-44">
+                  <div className="grid grid-cols-1 min-[600px]:flex w-full min-[900px]:w-auto min-w-0 min-[600px]:flex-wrap min-[900px]:flex-nowrap items-center gap-2">
+                    <div className="relative w-full min-[600px]:w-64 min-[600px]:min-w-44">
                       <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
                       <input
                         type="text"
@@ -2185,43 +2278,45 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                         className="app-input pl-9"
                       />
                     </div>
-                    <div className="w-36 min-w-24">
-                      <select
-                        aria-label="Filter purchase orders by status"
-                        value={poStatusFilter}
-                        onChange={(e) => {
-                          setPoStatusFilter(e.target.value as typeof poStatusFilter);
-                          setPoPage(1);
-                        }}
-                        className="app-input"
-                      >
-                        <option value="all">All Statuses</option>
-                        <option value="draft">Draft</option>
-                        <option value="open">Open</option>
-                        <option value="partial">Partial</option>
-                        <option value="received">Received</option>
-                        <option value="closed">Closed</option>
-                        <option value="cancelled">Cancelled</option>
-                      </select>
-                    </div>
-                    <div className="w-44 min-w-28">
-                      <select
-                        aria-label="Sort purchase orders"
-                        value={poSort}
-                        onChange={(e) => setPoSort(e.target.value as typeof poSort)}
-                        className="app-input"
-                      >
-                        <option value="date_desc">Date (Newest)</option>
-                        <option value="date_asc">Date (Oldest)</option>
-                        <option value="total_desc">Total (High–Low)</option>
-                        <option value="number_asc">PO # (A–Z)</option>
-                      </select>
+                    <div className="grid grid-cols-2 min-[600px]:flex items-center gap-2">
+                      <div className="w-full min-[600px]:w-36 min-[600px]:min-w-24">
+                        <select
+                          aria-label="Filter purchase orders by status"
+                          value={poStatusFilter}
+                          onChange={(e) => {
+                            setPoStatusFilter(e.target.value as typeof poStatusFilter);
+                            setPoPage(1);
+                          }}
+                          className="app-input"
+                        >
+                          <option value="all">All Statuses</option>
+                          <option value="draft">Draft</option>
+                          <option value="open">Open</option>
+                          <option value="partial">Partial</option>
+                          <option value="received">Received</option>
+                          <option value="closed">Closed</option>
+                          <option value="cancelled">Cancelled</option>
+                        </select>
+                      </div>
+                      <div className="w-full min-[600px]:w-44 min-[600px]:min-w-28">
+                        <select
+                          aria-label="Sort purchase orders"
+                          value={poSort}
+                          onChange={(e) => setPoSort(e.target.value as typeof poSort)}
+                          className="app-input"
+                        >
+                          <option value="date_desc">Date (Newest)</option>
+                          <option value="date_asc">Date (Oldest)</option>
+                          <option value="total_desc">Total (High–Low)</option>
+                          <option value="number_asc">PO # (A–Z)</option>
+                        </select>
+                      </div>
                     </div>
                     {canWrite && (
                       <Button
                         variant="primary"
                         size="sm"
-                        className="shrink-0"
+                        className="shrink-0 w-full min-[600px]:w-auto"
                         onClick={() => setIsPoModalOpen(true)}
                         icon={<FilePlus className="w-3.5 h-3.5" />}
                       >
@@ -2241,6 +2336,120 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                   <th className="px-4 py-3 text-center">STATUS</th>
                   <th className="px-4 py-3 text-right">ACTIONS</th>
                 </>
+              )}
+              renderMobileCard={(po, { selected, onToggleSelect, isHighlighted, voided }) => (
+                <MobileRecordCard
+                  key={po.id}
+                  recordId={`po-${po.id}`}
+                  selected={selected}
+                  onToggleSelect={onToggleSelect}
+                  selectLabel={`Select row ${po.id}`}
+                  className={`${voided ? 'opacity-60' : ''} ${
+                    isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
+                  }`}
+                  onClick={() => {
+                    setHighlightedPoId(null);
+                    void openPoWorkspace(po.id);
+                  }}
+                  title={
+                    <RecordNumberLink
+                      number={po.poNumber}
+                      title={`Open purchase order ${po.poNumber}`}
+                      onClick={() => {
+                        setHighlightedPoId(null);
+                        void openPoWorkspace(po.id);
+                      }}
+                    />
+                  }
+                  subtitle={po.vendorName}
+                  badge={getPoStatusBadge(po.status)}
+                  amount={formatCurrency(po.total, currency)}
+                  amountLabel="Order Total"
+                  fields={[
+                    { label: 'PO Date', value: po.poDate, mono: true },
+                    { label: 'Expected', value: po.expectedDate || '—', mono: true },
+                  ]}
+                  actions={
+                    canWrite ? (
+                      <>
+                        {po.status === 'draft' && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              setErrorMsg(null);
+                              try {
+                                await commercialApi.releaseDraftPurchaseOrder(po.id);
+                                triggerShortcutNotice(`Approved & released draft PO ${po.poNumber}`);
+                                await loadData();
+                              } catch (err: any) {
+                                setErrorMsg(err?.message);
+                                triggerShortcutNotice(err?.message || 'Release failed', 'error');
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            icon={<CheckCircle2 className="w-3 h-3" />}
+                          >
+                            Approve &amp; Release PO
+                          </Button>
+                        )}
+                        {po.status !== 'draft' && po.status !== 'closed' && po.status !== 'cancelled' && (
+                          <>
+                            <Button
+                              variant="emerald"
+                              size="sm"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                setErrorMsg(null);
+                                try {
+                                  const res = await commercialApi.receivePurchaseOrder(po.id, {});
+                                  triggerShortcutNotice(`Received ${po.poNumber} -> Bill ${res.bill?.billNumber}`);
+                                  await loadData();
+                                } catch (err: any) {
+                                  setErrorMsg(err?.message);
+                                  triggerShortcutNotice(err?.message || 'Receive failed', 'error');
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              icon={<PackageCheck className="w-3 h-3" />}
+                            >
+                              Receive to Bill
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                setErrorMsg(null);
+                                try {
+                                  const res = await commercialApi.createBillFromPurchaseOrder(po.id, {});
+                                  triggerShortcutNotice(
+                                    `Billed ${po.poNumber} -> Bill ${res.bill?.billNumber || ''} (3-way match)`
+                                  );
+                                  await loadData();
+                                } catch (err: any) {
+                                  setErrorMsg(err?.message);
+                                  triggerShortcutNotice(err?.message || 'Could not bill this purchase order', 'error');
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              icon={<FileText className="w-3 h-3" />}
+                            >
+                              Bill from PO
+                            </Button>
+                          </>
+                        )}
+                      </>
+                    ) : undefined
+                  }
+                />
               )}
               renderCells={(po) => (
                 <>
@@ -2394,10 +2603,10 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                 void openProcWorkspace('requisition', Number(req.id));
               }}
               toolbar={
-                <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <div className="register-toolbar flex-col min-[900px]:flex-row min-[900px]:items-center justify-between gap-3">
+                  <div className="flex w-full min-[900px]:w-auto min-w-0 flex-col min-[600px]:flex-row min-[600px]:flex-wrap min-[600px]:items-center gap-2">
                     <span className="section-title min-w-0 truncate whitespace-nowrap">Purchase Requisitions</span>
-                    <div className="relative w-56 min-w-40">
+                    <div className="relative w-full min-[600px]:w-56 min-[600px]:min-w-40">
                       <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
                       <input
                         type="text"
@@ -2411,7 +2620,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                         className="app-input pl-9"
                       />
                     </div>
-                    <div className="w-36 min-w-24">
+                    <div className="w-full min-[600px]:w-36 min-[600px]:min-w-24">
                       <select
                         aria-label="Filter requisitions by status"
                         value={reqStatusFilter}
@@ -2429,12 +2638,12 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                       </select>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex w-full min-[900px]:w-auto flex-wrap items-center gap-2">
                     <select
                       value={shortfallJobId}
                       onChange={e => setShortfallJobId(e.target.value ? Number(e.target.value) : '')}
                       disabled={!canWrite || busy}
-                      className="app-input app-input-mono max-w-[210px]"
+                      className="app-input app-input-mono w-full min-[600px]:max-w-[210px]"
                       title="Printing job whose material shortfall should raise a requisition"
                     >
                       <option value="">Select a printing job…</option>
@@ -2519,6 +2728,88 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                   <th className="px-4 py-3 text-right">ACTIONS</th>
                 </>
               )}
+              renderMobileCard={(req: any, { selected, onToggleSelect, isHighlighted, voided }) => {
+                const estValue = (req.lines || []).reduce(
+                  (sum: number, l: any) => sum + Number(l.quantity || 0) * Number(l.estimatedUnitCost || 0),
+                  0
+                );
+                const canApprove = ['draft', 'submitted'].includes(String(req.status));
+                const canConvert = String(req.status) === 'approved';
+                return (
+                  <MobileRecordCard
+                    key={req.id}
+                    recordId={`req-${req.id}`}
+                    selected={selected}
+                    onToggleSelect={onToggleSelect}
+                    selectLabel={`Select row ${req.id}`}
+                    className={`${voided ? 'opacity-60' : ''} ${
+                      isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
+                    }`}
+                    onClick={() => {
+                      setHighlightedReqId(null);
+                      void openProcWorkspace('requisition', Number(req.id));
+                    }}
+                    title={
+                      <RecordNumberLink
+                        number={req.requisitionNumber}
+                        title={`Open requisition ${req.requisitionNumber}`}
+                        onClick={() => {
+                          setHighlightedReqId(null);
+                          void openProcWorkspace('requisition', Number(req.id));
+                        }}
+                      />
+                    }
+                    subtitle={String(req.demandSource || 'manual').replace('_', ' ')}
+                    badge={getReqStatusBadge(req.status)}
+                    amount={formatCurrency(estValue, currency)}
+                    amountLabel="Est. Value"
+                    fields={[
+                      { label: 'Date', value: req.reqDate, mono: true },
+                      { label: 'Needed By', value: req.neededByDate || '—', mono: true },
+                      {
+                        label: 'Lines',
+                        value: `${(req.lines || []).length} line(s)${(req.lines || [])[0] ? ` · ${(req.lines || [])[0].description}` : ''}`,
+                        fullWidth: true,
+                      },
+                    ]}
+                    actions={
+                      canWrite && (canApprove || canConvert) ? (
+                        <>
+                          {canApprove && (
+                            <Button
+                              variant="emerald"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => handleApproveRequisition(req)}
+                              icon={<CheckCircle2 className="w-3 h-3" />}
+                            >
+                              Approve
+                            </Button>
+                          )}
+                          {canConvert && (
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => {
+                                const preferred =
+                                  (req.lines || []).find((l: any) => l.preferredVendorId)?.preferredVendorId ||
+                                  vendors[0]?.id ||
+                                  0;
+                                setConvertVendorId(preferred);
+                                setConvertTarget(req);
+                              }}
+                              icon={<ArrowRight className="w-3 h-3" />}
+                            >
+                              Convert to PO
+                            </Button>
+                          )}
+                        </>
+                      ) : undefined
+                    }
+                  />
+                );
+              }}
               renderCells={(req: any) => {
                 const estValue = (req.lines || []).reduce(
                   (sum: number, l: any) => sum + Number(l.quantity || 0) * Number(l.estimatedUnitCost || 0),
@@ -2630,10 +2921,10 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                 void openProcWorkspace('grn', Number(gr.id));
               }}
               toolbar={
-                <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
+                <div className="register-toolbar flex-col min-[900px]:flex-row min-[900px]:items-center justify-between gap-3">
                   <span className="section-title min-w-0 truncate whitespace-nowrap">Goods Receipts</span>
-                  <div className="flex min-w-0 flex-nowrap items-center gap-2">
-                    <div className="relative w-64 min-w-44">
+                  <div className="flex w-full min-[900px]:w-auto min-w-0 flex-col min-[600px]:flex-row min-[600px]:flex-wrap min-[900px]:flex-nowrap items-stretch min-[600px]:items-center gap-2">
+                    <div className="relative w-full min-[600px]:w-64 min-[600px]:min-w-44">
                       <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
                       <input
                         type="text"
@@ -2647,7 +2938,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                         className="app-input pl-9"
                       />
                     </div>
-                    <div className="w-44 min-w-28">
+                    <div className="w-full min-[600px]:w-44 min-[600px]:min-w-28">
                       <select
                         aria-label="Sort goods receipts"
                         value={grSort}
@@ -2663,7 +2954,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                       <Button
                         variant="emerald"
                         size="sm"
-                        className="shrink-0"
+                        className="shrink-0 w-full min-[600px]:w-auto"
                         onClick={() => {
                           const openPo = purchaseOrders.find(p => p.status !== 'closed' && p.status !== 'cancelled');
                           setGrPoId(openPo?.id || 0);
@@ -2686,6 +2977,45 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                   <th className="px-4 py-3">LINES</th>
                   <th className="px-4 py-3 text-center">STATUS</th>
                 </>
+              )}
+              renderMobileCard={(gr: any, { selected, onToggleSelect, isHighlighted }) => (
+                <MobileRecordCard
+                  key={gr.id}
+                  recordId={`grn-${gr.id}`}
+                  selected={selected}
+                  onToggleSelect={onToggleSelect}
+                  selectLabel={`Select row ${gr.id}`}
+                  className={isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''}
+                  onClick={() => {
+                    setHighlightedGrnId(null);
+                    void openProcWorkspace('grn', Number(gr.id));
+                  }}
+                  title={
+                    <RecordNumberLink
+                      number={gr.receiptNumber}
+                      title={`Open goods receipt ${gr.receiptNumber}`}
+                      onClick={() => {
+                        setHighlightedGrnId(null);
+                        void openProcWorkspace('grn', Number(gr.id));
+                      }}
+                    />
+                  }
+                  subtitle={gr.vendorName}
+                  badge={
+                    <StatusBadge tone="success" icon={<CheckCircle2 className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />}>
+                      {gr.status || 'received'}
+                    </StatusBadge>
+                  }
+                  fields={[
+                    { label: 'Purchase Order', value: gr.poNumber || '—', mono: true },
+                    { label: 'Receipt Date', value: gr.receiptDate, mono: true },
+                    {
+                      label: 'Lines',
+                      value: `${(gr.lines || []).length} line(s)${(gr.lines || [])[0] ? ` · ${(gr.lines || [])[0].description} (${Number((gr.lines || [])[0].quantityReceived || 0)})` : ''}`,
+                      fullWidth: true,
+                    },
+                  ]}
+                />
               )}
               renderCells={(gr: any) => (
                 <>
@@ -2756,10 +3086,10 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
               recordIdPrefix="bill-payment"
               isRowVoided={bp => Boolean(bp.isVoided)}
               toolbar={
-                <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
+                <div className="register-toolbar flex-col min-[900px]:flex-row min-[900px]:items-center justify-between gap-3">
                   <span className="section-title min-w-0 truncate whitespace-nowrap">Supplier Payments &amp; Allocations</span>
-                  <div className="flex min-w-0 flex-nowrap items-center gap-2">
-                    <div className="relative w-64 min-w-44">
+                  <div className="flex w-full min-[900px]:w-auto min-w-0 flex-col min-[600px]:flex-row min-[600px]:flex-wrap min-[900px]:flex-nowrap items-stretch min-[600px]:items-center gap-2">
+                    <div className="relative w-full min-[600px]:w-64 min-[600px]:min-w-44">
                       <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
                       <input
                         type="text"
@@ -2773,7 +3103,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                         className="app-input pl-9"
                       />
                     </div>
-                    <div className="w-44 min-w-28">
+                    <div className="w-full min-[600px]:w-44 min-[600px]:min-w-28">
                       <select
                         aria-label="Sort supplier payments"
                         value={bpSort}
@@ -2791,7 +3121,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                       <Button
                         variant="emerald"
                         size="sm"
-                        className="shrink-0"
+                        className="shrink-0 w-full min-[600px]:w-auto"
                         onClick={() => openPayModalForBill()}
                         icon={<Plus className="w-3.5 h-3.5" />}
                       >
@@ -2831,6 +3161,49 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                   <th className="px-4 py-3 text-center">STATUS</th>
                   <th className="px-4 py-3 text-right">ACTIONS</th>
                 </>
+              )}
+              renderMobileCard={(bp, { selected, onToggleSelect, isHighlighted, voided }) => (
+                <MobileRecordCard
+                  key={bp.id}
+                  recordId={`bill-payment-${bp.id}`}
+                  selected={selected}
+                  onToggleSelect={onToggleSelect}
+                  selectLabel={`Select row ${bp.id}`}
+                  className={`${voided ? 'opacity-60' : ''} ${
+                    isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
+                  }`}
+                  onClick={() => {
+                    setHighlightedBillPaymentId(null);
+                    void openProcWorkspace('payment', bp.id);
+                  }}
+                  title={
+                    <RecordNumberLink
+                      number={bp.paymentNumber}
+                      title={`Inspect ${bp.paymentNumber}`}
+                      onClick={() => {
+                        setHighlightedBillPaymentId(null);
+                        void openProcWorkspace('payment', bp.id);
+                      }}
+                    />
+                  }
+                  subtitle={bp.vendorName}
+                  badge={
+                    <StatusBadge tone={bp.isVoided ? 'neutral' : 'success'}>
+                      {bp.isVoided ? 'Voided' : 'Posted'}
+                    </StatusBadge>
+                  }
+                  amount={formatCurrency(bp.amount, currency)}
+                  amountLabel="Paid"
+                  fields={[
+                    { label: 'Date', value: bp.paymentDate, mono: true },
+                    {
+                      label: 'Method',
+                      value: `${bp.paymentMethod || (bp.checkNumber ? 'Check' : 'Bank Transfer')}${bp.referenceNumber || bp.checkNumber ? ` · ${bp.referenceNumber || bp.checkNumber}` : ''}`,
+                    },
+                    { label: 'Account', value: bp.bankAccountName || '—', fullWidth: true },
+                  ]}
+                  actions={renderBillPaymentActions(bp)}
+                />
               )}
               renderCells={(bp) => (
                 <>
@@ -2904,10 +3277,10 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                 void openProcWorkspace('vendorCredit', vc.id);
               }}
               toolbar={
-                <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
+                <div className="register-toolbar flex-col min-[900px]:flex-row min-[900px]:items-center justify-between gap-3">
                   <span className="section-title min-w-0 truncate whitespace-nowrap">Supplier Vendor Credits</span>
-                  <div className="flex min-w-0 flex-nowrap items-center gap-2">
-                    <div className="relative w-64 min-w-44">
+                  <div className="flex w-full min-[900px]:w-auto min-w-0 flex-col min-[600px]:flex-row min-[600px]:flex-wrap min-[900px]:flex-nowrap items-stretch min-[600px]:items-center gap-2">
+                    <div className="relative w-full min-[600px]:w-64 min-[600px]:min-w-44">
                       <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
                       <input
                         type="text"
@@ -2921,7 +3294,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                         className="app-input pl-9"
                       />
                     </div>
-                    <div className="w-44 min-w-28">
+                    <div className="w-full min-[600px]:w-44 min-[600px]:min-w-28">
                       <select
                         aria-label="Sort vendor credits"
                         value={vcSort}
@@ -2938,7 +3311,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                       <Button
                         variant="primary"
                         size="sm"
-                        className="shrink-0"
+                        className="shrink-0 w-full min-[600px]:w-auto"
                         onClick={() => setIsVcModalOpen(true)}
                         icon={<Plus className="w-3.5 h-3.5" />}
                       >
@@ -2958,6 +3331,56 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                   <th className="px-4 py-3 text-center">STATUS</th>
                   <th className="px-4 py-3 text-right">ACTIONS</th>
                 </>
+              )}
+              renderMobileCard={(vc, { selected, onToggleSelect, isHighlighted, voided }) => (
+                <MobileRecordCard
+                  key={vc.id}
+                  recordId={`vc-${vc.id}`}
+                  selected={selected}
+                  onToggleSelect={onToggleSelect}
+                  selectLabel={`Select row ${vc.id}`}
+                  className={`${voided ? 'opacity-60' : ''} ${
+                    isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
+                  }`}
+                  onClick={() => {
+                    setHighlightedVcId(null);
+                    void openProcWorkspace('vendorCredit', vc.id);
+                  }}
+                  title={
+                    <RecordNumberLink
+                      number={vc.creditNumber}
+                      title={`Open ${vc.creditNumber} workspace`}
+                      onClick={() => {
+                        setHighlightedVcId(null);
+                        void openProcWorkspace('vendorCredit', vc.id);
+                      }}
+                    />
+                  }
+                  subtitle={vc.vendorName}
+                  badge={getVcStatusBadge(vc)}
+                  amount={formatCurrency(vc.remainingCredit, currency)}
+                  amountLabel="Remaining"
+                  fields={[
+                    { label: 'Credit Date', value: vc.creditDate, mono: true },
+                    { label: 'Total Credit', value: formatCurrency(vc.total, currency), mono: true },
+                  ]}
+                  actions={
+                    canWrite && vc.status === 'open' && vc.remainingCredit > 0 ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => {
+                          const openB = bills.filter(b => b.vendorId === vc.vendorId && b.status !== 'voided' && b.balanceDue > 0);
+                          setApplyVcTarget(vc);
+                          setApplyVcBillId(openB[0]?.id || 0);
+                          setApplyVcAmt(String(Math.min(vc.remainingCredit, openB[0]?.balanceDue || vc.remainingCredit)));
+                        }}
+                      >
+                        Apply to Bill
+                      </Button>
+                    ) : undefined
+                  }
+                />
               )}
               renderCells={(vc) => (
                 <>
@@ -3034,11 +3457,11 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
             const activeBillVendor = vendors.find(v => v.id === billVendorId);
             return (
               <>
-                <div className="min-h-0 flex-1 overflow-y-auto p-5">
-                  <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_272px]">
+                <div className="min-h-0 flex-1 overflow-y-auto p-4 min-[600px]:p-5">
+                  <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_272px]">
                     <div className="space-y-4">
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-                        <div className="sm:col-span-2">
+                      <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-4">
+                        <div className="min-[600px]:col-span-2">
                           <FormField label="Vendor" required>
                             <select value={billVendorId} onChange={e => setBillVendorId(Number(e.target.value))} className="app-input">
                               {vendors.map(v => <option key={v.id} value={v.id}>{v.companyName}</option>)}
@@ -3063,7 +3486,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                           <input type="date" value={billDate} onChange={e => setBillDate(e.target.value)} className="app-input app-input-mono" />
                         </FormField>
                       </div>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
                         <FormField label="Currency">
                           <select
                             value={billCurrency}
@@ -3110,8 +3533,8 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                         </div>
                         <div className="space-y-2">
                           {billLines.map((l, idx) => (
-                            <div key={idx} className="grid grid-cols-12 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-white/[0.08] dark:bg-white/[0.03]">
-                              <div className="col-span-3">
+                            <div key={idx} className="grid grid-cols-2 min-[768px]:grid-cols-12 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-white/[0.08] dark:bg-white/[0.03]">
+                              <div className="col-span-2 min-[600px]:col-span-1 min-[768px]:col-span-3">
                                 <select
                                   value={l.itemId}
                                   onChange={e => {
@@ -3130,7 +3553,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                                   ))}
                                 </select>
                               </div>
-                              <div className="col-span-3">
+                              <div className="col-span-2 min-[600px]:col-span-1 min-[768px]:col-span-3">
                                 <select
                                   value={l.accountId}
                                   onChange={e => setBillLines(prev => prev.map((r, i) => (i === idx ? { ...r, accountId: Number(e.target.value) } : r)))}
@@ -3141,16 +3564,16 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                                   ))}
                                 </select>
                               </div>
-                              <div className="col-span-2 min-w-0">
+                              <div className="col-span-2 min-[768px]:col-span-2 min-w-0">
                                 <input type="text" placeholder="Desc" value={l.description} onChange={e => setBillLines(prev => prev.map((r, i) => (i === idx ? { ...r, description: e.target.value } : r)))} className="app-input min-w-0 !px-2 text-xs" required />
                               </div>
-                              <div className="col-span-1 min-w-0">
+                              <div className="col-span-1 min-[768px]:col-span-1 min-w-0">
                                 <input type="number" step="0.01" placeholder="Qty" value={l.quantity} onChange={e => setBillLines(prev => prev.map((r, i) => (i === idx ? { ...r, quantity: e.target.value } : r)))} className="app-input app-input-mono min-w-0 !px-1.5 text-right text-xs" />
                               </div>
-                              <div className="col-span-2 min-w-0">
+                              <div className="col-span-1 min-[768px]:col-span-2 min-w-0">
                                 <input type="number" step="0.01" placeholder="Cost" value={l.unitCost} onChange={e => setBillLines(prev => prev.map((r, i) => (i === idx ? { ...r, unitCost: e.target.value } : r)))} className="app-input app-input-mono min-w-0 !px-1.5 text-right text-xs" />
                               </div>
-                              <div className="col-span-1 min-w-0">
+                              <div className="col-span-2 min-[768px]:col-span-1 min-w-0">
                                 <input type="number" step="0.01" title="Use Tax %" placeholder="Tax%" value={l.useTaxRate} onChange={e => setBillLines(prev => prev.map((r, i) => (i === idx ? { ...r, useTaxRate: e.target.value } : r)))} className="app-input app-input-mono min-w-0 !px-1 text-right text-xs" />
                               </div>
                             </div>
@@ -3159,7 +3582,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                       </div>
                     </div>
 
-                    <aside className="modal-paper h-fit space-y-3 p-4 lg:sticky lg:top-0">
+                    <aside className="modal-paper h-fit space-y-3 p-4 min-[900px]:sticky min-[900px]:top-0">
                       <div className="modal-section-title">Bill Preview</div>
                       <div className="space-y-1.5 text-caption">
                         <div className="flex items-center justify-between gap-2">
@@ -3198,13 +3621,13 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                     </aside>
                   </div>
                 </div>
-                <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+                <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 min-[600px]:px-[22px] py-3.5 dark:border-white/10">
                   <span className="modal-status">
                     {activeBillVendor?.companyName || 'Select vendor'} · {billLines.length} line{billLines.length === 1 ? '' : 's'}
                   </span>
-                  <div className="flex items-center gap-2.5">
-                    <button type="button" onClick={() => setIsBillModalOpen(false)} className="btn btn-secondary modal-btn-secondary">Cancel</button>
-                    <button type="submit" disabled={busy} className="btn modal-btn-primary">
+                  <div className="flex w-full min-[600px]:w-auto items-center gap-2.5">
+                    <button type="button" onClick={() => setIsBillModalOpen(false)} className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial">Cancel</button>
+                    <button type="submit" disabled={busy} className="btn modal-btn-primary flex-1 min-[600px]:flex-initial">
                       {busy ? 'Posting...' : 'Post Bill to AP'}
                     </button>
                   </div>
@@ -3350,7 +3773,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
             <FormField label="Description" required>
               <input type="text" value={reqDesc} onChange={e => setReqDesc(e.target.value)} className="app-input" required />
             </FormField>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-3 gap-2">
               <FormField label="Quantity" required>
                 <input type="number" step="0.001" value={reqQty} onChange={e => setReqQty(e.target.value)} className="app-input app-input-mono" required />
               </FormField>
@@ -3684,32 +4107,49 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                   title: 'Purchase order items',
                   content:
                     Array.isArray(detailPo.lines) && detailPo.lines.length > 0 ? (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
-                            <tr>
-                              <th className="px-3 py-2.5 w-10">SN</th>
-                              <th className="px-3 py-2.5">Description</th>
-                              <th className="px-3 py-2.5 text-right">Qty</th>
-                              <th className="px-3 py-2.5 text-right">Unit Cost</th>
-                              <th className="px-3 py-2.5 text-right">Amount</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-                            {detailPo.lines.map((l: any, idx: number) => (
-                              <tr key={l.id ?? idx} className="hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                                <td className="px-3 py-2.5 text-slate-500">{idx + 1}</td>
-                                <td className="px-3 py-2.5 font-sans font-semibold text-slate-900 dark:text-white">{l.description || l.itemName || 'Line item'}</td>
-                                <td className="px-3 py-2.5 text-right tabular-nums">{Number(l.quantity || 0)}</td>
-                                <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(Number(l.unitCost || 0), currency)}</td>
-                                <td className="px-3 py-2.5 text-right font-bold tabular-nums">
-                                  {formatCurrency(Number(l.lineTotal ?? Number(l.quantity || 0) * Number(l.unitCost || 0)), currency)}
-                                </td>
+                      isBillsMobile ? (
+                        <div className="record-card-list">
+                          {detailPo.lines.map((l: any, idx: number) => (
+                            <MobileRecordCard
+                              key={l.id ?? idx}
+                              title={l.description || l.itemName || 'Line item'}
+                              subtitle={`Line #${idx + 1}`}
+                              amount={formatCurrency(Number(l.lineTotal ?? Number(l.quantity || 0) * Number(l.unitCost || 0)), currency)}
+                              fields={[
+                                { label: 'Qty', value: Number(l.quantity || 0), mono: true },
+                                { label: 'Unit Cost', value: formatCurrency(Number(l.unitCost || 0), currency), mono: true },
+                              ]}
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                              <tr>
+                                <th className="px-3 py-2.5 w-10">SN</th>
+                                <th className="px-3 py-2.5">Description</th>
+                                <th className="px-3 py-2.5 text-right">Qty</th>
+                                <th className="px-3 py-2.5 text-right">Unit Cost</th>
+                                <th className="px-3 py-2.5 text-right">Amount</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                              {detailPo.lines.map((l: any, idx: number) => (
+                                <tr key={l.id ?? idx} className="hover:bg-slate-50 dark:hover:bg-slate-850/50">
+                                  <td className="px-3 py-2.5 text-slate-500">{idx + 1}</td>
+                                  <td className="px-3 py-2.5 font-sans font-semibold text-slate-900 dark:text-white">{l.description || l.itemName || 'Line item'}</td>
+                                  <td className="px-3 py-2.5 text-right tabular-nums">{Number(l.quantity || 0)}</td>
+                                  <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(Number(l.unitCost || 0), currency)}</td>
+                                  <td className="px-3 py-2.5 text-right font-bold tabular-nums">
+                                    {formatCurrency(Number(l.lineTotal ?? Number(l.quantity || 0) * Number(l.unitCost || 0)), currency)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )
                     ) : (
                       <p className="text-xs text-slate-500">Order total {formatCurrency(Number(detailPo.total || 0), currency)} — no itemized line snapshot attached.</p>
                     ),
