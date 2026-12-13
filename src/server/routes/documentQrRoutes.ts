@@ -1,0 +1,245 @@
+import { Router, Request, Response } from 'express';
+import { ServerDatabase } from '../db.ts';
+import { createAuthMiddleware } from '../middleware/auth.ts';
+import { csrfProtection } from '../middleware/csrf.ts';
+import { AccountingError } from '../services/accountingEngine.ts';
+import { Transaction } from '@electric-sql/pglite';
+import * as documentQrService from '../services/documentQrService.ts';
+import { parsePositiveIntParam } from '../lib/params.ts';
+import { rateLimit } from '../rateLimiter.ts';
+import {
+  buildPublicVerificationProjection,
+  resolveDocumentRegistryEntry,
+} from '../../shared/documentRegistry.ts';
+import { renderPublicVerifyHtml } from './publicVerifyCertificateTemplate.ts';
+
+function handleError(
+  res: Response,
+  err: unknown,
+  opts?: { html?: boolean; verifyEndpoint?: boolean; doc?: string; num?: string }
+): Response {
+  if (err instanceof documentQrService.VerificationUnavailableError) {
+    const unavailableProjection = {
+      ...buildPublicVerificationProjection({
+        valid: false,
+        verificationState: 'verification_unavailable',
+        status: 'verification_unavailable',
+        integrityStatus: 'unavailable',
+      }),
+      error: err.message,
+      code: err.code,
+    };
+    if (opts?.html) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res
+        .status(503)
+        .send(renderPublicVerifyHtml(unavailableProjection, 'Document Verification', { doc: opts.doc, num: opts.num }));
+    }
+    return res.status(503).json(unavailableProjection);
+  }
+  if (err instanceof AccountingError) {
+    return res.status(err.statusCode).json({ error: err.message, code: err.code });
+  }
+  console.error('[Document QR Route Error]', err);
+  if (opts?.html || opts?.verifyEndpoint) {
+    const unavailableProjection = {
+      ...buildPublicVerificationProjection({
+        valid: false,
+        verificationState: 'verification_unavailable',
+        status: 'verification_unavailable',
+        integrityStatus: 'unavailable',
+      }),
+      error: 'Document verification service is temporarily unavailable',
+      code: 'VERIFICATION_UNAVAILABLE',
+    };
+    if (opts?.html) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res
+        .status(503)
+        .send(renderPublicVerifyHtml(unavailableProjection, 'Document Verification', { doc: opts.doc, num: opts.num }));
+    }
+    return res.status(503).json(unavailableProjection);
+  }
+  return res.status(500).json({ error: 'Internal server error' });
+}
+
+export function renderPublicVerifyPageHandler(db: ServerDatabase) {
+  return async (req: Request, res: Response) => {
+    const doc = req.query.doc ? String(req.query.doc).trim() : undefined;
+    const num = req.query.num ? String(req.query.num).trim() : undefined;
+    try {
+      const token = String(req.params.token || req.query.tok || '').trim();
+      if (!token) {
+        const html = renderPublicVerifyHtml(
+          buildPublicVerificationProjection({
+            valid: false,
+            verificationState: 'invalid',
+            status: 'missing_token',
+            integrityStatus: 'not_applicable',
+          }),
+          'Document Verification',
+          { doc, num }
+        );
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.status(400).send(html);
+      }
+
+      const result = await db.withSystemDb((tx: Transaction) =>
+        documentQrService.verifyQrToken(tx, token)
+      );
+      const companyName = result.companyName || 'Prime ERP';
+      const html = renderPublicVerifyHtml(result, companyName, { doc, num });
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.send(html);
+    } catch (err) {
+      return handleError(res, err, { html: true, doc, num });
+    }
+  };
+}
+
+export function createDocumentQrRoutes(db: ServerDatabase): Router {
+  const router = Router();
+  const { requireAuth, requirePermission } = createAuthMiddleware(db);
+  const publicVerifyHandler = renderPublicVerifyPageHandler(db);
+  const publicLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: db.config.isProduction ? 90 : 2000,
+  });
+
+  // POST /documents/qr/ensure — Universal shared QR preparation endpoint for all registered PDF document types
+  router.post(
+    '/documents/qr/ensure',
+    requireAuth,
+    csrfProtection,
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const body = req.body || {};
+        const rawKind = String(body.documentKind || body.docType || '').trim();
+        const entry = resolveDocumentRegistryEntry(rawKind);
+        if (!entry) {
+          return res.status(400).json({ error: `Unsupported document kind '${rawKind}'` });
+        }
+
+        const { hasPermission } = await import('../permissions.ts');
+        const allowed =
+          hasPermission(auth.role, 'documents:qr:manage') ||
+          hasPermission(auth.role, 'attachments:read') ||
+          (entry.category === 'purchasing' && hasPermission(auth.role, 'bills:read')) ||
+          (entry.category === 'payroll' && hasPermission(auth.role, 'payroll:read')) ||
+          (entry.category === 'examinations' && hasPermission(auth.role, 'exams:view'));
+        if (!allowed) {
+          return res.status(403).json({ error: 'Insufficient permission to prepare verification QR' });
+        }
+
+        const docNum = body.documentNumber != null ? String(body.documentNumber).trim() : '';
+        let documentId = Number(body.documentId || 0);
+        const isSnapshot = Boolean(body.snapshot) || !Number.isInteger(documentId) || documentId <= 0;
+        if (isSnapshot) {
+          if (!docNum) {
+            return res.status(400).json({
+              error: 'documentNumber is required when issuing a QR token for a snapshot document',
+            });
+          }
+          documentId = documentQrService.computeSnapshotKeyId(entry.kind, docNum);
+        }
+
+        const baseUrl = String(body.baseUrl || `${req.protocol}://${req.get('host') || ''}` || '').replace(
+          /\/+$/,
+          ''
+        );
+
+        const result = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+          documentQrService.ensureQrToken(tx, auth.companyId, entry.kind, documentId, {
+            version: body.version,
+            contentHash: body.contentHash,
+            baseUrl,
+            docType: body.docType,
+            documentNumber: docNum || undefined,
+            issueDate: body.issueDate ? String(body.issueDate) : undefined,
+            snapshot: isSnapshot,
+            metadata:
+              body.metadata && typeof body.metadata === 'object' ? body.metadata : undefined,
+          })
+        );
+        return res.status(result.reused ? 200 : 201).json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  // POST /documents/:kind/:id/qr — generate / reuse persistent QR code
+  router.post(
+    '/documents/:kind/:id/qr',
+    requireAuth,
+    requirePermission('documents:qr:manage'),
+    csrfProtection,
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const documentKind = req.params.kind;
+        const entry = resolveDocumentRegistryEntry(documentKind);
+        if (!entry) {
+          return res.status(400).json({ error: `Unsupported document kind '${documentKind}'` });
+        }
+        const documentId = parsePositiveIntParam(req.params.id, 'document id');
+        const baseUrl = String(
+          req.body?.baseUrl || `${req.protocol}://${req.get('host') || ''}` || ''
+        ).replace(/\/+$/, '');
+        const result = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+          documentQrService.ensureQrToken(tx, auth.companyId, documentKind, documentId, {
+            version: req.body?.version,
+            contentHash: req.body?.contentHash,
+            baseUrl,
+            docType: req.body?.docType,
+            documentNumber: req.body?.documentNumber,
+            issueDate: req.body?.issueDate,
+          })
+        );
+        return res.status(201).json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  // GET /qr-verify/:token — verify document authenticity (public, rate-limited, safe fields only)
+  router.get('/qr-verify/:token', publicLimiter, async (req: Request, res: Response) => {
+    try {
+      const token = req.params.token;
+      const result = await db.withSystemDb((tx: Transaction) =>
+        documentQrService.verifyQrToken(tx, token)
+      );
+      return res.json(result);
+    } catch (err) {
+      return handleError(res, err, { verifyEndpoint: true });
+    }
+  });
+
+  // GET /qr-verify/:token/page — branded public verification page (safe fields only)
+  router.get('/qr-verify/:token/page', publicLimiter, publicVerifyHandler);
+
+  // POST /documents/:kind/:id/qr/revoke — revoke QR code
+  router.post(
+    '/documents/:kind/:id/qr/revoke',
+    requireAuth,
+    requirePermission('documents:qr:manage'),
+    csrfProtection,
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const documentKind = req.params.kind;
+        const documentId = parsePositiveIntParam(req.params.id, 'document id');
+        await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+          documentQrService.revokeQrToken(tx, auth.companyId, documentKind, documentId)
+        );
+        return res.json({ revoked: true });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  return router;
+}

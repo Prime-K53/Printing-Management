@@ -1,0 +1,236 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import {
+  DEFAULT_MASTER_SETTINGS,
+  MasterSettingsBundle,
+  SETTINGS_CATEGORIES,
+} from '../../shared/settingsSchema';
+import { SETTINGS_OWNERSHIP_REGISTRY } from '../../shared/settingsOwnership';
+
+const mockConfirm = vi.fn();
+const mockTriggerNotice = vi.fn();
+const mockRefreshMasterSettings = vi.fn();
+const mockRefreshStatus = vi.fn();
+const mockGetAll = vi.fn();
+const mockUpdateSection = vi.fn();
+
+vi.mock('../../design-system', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../design-system')>();
+  return {
+    ...actual,
+    appDialog: {
+      ...actual.appDialog,
+      confirm: (...args: any[]) => mockConfirm(...args),
+    },
+  };
+});
+
+vi.mock('../../context/AuthContext', () => ({
+  useAuth: () => ({
+    activeCompany: { id: 1, name: 'Prime Printing Press', slug: 'prime', role: 'Administrator' },
+    hasPermission: () => true,
+    refreshStatus: mockRefreshStatus,
+  }),
+}));
+
+vi.mock('../../context/AccountingContext', () => ({
+  useAccounting: () => ({
+    triggerShortcutNotice: mockTriggerNotice,
+    refreshMasterSettings: mockRefreshMasterSettings,
+    requestedSettingsDestination: null,
+    clearRequestedSettingsDestination: vi.fn(),
+    openSettingsDestination: vi.fn(),
+    setCurrentView: vi.fn(),
+    companyProfile: { name: 'Prime Printing Press', currency: 'K', theme: 'classic' },
+    accounts: [],
+  }),
+}));
+
+vi.mock('../../services/settingsApi', () => ({
+  settingsApi: {
+    getAll: (...args: any[]) => mockGetAll(...args),
+    updateSection: (...args: any[]) => mockUpdateSection(...args),
+  },
+}));
+
+vi.mock('../../services/v2Api', () => ({
+  aiApi: {
+    config: vi.fn().mockResolvedValue({ config: null }),
+    budget: vi.fn().mockResolvedValue({ budget: null }),
+  },
+  commsApi: {
+    templates: vi.fn().mockResolvedValue({ templates: [] }),
+  },
+}));
+
+import { SettingsView } from './SettingsView';
+
+function buildTestSettingsBundle(): MasterSettingsBundle {
+  return {
+    ...DEFAULT_MASTER_SETTINGS,
+    organization: {
+      name: 'Prime Printing Press',
+      legalName: 'Prime Printing Press Ltd',
+      ein: 'TPIN-100200',
+      address: 'Area 3, Kamuzu Procession Rd',
+      cityStateZip: 'Lilongwe',
+      phone: '+265999000111',
+      email: 'info@primeprint.mw',
+      website: 'https://primeprint.mw',
+      ...DEFAULT_MASTER_SETTINGS.organization,
+    },
+    appearance: {
+      theme: 'classic',
+      accentColor: '#146b60',
+      logoBase64: '',
+      signatureBase64: '',
+      ...DEFAULT_MASTER_SETTINGS.appearance,
+    },
+    financialYears: {
+      fiscalYearStartMonth: 1,
+      closingDate: '',
+      enforcePeriodChecklist: true,
+      ...DEFAULT_MASTER_SETTINGS.financialYears,
+    },
+    currencies: {
+      baseCurrency: 'MWK',
+      currencySymbol: 'K',
+      decimalPlaces: 2,
+      roundingMode: 'HALF_EVEN',
+      accountingMethod: 'accrual',
+      ...DEFAULT_MASTER_SETTINGS.currencies,
+    },
+  };
+}
+
+function buildTestPayload() {
+  return {
+    companyId: 1,
+    slug: 'prime',
+    role: 'Administrator',
+    settings: buildTestSettingsBundle(),
+    tables: {
+      paymentAccounts: [],
+      warehouses: [],
+      unitsOfMeasure: [],
+      finishingOptions: [],
+      profitMarkupRules: [],
+      pricingRules: [],
+      transportCostRates: [],
+    },
+    environmentStatus: {
+      geminiConfigured: false,
+      twilioConfigured: false,
+      smtpConfigured: false,
+      simplefinConfigured: false,
+      rlsActive: true,
+      appVersion: '2026.2.0',
+    },
+  };
+}
+
+describe('Master Settings Centre — taxonomy, ownership registry, and UX', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockRefreshMasterSettings.mockResolvedValue(undefined);
+    mockRefreshStatus.mockResolvedValue(undefined);
+    mockGetAll.mockResolvedValue(buildTestPayload());
+    mockUpdateSection.mockImplementation(async (_section, patch) => {
+      const base = buildTestSettingsBundle();
+      return {
+        companyId: 1,
+        section: _section,
+        settings: { ...base, organization: { ...base.organization, ...patch } },
+      };
+    });
+  });
+
+  it('defines all 10 categories and 36 numbered destinations with complete ownership metadata', () => {
+    expect(SETTINGS_CATEGORIES).toHaveLength(10);
+    const allDestinations = SETTINGS_CATEGORIES.flatMap(c => c.destinations);
+    expect(allDestinations).toHaveLength(36);
+
+    const numbers = allDestinations.map(d => d.number);
+    expect(numbers).toEqual(Array.from({ length: 36 }, (_, idx) => idx + 1));
+
+    for (const dest of allDestinations) {
+      const meta = SETTINGS_OWNERSHIP_REGISTRY[dest.id];
+      expect(meta).toBeDefined();
+      expect(meta.destinationId).toBe(dest.id);
+      expect(meta.authoritativeOwner.length).toBeGreaterThan(3);
+      expect(meta.canonicalReader.length).toBeGreaterThan(3);
+      expect(meta.canonicalWriter.length).toBeGreaterThan(3);
+      expect(['Company-wide', 'Site / Warehouse', 'User / Session']).toContain(meta.scope);
+      expect(['Ordinary', 'Operational', 'Financial-critical', 'Security-sensitive']).toContain(
+        meta.sensitivity
+      );
+      expect(['wired', 'centrally_managed', 'not_wired']).toContain(meta.wiringStatus);
+    }
+  });
+
+  it('renders categories, filters by category and search, and displays honest ownership banners', async () => {
+    render(<SettingsView />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Company Legal Identity')).toBeInTheDocument();
+    });
+
+    // Ownership banner on destination #01 shows Wired
+    expect(screen.getByText('Wired')).toBeInTheDocument();
+    expect(screen.getByText('Ownership & Consumers')).toBeInTheDocument();
+
+    // Filter by category 01 and verify category 02 disappears from nav
+    const catSelect = screen.getByLabelText('Filter settings by category');
+    fireEvent.change(catSelect, { target: { value: '01_account_organization' } });
+    expect(screen.queryByText('Financial Years')).not.toBeInTheDocument();
+    expect(screen.getByText('General Operations')).toBeInTheDocument();
+
+    // Switch to destination #03 General Operations -> displays Centrally managed
+    fireEvent.click(screen.getByRole('button', { name: /03\s*General Operations/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Centrally managed')).toBeInTheDocument();
+    });
+
+    // Search for OCR across all categories (after resetting category filter via breadcrumb)
+    fireEvent.click(screen.getByRole('button', { name: 'Master Settings' }));
+    const searchInput = screen.getByLabelText('Search settings destinations');
+    fireEvent.change(searchInput, { target: { value: 'OCR' } });
+    expect(screen.getByText('OCR & Document Intelligence')).toBeInTheDocument();
+  });
+
+  it('protects unsaved edits with confirmation before switching destinations', async () => {
+    render(<SettingsView />);
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Prime Printing Press')).toBeInTheDocument();
+    });
+
+    const nameInput = screen.getByDisplayValue('Prime Printing Press');
+    fireEvent.change(nameInput, { target: { value: 'Prime Printing Press — Edited' } });
+
+    // Dirty state propagates up from the panel through a passive effect, so the
+    // badge appears on the next tick; wait for it instead of asserting inline.
+    await waitFor(() => {
+      expect(screen.getByText('Unsaved edits')).toBeInTheDocument();
+    });
+
+    // Reject navigation first
+    mockConfirm.mockResolvedValueOnce(false);
+    fireEvent.click(screen.getByRole('button', { name: /02\s*Appearance/i }));
+
+    await waitFor(() => {
+      expect(mockConfirm).toHaveBeenCalledTimes(1);
+    });
+    // Still on Organization Profile
+    expect(screen.getByText('Company Legal Identity')).toBeInTheDocument();
+
+    // Now confirm discard and navigate
+    mockConfirm.mockResolvedValueOnce(true);
+    fireEvent.click(screen.getByRole('button', { name: /02\s*Appearance/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Workspace Theme & Interface Preferences')).toBeInTheDocument();
+    });
+  });
+});

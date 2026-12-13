@@ -1,0 +1,148 @@
+/* ---------------------------------------------------------------------------
+   Design tokens — PrimeERPsystem exact visual system (Prime Teal & Gold,
+   warm linen paper surfaces, Inter + DM Serif Display + JetBrains Mono).
+   --------------------------------------------------------------------------- */
+@theme {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-display: 'DM Serif Display', Georgia, serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Legacy aliases */
+  --color-slate-750: #293548;
+  --color-slate-850: #161f33;
+
+  /* Semantic ink/paper/hairline utilities. Values chain to the semantic vars
+     below (and their .dark overrides), so utilities adapt per theme. */
+  --color-ink-heading: var(--color-fg-heading);
+  --color-ink: var(--color-fg);
+  --color-ink-2: var(--color-fg-muted);
+  --color-ink-3: var(--color-fg-subtle);
+  --color-ink-4: var(--color-fg-disabled);
+  --color-paper: var(--color-surface);
+  --color-paper-subtle: var(--color-surface-subtle);
+  --color-paper-inset: var(--color-surface-inset);
+  --color-hairline: var(--color-line);
+  --color-hairline-strong: var(--color-line-strong);
+
+  /* Brand: Prime Forest Teal (AA-safe primary fill on #146b60 with #ffffff text) */
+  --color-brand-50: #eef7f6;
+  --color-brand-100: #d3ece9;
+  --color-brand-200: #a6d9d3;
+  --color-brand-300: #72c0b7;
+  --color-brand-400: #3fa294;
+  --color-brand-500: #1f8577;
+  --color-brand-600: #146b60;
+  --color-brand-700: #0f544c;
+  --color-brand-800: #0b3e39;
+  --color-brand-900: #082e2a;
+  --color-brand-950: #062f2b;
+
+  /* Brand secondary accent: Prime Gold / Amber */
+  --color-gold-100: #fbead0;
+  --color-gold-300: #eec27a;
+  --color-gold-500: #d99a3f;
+  --color-gold-600: #b97e2b;
+
+  /* Semantic status colours */
+  --color-success: #16a34a;
+  --color-warning: #d97706;
+  --color-danger: #dc2626;
+  --color-info: #146b60;
+
+  /* Ink chrome */
+  --color-ink-950: #062f2b;
+  --color-ink-900: #082e2a;
+  --color-ink-800: #0b3e39;
+  --color-ink-700: #0f544c;
+  --color-ink-600: #146b60;
+
+  /* Elevation */
+  --shadow-card: 0 1px 2px rgb(11 62 57 / 0.05), 0 8px 22px -14px rgb(11 62 57 / 0.14);
+  --shadow-card-hover: 0 4px 10px rgb(11 62 57 / 0.08), 0 14px 32px -16px rgb(11 62 57 / 0.22);
+  --shadow-glass: 0 8px 32px rgba(31, 38, 135, 0.06), 0 1px 2px rgba(15, 84, 76, 0.04);
+  --shadow-pop: 0 24px 56px -18px rgba(8, 46, 42, 0.36), 0 8px 20px -8px rgba(8, 46, 42, 0.20);
+  --shadow-glow: 0 6px 16px -6px rgba(15, 84, 76, 0.55);
+
+  /* Radius */
+  --radius-4xl: 2rem;
+}
+
+/* ---------------------------------------------------------------------------
+   Semantic surface, line and ink tokens
+   Light matches PrimeERPsystem warm linen/paper; dark preserves teal identity.
+   --------------------------------------------------------------------------- */
+:root {
+  --color-canvas: #F3F0EC;
+  --color-surface: #FEFDFB;
+  --color-surface-subtle: #F6F3EF;
+  --color-surface-inset: #f6f1e7;
+  --color-surface-glass: rgba(255, 255, 255, 0.72);
+  --color-surface-glass-border: rgba(228, 221, 209, 0.85);
+  --color-canvas-ambient:
+    radial-gradient(ellipse 80% 60% at 10% 15%, rgba(31, 133, 119, 0.06), transparent 60%),
+    radial-gradient(ellipse 60% 70% at 90% 80%, rgba(217, 154, 63, 0.055), transparent 60%);
+  --color-line: #e4ddd1;
+  --color-line-strong: #d4cdc2;
+  --color-fg: #23282A;
+  --color-fg-heading: #0b3e39;
+  --color-fg-muted: #475569;
+  --color-fg-subtle: #5c6567;
+  --color-fg-disabled: #94a3b8;
+  --color-brand-primary: #146b60;
+  --color-brand-primary-hover: #0f544c;
+  --color-brand-tint: #eef7f6;
+  --color-gold: #d99a3f;
+  --color-focus-ring: rgba(20, 107, 96, 0.35);
+
+  /* Sidebar rail: exact PrimeERPsystem deep forest teal */
+  --sidebar-bg: linear-gradient(180deg, #0b3e39, #082e2a);
+  --sidebar-surface: rgba(255, 255, 255, 0.08);
+  --sidebar-hover: rgba(255, 255, 255, 0.06);
+  --sidebar-border: rgba(255, 255, 255, 0.08);
+  --sidebar-fg: rgba(255, 255, 255, 0.68);
+  --sidebar-fg-muted: rgba(255, 255, 255, 0.42);
+  --sidebar-icon: rgba(255, 255, 255, 0.44);
+  --sidebar-active-bg: linear-gradient(90deg, rgba(217, 154, 63, 0.22), rgba(217, 154, 63, 0.05));
+  --sidebar-active-fg: #ffffff;
+  --sidebar-active-indicator: #d99a3f;
+  --sidebar-badge-bg: rgba(255, 255, 255, 0.14);
+  --sidebar-badge-fg: #fbead0;
+}
+
+.dark {
+  --color-canvas: #151922;
+  --color-surface: #1e2330;
+  --color-surface-subtle: #1a1f2e;
+  --color-surface-inset: #252b3b;
+  --color-surface-glass: rgba(30, 35, 48, 0.78);
+  --color-surface-glass-border: rgba(255, 255, 255, 0.09);
+  --color-canvas-ambient:
+    radial-gradient(ellipse 80% 60% at 10% 15%, rgba(42, 161, 143, 0.11), transparent 60%),
+    radial-gradient(ellipse 60% 70% at 90% 80%, rgba(217, 154, 63, 0.06), transparent 60%);
+  --color-line: rgba(255, 255, 255, 0.09);
+  --color-line-strong: rgba(255, 255, 255, 0.16);
+  --color-fg: #e2e8f0;
+  --color-fg-heading: #eef7f6;
+  --color-fg-muted: #cbd5e1;
+  --color-fg-subtle: #94a3b8;
+  --color-fg-disabled: #64748b;
+  --color-brand-primary: #2aa18f;
+  --color-brand-primary-hover: #3fa294;
+  --color-brand-tint: rgba(42, 161, 143, 0.14);
+  --color-gold: #f0b35c;
+  --color-focus-ring: rgba(91, 191, 175, 0.45);
+
+  /* Sidebar rail: deep evening forest teal */
+  --sidebar-bg: linear-gradient(180deg, #072824, #051c19);
+  --sidebar-surface: rgba(255, 255, 255, 0.07);
+  --sidebar-hover: rgba(255, 255, 255, 0.06);
+  --sidebar-border: rgba(255, 255, 255, 0.07);
+  --sidebar-fg: rgba(255, 255, 255, 0.70);
+  --sidebar-fg-muted: rgba(255, 255, 255, 0.42);
+  --sidebar-icon: rgba(255, 255, 255, 0.44);
+  --sidebar-active-bg: linear-gradient(90deg, rgba(217, 154, 63, 0.24), rgba(217, 154, 63, 0.06));
+  --sidebar-active-fg: #ffffff;
+  --sidebar-active-indicator: #f0b35c;
+  --sidebar-badge-bg: rgba(255, 255, 255, 0.12);
+  --sidebar-badge-fg: #fbead0;
+}

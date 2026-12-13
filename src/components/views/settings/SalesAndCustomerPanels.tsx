@@ -1,0 +1,569 @@
+import React, { useEffect, useState } from 'react';
+import { Percent, Plus } from 'lucide-react';
+import { useAccounting } from '../../../context/AccountingContext';
+import { taxApi, ApiTaxCode } from '../../../services/taxApi';
+import { Button, StatusBadge } from '../../common/ui';
+import {
+  FieldRow,
+  SectionCard,
+  SectionSaveBar,
+  SettingsPanelProps,
+  ToggleRow,
+} from './SettingsSectionShell';
+
+const TERMS = ['Due on Receipt', 'Net 7', 'Net 15', 'Net 30', 'Net 60'];
+
+export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
+  destinationId,
+  payload,
+  canEdit,
+  savingSection,
+  onSaveSection,
+}) => {
+  const { setCurrentView, triggerShortcutNotice } = useAccounting();
+  const s = payload.settings;
+
+  const [posForm, setPosForm] = useState(s.salesPos);
+  const [custForm, setCustForm] = useState(s.customersSuppliers);
+  const [discForm, setDiscForm] = useState(s.discountsTax);
+  const [polForm, setPolForm] = useState(s.transactionPolicies);
+
+  const [taxCodes, setTaxCodes] = useState<ApiTaxCode[]>([]);
+  const [newCode, setNewCode] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newRate, setNewRate] = useState('');
+  const [newJur, setNewJur] = useState('National');
+  const [taxBusy, setTaxBusy] = useState(false);
+
+  useEffect(() => {
+    setPosForm(s.salesPos);
+    setCustForm(s.customersSuppliers);
+    setDiscForm(s.discountsTax);
+    setPolForm(s.transactionPolicies);
+  }, [s.salesPos, s.customersSuppliers, s.discountsTax, s.transactionPolicies]);
+
+  useEffect(() => {
+    if (destinationId === 'discount_pricing_rules') {
+      taxApi.listCodes().then(setTaxCodes).catch(() => {});
+    }
+  }, [destinationId]);
+
+  if (destinationId === 'sales_pos') {
+    const dirty = JSON.stringify(posForm) !== JSON.stringify(s.salesPos);
+    return (
+      <div className="space-y-5">
+        <SectionCard
+          title="POS Counter Defaults & Checkout Behaviour"
+          subtitle="Applied directly inside the Point-of-Sale register and enforced server-side on checkout."
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FieldRow label="Default Walk-In Customer Name">
+              <input
+                type="text"
+                className="app-input w-full"
+                value={posForm.defaultWalkInName}
+                disabled={!canEdit}
+                onChange={e => setPosForm({ ...posForm, defaultWalkInName: e.target.value })}
+              />
+            </FieldRow>
+            <FieldRow label="Default Receipt Copies">
+              <input
+                type="number"
+                min={1}
+                max={5}
+                className="app-input w-full font-mono tabular-nums"
+                value={posForm.defaultReceiptCopies}
+                disabled={!canEdit}
+                onChange={e =>
+                  setPosForm({
+                    ...posForm,
+                    defaultReceiptCopies: Math.max(1, Math.min(5, Number(e.target.value) || 1)),
+                  })
+                }
+              />
+            </FieldRow>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <ToggleRow
+              label="Allow Split Tender Payments"
+              description="Permit combining Cash, Mobile Money, Card, and Bank Transfer on a single POS receipt."
+              checked={posForm.allowSplitPayments}
+              disabled={!canEdit}
+              onChange={v => setPosForm({ ...posForm, allowSplitPayments: v })}
+            />
+            <ToggleRow
+              label="Default Send WhatsApp Receipt"
+              description="Pre-check WhatsApp receipt dispatch option when phone number is present."
+              checked={posForm.defaultSendWhatsAppReceipt}
+              disabled={!canEdit}
+              onChange={v => setPosForm({ ...posForm, defaultSendWhatsAppReceipt: v })}
+            />
+            <ToggleRow
+              label="Auto-Print Thermal/PDF Receipt After Sale"
+              description="Open printable receipt dialog immediately once POS checkout commits."
+              checked={posForm.autoPrintReceipt}
+              disabled={!canEdit}
+              onChange={v => setPosForm({ ...posForm, autoPrintReceipt: v })}
+            />
+            <ToggleRow
+              label="Barcode Scan Auto-Adds to Cart"
+              description="Increment item quantity immediately on barcode match without modal prompt."
+              checked={posForm.barcodeScanAutoAdd}
+              disabled={!canEdit}
+              onChange={v => setPosForm({ ...posForm, barcodeScanAutoAdd: v })}
+            />
+            <ToggleRow
+              label="Require Open Cashier Shift for POS"
+              description="Block POS checkout unless the cashier has an active open shift register."
+              checked={posForm.requireShiftOpenForPos}
+              disabled={!canEdit}
+              onChange={v => setPosForm({ ...posForm, requireShiftOpenForPos: v })}
+            />
+            <ToggleRow
+              label="Allow Unit Price Override in POS"
+              description="Permit cashiers to adjust catalog unit selling prices on counter lines."
+              checked={posForm.allowPriceOverrideInPos}
+              disabled={!canEdit}
+              onChange={v => setPosForm({ ...posForm, allowPriceOverrideInPos: v })}
+            />
+            <ToggleRow
+              label="Allow Discount Override in POS"
+              description="Permit manual promo or discount adjustments within configured role caps."
+              checked={posForm.allowDiscountOverrideInPos}
+              disabled={!canEdit}
+              onChange={v => setPosForm({ ...posForm, allowDiscountOverrideInPos: v })}
+            />
+          </div>
+        </SectionCard>
+
+        <SectionSaveBar
+          canEdit={canEdit}
+          dirty={dirty}
+          saving={savingSection === 'salesPos'}
+          onReset={() => setPosForm(s.salesPos)}
+          onSave={() => void onSaveSection('salesPos', posForm)}
+        />
+      </div>
+    );
+  }
+
+  if (destinationId === 'customers_suppliers') {
+    const dirty = JSON.stringify(custForm) !== JSON.stringify(s.customersSuppliers);
+    return (
+      <div className="space-y-5">
+        <SectionCard
+          title="Customer & Supplier Account Defaults"
+          subtitle="Pre-populated when onboarding new customers, school parent organizations, and trade suppliers."
+        >
+          <div className="grid gap-4 sm:grid-cols-4">
+            <FieldRow label="Default Credit Limit">
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                className="app-input w-full font-mono tabular-nums"
+                value={custForm.defaultCustomerCreditLimit}
+                disabled={!canEdit}
+                onChange={e =>
+                  setCustForm({
+                    ...custForm,
+                    defaultCustomerCreditLimit: Math.max(0, Number(e.target.value) || 0),
+                  })
+                }
+              />
+            </FieldRow>
+            <FieldRow label="Default Customer Terms">
+              <select
+                className="app-input w-full"
+                value={custForm.defaultCustomerTerms}
+                disabled={!canEdit}
+                onChange={e => setCustForm({ ...custForm, defaultCustomerTerms: e.target.value })}
+              >
+                {TERMS.map(t => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+            </FieldRow>
+            <FieldRow label="Default Supplier Terms">
+              <select
+                className="app-input w-full"
+                value={custForm.defaultSupplierTerms}
+                disabled={!canEdit}
+                onChange={e => setCustForm({ ...custForm, defaultSupplierTerms: e.target.value })}
+              >
+                {TERMS.map(t => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+            </FieldRow>
+            <FieldRow label="Default Classification">
+              <select
+                className="app-input w-full"
+                value={custForm.defaultCustomerClassification}
+                disabled={!canEdit}
+                onChange={e =>
+                  setCustForm({
+                    ...custForm,
+                    defaultCustomerClassification: e.target.value as any,
+                  })
+                }
+              >
+                <option value="retail">Retail Walk-In</option>
+                <option value="corporate">Corporate Account</option>
+                <option value="school">School / Institution</option>
+                <option value="government">Government Agency</option>
+                <option value="ngo">NGO / Non-Profit</option>
+              </select>
+            </FieldRow>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <ToggleRow
+              label="Enforce Customer Credit Limit on Credit Sales"
+              description="Block invoices or On-Account POS orders that push AR balance above credit limit."
+              checked={custForm.enforceCreditLimitOnInvoices}
+              disabled={!canEdit}
+              onChange={v => setCustForm({ ...custForm, enforceCreditLimitOnInvoices: v })}
+            />
+            <ToggleRow
+              label="Allow School Parent / Department Split Billing"
+              description="Enable consolidated statements & sub-department allocation for school groups."
+              checked={custForm.allowSchoolDepartmentSplitBilling}
+              disabled={!canEdit}
+              onChange={v => setCustForm({ ...custForm, allowSchoolDepartmentSplitBilling: v })}
+            />
+            <ToggleRow
+              label="Auto-Provision Customer Spend-Only Wallet"
+              description="Automatically create a non-withdrawable wallet ledger account on new customer setup."
+              checked={custForm.autoCreateCustomerWallet}
+              disabled={!canEdit}
+              onChange={v => setCustForm({ ...custForm, autoCreateCustomerWallet: v })}
+            />
+            <ToggleRow
+              label="Require Supplier Tax / TPIN on New Vendors"
+              description="Enforce capturing vendor tax identification before posting vendor bills."
+              checked={custForm.requireSupplierTaxId}
+              disabled={!canEdit}
+              onChange={v => setCustForm({ ...custForm, requireSupplierTaxId: v })}
+            />
+          </div>
+        </SectionCard>
+
+        <SectionSaveBar
+          canEdit={canEdit}
+          dirty={dirty}
+          saving={savingSection === 'customersSuppliers'}
+          onReset={() => setCustForm(s.customersSuppliers)}
+          onSave={() => void onSaveSection('customersSuppliers', custForm)}
+        />
+      </div>
+    );
+  }
+
+  if (destinationId === 'discount_pricing_rules') {
+    const dirty = JSON.stringify(discForm) !== JSON.stringify(s.discountsTax);
+    const createTaxCode = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!newCode.trim() || !newName.trim() || !newRate) return;
+      setTaxBusy(true);
+      try {
+        await taxApi.createCode({
+          code: newCode.trim().toUpperCase(),
+          name: newName.trim(),
+          rate: Number(newRate),
+          jurisdiction: newJur.trim() || 'National',
+        });
+        setNewCode('');
+        setNewName('');
+        setNewRate('');
+        triggerShortcutNotice('Tax code registered');
+        setTaxCodes(await taxApi.listCodes());
+      } catch (err: any) {
+        triggerShortcutNotice(err?.message || 'Failed to add tax code', 'error');
+      } finally {
+        setTaxBusy(false);
+      }
+    };
+
+    return (
+      <div className="space-y-5">
+        <SectionCard
+          title="Tax Calculation & Discount Authorization Caps"
+          subtitle="Central default sales/VAT rate, tax mode, and role-based discount authorization ceilings."
+          actions={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setCurrentView('tax-codes')}
+              icon={<Percent className="h-3.5 w-3.5" />}
+            >
+              Open Full Tax Register
+            </Button>
+          }
+        >
+          <div className="grid gap-4 sm:grid-cols-3">
+            <FieldRow label="Default Sales / VAT Rate (%)">
+              <input
+                type="number"
+                step="0.01"
+                min={0}
+                max={100}
+                className="app-input w-full font-mono tabular-nums"
+                value={discForm.salesTaxRate}
+                disabled={!canEdit}
+                onChange={e =>
+                  setDiscForm({ ...discForm, salesTaxRate: Math.max(0, Number(e.target.value) || 0) })
+                }
+              />
+            </FieldRow>
+            <FieldRow label="Default Tax Code">
+              <select
+                className="app-input w-full font-mono"
+                value={discForm.defaultTaxCode}
+                disabled={!canEdit}
+                onChange={e => setDiscForm({ ...discForm, defaultTaxCode: e.target.value })}
+              >
+                <option value="">— Company Default Rate —</option>
+                {taxCodes.map(tc => (
+                  <option key={tc.id} value={tc.code}>
+                    {tc.code} · {tc.name} ({tc.rate}%)
+                  </option>
+                ))}
+              </select>
+            </FieldRow>
+            <FieldRow label="Tax Calculation Mode">
+              <select
+                className="app-input w-full"
+                value={discForm.taxCalculationMode}
+                disabled={!canEdit}
+                onChange={e =>
+                  setDiscForm({
+                    ...discForm,
+                    taxCalculationMode: e.target.value as 'exclusive' | 'inclusive',
+                  })
+                }
+              >
+                <option value="exclusive">Tax Exclusive (added on top)</option>
+                <option value="inclusive">Tax Inclusive (extracted from price)</option>
+              </select>
+            </FieldRow>
+            <FieldRow label="Max Cashier Discount (%)">
+              <input
+                type="number"
+                min={0}
+                max={100}
+                className="app-input w-full font-mono tabular-nums"
+                value={discForm.maxCashierDiscountPercent}
+                disabled={!canEdit}
+                onChange={e =>
+                  setDiscForm({
+                    ...discForm,
+                    maxCashierDiscountPercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                  })
+                }
+              />
+            </FieldRow>
+            <FieldRow label="Max Manager Discount (%)">
+              <input
+                type="number"
+                min={0}
+                max={100}
+                className="app-input w-full font-mono tabular-nums"
+                value={discForm.maxManagerDiscountPercent}
+                disabled={!canEdit}
+                onChange={e =>
+                  setDiscForm({
+                    ...discForm,
+                    maxManagerDiscountPercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                  })
+                }
+              />
+            </FieldRow>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <ToggleRow
+              label="Allow Line-Item Discounts on Quotes & Invoices"
+              checked={discForm.allowLineDiscounts}
+              disabled={!canEdit}
+              onChange={v => setDiscForm({ ...discForm, allowLineDiscounts: v })}
+            />
+            <ToggleRow
+              label="Allow Stacking Promotions With Referral Discount"
+              description="When disabled, the 5% referral new-customer discount cannot combine with promo codes."
+              checked={discForm.stackPromotionsWithReferral}
+              disabled={!canEdit}
+              onChange={v => setDiscForm({ ...discForm, stackPromotionsWithReferral: v })}
+            />
+          </div>
+        </SectionCard>
+
+        <SectionSaveBar
+          canEdit={canEdit}
+          dirty={dirty}
+          saving={savingSection === 'discountsTax'}
+          onReset={() => setDiscForm(s.discountsTax)}
+          onSave={() => void onSaveSection('discountsTax', discForm)}
+        />
+
+        <SectionCard
+          title="Jurisdiction Tax Codes"
+          subtitle="Reusable tax codes available across invoices, bills, and POS items."
+        >
+          {canEdit && (
+            <form onSubmit={createTaxCode} className="grid gap-3 sm:grid-cols-5 items-end">
+              <FieldRow label="Code">
+                <input
+                  type="text"
+                  placeholder="VAT16"
+                  className="app-input w-full font-mono uppercase"
+                  value={newCode}
+                  onChange={e => setNewCode(e.target.value.toUpperCase())}
+                />
+              </FieldRow>
+              <FieldRow label="Description" className="sm:col-span-2">
+                <input
+                  type="text"
+                  placeholder="Standard VAT 16.5%"
+                  className="app-input w-full"
+                  value={newName}
+                  onChange={e => setNewName(e.target.value)}
+                />
+              </FieldRow>
+              <FieldRow label="Rate (%)">
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="16.5"
+                  className="app-input w-full font-mono tabular-nums"
+                  value={newRate}
+                  onChange={e => setNewRate(e.target.value)}
+                />
+              </FieldRow>
+              <Button type="submit" variant="secondary" size="sm" loading={taxBusy} icon={<Plus className="h-3.5 w-3.5" />}>
+                Add Tax Code
+              </Button>
+            </form>
+          )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-2xs uppercase text-slate-500 dark:border-white/10 dark:text-slate-400">
+                  <th className="py-2 pr-3 font-semibold">Code</th>
+                  <th className="py-2 pr-3 font-semibold">Name</th>
+                  <th className="py-2 pr-3 font-semibold">Jurisdiction</th>
+                  <th className="py-2 pr-3 font-semibold">Rate</th>
+                  <th className="py-2 font-semibold">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                {taxCodes.map(tc => (
+                  <tr key={tc.id}>
+                    <td className="py-2 pr-3 font-mono font-semibold">{tc.code}</td>
+                    <td className="py-2 pr-3">{tc.name}</td>
+                    <td className="py-2 pr-3 text-slate-500">{tc.jurisdiction || 'General'}</td>
+                    <td className="py-2 pr-3 font-mono tabular-nums">{tc.rate}%</td>
+                    <td className="py-2">
+                      <StatusBadge tone={tc.is_active ? 'success' : 'neutral'}>
+                        {tc.is_active ? 'Active' : 'Inactive'}
+                      </StatusBadge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </SectionCard>
+      </div>
+    );
+  }
+
+  // Destination 11: transaction_policies
+  const polDirty = JSON.stringify(polForm) !== JSON.stringify(s.transactionPolicies);
+  return (
+    <div className="space-y-5">
+      <SectionCard
+        title="Sales, Allocation, Refund & Reversal Policies"
+        subtitle="Governs credit sales, customer payment allocation order, and cancellation/refund windows."
+      >
+        <div className="grid gap-4 sm:grid-cols-3">
+          <FieldRow label="Customer Payment Allocation Order">
+            <select
+              className="app-input w-full"
+              value={polForm.paymentAllocationOrder}
+              disabled={!canEdit}
+              onChange={e =>
+                setPolForm({
+                  ...polForm,
+                  paymentAllocationOrder: e.target.value as any,
+                })
+              }
+            >
+              <option value="oldest_first">Oldest Open Invoice First (FIFO)</option>
+              <option value="largest_first">Largest Balance Due First</option>
+              <option value="manual">Manual Invoice Selection</option>
+            </select>
+          </FieldRow>
+          <FieldRow label="Refund Window (Days)">
+            <input
+              type="number"
+              min={0}
+              max={365}
+              className="app-input w-full font-mono tabular-nums"
+              value={polForm.refundWindowDays}
+              disabled={!canEdit}
+              onChange={e =>
+                setPolForm({ ...polForm, refundWindowDays: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </FieldRow>
+          <FieldRow label="Void / Reversal Window (Days)">
+            <input
+              type="number"
+              min={0}
+              max={365}
+              className="app-input w-full font-mono tabular-nums"
+              value={polForm.voidWindowDays}
+              disabled={!canEdit}
+              onChange={e =>
+                setPolForm({ ...polForm, voidWindowDays: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </FieldRow>
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          <ToggleRow
+            label="Allow Credit Sales (Invoices on Terms)"
+            checked={polForm.allowCreditSales}
+            disabled={!canEdit}
+            onChange={v => setPolForm({ ...polForm, allowCreditSales: v })}
+          />
+          <ToggleRow
+            label="Allow Cancelling Unpaid Invoices Before Payment"
+            checked={polForm.allowInvoiceCancellationBeforePayment}
+            disabled={!canEdit}
+            onChange={v => setPolForm({ ...polForm, allowInvoiceCancellationBeforePayment: v })}
+          />
+          <ToggleRow
+            label="Require Approval for Cash/Wallet Refunds"
+            checked={polForm.requireApprovalForRefunds}
+            disabled={!canEdit}
+            onChange={v => setPolForm({ ...polForm, requireApprovalForRefunds: v })}
+          />
+          <ToggleRow
+            label="Require Written Audit Reason on Journal Reversals"
+            checked={polForm.requireReasonOnReversal}
+            disabled={!canEdit}
+            onChange={v => setPolForm({ ...polForm, requireReasonOnReversal: v })}
+          />
+        </div>
+      </SectionCard>
+
+      <SectionSaveBar
+        canEdit={canEdit}
+        dirty={polDirty}
+        saving={savingSection === 'transactionPolicies'}
+        onReset={() => setPolForm(s.transactionPolicies)}
+        onSave={() => void onSaveSection('transactionPolicies', polForm)}
+      />
+    </div>
+  );
+};

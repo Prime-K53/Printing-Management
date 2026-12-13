@@ -1,0 +1,2241 @@
+import { Transaction } from '@electric-sql/pglite';
+import { writeAuditLog } from '../audit.ts';
+import { hasPermission } from '../permissions.ts';
+import { AccountingError, type ActorContext } from './accountingEngine.ts';
+import { checkRouteIdempotency, generateNextDocNumber, saveRouteIdempotency } from './commercialHelpers.ts';
+
+export interface Vehicle {
+  id: number;
+  companyId: number;
+  registration: string;
+  make: string | null;
+  model: string | null;
+  capacityKg: string | null;
+  capacityVolume: string | null;
+  status: string;
+  createdAt: string;
+}
+
+export interface Driver {
+  id: number;
+  companyId: number;
+  employeeId: number | null;
+  name: string;
+  phone: string | null;
+  licenseNumber: string;
+  licenseExpiry: string | null;
+  status: string;
+  createdAt: string;
+}
+
+export interface DeliverySchedule {
+  id: number;
+  companyId: number;
+  deliveryNoteId: number;
+  scheduledDate: string;
+  timeWindow: string | null;
+  assignedDriverId: number | null;
+  assignedVehicleId: number | null;
+  status: string;
+  createdAt: string;
+}
+
+export interface DeliveryProof {
+  id: number;
+  deliveryNoteId: number;
+  recipientName: string;
+  signatureDataUrl: string;
+  photoDataUrl: string | null;
+  remarks: string | null;
+  gpsLatitude: number | null;
+  gpsLongitude: number | null;
+  gpsAccuracyMeters: number | null;
+  gpsCapturedAt: string | null;
+  dispatchGpsLatitude: number | null;
+  dispatchGpsLongitude: number | null;
+  dispatchGpsAccuracyMeters: number | null;
+  deviceInfo: string | null;
+  deliveredAt: string;
+  driverId: number | null;
+  driverName: string | null;
+  vehicleReg: string | null;
+  confirmedByUserId: number | null;
+  confirmedByUsername: string | null;
+  confirmationMode: 'standard' | 'gps_exception';
+  exceptionReason: string | null;
+  exceptionAuthorizedBy: number | null;
+  clientOpId: string | null;
+  serverVerifiedAt: string;
+}
+
+export interface DeliveryAttempt {
+  id: number;
+  deliveryNoteId: number;
+  attemptNumber: number;
+  attemptedAt: string;
+  outcome: 'failed' | 'rescheduled' | 'delivered';
+  reason: string;
+  notes: string | null;
+  driverId: number | null;
+  driverName: string | null;
+  gpsLatitude: number | null;
+  gpsLongitude: number | null;
+  gpsAccuracyMeters: number | null;
+  recordedBy: number | null;
+  recordedByUsername: string | null;
+  clientOpId: string | null;
+}
+
+export interface DeliveryStatusHistoryEntry {
+  id: number;
+  deliveryNoteId: number;
+  fromStatus: string | null;
+  toStatus: string;
+  eventType: string;
+  actorUserId: number | null;
+  actorUsername: string | null;
+  reason: string | null;
+  metadata: Record<string, any>;
+  occurredAt: string;
+}
+
+export interface DeliveryGpsLogEntry {
+  id: number;
+  deliveryNoteId: number;
+  eventType: 'dispatch' | 'transit' | 'attempt' | 'confirmation';
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number | null;
+  capturedAt: string;
+  driverId: number | null;
+  deviceInfo: string | null;
+  recordedBy: number | null;
+  clientOpId: string | null;
+}
+
+export interface DeliveryNoteLine {
+  id: number;
+  companyId: number;
+  deliveryNoteId: number;
+  printingJobId: number | null;
+  examPaperId: number | null;
+  salesOrderLineId: number | null;
+  workOrderId: number | null;
+  stockReservationId: number | null;
+  description: string;
+  quantityDispatched: string;
+}
+
+export interface DeliveryNote {
+  id: number;
+  companyId: number;
+  deliveryNumber: string;
+  customerId: number;
+  customerName?: string | null;
+  salesOrderId: number | null;
+  salesOrderNumber?: string | null;
+  invoiceId: number | null;
+  invoiceNumber?: string | null;
+  deliveryAddress: string | null;
+  dispatchDate: string;
+  dispatchedAt: string | null;
+  dispatchedBy: number | null;
+  dispatchedByUsername?: string | null;
+  deliveredAt: string | null;
+  assignedDriverId: number | null;
+  driverName: string | null;
+  assignedVehicleId: number | null;
+  vehicleReg: string | null;
+  recipientName: string | null;
+  status: string;
+  notes: string | null;
+  deliveryCost: string;
+  cancelledAt: string | null;
+  cancelledBy: number | null;
+  cancelledByUsername?: string | null;
+  cancellationReason: string | null;
+  syncStatus: string;
+  lastClientOpId: string | null;
+  createdAt: string;
+  attemptCount?: number;
+  podSummary?: {
+    proofId: number;
+    recipientName: string;
+    confirmationMode: 'standard' | 'gps_exception';
+    gpsLatitude: number | null;
+    gpsLongitude: number | null;
+    gpsAccuracyMeters: number | null;
+    gpsCapturedAt: string | null;
+    deliveredAt: string;
+    serverVerifiedAt: string;
+    hasSignature: boolean;
+    hasPhoto: boolean;
+    exceptionReason: string | null;
+  } | null;
+  lines?: DeliveryNoteLine[];
+  proof?: DeliveryProof | null;
+  attempts?: DeliveryAttempt[];
+  statusHistory?: DeliveryStatusHistoryEntry[];
+  gpsLogs?: DeliveryGpsLogEntry[];
+}
+
+export interface GpsReadingInput {
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number;
+  capturedAt?: string | null;
+}
+
+// ─── Validation helpers ──────────────────────────────────────────────────────
+
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i;
+
+export function validateSignatureDataUrl(raw: unknown): string {
+  if (typeof raw !== 'string') {
+    throw new AccountingError(400, 'Recipient digital signature is required', 'POD_SIGNATURE_REQUIRED');
+  }
+  const trimmed = raw.trim();
+  const match = SAFE_IMAGE_DATA_URL_RE.exec(trimmed);
+  if (!match) {
+    throw new AccountingError(
+      400,
+      'Recipient signature must be a valid PNG/JPEG/WEBP image',
+      'POD_SIGNATURE_INVALID'
+    );
+  }
+  // Ensure the signature payload has real raster data (reject empty/1x1 stubs)
+  const byteEstimate = Math.floor((match[2].length * 3) / 4);
+  if (byteEstimate < 80) {
+    throw new AccountingError(
+      400,
+      'Recipient signature is blank or too small. Please capture a full signature.',
+      'POD_SIGNATURE_BLANK'
+    );
+  }
+  if (byteEstimate > 2 * 1024 * 1024) {
+    throw new AccountingError(400, 'Signature image exceeds 2 MB limit', 'POD_SIGNATURE_TOO_LARGE');
+  }
+  return trimmed;
+}
+
+export function validatePhotoDataUrl(raw: unknown): string | null {
+  if (raw == null || raw === '') return null;
+  if (typeof raw !== 'string') {
+    throw new AccountingError(400, 'Delivery photo must be an image data URL', 'POD_PHOTO_INVALID');
+  }
+  const trimmed = raw.trim();
+  const match = SAFE_IMAGE_DATA_URL_RE.exec(trimmed);
+  if (!match) {
+    throw new AccountingError(400, 'Delivery photo must be a PNG/JPEG/WEBP image', 'POD_PHOTO_INVALID');
+  }
+  const byteEstimate = Math.floor((match[2].length * 3) / 4);
+  if (byteEstimate > 4 * 1024 * 1024) {
+    throw new AccountingError(400, 'Delivery photo exceeds 4 MB limit', 'POD_PHOTO_TOO_LARGE');
+  }
+  return trimmed;
+}
+
+export function validateGpsCoords(gps: any): {
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number;
+  capturedAt: string;
+} {
+  if (!gps || typeof gps !== 'object') {
+    throw new AccountingError(400, 'GPS coordinates are required for delivery confirmation', 'POD_GPS_REQUIRED');
+  }
+  const lat = Number(gps.latitude);
+  const lng = Number(gps.longitude);
+  const acc = Number(gps.accuracyMeters);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    throw new AccountingError(400, 'Valid GPS latitude and longitude are required', 'POD_GPS_REQUIRED');
+  }
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    throw new AccountingError(400, 'GPS coordinates are out of geographic range', 'POD_GPS_INVALID');
+  }
+  if (Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6) {
+    throw new AccountingError(400, 'GPS coordinates (0, 0) are invalid; capture real device location', 'POD_GPS_INVALID');
+  }
+  if (!Number.isFinite(acc) || acc < 0 || acc > 50000) {
+    throw new AccountingError(400, 'Valid GPS accuracy measurement (meters) is required', 'POD_GPS_ACCURACY_INVALID');
+  }
+  const capturedAt = normalizeTimestamp(gps.capturedAt, new Date().toISOString());
+  return {
+    latitude: Number(lat.toFixed(7)),
+    longitude: Number(lng.toFixed(7)),
+    accuracyMeters: Number(acc.toFixed(2)),
+    capturedAt,
+  };
+}
+
+function normalizeTimestamp(raw: unknown, fallbackIso: string): string {
+  if (!raw) return fallbackIso;
+  const d = new Date(String(raw));
+  if (Number.isNaN(d.getTime())) {
+    throw new AccountingError(400, 'Invalid timestamp value', 'INVALID_TIMESTAMP');
+  }
+  return d.toISOString();
+}
+
+function parseOptionalGps(gps: any): {
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number;
+  capturedAt: string;
+} | null {
+  if (!gps || (gps.latitude == null && gps.longitude == null)) return null;
+  return validateGpsCoords(gps);
+}
+
+// ─── Fleet / Drivers / Schedules ─────────────────────────────────────────────
+
+export async function listVehicles(tx: Transaction, companyId: number): Promise<Vehicle[]> {
+  const res = await tx.query<any>(`SELECT * FROM vehicles WHERE company_id = $1 ORDER BY registration`, [companyId]);
+  return res.rows.map((r: any) => ({
+    id: Number(r.id),
+    companyId: Number(r.company_id),
+    registration: r.registration,
+    make: r.make,
+    model: r.model,
+    capacityKg: r.capacity_kg,
+    capacityVolume: r.capacity_volume,
+    status: r.status,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function createVehicle(tx: Transaction, companyId: number, input: any): Promise<Vehicle> {
+  const res = await tx.query<any>(
+    `INSERT INTO vehicles (company_id, registration, make, model, capacity_kg, capacity_volume)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [companyId, input.registration, input.make || null, input.model || null, input.capacityKg || null, input.capacityVolume || null]
+  );
+  const r = res.rows[0];
+  return {
+    id: Number(r.id),
+    companyId: Number(r.company_id),
+    registration: r.registration,
+    make: r.make,
+    model: r.model,
+    capacityKg: r.capacity_kg,
+    capacityVolume: r.capacity_volume,
+    status: r.status,
+    createdAt: r.created_at,
+  };
+}
+
+export async function listDrivers(tx: Transaction, companyId: number): Promise<Driver[]> {
+  const res = await tx.query<any>(`SELECT * FROM drivers WHERE company_id = $1 ORDER BY name`, [companyId]);
+  return res.rows.map((r: any) => ({
+    id: Number(r.id),
+    companyId: Number(r.company_id),
+    employeeId: r.employee_id ? Number(r.employee_id) : null,
+    name: r.name,
+    phone: r.phone,
+    licenseNumber: r.license_number,
+    licenseExpiry: r.license_expiry,
+    status: r.status,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function createDriver(tx: Transaction, companyId: number, input: any): Promise<Driver> {
+  const res = await tx.query<any>(
+    `INSERT INTO drivers (company_id, name, phone, license_number, license_expiry, employee_id)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [companyId, input.name, input.phone || null, input.licenseNumber, input.licenseExpiry || null, input.employeeId || null]
+  );
+  const r = res.rows[0];
+  return {
+    id: Number(r.id),
+    companyId: Number(r.company_id),
+    employeeId: r.employee_id ? Number(r.employee_id) : null,
+    name: r.name,
+    phone: r.phone,
+    licenseNumber: r.license_number,
+    licenseExpiry: r.license_expiry,
+    status: r.status,
+    createdAt: r.created_at,
+  };
+}
+
+export async function listSchedules(tx: Transaction, companyId: number): Promise<DeliverySchedule[]> {
+  const res = await tx.query<any>(`SELECT * FROM delivery_schedules WHERE company_id = $1 ORDER BY scheduled_date`, [companyId]);
+  return res.rows.map((r: any) => ({
+    id: Number(r.id),
+    companyId: Number(r.company_id),
+    deliveryNoteId: Number(r.delivery_note_id),
+    scheduledDate: r.scheduled_date,
+    timeWindow: r.time_window,
+    assignedDriverId: r.assigned_driver_id ? Number(r.assigned_driver_id) : null,
+    assignedVehicleId: r.assigned_vehicle_id ? Number(r.assigned_vehicle_id) : null,
+    status: r.status,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function createSchedule(tx: Transaction, companyId: number, input: any): Promise<DeliverySchedule> {
+  const res = await tx.query<any>(
+    `INSERT INTO delivery_schedules (company_id, delivery_note_id, scheduled_date, time_window, assigned_driver_id, assigned_vehicle_id)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [companyId, input.deliveryNoteId, input.scheduledDate, input.timeWindow || null, input.assignedDriverId || null, input.assignedVehicleId || null]
+  );
+  const r = res.rows[0];
+  return {
+    id: Number(r.id),
+    companyId: Number(r.company_id),
+    deliveryNoteId: Number(r.delivery_note_id),
+    scheduledDate: r.scheduled_date,
+    timeWindow: r.time_window,
+    assignedDriverId: r.assigned_driver_id ? Number(r.assigned_driver_id) : null,
+    assignedVehicleId: r.assigned_vehicle_id ? Number(r.assigned_vehicle_id) : null,
+    status: r.status,
+    createdAt: r.created_at,
+  };
+}
+
+// ─── Mappers & Internal Helpers ──────────────────────────────────────────────
+
+function mapNote(r: any): DeliveryNote {
+  return {
+    id: Number(r.id),
+    companyId: Number(r.company_id),
+    deliveryNumber: r.delivery_number,
+    customerId: Number(r.customer_id),
+    customerName: r.customer_name ?? null,
+    salesOrderId: r.sales_order_id != null ? Number(r.sales_order_id) : null,
+    salesOrderNumber: r.sales_order_number ?? null,
+    invoiceId: r.invoice_id != null ? Number(r.invoice_id) : null,
+    invoiceNumber: r.invoice_number ?? null,
+    deliveryAddress: r.delivery_address ?? r.customer_address ?? null,
+    dispatchDate: String(r.dispatch_date).slice(0, 10),
+    dispatchedAt: r.dispatched_at ? new Date(r.dispatched_at).toISOString() : null,
+    dispatchedBy: r.dispatched_by != null ? Number(r.dispatched_by) : null,
+    dispatchedByUsername: r.dispatched_by_username ?? null,
+    deliveredAt: r.delivered_at ? new Date(r.delivered_at).toISOString() : null,
+    assignedDriverId: r.assigned_driver_id != null ? Number(r.assigned_driver_id) : null,
+    driverName: r.driver_name ?? null,
+    assignedVehicleId: r.assigned_vehicle_id != null ? Number(r.assigned_vehicle_id) : null,
+    vehicleReg: r.vehicle_reg ?? null,
+    recipientName: r.recipient_name ?? null,
+    status: r.status,
+    notes: r.notes ?? null,
+    deliveryCost: r.delivery_cost ?? '0',
+    cancelledAt: r.cancelled_at ? new Date(r.cancelled_at).toISOString() : null,
+    cancelledBy: r.cancelled_by != null ? Number(r.cancelled_by) : null,
+    cancelledByUsername: r.cancelled_by_username ?? null,
+    cancellationReason: r.cancellation_reason ?? null,
+    syncStatus: r.sync_status ?? 'synced',
+    lastClientOpId: r.last_client_op_id ?? null,
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : '',
+    attemptCount: r.attempt_count != null ? Number(r.attempt_count) : undefined,
+    podSummary: r.proof_id
+      ? {
+          proofId: Number(r.proof_id),
+          recipientName: r.proof_recipient_name,
+          confirmationMode: (r.proof_confirmation_mode || 'standard') as 'standard' | 'gps_exception',
+          gpsLatitude: r.proof_gps_latitude != null ? Number(r.proof_gps_latitude) : null,
+          gpsLongitude: r.proof_gps_longitude != null ? Number(r.proof_gps_longitude) : null,
+          gpsAccuracyMeters: r.proof_gps_accuracy_meters != null ? Number(r.proof_gps_accuracy_meters) : null,
+          gpsCapturedAt: r.proof_gps_captured_at ? new Date(r.proof_gps_captured_at).toISOString() : null,
+          deliveredAt: new Date(r.proof_delivered_at).toISOString(),
+          serverVerifiedAt: new Date(r.proof_server_verified_at).toISOString(),
+          hasSignature: Boolean(r.proof_has_signature),
+          hasPhoto: Boolean(r.proof_has_photo),
+          exceptionReason: r.proof_exception_reason ?? null,
+        }
+      : null,
+  };
+}
+
+function mapLine(l: any): DeliveryNoteLine {
+  return {
+    id: Number(l.id),
+    companyId: Number(l.company_id),
+    deliveryNoteId: Number(l.delivery_note_id),
+    printingJobId: l.printing_job_id != null ? Number(l.printing_job_id) : null,
+    examPaperId: l.exam_paper_id != null ? Number(l.exam_paper_id) : null,
+    salesOrderLineId: l.sales_order_line_id != null ? Number(l.sales_order_line_id) : null,
+    workOrderId: l.work_order_id != null ? Number(l.work_order_id) : null,
+    stockReservationId: l.stock_reservation_id != null ? Number(l.stock_reservation_id) : null,
+    description: l.description,
+    quantityDispatched: l.quantity_dispatched,
+  };
+}
+
+function mapProof(p: any): DeliveryProof {
+  return {
+    id: Number(p.id),
+    deliveryNoteId: Number(p.delivery_note_id),
+    recipientName: p.recipient_name,
+    signatureDataUrl: p.signature_data_url,
+    photoDataUrl: p.photo_data_url ?? null,
+    remarks: p.remarks ?? null,
+    gpsLatitude: p.gps_latitude != null ? Number(p.gps_latitude) : null,
+    gpsLongitude: p.gps_longitude != null ? Number(p.gps_longitude) : null,
+    gpsAccuracyMeters: p.gps_accuracy_meters != null ? Number(p.gps_accuracy_meters) : null,
+    gpsCapturedAt: p.gps_captured_at ? new Date(p.gps_captured_at).toISOString() : null,
+    dispatchGpsLatitude: p.dispatch_gps_latitude != null ? Number(p.dispatch_gps_latitude) : null,
+    dispatchGpsLongitude: p.dispatch_gps_longitude != null ? Number(p.dispatch_gps_longitude) : null,
+    dispatchGpsAccuracyMeters: p.dispatch_gps_accuracy_meters != null ? Number(p.dispatch_gps_accuracy_meters) : null,
+    deviceInfo: p.device_info ?? null,
+    deliveredAt: new Date(p.delivered_at).toISOString(),
+    driverId: p.driver_id != null ? Number(p.driver_id) : null,
+    driverName: p.driver_name ?? null,
+    vehicleReg: p.vehicle_reg ?? null,
+    confirmedByUserId: p.confirmed_by_user_id != null ? Number(p.confirmed_by_user_id) : null,
+    confirmedByUsername: p.confirmed_by_username ?? null,
+    confirmationMode: (p.confirmation_mode || 'standard') as 'standard' | 'gps_exception',
+    exceptionReason: p.exception_reason ?? null,
+    exceptionAuthorizedBy: p.exception_authorized_by != null ? Number(p.exception_authorized_by) : null,
+    clientOpId: p.client_op_id ?? null,
+    serverVerifiedAt: new Date(p.server_verified_at).toISOString(),
+  };
+}
+
+function mapAttempt(a: any): DeliveryAttempt {
+  return {
+    id: Number(a.id),
+    deliveryNoteId: Number(a.delivery_note_id),
+    attemptNumber: Number(a.attempt_number),
+    attemptedAt: new Date(a.attempted_at).toISOString(),
+    outcome: a.outcome,
+    reason: a.reason,
+    notes: a.notes ?? null,
+    driverId: a.driver_id != null ? Number(a.driver_id) : null,
+    driverName: a.driver_name ?? null,
+    gpsLatitude: a.gps_latitude != null ? Number(a.gps_latitude) : null,
+    gpsLongitude: a.gps_longitude != null ? Number(a.gps_longitude) : null,
+    gpsAccuracyMeters: a.gps_accuracy_meters != null ? Number(a.gps_accuracy_meters) : null,
+    recordedBy: a.recorded_by != null ? Number(a.recorded_by) : null,
+    recordedByUsername: a.recorded_by_username ?? null,
+    clientOpId: a.client_op_id ?? null,
+  };
+}
+
+function mapHistory(h: any): DeliveryStatusHistoryEntry {
+  return {
+    id: Number(h.id),
+    deliveryNoteId: Number(h.delivery_note_id),
+    fromStatus: h.from_status ?? null,
+    toStatus: h.to_status,
+    eventType: h.event_type,
+    actorUserId: h.actor_user_id != null ? Number(h.actor_user_id) : null,
+    actorUsername: h.actor_username ?? null,
+    reason: h.reason ?? null,
+    metadata: (h.metadata && typeof h.metadata === 'object' ? h.metadata : {}) as Record<string, any>,
+    occurredAt: new Date(h.occurred_at).toISOString(),
+  };
+}
+
+function mapGpsLog(g: any): DeliveryGpsLogEntry {
+  return {
+    id: Number(g.id),
+    deliveryNoteId: Number(g.delivery_note_id),
+    eventType: g.event_type,
+    latitude: Number(g.latitude),
+    longitude: Number(g.longitude),
+    accuracyMeters: g.accuracy_meters != null ? Number(g.accuracy_meters) : null,
+    capturedAt: new Date(g.captured_at).toISOString(),
+    driverId: g.driver_id != null ? Number(g.driver_id) : null,
+    deviceInfo: g.device_info ?? null,
+    recordedBy: g.recorded_by != null ? Number(g.recorded_by) : null,
+    clientOpId: g.client_op_id ?? null,
+  };
+}
+
+async function insertStatusHistory(
+  tx: Transaction,
+  params: {
+    companyId: number;
+    deliveryNoteId: number;
+    fromStatus: string | null;
+    toStatus: string;
+    eventType: string;
+    actor?: ActorContext;
+    reason?: string | null;
+    metadata?: Record<string, any>;
+    occurredAt?: string | null;
+  }
+) {
+  await tx.query(
+    `INSERT INTO delivery_status_history (
+       company_id, delivery_note_id, from_status, to_status, event_type,
+       actor_user_id, actor_username, reason, metadata, occurred_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, COALESCE($10::timestamptz, NOW()))`,
+    [
+      params.companyId,
+      params.deliveryNoteId,
+      params.fromStatus,
+      params.toStatus,
+      params.eventType,
+      params.actor?.userId ?? null,
+      params.actor?.username ?? null,
+      params.reason ?? null,
+      JSON.stringify(params.metadata || {}),
+      params.occurredAt ?? null,
+    ]
+  );
+}
+
+async function resolveDriverAndVehicle(
+  tx: Transaction,
+  companyId: number,
+  input: {
+    assignedDriverId?: number | null;
+    driverName?: string | null;
+    assignedVehicleId?: number | null;
+    vehicleReg?: string | null;
+  }
+): Promise<{
+  assignedDriverId: number | null;
+  driverName: string | null;
+  assignedVehicleId: number | null;
+  vehicleReg: string | null;
+}> {
+  let assignedDriverId =
+    input.assignedDriverId != null && Number.isInteger(Number(input.assignedDriverId)) && Number(input.assignedDriverId) > 0
+      ? Number(input.assignedDriverId)
+      : null;
+  let driverName = input.driverName?.trim() || null;
+
+  if (assignedDriverId != null) {
+    const dRes = await tx.query<any>(
+      `SELECT id, name, status, license_expiry::text AS license_expiry
+         FROM drivers
+        WHERE company_id = $1 AND id = $2
+        LIMIT 1`,
+      [companyId, assignedDriverId]
+    );
+    if (dRes.rows.length === 0) {
+      throw new AccountingError(404, 'Assigned driver not found', 'DRIVER_NOT_FOUND');
+    }
+    const d = dRes.rows[0];
+    if (d.status !== 'active') {
+      throw new AccountingError(422, `Driver ${d.name} is not active (${d.status})`, 'DRIVER_INACTIVE');
+    }
+    if (d.license_expiry) {
+      const exp = new Date(d.license_expiry);
+      const todayStart = new Date();
+      todayStart.setUTCHours(0, 0, 0, 0);
+      if (exp.getTime() < todayStart.getTime()) {
+        throw new AccountingError(
+          422,
+          `Cannot assign driver ${d.name}: licence expired on ${String(d.license_expiry).slice(0, 10)}`,
+          'DRIVER_LICENSE_EXPIRED'
+        );
+      }
+    }
+    driverName = d.name;
+  } else if (driverName) {
+    const dByName = await tx.query<any>(
+      `SELECT id, name, status, license_expiry::text AS license_expiry
+         FROM drivers
+        WHERE company_id = $1 AND LOWER(TRIM(name)) = LOWER(TRIM($2))
+        LIMIT 1`,
+      [companyId, driverName]
+    );
+    if (dByName.rows.length > 0 && dByName.rows[0].status === 'active') {
+      assignedDriverId = Number(dByName.rows[0].id);
+      driverName = dByName.rows[0].name;
+    }
+  }
+
+  let assignedVehicleId =
+    input.assignedVehicleId != null && Number.isInteger(Number(input.assignedVehicleId)) && Number(input.assignedVehicleId) > 0
+      ? Number(input.assignedVehicleId)
+      : null;
+  let vehicleReg = input.vehicleReg?.trim() || null;
+
+  if (assignedVehicleId != null) {
+    const vRes = await tx.query<any>(
+      `SELECT id, registration, status
+         FROM vehicles
+        WHERE company_id = $1 AND id = $2
+        LIMIT 1`,
+      [companyId, assignedVehicleId]
+    );
+    if (vRes.rows.length === 0) {
+      throw new AccountingError(404, 'Assigned vehicle not found', 'VEHICLE_NOT_FOUND');
+    }
+    const v = vRes.rows[0];
+    if (v.status !== 'active') {
+      throw new AccountingError(422, `Vehicle ${v.registration} is unavailable (${v.status})`, 'VEHICLE_UNAVAILABLE');
+    }
+    vehicleReg = v.registration;
+  } else if (vehicleReg) {
+    const vByReg = await tx.query<any>(
+      `SELECT id, registration, status
+         FROM vehicles
+        WHERE company_id = $1 AND UPPER(TRIM(registration)) = UPPER(TRIM($2))
+        LIMIT 1`,
+      [companyId, vehicleReg]
+    );
+    if (vByReg.rows.length > 0 && vByReg.rows[0].status === 'active') {
+      assignedVehicleId = Number(vByReg.rows[0].id);
+      vehicleReg = vByReg.rows[0].registration;
+    }
+  }
+
+  return { assignedDriverId, driverName, assignedVehicleId, vehicleReg };
+}
+
+// ─── Delivery Note Reads ─────────────────────────────────────────────────────
+
+export async function listDeliveryNotes(tx: Transaction, companyId: number): Promise<DeliveryNote[]> {
+  const res = await tx.query<any>(
+    `SELECT dn.*,
+            c.company_name AS customer_name,
+            COALESCE(NULLIF(c.shipping_address, ''), c.billing_address) AS customer_address,
+            inv.invoice_number,
+            so.sales_order_number,
+            du.username AS dispatched_by_username,
+            cu.username AS cancelled_by_username,
+            dp.id AS proof_id,
+            dp.recipient_name AS proof_recipient_name,
+            dp.confirmation_mode AS proof_confirmation_mode,
+            dp.gps_latitude AS proof_gps_latitude,
+            dp.gps_longitude AS proof_gps_longitude,
+            dp.gps_accuracy_meters AS proof_gps_accuracy_meters,
+            dp.gps_captured_at AS proof_gps_captured_at,
+            dp.delivered_at AS proof_delivered_at,
+            dp.server_verified_at AS proof_server_verified_at,
+            (dp.signature_data_url IS NOT NULL) AS proof_has_signature,
+            (dp.photo_data_url IS NOT NULL) AS proof_has_photo,
+            dp.exception_reason AS proof_exception_reason,
+            COALESCE((
+              SELECT COUNT(*)::int FROM delivery_attempts da
+               WHERE da.company_id = dn.company_id AND da.delivery_note_id = dn.id
+            ), 0) AS attempt_count
+       FROM delivery_notes dn
+       LEFT JOIN customers c ON c.company_id = dn.company_id AND c.id = dn.customer_id
+       LEFT JOIN invoices inv ON inv.company_id = dn.company_id AND inv.id = dn.invoice_id
+       LEFT JOIN sales_orders so ON so.company_id = dn.company_id AND so.id = dn.sales_order_id
+       LEFT JOIN users du ON du.id = dn.dispatched_by
+       LEFT JOIN users cu ON cu.id = dn.cancelled_by
+       LEFT JOIN delivery_proofs dp ON dp.company_id = dn.company_id AND dp.delivery_note_id = dn.id
+      WHERE dn.company_id = $1
+      ORDER BY dn.dispatch_date DESC, dn.id DESC`,
+    [companyId]
+  );
+  return res.rows.map(mapNote);
+}
+
+export async function getDeliveryNote(tx: Transaction, companyId: number, id: number): Promise<DeliveryNote> {
+  const noteRes = await tx.query<any>(
+    `SELECT dn.*,
+            c.company_name AS customer_name,
+            COALESCE(NULLIF(c.shipping_address, ''), c.billing_address) AS customer_address,
+            inv.invoice_number,
+            so.sales_order_number,
+            du.username AS dispatched_by_username,
+            cu.username AS cancelled_by_username,
+            dp.id AS proof_id,
+            dp.recipient_name AS proof_recipient_name,
+            dp.confirmation_mode AS proof_confirmation_mode,
+            dp.gps_latitude AS proof_gps_latitude,
+            dp.gps_longitude AS proof_gps_longitude,
+            dp.gps_accuracy_meters AS proof_gps_accuracy_meters,
+            dp.gps_captured_at AS proof_gps_captured_at,
+            dp.delivered_at AS proof_delivered_at,
+            dp.server_verified_at AS proof_server_verified_at,
+            (dp.signature_data_url IS NOT NULL) AS proof_has_signature,
+            (dp.photo_data_url IS NOT NULL) AS proof_has_photo,
+            dp.exception_reason AS proof_exception_reason
+       FROM delivery_notes dn
+       LEFT JOIN customers c ON c.company_id = dn.company_id AND c.id = dn.customer_id
+       LEFT JOIN invoices inv ON inv.company_id = dn.company_id AND inv.id = dn.invoice_id
+       LEFT JOIN sales_orders so ON so.company_id = dn.company_id AND so.id = dn.sales_order_id
+       LEFT JOIN users du ON du.id = dn.dispatched_by
+       LEFT JOIN users cu ON cu.id = dn.cancelled_by
+       LEFT JOIN delivery_proofs dp ON dp.company_id = dn.company_id AND dp.delivery_note_id = dn.id
+      WHERE dn.company_id = $1 AND dn.id = $2`,
+    [companyId, id]
+  );
+  if (!noteRes.rows.length) throw new AccountingError(404, 'Delivery note not found', 'NOT_FOUND');
+  const note = mapNote(noteRes.rows[0]);
+
+  const [linesRes, proofRes, attemptsRes, historyRes, gpsRes] = await Promise.all([
+    tx.query<any>(
+      `SELECT * FROM delivery_note_lines WHERE company_id = $1 AND delivery_note_id = $2 ORDER BY id ASC`,
+      [companyId, id]
+    ),
+    tx.query<any>(
+      `SELECT * FROM delivery_proofs WHERE company_id = $1 AND delivery_note_id = $2 LIMIT 1`,
+      [companyId, id]
+    ),
+    tx.query<any>(
+      `SELECT * FROM delivery_attempts WHERE company_id = $1 AND delivery_note_id = $2 ORDER BY attempt_number DESC, id DESC`,
+      [companyId, id]
+    ),
+    tx.query<any>(
+      `SELECT * FROM delivery_status_history WHERE company_id = $1 AND delivery_note_id = $2 ORDER BY occurred_at ASC, id ASC`,
+      [companyId, id]
+    ),
+    tx.query<any>(
+      `SELECT * FROM delivery_gps_logs WHERE company_id = $1 AND delivery_note_id = $2 ORDER BY captured_at ASC, id ASC`,
+      [companyId, id]
+    ),
+  ]);
+
+  note.lines = linesRes.rows.map(mapLine);
+  note.proof = proofRes.rows[0] ? mapProof(proofRes.rows[0]) : null;
+  note.attempts = attemptsRes.rows.map(mapAttempt);
+  note.attemptCount = note.attempts.length;
+  note.statusHistory = historyRes.rows.map(mapHistory);
+  note.gpsLogs = gpsRes.rows.map(mapGpsLog);
+  return note;
+}
+
+// ─── Delivery Note Creation ──────────────────────────────────────────────────
+
+export async function createDeliveryNote(
+  tx: Transaction,
+  companyId: number,
+  input: any,
+  actor?: ActorContext
+): Promise<DeliveryNote & { idempotentReplay?: boolean }> {
+  const customerId = Number(input.customerId);
+  if (!Number.isInteger(customerId) || customerId <= 0) {
+    throw new AccountingError(400, 'customerId is required', 'INVALID_CUSTOMER');
+  }
+  if (!input.dispatchDate) {
+    throw new AccountingError(400, 'dispatchDate is required', 'INVALID_DATE');
+  }
+
+  const idem = await checkRouteIdempotency<{ deliveryNote: DeliveryNote }>(
+    tx,
+    companyId,
+    'delivery_note_create',
+    input.idempotencyKey,
+    { ...input, idempotencyKey: undefined }
+  );
+  if (idem.hit) return { ...idem.response.deliveryNote, idempotentReplay: true };
+
+  const custRes = await tx.query<{ delivery_address: string | null }>(
+    `SELECT COALESCE(NULLIF(shipping_address, ''), billing_address) AS delivery_address
+       FROM customers WHERE company_id = $1 AND id = $2 LIMIT 1`,
+    [companyId, customerId]
+  );
+  if (custRes.rows.length === 0) {
+    throw new AccountingError(404, 'Customer not found', 'CUSTOMER_NOT_FOUND');
+  }
+  const deliveryAddress =
+    typeof input.deliveryAddress === 'string' && input.deliveryAddress.trim()
+      ? input.deliveryAddress.trim()
+      : custRes.rows[0].delivery_address ?? null;
+
+  const invoiceId = input.invoiceId != null ? Number(input.invoiceId) : null;
+  if (invoiceId != null) {
+    if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
+      throw new AccountingError(400, 'invoiceId must be a positive integer', 'INVALID_INVOICE');
+    }
+    const invRes = await tx.query<{ id: number; customer_id: number; status: string }>(
+      `SELECT id, customer_id, status FROM invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+      [companyId, invoiceId]
+    );
+    if (invRes.rows.length === 0) {
+      throw new AccountingError(404, 'Invoice not found', 'INVOICE_NOT_FOUND');
+    }
+    const inv = invRes.rows[0];
+    if (inv.status === 'voided') {
+      throw new AccountingError(409, 'Cannot create a delivery note for a voided invoice', 'INVOICE_VOIDED');
+    }
+    if (Number(inv.customer_id) !== customerId) {
+      throw new AccountingError(409, 'Delivery note customer must match invoice customer', 'CUSTOMER_MISMATCH');
+    }
+  }
+
+  let resolvedSalesOrderId: number | null =
+    input.salesOrderId != null && Number.isInteger(Number(input.salesOrderId)) && Number(input.salesOrderId) > 0
+      ? Number(input.salesOrderId)
+      : null;
+
+  // Guard against creating duplicate or over-covering Delivery Notes on Sales Order lines
+  if (Array.isArray(input.lines) && input.lines.length > 0) {
+    const requestedBySol = new Map<number, number>();
+    for (const line of input.lines) {
+      if (line.salesOrderLineId != null) {
+        const solId = Number(line.salesOrderLineId);
+        if (!Number.isInteger(solId) || solId <= 0) {
+          throw new AccountingError(400, 'Invalid salesOrderLineId on delivery note line', 'INVALID_LINE');
+        }
+        const qty = Number(line.quantityDispatched);
+        if (Number.isFinite(qty) && qty > 0) {
+          requestedBySol.set(solId, (requestedBySol.get(solId) ?? 0) + qty);
+        }
+      }
+    }
+
+    const solIds = Array.from(requestedBySol.keys()).sort((a, b) => a - b);
+    if (solIds.length > 0) {
+      const solRes = await tx.query<any>(
+        `SELECT id, sales_order_id, quantity::text, qty_delivered::text, qty_cancelled::text, status, description
+           FROM sales_order_lines
+          WHERE company_id = $1 AND id = ANY($2::BIGINT[])
+          ORDER BY id ASC
+          FOR UPDATE`,
+        [companyId, solIds]
+      );
+      if (solRes.rows.length !== solIds.length) {
+        throw new AccountingError(404, 'Sales order line not found', 'SO_LINE_NOT_FOUND');
+      }
+      if (resolvedSalesOrderId == null && solRes.rows[0]?.sales_order_id != null) {
+        resolvedSalesOrderId = Number(solRes.rows[0].sales_order_id);
+      }
+
+      const pendingRes = await tx.query<{ sales_order_line_id: number; pending_qty: string }>(
+        `SELECT dnl.sales_order_line_id,
+                COALESCE(SUM(dnl.quantity_dispatched), 0)::text AS pending_qty
+           FROM delivery_note_lines dnl
+           JOIN delivery_notes dn ON dn.company_id = dnl.company_id AND dn.id = dnl.delivery_note_id
+          WHERE dnl.company_id = $1
+            AND dnl.sales_order_line_id = ANY($2::BIGINT[])
+            AND dn.status IN ('prepared', 'in_transit')
+          GROUP BY dnl.sales_order_line_id`,
+        [companyId, solIds]
+      );
+      const pendingBySol = new Map<number, number>();
+      for (const r of pendingRes.rows) {
+        pendingBySol.set(Number(r.sales_order_line_id), Number(r.pending_qty));
+      }
+
+      for (const sol of solRes.rows) {
+        const solId = Number(sol.id);
+        const activeOrdered = Math.max(0, Number(sol.quantity) - Number(sol.qty_cancelled));
+        const delivered = Number(sol.qty_delivered);
+        const pending = pendingBySol.get(solId) ?? 0;
+        const covered = delivered + pending;
+        const req = requestedBySol.get(solId) ?? 0;
+        if (sol.status === 'cancelled' || activeOrdered <= 1e-9) {
+          throw new AccountingError(409, `Sales order line "${sol.description}" is cancelled`, 'SO_LINE_CANCELLED');
+        }
+        if (covered >= activeOrdered - 1e-9) {
+          throw new AccountingError(
+            409,
+            `Sales order line "${sol.description}" is already delivered or covered by an active delivery note.`,
+            'DELIVERY_NOTE_ALREADY_EXISTS'
+          );
+        }
+        if (covered > 1e-9 && covered + req > activeOrdered + 1e-9) {
+          throw new AccountingError(
+            409,
+            `Requested delivery quantity (${req}) exceeds remaining undelivered quantity (${Math.max(0, activeOrdered - covered)}) for "${sol.description}".`,
+            'OVER_DELIVERY'
+          );
+        }
+      }
+    }
+  }
+
+  const resolvedFleet = await resolveDriverAndVehicle(tx, companyId, {
+    assignedDriverId: input.assignedDriverId,
+    driverName: input.driverName,
+    assignedVehicleId: input.assignedVehicleId,
+    vehicleReg: input.vehicleReg,
+  });
+
+  const deliveryNumber = await generateNextDocNumber(tx, companyId, 'delivery_notes', 'delivery_number', 'DN');
+
+  const res = await tx.query<any>(
+    `INSERT INTO delivery_notes (
+       company_id, delivery_number, customer_id, sales_order_id, invoice_id, delivery_address,
+       dispatch_date, assigned_driver_id, driver_name, assigned_vehicle_id, vehicle_reg,
+       recipient_name, notes, delivery_cost, delivered_by, status
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, $12, $13, NULL, 'prepared')
+     RETURNING *`,
+    [
+      companyId,
+      deliveryNumber,
+      customerId,
+      resolvedSalesOrderId,
+      invoiceId,
+      deliveryAddress,
+      input.dispatchDate,
+      resolvedFleet.assignedDriverId,
+      resolvedFleet.driverName,
+      resolvedFleet.assignedVehicleId,
+      resolvedFleet.vehicleReg,
+      input.notes || null,
+      input.deliveryCost || 0,
+    ]
+  );
+  const note = mapNote(res.rows[0]);
+
+  if (Array.isArray(input.lines) && input.lines.length > 0) {
+    const lines: DeliveryNoteLine[] = [];
+    for (const line of input.lines) {
+      const description = String(line.description || '').trim();
+      const qty = Number(line.quantityDispatched);
+      if (!description) throw new AccountingError(400, 'Delivery note line description is required', 'INVALID_LINE');
+      if (!Number.isFinite(qty) || qty <= 0) throw new AccountingError(400, 'Delivery note line quantityDispatched must be > 0', 'INVALID_LINE');
+      const lr = await tx.query<any>(
+        `INSERT INTO delivery_note_lines (company_id, delivery_note_id, printing_job_id, exam_paper_id, description, quantity_dispatched, sales_order_line_id, work_order_id, stock_reservation_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+        [companyId, note.id, line.printingJobId || null, line.examPaperId || null, description, qty, line.salesOrderLineId || null, line.workOrderId || null, line.stockReservationId || null]
+      );
+      lines.push(mapLine(lr.rows[0]));
+    }
+    note.lines = lines;
+  } else {
+    note.lines = [];
+  }
+
+  await insertStatusHistory(tx, {
+    companyId,
+    deliveryNoteId: note.id,
+    fromStatus: null,
+    toStatus: 'prepared',
+    eventType: 'created',
+    actor,
+    reason: invoiceId ? 'Created from invoice' : resolvedSalesOrderId ? 'Created from sales order' : 'Created manually',
+    metadata: { invoiceId, salesOrderId: resolvedSalesOrderId, lineCount: note.lines?.length || 0 },
+  });
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor?.userId,
+    actorUsername: actor?.username,
+    action: 'DELIVERY_NOTE_CREATED',
+    tableName: 'delivery_notes',
+    recordId: note.id,
+    newValues: {
+      deliveryNumber,
+      customerId,
+      salesOrderId: resolvedSalesOrderId,
+      invoiceId,
+      status: 'prepared',
+      lineCount: note.lines?.length || 0,
+    },
+  });
+
+  const hydrated = await getDeliveryNote(tx, companyId, note.id);
+
+  await saveRouteIdempotency(
+    tx,
+    companyId,
+    'delivery_note_create',
+    input.idempotencyKey,
+    idem.payloadHash,
+    201,
+    { deliveryNote: hydrated },
+    actor?.userId ?? 0
+  );
+
+  return hydrated;
+}
+
+export async function createDeliveryNoteFromInvoice(
+  tx: Transaction,
+  companyId: number,
+  invoiceId: number,
+  input: any,
+  actor?: ActorContext,
+  idempotencyKey?: string | null
+): Promise<DeliveryNote & { idempotentReplay?: boolean }> {
+  const idem = await checkRouteIdempotency<{ deliveryNote: DeliveryNote }>(
+    tx,
+    companyId,
+    'delivery_note_from_invoice',
+    idempotencyKey,
+    {
+      invoiceId,
+      dispatchDate: input.dispatchDate ?? null,
+      notes: input.notes ?? null,
+      driverName: input.driverName ?? null,
+      vehicleReg: input.vehicleReg ?? null,
+      assignedDriverId: input.assignedDriverId ?? null,
+      assignedVehicleId: input.assignedVehicleId ?? null,
+    }
+  );
+  if (idem.hit) return { ...idem.response.deliveryNote, idempotentReplay: true };
+
+  const invRes = await tx.query<any>(
+    `SELECT i.id, i.invoice_number, i.customer_id, i.status, i.is_sales_receipt,
+            COALESCE(NULLIF(c.shipping_address, ''), c.billing_address) AS customer_address
+       FROM invoices i
+       JOIN customers c ON c.company_id = i.company_id AND c.id = i.customer_id
+      WHERE i.company_id = $1 AND i.id = $2
+      FOR UPDATE OF i`,
+    [companyId, invoiceId]
+  );
+  if (invRes.rows.length === 0) {
+    throw new AccountingError(404, 'Invoice not found', 'INVOICE_NOT_FOUND');
+  }
+  const inv = invRes.rows[0];
+  if (inv.status === 'voided') {
+    throw new AccountingError(409, 'Cannot generate a delivery note for a voided invoice', 'INVOICE_VOIDED');
+  }
+
+  const existingDn = await tx.query<{ id: number; delivery_number: string; status: string }>(
+    `SELECT id, delivery_number, status
+       FROM delivery_notes
+      WHERE company_id = $1 AND invoice_id = $2 AND status <> 'cancelled'
+      ORDER BY id DESC
+      LIMIT 1
+      FOR UPDATE`,
+    [companyId, invoiceId]
+  );
+  if (existingDn.rows.length > 0) {
+    const existing = existingDn.rows[0];
+    throw new AccountingError(
+      409,
+      `Invoice ${inv.invoice_number} already has an active delivery note (${existing.delivery_number}, ${existing.status})`,
+      'DELIVERY_NOTE_ALREADY_EXISTS'
+    );
+  }
+
+  const linesRes = await tx.query<any>(
+    `SELECT il.id, il.description, il.quantity::text, il.item_id, il.variant_id,
+            il.sales_order_line_id, il.work_order_id, sol.sales_order_id
+       FROM invoice_lines il
+       LEFT JOIN sales_order_lines sol ON sol.company_id = il.company_id AND sol.id = il.sales_order_line_id
+      WHERE il.company_id = $1 AND il.invoice_id = $2
+      ORDER BY il.line_order ASC, il.id ASC`,
+    [companyId, invoiceId]
+  );
+  if (linesRes.rows.length === 0) {
+    throw new AccountingError(409, 'Invoice has no lines to dispatch', 'INVOICE_NO_LINES');
+  }
+
+  const dispatchDate = input.dispatchDate || new Date().toISOString().slice(0, 10);
+  const customerId = Number(inv.customer_id);
+  const salesOrderId = linesRes.rows.find((l: any) => l.sales_order_id != null)?.sales_order_id
+    ? Number(linesRes.rows.find((l: any) => l.sales_order_id != null).sales_order_id)
+    : null;
+  const deliveryAddress =
+    typeof input.deliveryAddress === 'string' && input.deliveryAddress.trim()
+      ? input.deliveryAddress.trim()
+      : inv.customer_address ?? null;
+
+  const resolvedFleet = await resolveDriverAndVehicle(tx, companyId, {
+    assignedDriverId: input.assignedDriverId,
+    driverName: input.driverName,
+    assignedVehicleId: input.assignedVehicleId,
+    vehicleReg: input.vehicleReg,
+  });
+
+  const deliveryNumber = await generateNextDocNumber(tx, companyId, 'delivery_notes', 'delivery_number', 'DN');
+
+  const dnIns = await tx.query<any>(
+    `INSERT INTO delivery_notes (
+       company_id, delivery_number, customer_id, sales_order_id, invoice_id, delivery_address,
+       dispatch_date, assigned_driver_id, driver_name, assigned_vehicle_id, vehicle_reg,
+       recipient_name, notes, delivery_cost, delivered_by, status
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULL,$12,$13,NULL,'prepared')
+     RETURNING *`,
+    [
+      companyId,
+      deliveryNumber,
+      customerId,
+      salesOrderId,
+      invoiceId,
+      deliveryAddress,
+      dispatchDate,
+      resolvedFleet.assignedDriverId,
+      resolvedFleet.driverName,
+      resolvedFleet.assignedVehicleId,
+      resolvedFleet.vehicleReg,
+      input.notes || null,
+      Number(input.deliveryCost || 0),
+    ]
+  );
+  const note = mapNote(dnIns.rows[0]);
+
+  const lines: DeliveryNoteLine[] = [];
+  for (const l of linesRes.rows) {
+    const qty = Number(l.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) continue;
+    const lr = await tx.query<any>(
+      `INSERT INTO delivery_note_lines (
+         company_id, delivery_note_id, printing_job_id, exam_paper_id, description, quantity_dispatched, sales_order_line_id, work_order_id
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       RETURNING *`,
+      [companyId, note.id, null, null, l.description, qty, l.sales_order_line_id ?? null, l.work_order_id ?? null]
+    );
+    lines.push(mapLine(lr.rows[0]));
+  }
+  if (lines.length === 0) {
+    throw new AccountingError(409, 'Invoice has no dispatchable lines', 'INVOICE_NO_LINES');
+  }
+  note.lines = lines;
+
+  await insertStatusHistory(tx, {
+    companyId,
+    deliveryNoteId: note.id,
+    fromStatus: null,
+    toStatus: 'prepared',
+    eventType: 'created',
+    actor,
+    reason: `Generated from Invoice ${inv.invoice_number}`,
+    metadata: { invoiceId, invoiceNumber: inv.invoice_number, salesOrderId, lineCount: lines.length },
+  });
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor?.userId,
+    actorUsername: actor?.username,
+    action: 'DELIVERY_NOTE_CREATED_FROM_INVOICE',
+    tableName: 'delivery_notes',
+    recordId: note.id,
+    newValues: {
+      deliveryNumber,
+      customerId,
+      salesOrderId,
+      invoiceId,
+      invoiceNumber: inv.invoice_number,
+      status: 'prepared',
+      lineCount: lines.length,
+    },
+  });
+
+  const hydrated = await getDeliveryNote(tx, companyId, note.id);
+
+  await saveRouteIdempotency(
+    tx,
+    companyId,
+    'delivery_note_from_invoice',
+    idempotencyKey,
+    idem.payloadHash,
+    201,
+    { deliveryNote: hydrated },
+    actor?.userId ?? 0
+  );
+
+  return hydrated;
+}
+
+export async function createDeliveryNoteFromSalesOrder(
+  tx: Transaction,
+  companyId: number,
+  salesOrderId: number,
+  input: any,
+  actor?: ActorContext,
+  idempotencyKey?: string | null
+): Promise<DeliveryNote & { idempotentReplay?: boolean }> {
+  const idem = await checkRouteIdempotency<{ deliveryNote: DeliveryNote }>(
+    tx,
+    companyId,
+    'delivery_note_from_sales_order',
+    idempotencyKey,
+    { salesOrderId, dispatchDate: input.dispatchDate ?? null, notes: input.notes ?? null }
+  );
+  if (idem.hit) return { ...idem.response.deliveryNote, idempotentReplay: true };
+
+  const soRes = await tx.query<any>(
+    `SELECT so.*, c.company_name AS customer_name,
+            COALESCE(NULLIF(c.shipping_address, ''), c.billing_address) AS customer_address
+       FROM sales_orders so
+       JOIN customers c ON c.company_id = so.company_id AND c.id = so.customer_id
+      WHERE so.company_id = $1 AND so.id = $2
+      FOR UPDATE OF so`,
+    [companyId, salesOrderId]
+  );
+  if (soRes.rows.length === 0) {
+    throw new AccountingError(404, 'Sales order not found', 'SALES_ORDER_NOT_FOUND');
+  }
+  const so = soRes.rows[0];
+  if (so.status === 'cancelled' || so.status === 'closed') {
+    throw new AccountingError(409, `Cannot create delivery note for ${so.status} sales order`, 'INVALID_SO_STATUS');
+  }
+
+  const existingDn = await tx.query<{ id: number; delivery_number: string; status: string }>(
+    `SELECT dn.id, dn.delivery_number, dn.status
+       FROM delivery_notes dn
+      WHERE dn.company_id = $1
+        AND dn.status <> 'cancelled'
+        AND (
+          dn.sales_order_id = $2
+          OR EXISTS (
+            SELECT 1
+              FROM delivery_note_lines dnl
+              JOIN sales_order_lines sol ON sol.company_id = dnl.company_id AND sol.id = dnl.sales_order_line_id
+             WHERE dnl.company_id = dn.company_id
+               AND dnl.delivery_note_id = dn.id
+               AND sol.sales_order_id = $2
+          )
+        )
+      ORDER BY dn.id DESC
+      LIMIT 1
+      FOR UPDATE`,
+    [companyId, salesOrderId]
+  );
+  if (existingDn.rows.length > 0) {
+    const existing = existingDn.rows[0];
+    throw new AccountingError(
+      409,
+      `Sales Order ${so.sales_order_number} already has an active delivery note (${existing.delivery_number}, ${existing.status})`,
+      'DELIVERY_NOTE_ALREADY_EXISTS'
+    );
+  }
+
+  const linesRes = await tx.query<any>(
+    `SELECT sol.*, wo.id AS work_order_id
+       FROM sales_order_lines sol
+       LEFT JOIN work_orders wo ON wo.company_id = sol.company_id AND wo.sales_order_line_id = sol.id AND wo.status <> 'cancelled'
+      WHERE sol.company_id = $1 AND sol.sales_order_id = $2
+      ORDER BY sol.line_order ASC, sol.id ASC`,
+    [companyId, salesOrderId]
+  );
+  const dispatchLines = linesRes.rows
+    .map((l: any) => {
+      const rem = Math.max(0, Number(l.quantity) - Number(l.qty_cancelled) - Number(l.qty_delivered));
+      return rem > 1e-9
+        ? {
+            description: l.description,
+            quantityDispatched: rem,
+            salesOrderLineId: Number(l.id),
+            workOrderId: l.work_order_id != null ? Number(l.work_order_id) : undefined,
+          }
+        : null;
+    })
+    .filter(Boolean);
+
+  if (dispatchLines.length === 0) {
+    throw new AccountingError(409, `Sales Order ${so.sales_order_number} has no remaining items to dispatch`, 'SO_NO_LINES');
+  }
+
+  const created = await createDeliveryNote(
+    tx,
+    companyId,
+    {
+      customerId: Number(so.customer_id),
+      salesOrderId,
+      deliveryAddress: input.deliveryAddress || so.customer_address || null,
+      dispatchDate: input.dispatchDate || new Date().toISOString().slice(0, 10),
+      assignedDriverId: input.assignedDriverId,
+      driverName: input.driverName,
+      assignedVehicleId: input.assignedVehicleId,
+      vehicleReg: input.vehicleReg,
+      notes: input.notes || `From Sales Order ${so.sales_order_number}`,
+      deliveryCost: input.deliveryCost || 0,
+      lines: dispatchLines,
+    },
+    actor
+  );
+
+  await saveRouteIdempotency(
+    tx,
+    companyId,
+    'delivery_note_from_sales_order',
+    idempotencyKey,
+    idem.payloadHash,
+    201,
+    { deliveryNote: created },
+    actor?.userId ?? 0
+  );
+
+  return created;
+}
+
+// ─── Lifecycle Transitions ───────────────────────────────────────────────────
+
+export async function assignDriverAndVehicle(
+  tx: Transaction,
+  companyId: number,
+  id: number,
+  input: {
+    assignedDriverId?: number | null;
+    driverName?: string | null;
+    assignedVehicleId?: number | null;
+    vehicleReg?: string | null;
+    notes?: string | null;
+  },
+  actor?: ActorContext
+): Promise<DeliveryNote> {
+  if (actor?.role && !hasPermission(actor.role, 'delivery:assign')) {
+    throw new AccountingError(403, 'Not authorised to assign delivery drivers or vehicles', 'FORBIDDEN');
+  }
+
+  const check = await tx.query<any>(
+    `SELECT id, status, driver_name, vehicle_reg, assigned_driver_id, assigned_vehicle_id
+       FROM delivery_notes
+      WHERE company_id = $1 AND id = $2
+      FOR UPDATE`,
+    [companyId, id]
+  );
+  if (!check.rows.length) throw new AccountingError(404, 'Delivery note not found', 'NOT_FOUND');
+  const current = check.rows[0];
+  if (!['prepared', 'in_transit'].includes(current.status)) {
+    throw new AccountingError(
+      409,
+      `Cannot assign driver/vehicle: delivery note is '${current.status}' and locked`,
+      'INVALID_STATUS'
+    );
+  }
+
+  if (
+    input.assignedDriverId == null &&
+    !input.driverName?.trim() &&
+    input.assignedVehicleId == null &&
+    !input.vehicleReg?.trim()
+  ) {
+    throw new AccountingError(400, 'Select a driver or vehicle to assign', 'ASSIGNMENT_EMPTY');
+  }
+
+  const resolved = await resolveDriverAndVehicle(tx, companyId, input);
+
+  // IMPORTANT: Assigning driver & vehicle keeps 'prepared' status unchanged!
+  await tx.query(
+    `UPDATE delivery_notes
+        SET assigned_driver_id = COALESCE($3, assigned_driver_id),
+            driver_name = COALESCE($4, driver_name),
+            assigned_vehicle_id = COALESCE($5, assigned_vehicle_id),
+            vehicle_reg = COALESCE($6, vehicle_reg),
+            notes = COALESCE($7, notes)
+      WHERE company_id = $1 AND id = $2`,
+    [
+      companyId,
+      id,
+      resolved.assignedDriverId,
+      resolved.driverName,
+      resolved.assignedVehicleId,
+      resolved.vehicleReg,
+      input.notes?.trim() || null,
+    ]
+  );
+
+  await insertStatusHistory(tx, {
+    companyId,
+    deliveryNoteId: id,
+    fromStatus: current.status,
+    toStatus: current.status,
+    eventType: 'assigned',
+    actor,
+    reason: `Assigned ${resolved.driverName || 'driver'}${resolved.vehicleReg ? ` (${resolved.vehicleReg})` : ''}`,
+    metadata: {
+      assignedDriverId: resolved.assignedDriverId,
+      driverName: resolved.driverName,
+      assignedVehicleId: resolved.assignedVehicleId,
+      vehicleReg: resolved.vehicleReg,
+    },
+  });
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor?.userId,
+    actorUsername: actor?.username,
+    action: 'DELIVERY_DRIVER_VEHICLE_ASSIGNED',
+    tableName: 'delivery_notes',
+    recordId: id,
+    oldValues: {
+      assignedDriverId: current.assigned_driver_id,
+      driverName: current.driver_name,
+      assignedVehicleId: current.assigned_vehicle_id,
+      vehicleReg: current.vehicle_reg,
+    },
+    newValues: resolved,
+  });
+
+  return getDeliveryNote(tx, companyId, id);
+}
+
+export async function dispatchDeliveryNote(
+  tx: Transaction,
+  companyId: number,
+  id: number,
+  input: {
+    driverName?: string;
+    vehicleReg?: string;
+    assignedDriverId?: number;
+    assignedVehicleId?: number;
+    dispatchedAt?: string;
+    gps?: GpsReadingInput | null;
+    deviceInfo?: string | null;
+    clientOpId?: string | null;
+  },
+  actor?: ActorContext
+): Promise<DeliveryNote> {
+  const check = await tx.query<any>(
+    `SELECT * FROM delivery_notes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, id]
+  );
+  if (!check.rows.length) throw new AccountingError(404, 'Delivery note not found', 'NOT_FOUND');
+  const current = check.rows[0];
+  if (current.status !== 'prepared') {
+    throw new AccountingError(
+      422,
+      `Cannot dispatch: delivery note is '${current.status}', expected 'prepared'`,
+      'INVALID_STATUS'
+    );
+  }
+
+  const resolved = await resolveDriverAndVehicle(tx, companyId, {
+    assignedDriverId: input.assignedDriverId ?? current.assigned_driver_id,
+    driverName: input.driverName ?? current.driver_name,
+    assignedVehicleId: input.assignedVehicleId ?? current.assigned_vehicle_id,
+    vehicleReg: input.vehicleReg ?? current.vehicle_reg,
+  });
+
+  const dispatchedAt = normalizeTimestamp(input.dispatchedAt, new Date().toISOString());
+  const dispatchGps = parseOptionalGps(input.gps);
+
+  await tx.query(
+    `UPDATE delivery_notes
+        SET status = 'in_transit',
+            dispatched_at = $3::timestamptz,
+            dispatched_by = $4,
+            assigned_driver_id = COALESCE($5, assigned_driver_id),
+            driver_name = COALESCE($6, driver_name),
+            assigned_vehicle_id = COALESCE($7, assigned_vehicle_id),
+            vehicle_reg = COALESCE($8, vehicle_reg),
+            last_client_op_id = COALESCE($9, last_client_op_id)
+      WHERE company_id = $1 AND id = $2`,
+    [
+      companyId,
+      id,
+      dispatchedAt,
+      actor?.userId ?? null,
+      resolved.assignedDriverId,
+      resolved.driverName,
+      resolved.assignedVehicleId,
+      resolved.vehicleReg,
+      input.clientOpId ?? null,
+    ]
+  );
+
+  if (dispatchGps) {
+    await tx.query(
+      `INSERT INTO delivery_gps_logs (
+         company_id, delivery_note_id, event_type, latitude, longitude, accuracy_meters,
+         captured_at, driver_id, device_info, recorded_by, client_op_id
+       ) VALUES ($1, $2, 'dispatch', $3, $4, $5, $6::timestamptz, $7, $8, $9, $10)
+       ON CONFLICT (company_id, client_op_id) WHERE client_op_id IS NOT NULL DO NOTHING`,
+      [
+        companyId,
+        id,
+        dispatchGps.latitude,
+        dispatchGps.longitude,
+        dispatchGps.accuracyMeters,
+        dispatchGps.capturedAt,
+        resolved.assignedDriverId,
+        input.deviceInfo || null,
+        actor?.userId ?? null,
+        input.clientOpId ? `${input.clientOpId}:dispatch_gps` : null,
+      ]
+    );
+  }
+
+  await insertStatusHistory(tx, {
+    companyId,
+    deliveryNoteId: id,
+    fromStatus: 'prepared',
+    toStatus: 'in_transit',
+    eventType: 'dispatched',
+    actor,
+    reason: `Dispatched with ${resolved.driverName || 'driver'}${resolved.vehicleReg ? ` (${resolved.vehicleReg})` : ''}`,
+    metadata: {
+      assignedDriverId: resolved.assignedDriverId,
+      driverName: resolved.driverName,
+      assignedVehicleId: resolved.assignedVehicleId,
+      vehicleReg: resolved.vehicleReg,
+      dispatchedAt,
+      dispatchGps,
+    },
+    occurredAt: dispatchedAt,
+  });
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor?.userId,
+    actorUsername: actor?.username,
+    action: 'DELIVERY_DISPATCHED',
+    tableName: 'delivery_notes',
+    recordId: id,
+    oldValues: { status: 'prepared' },
+    newValues: {
+      status: 'in_transit',
+      dispatchedAt,
+      driverName: resolved.driverName,
+      vehicleReg: resolved.vehicleReg,
+    },
+  });
+
+  return getDeliveryNote(tx, companyId, id);
+}
+
+export async function recordDeliveryAttempt(
+  tx: Transaction,
+  companyId: number,
+  id: number,
+  input: {
+    reason: string;
+    notes?: string | null;
+    outcome?: 'failed' | 'rescheduled';
+    attemptedAt?: string | null;
+    gps?: GpsReadingInput | null;
+    clientOpId?: string | null;
+  },
+  actor?: ActorContext
+): Promise<DeliveryNote> {
+  if (input.clientOpId) {
+    const existing = await tx.query<{ id: number }>(
+      `SELECT id FROM delivery_attempts WHERE company_id = $1 AND client_op_id = $2 LIMIT 1`,
+      [companyId, input.clientOpId]
+    );
+    if (existing.rows.length > 0) {
+      return getDeliveryNote(tx, companyId, id);
+    }
+  }
+
+  const check = await tx.query<any>(
+    `SELECT id, status, assigned_driver_id, driver_name FROM delivery_notes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, id]
+  );
+  if (!check.rows.length) throw new AccountingError(404, 'Delivery note not found', 'NOT_FOUND');
+  const current = check.rows[0];
+  if (current.status !== 'in_transit') {
+    throw new AccountingError(
+      422,
+      `Cannot record delivery attempt: delivery note is '${current.status}', expected 'in_transit'`,
+      'INVALID_STATUS'
+    );
+  }
+
+  const reason = String(input.reason || '').trim();
+  if (reason.length < 3) {
+    throw new AccountingError(400, 'Delivery attempt reason is required (min 3 characters)', 'ATTEMPT_REASON_REQUIRED');
+  }
+  const outcome = input.outcome === 'rescheduled' ? 'rescheduled' : 'failed';
+  const attemptedAt = normalizeTimestamp(input.attemptedAt, new Date().toISOString());
+  const attemptGps = parseOptionalGps(input.gps);
+
+  const maxRes = await tx.query<{ next_num: number }>(
+    `SELECT COALESCE(MAX(attempt_number), 0)::int + 1 AS next_num
+       FROM delivery_attempts
+      WHERE company_id = $1 AND delivery_note_id = $2`,
+    [companyId, id]
+  );
+  const attemptNumber = Number(maxRes.rows[0]?.next_num ?? 1);
+
+  await tx.query(
+    `INSERT INTO delivery_attempts (
+       company_id, delivery_note_id, attempt_number, attempted_at, outcome, reason, notes,
+       driver_id, driver_name, gps_latitude, gps_longitude, gps_accuracy_meters,
+       recorded_by, recorded_by_username, client_op_id
+     ) VALUES ($1,$2,$3,$4::timestamptz,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+    [
+      companyId,
+      id,
+      attemptNumber,
+      attemptedAt,
+      outcome,
+      reason,
+      input.notes?.trim() || null,
+      current.assigned_driver_id ?? null,
+      current.driver_name ?? null,
+      attemptGps?.latitude ?? null,
+      attemptGps?.longitude ?? null,
+      attemptGps?.accuracyMeters ?? null,
+      actor?.userId ?? null,
+      actor?.username ?? null,
+      input.clientOpId ?? null,
+    ]
+  );
+
+  if (attemptGps) {
+    await tx.query(
+      `INSERT INTO delivery_gps_logs (
+         company_id, delivery_note_id, event_type, latitude, longitude, accuracy_meters,
+         captured_at, driver_id, recorded_by, client_op_id
+       ) VALUES ($1, $2, 'attempt', $3, $4, $5, $6::timestamptz, $7, $8, $9)
+       ON CONFLICT (company_id, client_op_id) WHERE client_op_id IS NOT NULL DO NOTHING`,
+      [
+        companyId,
+        id,
+        attemptGps.latitude,
+        attemptGps.longitude,
+        attemptGps.accuracyMeters,
+        attemptGps.capturedAt,
+        current.assigned_driver_id ?? null,
+        actor?.userId ?? null,
+        input.clientOpId ? `${input.clientOpId}:attempt_gps` : null,
+      ]
+    );
+  }
+
+  await insertStatusHistory(tx, {
+    companyId,
+    deliveryNoteId: id,
+    fromStatus: 'in_transit',
+    toStatus: 'in_transit',
+    eventType: 'attempt_failed',
+    actor,
+    reason: `Attempt #${attemptNumber} (${outcome}): ${reason}`,
+    metadata: { attemptNumber, outcome, reason, notes: input.notes ?? null, gps: attemptGps },
+    occurredAt: attemptedAt,
+  });
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor?.userId,
+    actorUsername: actor?.username,
+    action: 'DELIVERY_ATTEMPT_RECORDED',
+    tableName: 'delivery_notes',
+    recordId: id,
+    newValues: { attemptNumber, outcome, reason, attemptedAt, gps: attemptGps },
+  });
+
+  return getDeliveryNote(tx, companyId, id);
+}
+
+export async function recordTransitGps(
+  tx: Transaction,
+  companyId: number,
+  id: number,
+  input: {
+    gps: GpsReadingInput;
+    deviceInfo?: string | null;
+    clientOpId?: string | null;
+  },
+  actor?: ActorContext
+): Promise<DeliveryNote> {
+  const check = await tx.query<any>(
+    `SELECT id, status, assigned_driver_id FROM delivery_notes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, id]
+  );
+  if (!check.rows.length) throw new AccountingError(404, 'Delivery note not found', 'NOT_FOUND');
+  const current = check.rows[0];
+  if (current.status !== 'in_transit') {
+    throw new AccountingError(
+      422,
+      `Transit GPS updates require 'in_transit' status (current: '${current.status}')`,
+      'INVALID_STATUS'
+    );
+  }
+
+  const gps = validateGpsCoords(input.gps);
+  await tx.query(
+    `INSERT INTO delivery_gps_logs (
+       company_id, delivery_note_id, event_type, latitude, longitude, accuracy_meters,
+       captured_at, driver_id, device_info, recorded_by, client_op_id
+     ) VALUES ($1, $2, 'transit', $3, $4, $5, $6::timestamptz, $7, $8, $9, $10)
+     ON CONFLICT (company_id, client_op_id) WHERE client_op_id IS NOT NULL DO NOTHING`,
+    [
+      companyId,
+      id,
+      gps.latitude,
+      gps.longitude,
+      gps.accuracyMeters,
+      gps.capturedAt,
+      current.assigned_driver_id ?? null,
+      input.deviceInfo?.slice(0, 240) || null,
+      actor?.userId ?? null,
+      input.clientOpId ?? null,
+    ]
+  );
+
+  await insertStatusHistory(tx, {
+    companyId,
+    deliveryNoteId: id,
+    fromStatus: 'in_transit',
+    toStatus: 'in_transit',
+    eventType: 'transit_gps',
+    actor,
+    reason: `Transit location recorded (${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)} ±${Math.round(gps.accuracyMeters)}m)`,
+    metadata: gps,
+    occurredAt: gps.capturedAt,
+  });
+
+  return getDeliveryNote(tx, companyId, id);
+}
+
+async function applySalesOrderFulfillmentForDelivery(
+  tx: Transaction,
+  companyId: number,
+  deliveryNoteId: number,
+  alreadyInvoiced: boolean,
+  actor?: { userId?: number | null; username?: string | null }
+) {
+  if (alreadyInvoiced) {
+    // Sales Order complete-and-invoice already deducted inventory & credited sol.qty_delivered once.
+    return;
+  }
+
+  const linesRes = await tx.query<any>(
+    `SELECT * FROM delivery_note_lines WHERE company_id = $1 AND delivery_note_id = $2 ORDER BY id ASC FOR UPDATE`,
+    [companyId, deliveryNoteId]
+  );
+  const touchedSoIds = new Set<number>();
+  for (const line of linesRes.rows) {
+    const solId = line.sales_order_line_id == null ? null : Number(line.sales_order_line_id);
+    if (solId == null) continue;
+    const qty = Number(line.quantity_dispatched);
+    if (!Number.isFinite(qty) || qty <= 0) continue;
+
+    const solRes = await tx.query<any>(
+      `SELECT sol.*, so.status AS so_status
+         FROM sales_order_lines sol
+         JOIN sales_orders so ON so.company_id = sol.company_id AND so.id = sol.sales_order_id
+        WHERE sol.company_id = $1 AND sol.id = $2
+        FOR UPDATE`,
+      [companyId, solId]
+    );
+    if (solRes.rows.length === 0) throw new AccountingError(404, `Sales order line ${solId} not found`, 'SO_LINE_NOT_FOUND');
+    const sol = solRes.rows[0];
+    touchedSoIds.add(Number(sol.sales_order_id));
+
+    const ordered = Math.max(0, Number(sol.quantity) - Number(sol.qty_cancelled ?? 0));
+    const delivered = Number(sol.qty_delivered);
+    const remainingToRecord = Math.max(0, ordered - delivered);
+    if (remainingToRecord <= 1e-9) {
+      // Already fulfilled (e.g. SO completed/invoiced prior to physical POD capture)
+      continue;
+    }
+    if (qty > remainingToRecord + 1e-9) {
+      throw new AccountingError(
+        409,
+        `Over-delivery on sales order line ${solId}: delivered ${delivered}+${qty} > ordered ${ordered}`,
+        'OVER_DELIVERY'
+      );
+    }
+
+    // Stock consumption on delivery confirmation
+    if (sol.fulfillment_type === 'stock' && sol.item_id != null) {
+      let remainingToConsume = qty;
+      const resRes = await tx.query<any>(
+        `SELECT * FROM stock_reservations
+          WHERE company_id = $1 AND sales_order_line_id = $2 AND status IN ('active','partially_consumed')
+          ORDER BY id ASC FOR UPDATE`,
+        [companyId, solId]
+      );
+      for (const r of resRes.rows) {
+        if (remainingToConsume <= 1e-9) break;
+        const reserved = Number(r.quantity_reserved);
+        const released = Number(r.quantity_released);
+        const consumed = Number(r.quantity_consumed);
+        const availableToConsume = reserved - released - consumed;
+        if (availableToConsume <= 1e-9) continue;
+        const take = Math.min(availableToConsume, remainingToConsume);
+
+        const itemRes = await tx.query<any>(
+          `SELECT id, on_hand::text, COALESCE(reserved_qty,0)::text AS reserved_qty
+             FROM inventory_items WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+          [companyId, Number(r.item_id)]
+        );
+        if (itemRes.rows.length === 0) throw new AccountingError(404, `Inventory item ${r.item_id} not found`, 'ITEM_NOT_FOUND');
+        const item = itemRes.rows[0];
+        const nextOnHand = Number(item.on_hand) - take;
+        const nextReserved = Math.max(0, Number(item.reserved_qty) - take);
+        if (nextOnHand < -1e-9) throw new AccountingError(409, 'Delivery would make stock negative', 'NEGATIVE_STOCK');
+        await tx.query(
+          `UPDATE inventory_items SET on_hand = $3::NUMERIC(19,6), reserved_qty = $4::NUMERIC(19,6) WHERE company_id = $1 AND id = $2`,
+          [companyId, Number(r.item_id), nextOnHand.toFixed(6), nextReserved.toFixed(6)]
+        );
+        if (r.variant_id != null) {
+          const vRes = await tx.query<any>(
+            `SELECT id, on_hand::text, COALESCE(reserved_qty,0)::text AS reserved_qty
+               FROM item_variants WHERE company_id = $1 AND id = $2 AND item_id = $3 FOR UPDATE`,
+            [companyId, Number(r.variant_id), Number(r.item_id)]
+          );
+          if (vRes.rows.length > 0) {
+            const v = vRes.rows[0];
+            const vNextOnHand = Number(v.on_hand) - take;
+            const vNextReserved = Math.max(0, Number(v.reserved_qty) - take);
+            if (vNextOnHand < -1e-9) throw new AccountingError(409, 'Delivery would make variant stock negative', 'NEGATIVE_STOCK');
+            await tx.query(
+              `UPDATE item_variants SET on_hand = $4::NUMERIC(19,6), reserved_qty = $5::NUMERIC(19,6) WHERE company_id = $1 AND item_id = $2 AND id = $3`,
+              [companyId, Number(r.item_id), Number(r.variant_id), vNextOnHand.toFixed(6), vNextReserved.toFixed(6)]
+            );
+          }
+        }
+
+        const newConsumed = consumed + take;
+        const newStatus = newConsumed + released >= reserved - 1e-9 ? 'consumed' : 'partially_consumed';
+        await tx.query(
+          `UPDATE stock_reservations
+              SET quantity_consumed = $3::NUMERIC(19,6), status = $4, consumed_at = NOW(), updated_at = NOW()
+            WHERE company_id = $1 AND id = $2`,
+          [companyId, Number(r.id), newConsumed.toFixed(6), newStatus]
+        );
+        remainingToConsume -= take;
+      }
+      if (remainingToConsume > 1e-9) {
+        const itemRes = await tx.query<any>(
+          `SELECT id, on_hand::text, COALESCE(reserved_qty,0)::text AS reserved_qty FROM inventory_items WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+          [companyId, Number(sol.item_id)]
+        );
+        if (itemRes.rows.length > 0) {
+          const item = itemRes.rows[0];
+          const nextOnHand = Number(item.on_hand) - remainingToConsume;
+          if (nextOnHand < -1e-9) throw new AccountingError(409, 'Insufficient stock to deliver unreserved quantity', 'INSUFFICIENT_STOCK');
+          await tx.query(
+            `UPDATE inventory_items SET on_hand = $3::NUMERIC(19,6) WHERE company_id = $1 AND id = $2`,
+            [companyId, Number(sol.item_id), nextOnHand.toFixed(6)]
+          );
+        }
+      }
+    }
+
+    const newDelivered = delivered + qty;
+    const newStatus = newDelivered >= ordered - 1e-9 ? 'delivered' : 'partially_delivered';
+    await tx.query(
+      `UPDATE sales_order_lines SET qty_delivered = $3::NUMERIC(19,6), status = $4, updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, solId, newDelivered.toFixed(6), newStatus]
+    );
+
+    if (line.work_order_id != null) {
+      const woId = Number(line.work_order_id);
+      const woRes = await tx.query<any>(
+        `SELECT quantity_ordered::text, quantity_delivered::text FROM work_orders WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+        [companyId, woId]
+      );
+      if (woRes.rows.length > 0) {
+        const wo = woRes.rows[0];
+        const woDelivered = Number(wo.quantity_delivered) + qty;
+        const woOrdered = Number(wo.quantity_ordered);
+        if (woDelivered <= woOrdered + 1e-9) {
+          const woStatus = woDelivered >= woOrdered - 1e-9 ? 'delivered' : 'partially_delivered';
+          await tx.query(
+            `UPDATE work_orders SET quantity_delivered = $3::NUMERIC(19,6), status = $4, updated_at = NOW() WHERE company_id = $1 AND id = $2`,
+            [companyId, woId, woDelivered.toFixed(6), woStatus]
+          );
+        }
+      }
+    }
+  }
+
+  for (const soId of touchedSoIds) {
+    const agg = await tx.query<any>(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE status = 'delivered')::int AS delivered,
+              COUNT(*) FILTER (WHERE status IN ('partially_delivered','delivered'))::int AS any_delivered
+         FROM sales_order_lines WHERE company_id = $1 AND sales_order_id = $2`,
+      [companyId, soId]
+    );
+    const a = agg.rows[0];
+    const nextStatus = a.delivered === a.total && a.total > 0 ? 'fulfilled' : a.any_delivered > 0 ? 'partially_fulfilled' : null;
+    if (nextStatus) {
+      await tx.query(
+        `UPDATE sales_orders SET status = $3, updated_at = NOW() WHERE company_id = $1 AND id = $2 AND status NOT IN ('cancelled','closed')`,
+        [companyId, soId, nextStatus]
+      );
+    }
+  }
+
+  if (touchedSoIds.size > 0) {
+    await writeAuditLog(tx, {
+      companyId,
+      actorUserId: actor?.userId,
+      actorUsername: actor?.username,
+      action: 'DELIVERY_FULFILLMENT_APPLIED',
+      tableName: 'delivery_notes',
+      recordId: deliveryNoteId,
+      newValues: { salesOrderIds: Array.from(touchedSoIds) },
+    });
+  }
+}
+
+export async function markDelivered(
+  tx: Transaction,
+  companyId: number,
+  id: number,
+  input: {
+    recipientName?: string;
+    signatureDataUrl?: string;
+    photoDataUrl?: string | null;
+    remarks?: string | null;
+    notes?: string | null;
+    deliveredAt?: string | null;
+    gps?: GpsReadingInput | null;
+    gpsException?: boolean;
+    exceptionReason?: string | null;
+    deviceInfo?: string | null;
+    clientOpId?: string | null;
+  },
+  actor?: ActorContext
+): Promise<DeliveryNote> {
+  // Idempotent replay check when clientOpId matches already-committed POD
+  if (input.clientOpId) {
+    const existingOp = await tx.query<{ delivery_note_id: number }>(
+      `SELECT delivery_note_id FROM delivery_proofs WHERE company_id = $1 AND client_op_id = $2 LIMIT 1`,
+      [companyId, input.clientOpId]
+    );
+    if (existingOp.rows.length > 0) {
+      return getDeliveryNote(tx, companyId, Number(existingOp.rows[0].delivery_note_id));
+    }
+  }
+
+  const check = await tx.query<any>(
+    `SELECT * FROM delivery_notes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, id]
+  );
+  if (!check.rows.length) throw new AccountingError(404, 'Delivery note not found', 'NOT_FOUND');
+  const current = check.rows[0];
+
+  if (current.status === 'delivered') {
+    throw new AccountingError(
+      409,
+      `Delivery note ${current.delivery_number} already has a confirmed Proof of Delivery and is locked`,
+      'DUPLICATE_POD_CONFIRMATION'
+    );
+  }
+  if (current.status !== 'in_transit') {
+    throw new AccountingError(
+      422,
+      `Cannot confirm delivery: delivery note is '${current.status}', expected 'in_transit'`,
+      'INVALID_STATUS'
+    );
+  }
+
+  const existingProof = await tx.query<{ id: number }>(
+    `SELECT id FROM delivery_proofs WHERE company_id = $1 AND delivery_note_id = $2 LIMIT 1`,
+    [companyId, id]
+  );
+  if (existingProof.rows.length > 0) {
+    throw new AccountingError(409, 'Proof of Delivery already exists for this delivery note', 'DUPLICATE_POD_CONFIRMATION');
+  }
+
+  const recipientName = String(input.recipientName || '').trim();
+  if (recipientName.length < 2) {
+    throw new AccountingError(400, "Recipient's full name is required", 'POD_RECIPIENT_REQUIRED');
+  }
+
+  const signatureDataUrl = validateSignatureDataUrl(input.signatureDataUrl);
+  const photoDataUrl = validatePhotoDataUrl(input.photoDataUrl);
+  const remarks = (input.remarks ?? input.notes)?.trim() || null;
+  const deliveredAt = normalizeTimestamp(input.deliveredAt, new Date().toISOString());
+
+  let confirmationMode: 'standard' | 'gps_exception' = 'standard';
+  let gpsValidated: ReturnType<typeof validateGpsCoords> | null = null;
+  let exceptionReason: string | null = null;
+  let exceptionAuthorizedBy: number | null = null;
+
+  if (input.gpsException) {
+    if (actor?.role && !hasPermission(actor.role, 'delivery:override_gps')) {
+      throw new AccountingError(
+        403,
+        'Your role is not authorised to confirm delivery without live GPS coordinates',
+        'GPS_EXCEPTION_UNAUTHORIZED'
+      );
+    }
+    const excReason = String(input.exceptionReason || '').trim();
+    if (excReason.length < 5) {
+      throw new AccountingError(
+        400,
+        'Mandatory explanation (min 5 characters) is required for a GPS exception override',
+        'GPS_EXCEPTION_REASON_REQUIRED'
+      );
+    }
+    confirmationMode = 'gps_exception';
+    exceptionReason = excReason;
+    exceptionAuthorizedBy = actor?.userId ?? null;
+  } else {
+    gpsValidated = validateGpsCoords(input.gps);
+  }
+
+  // Pull most recent dispatch GPS (distinct from delivery confirmation GPS) if recorded
+  const dispatchGpsRes = await tx.query<any>(
+    `SELECT latitude, longitude, accuracy_meters
+       FROM delivery_gps_logs
+      WHERE company_id = $1 AND delivery_note_id = $2 AND event_type = 'dispatch'
+      ORDER BY captured_at DESC, id DESC
+      LIMIT 1`,
+    [companyId, id]
+  );
+  const dispatchGpsRow = dispatchGpsRes.rows[0] ?? null;
+
+  await applySalesOrderFulfillmentForDelivery(tx, companyId, id, current.invoice_id != null, actor);
+
+  await tx.query(
+    `INSERT INTO delivery_proofs (
+       company_id, delivery_note_id, recipient_name, signature_data_url, photo_data_url, remarks,
+       gps_latitude, gps_longitude, gps_accuracy_meters, gps_captured_at,
+       dispatch_gps_latitude, dispatch_gps_longitude, dispatch_gps_accuracy_meters,
+       device_info, delivered_at, driver_id, driver_name, vehicle_reg,
+       confirmed_by_user_id, confirmed_by_username,
+       confirmation_mode, exception_reason, exception_authorized_by, client_op_id
+     ) VALUES (
+       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz,
+       $11,$12,$13,$14,$15::timestamptz,$16,$17,$18,$19,$20,$21,$22,$23,$24
+     )`,
+    [
+      companyId,
+      id,
+      recipientName,
+      signatureDataUrl,
+      photoDataUrl,
+      remarks,
+      gpsValidated?.latitude ?? null,
+      gpsValidated?.longitude ?? null,
+      gpsValidated?.accuracyMeters ?? null,
+      gpsValidated?.capturedAt ?? null,
+      dispatchGpsRow?.latitude ?? null,
+      dispatchGpsRow?.longitude ?? null,
+      dispatchGpsRow?.accuracy_meters ?? null,
+      input.deviceInfo?.slice(0, 240) || null,
+      deliveredAt,
+      current.assigned_driver_id ?? null,
+      current.driver_name ?? null,
+      current.vehicle_reg ?? null,
+      actor?.userId ?? null,
+      actor?.username ?? null,
+      confirmationMode,
+      exceptionReason,
+      exceptionAuthorizedBy,
+      input.clientOpId ?? null,
+    ]
+  );
+
+  if (gpsValidated) {
+    await tx.query(
+      `INSERT INTO delivery_gps_logs (
+         company_id, delivery_note_id, event_type, latitude, longitude, accuracy_meters,
+         captured_at, driver_id, device_info, recorded_by, client_op_id
+       ) VALUES ($1, $2, 'confirmation', $3, $4, $5, $6::timestamptz, $7, $8, $9, $10)
+       ON CONFLICT (company_id, client_op_id) WHERE client_op_id IS NOT NULL DO NOTHING`,
+      [
+        companyId,
+        id,
+        gpsValidated.latitude,
+        gpsValidated.longitude,
+        gpsValidated.accuracyMeters,
+        gpsValidated.capturedAt,
+        current.assigned_driver_id ?? null,
+        input.deviceInfo?.slice(0, 240) || null,
+        actor?.userId ?? null,
+        input.clientOpId ? `${input.clientOpId}:confirm_gps` : null,
+      ]
+    );
+  }
+
+  await tx.query(
+    `UPDATE delivery_notes
+        SET status = 'delivered',
+            delivered_at = $3::timestamptz,
+            recipient_name = $4,
+            notes = COALESCE($5, notes),
+            delivered_by = $6,
+            sync_status = 'synced',
+            last_client_op_id = COALESCE($7, last_client_op_id)
+      WHERE company_id = $1 AND id = $2`,
+    [
+      companyId,
+      id,
+      deliveredAt,
+      recipientName,
+      remarks,
+      actor?.userId ?? null,
+      input.clientOpId ?? null,
+    ]
+  );
+
+  await insertStatusHistory(tx, {
+    companyId,
+    deliveryNoteId: id,
+    fromStatus: 'in_transit',
+    toStatus: 'delivered',
+    eventType: 'delivered',
+    actor,
+    reason:
+      confirmationMode === 'gps_exception'
+        ? `Delivered to ${recipientName} (GPS exception: ${exceptionReason})`
+        : `Delivered to ${recipientName}`,
+    metadata: {
+      recipientName,
+      deliveredAt,
+      confirmationMode,
+      exceptionReason,
+      gps: gpsValidated,
+      hasPhoto: Boolean(photoDataUrl),
+    },
+    occurredAt: deliveredAt,
+  });
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor?.userId,
+    actorUsername: actor?.username,
+    action: confirmationMode === 'gps_exception' ? 'DELIVERY_POD_CONFIRMED_GPS_EXCEPTION' : 'DELIVERY_POD_CONFIRMED',
+    tableName: 'delivery_notes',
+    recordId: id,
+    oldValues: { status: 'in_transit' },
+    newValues: {
+      status: 'delivered',
+      recipientName,
+      deliveredAt,
+      confirmationMode,
+      exceptionReason,
+      gps: gpsValidated,
+      clientOpId: input.clientOpId ?? null,
+    },
+  });
+
+  return getDeliveryNote(tx, companyId, id);
+}
+
+export async function cancelDeliveryNote(
+  tx: Transaction,
+  companyId: number,
+  id: number,
+  input: { reason?: string | null; clientOpId?: string | null } = {},
+  actor?: ActorContext
+): Promise<DeliveryNote> {
+  const check = await tx.query<any>(
+    `SELECT status, delivery_number FROM delivery_notes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, id]
+  );
+  if (!check.rows.length) throw new AccountingError(404, 'Delivery note not found', 'NOT_FOUND');
+  const current = check.rows[0];
+
+  if (!['prepared', 'in_transit'].includes(current.status)) {
+    throw new AccountingError(
+      422,
+      `Cannot cancel: delivery note is '${current.status}'`,
+      'INVALID_STATUS'
+    );
+  }
+
+  if (current.status === 'in_transit' && actor?.role && !hasPermission(actor.role, 'delivery:cancel_in_transit')) {
+    throw new AccountingError(
+      403,
+      'Your role is not authorised to cancel an in-transit delivery',
+      'IN_TRANSIT_CANCEL_UNAUTHORIZED'
+    );
+  }
+
+  const reason = String(input.reason || '').trim();
+  if (reason.length < 3) {
+    throw new AccountingError(
+      400,
+      'Cancellation reason is required (min 3 characters)',
+      'CANCELLATION_REASON_REQUIRED'
+    );
+  }
+
+  await tx.query(
+    `UPDATE delivery_notes
+        SET status = 'cancelled',
+            cancelled_at = NOW(),
+            cancelled_by = $3,
+            cancellation_reason = $4,
+            last_client_op_id = COALESCE($5, last_client_op_id)
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, id, actor?.userId ?? null, reason, input.clientOpId ?? null]
+  );
+
+  await insertStatusHistory(tx, {
+    companyId,
+    deliveryNoteId: id,
+    fromStatus: current.status,
+    toStatus: 'cancelled',
+    eventType: 'cancelled',
+    actor,
+    reason,
+    metadata: { priorStatus: current.status },
+  });
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor?.userId,
+    actorUsername: actor?.username,
+    action: 'DELIVERY_NOTE_CANCELLED',
+    tableName: 'delivery_notes',
+    recordId: id,
+    oldValues: { status: current.status },
+    newValues: { status: 'cancelled', cancellationReason: reason },
+  });
+
+  return getDeliveryNote(tx, companyId, id);
+}

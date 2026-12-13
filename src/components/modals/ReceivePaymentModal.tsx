@@ -1,0 +1,849 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useAccounting } from '../../context/AccountingContext';
+import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
+import { commercialApi, ApiInvoice, ApiCustomer } from '../../services/commercialApi';
+import { accountingApi, ApiAccount } from '../../services/accountingApi';
+import { CheckCircle2, Save, Receipt, CreditCard, Landmark, X, Banknote, Smartphone } from 'lucide-react';
+import { ModalHeader, ModalShell, InlineAlert } from '../common/ui';
+import { AiAssistPanel } from '../ai/AiAssistPanel';
+import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
+
+export const ReceivePaymentModal: React.FC = () => {
+  const { isReceivePaymentOpen, setIsReceivePaymentOpen, companyProfile, triggerShortcutNotice, showTransactionSuccess, printingContracts } = useAccounting();
+  const baseCurrency = companyProfile.currency || 'K';
+
+  const [customers, setCustomers] = useState<ApiCustomer[]>([]);
+  const [invoices, setInvoices] = useState<ApiInvoice[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<ApiAccount[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
+  const {
+    branches: customerBranches,
+    branchId: selectedBranchId,
+    setBranchId: setSelectedBranchId,
+    selectedBranch,
+    loading: branchesLoading,
+  } = useCustomerBranches(isReceivePaymentOpen ? selectedCustomerId : '');
+  const [mode, setMode] = useState<'invoices' | 'wallet'>('invoices');
+  const [wallets, setWallets] = useState<any[]>([]);
+  const [walletAmount, setWalletAmount] = useState<number>(0);
+  const [walletTxns, setWalletTxns] = useState<any[]>([]);
+  const [walletRecon, setWalletRecon] = useState<any[]>([]);
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [walletAction, setWalletAction] = useState<'refund' | 'apply_invoice' | 'allocate_contract' | null>(null);
+  const [walletActionAmount, setWalletActionAmount] = useState<string>('');
+  const [walletActionTargetId, setWalletActionTargetId] = useState<string>('');
+  const [walletActionError, setWalletActionError] = useState<string | null>(null);
+  const [allocations, setAllocations] = useState<Record<string, { checked: boolean; amount: number }>>({});
+  const [amountPaid, setAmountPaid] = useState<number>(0);
+  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [paymentMethod, setPaymentMethod] = useState<'Check' | 'Credit Card' | 'Cash' | 'ACH / Wire' | 'Mobile Money'>('Cash');
+  const [referenceNumber, setReferenceNumber] = useState('');
+  const [depositToAccountId, setDepositToAccountId] = useState<string>('');
+  const [memo, setMemo] = useState('');
+  const idemRef = useRef('');
+
+  useEffect(() => {
+    if (!isReceivePaymentOpen) return;
+    idemRef.current = `custpay-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    setLoading(true);
+    setError(null);
+    setSelectedCustomerId('');
+    setMode('invoices');
+    setWalletAmount(0);
+    setWalletAction(null);
+    setWalletActionError(null);
+    setAmountPaid(0);
+    setAllocations({});
+    Promise.all([
+      commercialApi.listCustomers().catch(() => [] as ApiCustomer[]),
+      commercialApi.listInvoices().catch(() => [] as ApiInvoice[]),
+      accountingApi.listAccounts(true).catch(() => [] as ApiAccount[]),
+      commercialApi.listWallets().catch(() => [] as any[]),
+    ]).then(([custs, invs, accts, wals]) => {
+      setCustomers(custs);
+      setInvoices(invs.filter(i => i.status !== 'voided' && !i.isSalesReceipt && (i.balanceDue || 0) > 0));
+      setWallets(wals || []);
+      const banks = accts.filter(a => a.account_type === 'Bank' || a.account_type === 'OtherCurrentAsset');
+      setBankAccounts(banks);
+      if (banks.length) setDepositToAccountId(String(banks[0].id));
+      setLoading(false);
+    }).catch(err => { setError(err?.message || 'Failed to load data'); setLoading(false); });
+  }, [isReceivePaymentOpen]);
+
+  const openInvoices = invoices;
+  const customerInvoices = useMemo(
+    () => openInvoices.filter(i => String(i.customerId) === selectedCustomerId),
+    [openInvoices, selectedCustomerId]
+  );
+  const customerContracts = useMemo(
+    () =>
+      (printingContracts || []).filter(
+        c =>
+          String(c.schoolCustomerId) === selectedCustomerId &&
+          !['cancelled', 'voided', 'completed'].includes(String(c.status || '').toLowerCase())
+      ),
+    [printingContracts, selectedCustomerId]
+  );
+  const selectedCustomer = customers.find(c => String(c.id) === selectedCustomerId) || null;
+
+  // Display currency: the selected customer's invoices share a currency in the
+  // common case; fall back to base.
+  const displayCurrency = customerInvoices[0]?.currencyCode || baseCurrency;
+  const displaySymbol = getCurrencySymbol(displayCurrency);
+
+  const invoiceBalance = (inv: ApiInvoice) =>
+    inv.currencyCode && inv.currencyCode !== baseCurrency
+      ? Number(inv.foreignBalanceDue ?? inv.balanceDue ?? 0)
+      : Number(inv.balanceDue || 0);
+
+  const totalAllocated = Object.values(allocations).reduce(
+    (s, a) => s + (a.checked ? Number(a.amount) || 0 : 0),
+    0
+  );
+  const checkedCount = Object.values(allocations).filter(a => a.checked).length;
+
+  const handleCustomerChange = (id: string) => {
+    setSelectedCustomerId(id);
+    // Auto-allocate: tick all of this customer's open invoices at full balance.
+    const next: Record<string, { checked: boolean; amount: number }> = {};
+    let total = 0;
+    if (id) {
+      for (const inv of openInvoices.filter(i => String(i.customerId) === id)) {
+        const bal = invoiceBalance(inv);
+        next[String(inv.id)] = { checked: true, amount: bal };
+        total += bal;
+      }
+    }
+    setAllocations(next);
+    setAmountPaid(Number(total.toFixed(2)));
+  };
+
+  const toggleInvoice = (inv: ApiInvoice) => {
+    const key = String(inv.id);
+    setAllocations(prev => {
+      const cur = prev[key];
+      if (cur?.checked) {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return { ...prev, [key]: { checked: true, amount: invoiceBalance(inv) } };
+    });
+  };
+
+  const setAllocAmount = (invId: string | number, amount: number) =>
+    setAllocations(prev => ({ ...prev, [String(invId)]: { checked: true, amount } }));
+
+  const selectAll = () => {
+    const next: Record<string, { checked: boolean; amount: number }> = {};
+    let total = 0;
+    for (const inv of customerInvoices) {
+      const bal = invoiceBalance(inv);
+      next[String(inv.id)] = { checked: true, amount: bal };
+      total += bal;
+    }
+    setAllocations(next);
+    setAmountPaid(Number(total.toFixed(2)));
+  };
+  const clearAll = () => { setAllocations({}); setAmountPaid(0); };
+
+  const autoAllocate = () => {
+    let remaining = Math.max(0, Number(amountPaid) || 0);
+    const next: Record<string, { checked: boolean; amount: number }> = {};
+    for (const inv of customerInvoices) {
+      if (remaining <= 0) break;
+      const bal = invoiceBalance(inv);
+      const applied = Math.min(bal, remaining);
+      if (applied > 0) {
+        next[String(inv.id)] = { checked: true, amount: Number(applied.toFixed(2)) };
+        remaining = Number((remaining - applied).toFixed(2));
+      }
+    }
+    setAllocations(next);
+  };
+  const customerWallet = wallets.find(w => String(w.customer_id ?? w.customerId) === selectedCustomerId) || null;
+  const walletId = customerWallet ? Number(customerWallet.id) : null;
+
+  useEffect(() => {
+    if (mode !== 'wallet' || !walletId) {
+      setWalletTxns([]);
+      setWalletRecon([]);
+      return;
+    }
+    let cancelled = false;
+    commercialApi.getWalletTransactions(walletId).then(d => { if (!cancelled) setWalletTxns(d.transactions || []); }).catch(() => {});
+    commercialApi.getWalletReconciliation(walletId).then(items => { if (!cancelled) setWalletRecon(items || []); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [mode, walletId]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mode === 'wallet') {
+      if (!selectedCustomerId || !walletId || walletAmount <= 0) return;
+      setSubmitting(true);
+      setError(null);
+      try {
+        await commercialApi.depositToWallet(walletId, {
+          customerId: Number(selectedCustomerId),
+          ...(selectedBranch ? { branchId: selectedBranch.id, branchName: selectedBranch.branchName } : {}),
+          amount: String(walletAmount),
+          bankAccountId: Number(depositToAccountId),
+          currencyCode: baseCurrency,
+          txnDate: date,
+          referenceNumber: referenceNumber || undefined,
+          memo: withBranchNote(memo, selectedBranch),
+          idempotencyKey: idemRef.current,
+        } as any);
+        const amtStr = formatCurrency(walletAmount, baseCurrency);
+        triggerShortcutNotice?.(`Added ${amtStr} to customer wallet`);
+        showTransactionSuccess?.({
+          title: 'Wallet Deposit Recorded Successfully',
+          subtitle: 'Customer prepaid balance and General Ledger updated.',
+          documentType: 'Wallet Deposit',
+          documentNumber: referenceNumber || `WAL-${walletId}`,
+          amountLabel: amtStr,
+          statusLabel: 'Posted',
+          details: [
+            { label: 'Customer', value: selectedCustomer?.companyName || '—', emphasis: true },
+            ...(selectedBranch ? [{ label: 'Branch', value: selectedBranch.branchName }] : []),
+            { label: 'Date', value: date, mono: true },
+            ...(referenceNumber ? [{ label: 'Reference', value: referenceNumber, mono: true }] : []),
+            ...(memo ? [{ label: 'Memo', value: memo }] : []),
+          ],
+        });
+        setIsReceivePaymentOpen(false);
+      } catch (err: any) {
+        setError(err?.message || 'Wallet deposit failed');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+    if (!selectedCustomerId || totalAllocated <= 0 || checkedCount === 0) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const lines = customerInvoices
+        .filter(inv => allocations[String(inv.id)]?.checked)
+        .map(inv => ({ invoiceId: inv.id, amount: String(allocations[String(inv.id)].amount) }));
+      const pmt = await commercialApi.recordPayment({
+        customerId: Number(selectedCustomerId),
+        ...(selectedBranch ? { branchId: selectedBranch.id, branchName: selectedBranch.branchName } : {}),
+        paymentDate: date,
+        paymentMethod,
+        depositToAccountId: depositToAccountId ? Number(depositToAccountId) : undefined,
+        referenceNumber: referenceNumber || undefined,
+        currencyCode: displayCurrency,
+        exchangeRate: customerInvoices[0]?.exchangeRate || 1,
+        amount: String(totalAllocated),
+        memo: withBranchNote(memo, selectedBranch),
+        idempotencyKey: idemRef.current,
+        allocations: lines,
+      } as any, idemRef.current);
+      if ((pmt as any)?.approvalRequired) {
+        setError((pmt as any).message || 'This payment requires approval before it is posted.');
+        return;
+      }
+      const pmtAmt = formatCurrency(totalAllocated, displayCurrency);
+      triggerShortcutNotice?.(`Recorded payment ${pmt.paymentNumber} & updated General Ledger`);
+      showTransactionSuccess?.({
+        title: 'Payment Receipt Recorded Successfully',
+        subtitle: 'Applied to selected invoices and posted to the General Ledger.',
+        documentType: 'Payment Receipt',
+        documentNumber: pmt.paymentNumber,
+        amountLabel: pmtAmt,
+        statusLabel: 'Received',
+        details: [
+          { label: 'Customer', value: selectedCustomer?.companyName || '—', emphasis: true },
+          ...(selectedBranch ? [{ label: 'Branch', value: selectedBranch.branchName }] : []),
+          { label: 'Payment Date', value: date, mono: true },
+          { label: 'Payment Method', value: paymentMethod },
+          { label: 'Invoices Covered', value: `${lines.length} invoice${lines.length === 1 ? '' : 's'}` },
+          ...(referenceNumber ? [{ label: 'Reference', value: referenceNumber, mono: true }] : []),
+        ],
+        sendPayload: {
+          documentType: 'Payment Receipt',
+          documentNumber: pmt.paymentNumber,
+          documentKind: 'payment_receipt',
+          documentId: pmt.id,
+          customerId: Number(selectedCustomerId),
+          sourceModule: 'receive_payment_modal',
+          recipientName: selectedCustomer?.companyName,
+          recipientEmail: selectedCustomer?.email || undefined,
+          recipientPhone: selectedCustomer?.phone || undefined,
+          amountLabel: pmtAmt,
+          statusLabel: 'Received',
+          dateLabel: date,
+        },
+      });
+      setIsReceivePaymentOpen(false);
+    } catch (err: any) {
+      setError(err?.message || 'Payment failed');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const close = () => setIsReceivePaymentOpen(false);
+  const canSubmit = mode === 'wallet'
+    ? !!selectedCustomerId && !!walletId && walletAmount > 0 && !!depositToAccountId
+    : !!selectedCustomerId && totalAllocated > 0 && checkedCount > 0;
+
+  const toWallet = Math.max(0, Number((amountPaid - totalAllocated).toFixed(2)));
+
+  return (
+    <ModalShell open={isReceivePaymentOpen} onClose={close} size="3xl" titleId="payment-modal-title" className="!max-w-[920px]">
+      <ModalHeader
+        title="Receive Customer Payment"
+        subtitle="Choose a customer, then tick the invoices this payment covers"
+        icon={<Banknote className="h-4 w-4" />}
+        onClose={close}
+        titleId="payment-modal-title"
+      />
+
+      <form id="payment-form" onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+        {loading ? (
+          <div className="flex items-center justify-center gap-2 py-12 text-caption text-slate-500">
+            <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" /></svg>
+            Loading payment data...
+          </div>
+        ) : !loading && mode === 'invoices' && openInvoices.length === 0 ? (
+          <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
+            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400"><CheckCircle2 className="h-5 w-5" /></div>
+            <div className="text-body font-semibold text-slate-800 dark:text-slate-100">No open invoices</div>
+            <p className="mt-1 max-w-sm text-caption text-slate-500 dark:text-slate-400">All customer invoices are paid or voided. Create a new invoice first.</p>
+          </div>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto p-5">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="space-y-3">
+              <div>
+                <label className="app-label">Receipt mode</label>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMode('invoices')}
+                    className={`rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors ${
+                      mode === 'invoices'
+                        ? 'bg-brand-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-white/[0.06] dark:text-slate-300'
+                    }`}
+                  >
+                    Apply to invoices
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('wallet')}
+                    className={`rounded-lg px-3 py-1.5 text-caption font-semibold transition-colors ${
+                      mode === 'wallet'
+                        ? 'bg-brand-600 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-white/[0.06] dark:text-slate-300'
+                    }`}
+                  >
+                    Add to wallet
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="app-label">Customer <span className="text-rose-600">*</span></label>
+                <select value={selectedCustomerId} onChange={e => handleCustomerChange(e.target.value)} className="app-input" required>
+                  <option value="">-- Select a customer --</option>
+                  {customers.map(c => <option key={c.id} value={c.id}>{c.companyName || c.name} ({openInvoices.filter(i => String(i.customerId) === String(c.id)).length} open)</option>)}
+                </select>
+              </div>
+
+              <CustomerBranchSelect
+                id="payment-customer-branch"
+                label="Branch / Sub-branch"
+                branches={customerBranches}
+                value={selectedBranchId}
+                onChange={setSelectedBranchId}
+                loading={branchesLoading}
+              />
+
+              {mode === 'wallet' ? (
+                <div>
+                  <label className="app-label">Amount to add ({baseCurrency}) <span className="text-rose-600">*</span></label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-caption font-semibold text-brand-600">{getCurrencySymbol(baseCurrency)}</span>
+                    <input type="number" min="0.01" step="0.01" value={walletAmount} onChange={e => setWalletAmount(parseFloat(e.target.value) || 0)} className="app-input app-input-mono pl-8 text-right font-semibold" required />
+                  </div>
+                  <p className="mt-1 text-2xs text-slate-500 dark:text-slate-400">{walletId ? 'Credits the customer wallet.' : 'No wallet for this customer.'}</p>
+                </div>
+              ) : (
+                <div>
+                  <label className="app-label">Amount paid <span className="text-rose-600">*</span></label>
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-caption font-semibold text-brand-600">{displaySymbol}</span>
+                      <input type="number" min="0" step="0.01" value={amountPaid || ''} onChange={e => setAmountPaid(parseFloat(e.target.value) || 0)} placeholder="0.00" className="app-input app-input-mono pl-8 text-right font-semibold" />
+                    </div>
+                    <button type="button" onClick={autoAllocate} className="btn btn-secondary shrink-0 text-caption">Auto-allocate</button>
+                  </div>
+                  {amountPaid > 0 && totalAllocated !== amountPaid && (
+                    <p className="mt-1 text-2xs text-amber-700 dark:text-amber-400">
+                      {totalAllocated < amountPaid
+                        ? `Unallocated ${formatCurrency(toWallet, displayCurrency)} will remain unapplied.`
+                        : 'Allocated exceeds amount paid.'}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="app-label">Payment date <span className="text-rose-600">*</span></label>
+                  <input type="date" value={date} onChange={e => setDate(e.target.value)} className="app-input" required />
+                </div>
+                <div>
+                  <label className="app-label">Deposit to account <span className="text-rose-600">*</span></label>
+                  <select value={depositToAccountId} onChange={e => setDepositToAccountId(e.target.value)} className="app-input" required>
+                    {bankAccounts.map(acc => <option key={acc.id} value={acc.id}>{acc.code} — {acc.name}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="app-label">Method</label>
+                  <select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value as typeof paymentMethod)} className="app-input">
+                    <option value="Cash">Cash</option>
+                    <option value="Check">Check</option>
+                    <option value="ACH / Wire">ACH / Wire</option>
+                    <option value="Credit Card">Credit card</option>
+                    <option value="Mobile Money">Mobile money</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="app-label">Reference</label>
+                  <input type="text" value={referenceNumber} onChange={e => setReferenceNumber(e.target.value)} placeholder="e.g. CHK-9921" className="app-input" />
+                </div>
+              </div>
+
+              <div>
+                <label className="app-label">Memo</label>
+                <input type="text" value={memo} onChange={e => setMemo(e.target.value)} placeholder="Optional note for this receipt" className="app-input" />
+              </div>
+
+              <AiAssistPanel context={`Customer: ${selectedCustomer?.companyName || '—'} · Allocated: ${formatCurrency(totalAllocated, displayCurrency)}`} suggestions={['How much does this customer owe?', 'Is this invoice overdue?']} />
+            </div>
+
+            <div className="modal-paper space-y-2.5 p-3.5 text-caption lg:sticky lg:top-0 lg:self-start">
+              <div className="modal-section-title">
+                <span>{mode === 'wallet' ? 'Customer wallet preview' : 'Allocation & receipt preview'}</span>
+              </div>
+              {mode === 'wallet' ? (
+                <>
+                  <div>
+                    {!selectedCustomerId ? (
+                      <p className="text-sm leading-relaxed text-slate-500 dark:text-slate-400">Select a customer to add funds.</p>
+                    ) : !walletId ? (
+                      <p className="text-sm leading-relaxed text-amber-700 dark:text-amber-300">This customer has no wallet yet. Create one first (e.g. via a printing contract or wallet setup), then deposit here.</p>
+                    ) : (
+                      <div className="space-y-2 text-sm">
+                        <div className="flex justify-between"><span className="text-slate-500 dark:text-slate-400">Wallet</span><span className="font-semibold text-slate-900 dark:text-slate-100">{customerWallet?.wallet_number || `#${walletId}`}</span></div>
+                        <div className="flex justify-between"><span className="text-slate-500 dark:text-slate-400">Current balance</span><span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{formatCurrency(Number(customerWallet?.balance ?? 0), baseCurrency)}</span></div>
+                        <div className="flex justify-between border-t border-slate-200 pt-2 dark:border-white/10"><span className="text-slate-500 dark:text-slate-400">Deposit</span><span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">{formatCurrency(walletAmount, baseCurrency)}</span></div>
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={walletBusy}
+                            onClick={async () => {
+                              if (!walletId) return;
+                              setWalletBusy(true);
+                              try {
+                                await commercialApi.setWalletStatus(walletId, customerWallet?.status === 'frozen' ? 'active' : 'frozen');
+                                triggerShortcutNotice?.('Wallet status updated');
+                                setWallets(await commercialApi.listWallets());
+                              } catch (e: any) {
+                                triggerShortcutNotice?.(e?.message || 'Failed to update wallet', 'error');
+                              } finally {
+                                setWalletBusy(false);
+                              }
+                            }}
+                            className="rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5"
+                          >
+                            {customerWallet?.status === 'frozen' ? 'Reactivate wallet' : 'Freeze wallet'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={walletBusy || !depositToAccountId}
+                            onClick={() => {
+                              setWalletActionError(null);
+                              if (walletAction === 'refund') {
+                                setWalletAction(null);
+                                return;
+                              }
+                              setWalletAction('refund');
+                              setWalletActionTargetId('');
+                              setWalletActionAmount(String(Number(customerWallet?.balance ?? 0) || ''));
+                            }}
+                            className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                              walletAction === 'refund'
+                                ? 'border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                                : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5'
+                            }`}
+                          >
+                            Refund to bank
+                          </button>
+                          <button
+                            type="button"
+                            disabled={walletBusy}
+                            onClick={() => {
+                              setWalletActionError(null);
+                              if (walletAction === 'apply_invoice') {
+                                setWalletAction(null);
+                                return;
+                              }
+                              const firstInv = customerInvoices[0];
+                              const bal = Number(customerWallet?.balance ?? 0);
+                              setWalletAction('apply_invoice');
+                              setWalletActionTargetId(firstInv ? String(firstInv.id) : '');
+                              setWalletActionAmount(
+                                firstInv
+                                  ? String(Math.min(bal, invoiceBalance(firstInv)) || '')
+                                  : String(bal || '')
+                              );
+                            }}
+                            className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                              walletAction === 'apply_invoice'
+                                ? 'border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                                : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5'
+                            }`}
+                          >
+                            Apply to invoice
+                          </button>
+                          <button
+                            type="button"
+                            disabled={walletBusy}
+                            onClick={() => {
+                              setWalletActionError(null);
+                              if (walletAction === 'allocate_contract') {
+                                setWalletAction(null);
+                                return;
+                              }
+                              const firstCtr = customerContracts[0];
+                              setWalletAction('allocate_contract');
+                              setWalletActionTargetId(firstCtr ? String(firstCtr.backendId ?? firstCtr.id) : '');
+                              setWalletActionAmount(String(Number(customerWallet?.balance ?? 0) || ''));
+                            }}
+                            className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                              walletAction === 'allocate_contract'
+                                ? 'border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                                : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5'
+                            }`}
+                          >
+                            Allocate to contract
+                          </button>
+                        </div>
+
+                        {walletAction && (
+                          <div className="space-y-2.5 rounded-lg border border-blue-200 bg-blue-50/50 p-3 text-xs dark:border-blue-500/30 dark:bg-blue-950/20">
+                            <div className="flex items-center justify-between">
+                              <span className="font-semibold text-slate-900 dark:text-white">
+                                {walletAction === 'refund'
+                                  ? 'Refund Wallet Balance to Bank'
+                                  : walletAction === 'apply_invoice'
+                                    ? 'Apply Wallet Credit to Invoice'
+                                    : 'Allocate Wallet Credit to Contract'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setWalletAction(null);
+                                  setWalletActionError(null);
+                                }}
+                                aria-label="Close wallet action"
+                                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            {walletActionError && <InlineAlert tone="error">{walletActionError}</InlineAlert>}
+
+                            {walletAction === 'apply_invoice' && (
+                              <div>
+                                <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                  Open Invoice
+                                </label>
+                                {customerInvoices.length === 0 ? (
+                                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                                    This customer has no open invoices with a balance due.
+                                  </p>
+                                ) : (
+                                  <select
+                                    value={walletActionTargetId}
+                                    onChange={e => {
+                                      const nextId = e.target.value;
+                                      setWalletActionTargetId(nextId);
+                                      const inv = customerInvoices.find(i => String(i.id) === nextId);
+                                      if (inv) {
+                                        const bal = Number(customerWallet?.balance ?? 0);
+                                        setWalletActionAmount(String(Math.min(bal, invoiceBalance(inv)) || ''));
+                                      }
+                                    }}
+                                    className="app-input text-xs"
+                                  >
+                                    <option value="">Select invoice…</option>
+                                    {customerInvoices.map(inv => (
+                                      <option key={inv.id} value={inv.id}>
+                                        {inv.invoiceNumber} — Balance {formatCurrency(invoiceBalance(inv), inv.currencyCode || baseCurrency)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                              </div>
+                            )}
+
+                            {walletAction === 'allocate_contract' && (
+                              <div>
+                                <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                  Printing Contract
+                                </label>
+                                {customerContracts.length > 0 ? (
+                                  <select
+                                    value={walletActionTargetId}
+                                    onChange={e => setWalletActionTargetId(e.target.value)}
+                                    className="app-input text-xs"
+                                  >
+                                    <option value="">Select contract…</option>
+                                    {customerContracts.map(c => (
+                                      <option key={c.id} value={String(c.backendId ?? c.id)}>
+                                        {c.contractNumber || `Contract #${c.backendId ?? c.id}`} — {c.title || c.status}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                                    No active printing contracts found for this customer.
+                                  </p>
+                                )}
+                              </div>
+                            )}
+
+                            <div>
+                              <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                Amount ({baseCurrency})
+                              </label>
+                              <input
+                                type="number"
+                                min="0.01"
+                                step="0.01"
+                                max={Number(customerWallet?.balance ?? 0) > 0 ? Number(customerWallet?.balance) : undefined}
+                                value={walletActionAmount}
+                                onChange={e => setWalletActionAmount(e.target.value)}
+                                className="app-input font-mono text-xs"
+                                placeholder="0.00"
+                              />
+                            </div>
+
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                disabled={walletBusy}
+                                onClick={() => {
+                                  setWalletAction(null);
+                                  setWalletActionError(null);
+                                }}
+                                className="rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-white dark:border-white/10 dark:text-slate-300"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={
+                                  walletBusy ||
+                                  (walletAction === 'apply_invoice' && customerInvoices.length === 0) ||
+                                  (walletAction === 'allocate_contract' && customerContracts.length === 0)
+                                }
+                                onClick={async () => {
+                                  if (!walletId) return;
+                                  const amt = Number(walletActionAmount);
+                                  const available = Number(customerWallet?.balance ?? 0);
+                                  if (!Number.isFinite(amt) || amt <= 0) {
+                                    setWalletActionError('Enter a valid amount greater than zero.');
+                                    return;
+                                  }
+                                  if (amt > available) {
+                                    setWalletActionError(`Amount exceeds available wallet balance (${formatCurrency(available, baseCurrency)}).`);
+                                    return;
+                                  }
+                                  setWalletActionError(null);
+                                  setWalletBusy(true);
+                                  try {
+                                    if (walletAction === 'refund') {
+                                      if (!depositToAccountId) {
+                                        setWalletActionError('Select a bank account first.');
+                                        return;
+                                      }
+                                      await commercialApi.refundWallet(walletId, {
+                                        customerId: Number(selectedCustomerId),
+                                        amount: String(amt),
+                                        bankAccountId: Number(depositToAccountId),
+                                        idempotencyKey: `wallet-refund-${walletId}-${Date.now()}`,
+                                      });
+                                      triggerShortcutNotice?.(`Refunded ${formatCurrency(amt, baseCurrency)} to bank`);
+                                    } else if (walletAction === 'apply_invoice') {
+                                      const invId = Number(walletActionTargetId);
+                                      if (!Number.isInteger(invId) || invId <= 0) {
+                                        setWalletActionError('Select an open invoice.');
+                                        return;
+                                      }
+                                      await commercialApi.applyWalletToInvoice(walletId, {
+                                        customerId: Number(selectedCustomerId),
+                                        invoiceId: invId,
+                                        amount: String(amt),
+                                        idempotencyKey: `wallet-inv-${walletId}-${Date.now()}`,
+                                      });
+                                      triggerShortcutNotice?.(`Applied ${formatCurrency(amt, baseCurrency)} from wallet to invoice`);
+                                      const refreshedInvs = await commercialApi.listInvoices().catch(() => null);
+                                      if (refreshedInvs) {
+                                        setInvoices(refreshedInvs.filter(i => i.status !== 'voided' && !i.isSalesReceipt && (i.balanceDue || 0) > 0));
+                                      }
+                                    } else if (walletAction === 'allocate_contract') {
+                                      const cid = Number(walletActionTargetId);
+                                      if (!Number.isInteger(cid) || cid <= 0) {
+                                        setWalletActionError('Select a printing contract.');
+                                        return;
+                                      }
+                                      await commercialApi.allocateWalletToContract(walletId, {
+                                        customerId: Number(selectedCustomerId),
+                                        contractId: cid,
+                                        amount: String(amt),
+                                        idempotencyKey: `wallet-ctr-${walletId}-${Date.now()}`,
+                                      });
+                                      triggerShortcutNotice?.(`Allocated ${formatCurrency(amt, baseCurrency)} from wallet to contract`);
+                                    }
+                                    setWallets(await commercialApi.listWallets());
+                                    setWalletAction(null);
+                                  } catch (e: any) {
+                                    setWalletActionError(e?.message || 'Wallet operation failed');
+                                  } finally {
+                                    setWalletBusy(false);
+                                  }
+                                }}
+                                className="rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                              >
+                                {walletBusy ? 'Processing…' : 'Confirm'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {walletRecon.length > 0 && (
+                          <div className="rounded-md bg-slate-50 p-2 text-[11px] dark:bg-white/5">
+                            <div className="font-semibold text-slate-600 dark:text-slate-300">Reconciliation</div>
+                            {walletRecon.slice(0, 3).map((r: any, i: number) => (
+                              <div key={i} className="flex justify-between text-slate-500 dark:text-slate-400">
+                                <span>{r.type || r.label || 'Item'}</span>
+                                <span className="font-mono">{formatCurrency(Number(r.amount ?? r.balance ?? 0), baseCurrency)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {walletTxns.length > 0 && (
+                          <div>
+                            <div className="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Recent activity</div>
+                            {walletTxns.slice(0, 5).map((t: any, i: number) => (
+                              <div key={i} className="flex justify-between border-b border-slate-100 py-1 text-[11px] last:border-0 dark:border-white/5">
+                                <span className="text-slate-500 dark:text-slate-400">{String(t.txn_date || t.created_at || '').slice(0, 10)} · {t.txn_type || t.type}</span>
+                                <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{formatCurrency(Number(t.amount ?? 0), baseCurrency)}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="text-2xs font-semibold text-slate-600 dark:text-slate-300">
+                      Open invoices ({customerInvoices.length})
+                    </span>
+                    {customerInvoices.length > 0 && (
+                      <div className="flex gap-2 text-2xs font-semibold">
+                        <button type="button" onClick={selectAll} className="text-brand-600 hover:underline dark:text-brand-400">Select all</button>
+                        <button type="button" onClick={clearAll} className="text-slate-500 hover:underline">Clear</button>
+                      </div>
+                    )}
+                  </div>
+
+                  {!selectedCustomerId ? (
+                    <div className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-2xs text-slate-500 dark:border-white/15 dark:text-slate-400">Select a customer to see their open invoices.</div>
+                  ) : customerInvoices.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-2xs text-slate-500 dark:border-white/15 dark:text-slate-400">This customer has no open invoices.</div>
+                  ) : (
+                    <div className="max-h-[260px] space-y-1.5 overflow-y-auto pr-0.5">
+                      {customerInvoices.map(inv => {
+                        const a = allocations[String(inv.id)];
+                        const bal = invoiceBalance(inv);
+                        return (
+                          <div key={inv.id} className={`rounded-lg border p-2 transition ${a?.checked ? 'border-brand-300 bg-white dark:border-brand-500/40 dark:bg-white/[0.04]' : 'border-slate-200/80 bg-white/60 dark:border-white/10 dark:bg-transparent'}`}>
+                            <div className="flex items-center gap-2">
+                              <input type="checkbox" checked={!!a?.checked} onChange={() => toggleInvoice(inv)} className="h-3.5 w-3.5 shrink-0 accent-brand-600" aria-label={`Pay invoice ${inv.invoiceNumber}`} />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-mono text-2xs font-semibold text-slate-900 dark:text-slate-100">{inv.invoiceNumber}</div>
+                                <div className="text-[10.5px] text-slate-500 dark:text-slate-400">Bal {formatCurrency(bal, displayCurrency)}</div>
+                              </div>
+                              <input type="number" min="0.01" step="0.01" value={a?.amount ?? bal} disabled={!a?.checked} onChange={e => setAllocAmount(String(inv.id), parseFloat(e.target.value) || 0)} className="app-input app-input-mono !w-24 !px-2 text-right !text-2xs disabled:opacity-50" aria-label={`Amount for invoice ${inv.invoiceNumber}`} />
+                            </div>
+                            <div className="mt-1 flex items-center justify-between text-[10.5px]">
+                              <span className="text-slate-400">{inv.invoiceDate}</span>
+                              <button type="button" onClick={() => { if (!a?.checked) toggleInvoice(inv); setAllocAmount(String(inv.id), bal); }} className="font-semibold text-brand-600 hover:underline dark:text-brand-400">Pay full balance</button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5 border-t border-slate-200 pt-2 dark:border-white/[0.08]">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500 dark:text-slate-400">Amount paid</span>
+                      <span className="font-mono text-slate-700 dark:text-slate-200">{formatCurrency(amountPaid, displayCurrency)}</span>
+                    </div>
+                    <div className="flex justify-between gap-2 font-semibold">
+                      <span className="text-slate-600 dark:text-slate-300">Allocated ({checkedCount})</span>
+                      <span className="font-mono text-brand-600 dark:text-brand-400">{formatCurrency(totalAllocated, displayCurrency)}</span>
+                    </div>
+                    <div className="flex justify-between gap-2 text-2xs">
+                      <span className="text-slate-500 dark:text-slate-400">Unapplied / Wallet</span>
+                      <span className={`font-mono font-semibold ${toWallet > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{formatCurrency(toWallet, displayCurrency)}</span>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+          </div>
+        )}
+
+        {error && <div className="px-5 pb-2"><InlineAlert tone="error">{error}</InlineAlert></div>}
+
+        <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+          <span className="modal-status">
+            {mode === 'wallet'
+              ? `${formatCurrency(walletAmount, baseCurrency)} · Wallet deposit`
+              : `${formatCurrency(totalAllocated, displayCurrency)} · ${checkedCount} invoice${checkedCount === 1 ? '' : 's'} selected`}
+          </span>
+          <div className="flex items-center gap-2.5">
+            <button type="button" onClick={close} className="btn btn-secondary modal-btn-secondary">Cancel</button>
+            <button type="submit" form="payment-form" disabled={!canSubmit || submitting} className="btn modal-btn-primary">
+              <Save className="h-3.5 w-3.5" />
+              {submitting ? 'Saving…' : mode === 'wallet' ? 'Deposit to Wallet' : 'Record payment & deposit'}
+            </button>
+          </div>
+        </footer>
+      </form>
+    </ModalShell>
+  );
+};
+
+export default ReceivePaymentModal;

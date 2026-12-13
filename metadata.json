@@ -1,0 +1,6 @@
+{
+  "name": "Printing Management System",
+  "description": "Server-backed, multi-company accounting and print production suite with double-entry bookkeeping, invoicing, perpetual inventory, procurement, payroll and audit controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

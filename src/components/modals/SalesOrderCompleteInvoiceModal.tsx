@@ -1,0 +1,776 @@
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, FileText, Layers, Package, Truck } from 'lucide-react';
+import {
+  Button,
+  FormField,
+  FormSection,
+  InlineAlert,
+  Input,
+  LoadingState,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalSectionTitle,
+  ModalShell,
+  ModalStatus,
+  StatusBadge,
+  SummaryRow,
+  Textarea,
+} from '../common/ui';
+import { commercialApi } from '../../services/commercialApi';
+import { useAccounting } from '../../context/AccountingContext';
+import { formatCurrency } from '../../utils/currency';
+
+export interface SalesOrderCompleteInvoiceModalProps {
+  open: boolean;
+  salesOrderId: number | null;
+  initialWorkspace?: any | null;
+  onClose: () => void;
+  onCompleted?: (result: {
+    salesOrder: { id: number; salesOrderNumber: string; status: string };
+    deliveryNote: { id: number; deliveryNumber: string; status: string } | null;
+    invoice: any;
+    wastage: { totalWasteCost: string; journalTxnId: number | null; lines: any[] };
+    printingJobIds: number[];
+  }) => void;
+}
+
+interface WastageEntryState {
+  wasteQty: string;
+  wasteReason: string;
+}
+
+function makeUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `so-inv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function fmtQtyCompact(n: number): string {
+  if (!Number.isFinite(n)) return '0';
+  const rounded = Math.round(n * 10000) / 10000;
+  return rounded.toLocaleString(undefined, { maximumFractionDigits: 4 });
+}
+
+export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceModalProps> = ({
+  open,
+  salesOrderId,
+  initialWorkspace = null,
+  onClose,
+  onCompleted,
+}) => {
+  const titleId = useId();
+  const formId = useId();
+  const { companyProfile, refreshFinancialData, triggerShortcutNotice } = useAccounting();
+
+  const [workspace, setWorkspace] = useState<any | null>(initialWorkspace);
+  const [loadingWs, setLoadingWs] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dueDate, setDueDate] = useState('');
+  const [recipientName, setRecipientName] = useState('');
+  const [notes, setNotes] = useState('');
+  const [wastageMap, setWastageMap] = useState<Record<string, WastageEntryState>>({});
+
+  // Stable idempotency key per modal session / input state (prevents duplicate post on double-click)
+  const idempotencyKeyRef = useRef<string>(makeUuid());
+  const resetIdempotency = () => {
+    idempotencyKeyRef.current = makeUuid();
+  };
+
+  useEffect(() => {
+    if (!open || salesOrderId == null) return;
+    resetIdempotency();
+    setSubmitError(null);
+    setLoadError(null);
+    setWastageMap({});
+    setNotes('');
+    setInvoiceDate(new Date().toISOString().slice(0, 10));
+
+    const canReuseInitial =
+      initialWorkspace &&
+      Number(initialWorkspace?.salesOrder?.id) === Number(salesOrderId);
+
+    if (canReuseInitial) {
+      setWorkspace(initialWorkspace);
+      setRecipientName(String(initialWorkspace?.customer?.name || ''));
+      setDueDate(
+        initialWorkspace?.salesOrder?.dueDate
+          ? String(initialWorkspace.salesOrder.dueDate).slice(0, 10)
+          : ''
+      );
+      setLoadingWs(false);
+      return;
+    }
+
+    let cancelled = false;
+    setWorkspace(null);
+    setLoadingWs(true);
+    commercialApi
+      .getSalesOrderWorkspace(salesOrderId)
+      .then(ws => {
+        if (cancelled) return;
+        setWorkspace(ws);
+        setRecipientName(String(ws?.customer?.name || ''));
+        setDueDate(ws?.salesOrder?.dueDate ? String(ws.salesOrder.dueDate).slice(0, 10) : '');
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setLoadError(err?.message || 'Failed to load sales order details.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingWs(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, salesOrderId, initialWorkspace]);
+
+  const so = workspace?.salesOrder ?? null;
+  const customer = workspace?.customer ?? null;
+  const totals = workspace?.totals ?? null;
+  const permissions = workspace?.permissions ?? {};
+  const deliveryNotes: any[] = workspace?.deliveryNotes ?? [];
+  const allLines: any[] = workspace?.lines ?? [];
+  const currency = so?.currencyCode || companyProfile.currency || 'K';
+  const fmtMoney = (v: number) => formatCurrency(Number.isFinite(v) ? v : 0, currency);
+
+  const billableLines = useMemo(() => {
+    return allLines
+      .map(l => {
+        const activeQty = Math.max(0, Number(l.quantity || 0) - Number(l.qtyCancelled || 0));
+        const invoicedQty = Math.max(0, Number(l.qtyInvoiced || 0));
+        const deliveredQty = Math.max(0, Number(l.qtyDelivered || 0));
+        const billableQty = Math.max(0, activeQty - invoicedQty);
+        const remainingDeliverQty = Math.max(0, activeQty - deliveredQty);
+        const bomComponents = Array.isArray(l.bomComponents) ? l.bomComponents : [];
+        return {
+          ...l,
+          activeQty,
+          billableQty,
+          remainingDeliverQty,
+          bomComponents,
+        };
+      })
+      .filter(l => l.billableQty > 1e-6);
+  }, [allLines]);
+
+  const bomLines = useMemo(
+    () =>
+      billableLines.filter(
+        l => l.fulfillmentType === 'custom_print' && l.bomComponents.length > 0
+      ),
+    [billableLines]
+  );
+
+  const stockOrServiceLines = useMemo(
+    () =>
+      billableLines.filter(
+        l => l.fulfillmentType !== 'custom_print' || l.bomComponents.length === 0
+      ),
+    [billableLines]
+  );
+
+  const activePendingDn = useMemo(
+    () =>
+      deliveryNotes.find(d => ['prepared', 'in_transit'].includes(String(d.status))) ?? null,
+    [deliveryNotes]
+  );
+
+  const hasRemainingDelivery = useMemo(
+    () => billableLines.some(l => l.remainingDeliverQty > 1e-6),
+    [billableLines]
+  );
+
+  // Aggregate raw material usage (planned + waste) to validate stock upfront accurately
+  const rawMaterialRollup = useMemo(() => {
+    const map = new Map<
+      number,
+      {
+        rawMaterialItemId: number;
+        sku: string;
+        name: string;
+        usageUnit: string;
+        plannedGoodQty: number;
+        wasteQty: number;
+        availableQty: number;
+        usageUnitCost: number | null;
+      }
+    >();
+
+    for (const line of bomLines) {
+      const ratio = line.activeQty > 0 ? line.billableQty / line.activeQty : 1;
+      for (const comp of line.bomComponents) {
+        const rmId = Number(comp.rawMaterialItemId);
+        const planned = Number(comp.plannedTotalQty || 0) * ratio;
+        const key = `${line.id}:${rmId}`;
+        const entered = wastageMap[key]?.wasteQty ?? '';
+        const parsedWaste = entered.trim() === '' ? 0 : Number(entered);
+        const waste = Number.isFinite(parsedWaste) && parsedWaste > 0 ? parsedWaste : 0;
+        const avail = Number(comp.availableQty ?? comp.onHand ?? 0);
+        const cost =
+          comp.usageUnitCost != null && comp.usageUnitCost !== ''
+            ? Number(comp.usageUnitCost)
+            : null;
+
+        const existing = map.get(rmId);
+        if (existing) {
+          existing.plannedGoodQty += planned;
+          existing.wasteQty += waste;
+        } else {
+          map.set(rmId, {
+            rawMaterialItemId: rmId,
+            sku: String(comp.sku || ''),
+            name: String(comp.name || ''),
+            usageUnit: String(comp.usageUnit || 'Unit'),
+            plannedGoodQty: planned,
+            wasteQty: waste,
+            availableQty: avail,
+            usageUnitCost: cost,
+          });
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [bomLines, wastageMap]);
+
+  const invalidWasteInput = useMemo(() => {
+    for (const entry of Object.values(wastageMap)) {
+      const raw = entry.wasteQty.trim();
+      if (raw === '') continue;
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0) return true;
+    }
+    return false;
+  }, [wastageMap]);
+
+  const stockShortfalls = useMemo(
+    () =>
+      rawMaterialRollup.filter(
+        r => r.plannedGoodQty + r.wasteQty > r.availableQty + 1e-6
+      ),
+    [rawMaterialRollup]
+  );
+
+  const costSummary = useMemo(() => {
+    let costsVisible = false;
+    let plannedMaterialCost = 0;
+    let wastageCost = 0;
+    for (const rm of rawMaterialRollup) {
+      if (rm.usageUnitCost != null && Number.isFinite(rm.usageUnitCost)) {
+        costsVisible = true;
+        plannedMaterialCost += rm.plannedGoodQty * rm.usageUnitCost;
+        wastageCost += rm.wasteQty * rm.usageUnitCost;
+      }
+    }
+    const orderTotal = Number(totals?.total ?? 0);
+    const remainingUninvoicedAmount = billableLines.reduce(
+      (sum, l) => sum + (Number(l.amount || 0) * (l.activeQty > 0 ? l.billableQty / l.activeQty : 1)),
+      0
+    );
+    return {
+      costsVisible,
+      plannedMaterialCost,
+      wastageCost,
+      orderTotal,
+      remainingUninvoicedAmount,
+    };
+  }, [rawMaterialRollup, totals, billableLines]);
+
+  const alreadyInvoiced =
+    Boolean(so) &&
+    (permissions.canInvoice === false || billableLines.length === 0 || so.invoicingStatus === 'invoiced');
+
+  const updateWastage = (lineId: number, rmId: number, patch: Partial<WastageEntryState>) => {
+    resetIdempotency();
+    setSubmitError(null);
+    const key = `${lineId}:${rmId}`;
+    setWastageMap(prev => {
+      const cur = prev[key] || { wasteQty: '', wasteReason: '' };
+      return { ...prev, [key]: { ...cur, ...patch } };
+    });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!salesOrderId || !so || alreadyInvoiced || submitting) return;
+    if (invalidWasteInput) {
+      setSubmitError('Wastage quantities must be zero or positive numbers.');
+      return;
+    }
+    if (stockShortfalls.length > 0) {
+      const first = stockShortfalls[0];
+      setSubmitError(
+        `Insufficient stock for ${first.name} (${first.sku}): needs ${fmtQtyCompact(first.plannedGoodQty + first.wasteQty)} ${first.usageUnit}, available ${fmtQtyCompact(first.availableQty)}.`
+      );
+      return;
+    }
+
+    const wastageLines: Array<{
+      salesOrderLineId: number;
+      rawMaterialItemId: number;
+      wasteUsageQty: number;
+      wasteReason?: string | null;
+    }> = [];
+
+    for (const line of bomLines) {
+      for (const comp of line.bomComponents) {
+        const rmId = Number(comp.rawMaterialItemId);
+        const entry = wastageMap[`${line.id}:${rmId}`];
+        const qty = entry?.wasteQty?.trim() ? Number(entry.wasteQty) : 0;
+        if (qty > 0) {
+          wastageLines.push({
+            salesOrderLineId: Number(line.id),
+            rawMaterialItemId: rmId,
+            wasteUsageQty: qty,
+            wasteReason: entry?.wasteReason?.trim() || null,
+          });
+        }
+      }
+    }
+
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const res = await commercialApi.completeAndInvoiceSalesOrder(salesOrderId, {
+        invoiceDate,
+        dueDate: dueDate || null,
+        recipientName: recipientName.trim() || null,
+        notes: notes.trim() || null,
+        wastageLines,
+        idempotencyKey: idempotencyKeyRef.current,
+      });
+
+      const wasteNote =
+        Number(res.wastage?.totalWasteCost || 0) > 0
+          ? ` · Wastage posted (${fmtMoney(Number(res.wastage.totalWasteCost))})`
+          : '';
+      const dnNote = res.deliveryNote?.deliveryNumber
+        ? ` · ${res.deliveryNote.deliveryNumber} created (Prepared)`
+        : '';
+      triggerShortcutNotice(
+        `Invoice ${res.invoice?.invoiceNumber || ''} created${dnNote}${wasteNote}.`,
+        'success'
+      );
+
+      await refreshFinancialData();
+      onCompleted?.(res);
+      onClose();
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Failed to complete order and create invoice.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      titleId={titleId}
+      size="4xl"
+      beforeClose={() => !submitting}
+    >
+      <ModalHeader
+        titleId={titleId}
+        title={
+          so
+            ? `Complete Fulfilment & Create Invoice — ${so.salesOrderNumber}`
+            : 'Complete Fulfilment & Create Invoice'
+        }
+        subtitle={
+          customer?.name
+            ? `${customer.name} · Record BOM wastage, deduct stock, generate a Prepared delivery note, and create the invoice in one step.`
+            : 'Record BOM raw material wastage, generate a Prepared delivery note, and create the invoice in one step.'
+        }
+        icon={<FileText className="h-4 w-4" />}
+        tone="emerald"
+        onClose={() => {
+          if (!submitting) onClose();
+        }}
+      />
+
+      {loadingWs ? (
+        <ModalBody columns={1}>
+          <LoadingState label="Loading BOM materials and order fulfilment state…" rows={4} />
+        </ModalBody>
+      ) : loadError || !so ? (
+        <ModalBody columns={1}>
+          <InlineAlert tone="error">{loadError || 'Unable to load Sales Order details.'}</InlineAlert>
+        </ModalBody>
+      ) : (
+        <ModalBody columns={2}>
+          <form id={formId} onSubmit={handleSubmit} className="space-y-5">
+            {alreadyInvoiced && (
+              <InlineAlert tone="warning">
+                Sales Order {so.salesOrderNumber} has already been fully invoiced. Generating a duplicate invoice is disabled.
+              </InlineAlert>
+            )}
+
+            {submitError && (
+              <InlineAlert tone="error" onDismiss={() => setSubmitError(null)}>
+                {submitError}
+              </InlineAlert>
+            )}
+
+            {stockShortfalls.length > 0 && (
+              <InlineAlert tone="error">
+                Insufficient raw material stock for:{' '}
+                {stockShortfalls
+                  .map(
+                    s =>
+                      `${s.name} (needs ${fmtQtyCompact(s.plannedGoodQty + s.wasteQty)} ${s.usageUnit}, available ${fmtQtyCompact(s.availableQty)})`
+                  )
+                  .join('; ')}
+                .
+              </InlineAlert>
+            )}
+
+            {bomLines.length > 0 && (
+              <FormSection
+                title="BOM Raw Material Wastage"
+                icon={<Layers className="h-3.5 w-3.5" />}
+              >
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Enter any extra spoilage or setup wastage consumed during printing. Planned BOM good quantities plus entered wastage will be deducted from inventory and synced to job costing, spoilage reports, and GL.
+                </p>
+
+                <div className="space-y-3">
+                  {bomLines.map(line => {
+                    const ratio = line.activeQty > 0 ? line.billableQty / line.activeQty : 1;
+                    return (
+                      <div
+                        key={line.id}
+                        className="overflow-hidden rounded-xl border border-slate-200/80 bg-white dark:border-white/[0.08] dark:bg-slate-900/50"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-3.5 py-2.5 dark:border-white/[0.06] dark:bg-white/[0.03]">
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                              {line.description}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {line.itemSku ? `${line.itemSku} · ` : ''}
+                              Completing Qty: <span className="font-mono font-semibold">{fmtQtyCompact(line.billableQty)}</span>
+                            </div>
+                          </div>
+                          <StatusBadge tone="purple">Printed Product BOM</StatusBadge>
+                        </div>
+
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="border-b border-slate-100 bg-slate-50/40 text-[11px] font-semibold text-slate-500 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-slate-400">
+                              <tr>
+                                <th className="px-3 py-2">Raw Material</th>
+                                <th className="px-3 py-2 text-right">Planned</th>
+                                <th className="px-3 py-2 text-right">Avail</th>
+                                <th className="w-28 px-3 py-2 text-right">Wastage Qty</th>
+                                <th className="w-40 px-3 py-2">Reason</th>
+                                <th className="px-3 py-2 text-right">Total Used</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                              {line.bomComponents.map((comp: any) => {
+                                const rmId = Number(comp.rawMaterialItemId);
+                                const key = `${line.id}:${rmId}`;
+                                const entry = wastageMap[key] || { wasteQty: '', wasteReason: '' };
+                                const planned = Number(comp.plannedTotalQty || 0) * ratio;
+                                const avail = Number(comp.availableQty ?? comp.onHand ?? 0);
+                                const parsedWaste =
+                                  entry.wasteQty.trim() === '' ? 0 : Number(entry.wasteQty);
+                                const wasteVal =
+                                  Number.isFinite(parsedWaste) && parsedWaste >= 0 ? parsedWaste : 0;
+                                const totalUsed = planned + wasteVal;
+                                const isShort = totalUsed > avail + 1e-6;
+                                const unitCost =
+                                  comp.usageUnitCost != null && comp.usageUnitCost !== ''
+                                    ? Number(comp.usageUnitCost)
+                                    : null;
+
+                                return (
+                                  <tr key={key} className="align-middle">
+                                    <td className="px-3 py-2">
+                                      <div className="font-medium text-slate-900 dark:text-slate-100">
+                                        {comp.name}
+                                      </div>
+                                      <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                                        {comp.sku}
+                                        {unitCost != null ? ` · ${fmtMoney(unitCost)}/${comp.usageUnit}` : ''}
+                                      </div>
+                                    </td>
+                                    <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                                      {fmtQtyCompact(planned)} {comp.usageUnit}
+                                    </td>
+                                    <td
+                                      className={`px-3 py-2 text-right font-mono tabular-nums ${
+                                        isShort
+                                          ? 'font-bold text-rose-600 dark:text-rose-400'
+                                          : 'text-slate-500 dark:text-slate-400'
+                                      }`}
+                                    >
+                                      {fmtQtyCompact(avail)}
+                                    </td>
+                                    <td className="px-3 py-1.5 text-right">
+                                      <Input
+                                        type="number"
+                                        min="0"
+                                        step="any"
+                                        mono
+                                        disabled={alreadyInvoiced || submitting}
+                                        placeholder="0"
+                                        aria-label={`Wastage quantity for ${comp.name}`}
+                                        value={entry.wasteQty}
+                                        onChange={ev =>
+                                          updateWastage(line.id, rmId, {
+                                            wasteQty: ev.target.value,
+                                          })
+                                        }
+                                        className="h-8 text-right text-xs"
+                                      />
+                                    </td>
+                                    <td className="px-3 py-1.5">
+                                      <Input
+                                        type="text"
+                                        disabled={alreadyInvoiced || submitting}
+                                        placeholder="Optional reason (e.g. jam)"
+                                        aria-label={`Wastage reason for ${comp.name}`}
+                                        value={entry.wasteReason}
+                                        onChange={ev =>
+                                          updateWastage(line.id, rmId, {
+                                            wasteReason: ev.target.value,
+                                          })
+                                        }
+                                        className="h-8 text-xs"
+                                      />
+                                    </td>
+                                    <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums">
+                                      <span
+                                        className={
+                                          isShort
+                                            ? 'text-rose-600 dark:text-rose-400'
+                                            : 'text-slate-900 dark:text-white'
+                                        }
+                                      >
+                                        {fmtQtyCompact(totalUsed)}
+                                      </span>
+                                      {unitCost != null && wasteVal > 0 && (
+                                        <div className="text-[10px] font-normal text-amber-700 dark:text-amber-300">
+                                          +{fmtMoney(wasteVal * unitCost)} waste
+                                        </div>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </FormSection>
+            )}
+
+            {stockOrServiceLines.length > 0 && (
+              <FormSection
+                title="Stock & Service Items to Fulfil"
+                icon={<Package className="h-3.5 w-3.5" />}
+              >
+                <div className="overflow-hidden rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
+                      <tr>
+                        <th className="px-3 py-2">Item</th>
+                        <th className="px-3 py-2">Type</th>
+                        <th className="px-3 py-2 text-right">To Deliver</th>
+                        <th className="px-3 py-2 text-right">To Invoice</th>
+                        <th className="px-3 py-2 text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                      {stockOrServiceLines.map(line => (
+                        <tr key={line.id}>
+                          <td className="px-3 py-2 font-medium text-slate-900 dark:text-slate-100">
+                            {line.description}
+                          </td>
+                          <td className="px-3 py-2 text-slate-500 dark:text-slate-400">
+                            {line.fulfillmentType === 'stock'
+                              ? 'Stock'
+                              : line.fulfillmentType === 'custom_print'
+                                ? 'Custom Print'
+                                : 'Service'}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums">
+                            {fmtQtyCompact(line.remainingDeliverQty)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold">
+                            {fmtQtyCompact(line.billableQty)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums">
+                            {fmtMoney(Number(line.amount || 0))}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </FormSection>
+            )}
+
+            <ModalSectionTitle>Invoice & Delivery Confirmation</ModalSectionTitle>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <FormField label="Invoice & Completion Date" required>
+                <Input
+                  type="date"
+                  required
+                  disabled={alreadyInvoiced || submitting}
+                  value={invoiceDate}
+                  onChange={ev => {
+                    resetIdempotency();
+                    setInvoiceDate(ev.target.value);
+                  }}
+                />
+              </FormField>
+              <FormField label="Due Date">
+                <Input
+                  type="date"
+                  disabled={alreadyInvoiced || submitting}
+                  value={dueDate}
+                  onChange={ev => {
+                    resetIdempotency();
+                    setDueDate(ev.target.value);
+                  }}
+                />
+              </FormField>
+              <FormField label="Delivery Recipient">
+                <Input
+                  type="text"
+                  disabled={alreadyInvoiced || submitting}
+                  placeholder={customer?.name || 'Recipient name'}
+                  value={recipientName}
+                  onChange={ev => {
+                    resetIdempotency();
+                    setRecipientName(ev.target.value);
+                  }}
+                />
+              </FormField>
+            </div>
+
+            <FormField label="Notes (optional)">
+              <Textarea
+                rows={2}
+                disabled={alreadyInvoiced || submitting}
+                placeholder="Optional production or invoice note…"
+                value={notes}
+                onChange={ev => {
+                  resetIdempotency();
+                  setNotes(ev.target.value);
+                }}
+              />
+            </FormField>
+          </form>
+
+          <FormSection
+            aside
+            title="Completion Summary"
+            icon={<CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}
+            className="h-fit space-y-3"
+          >
+            <SummaryRow label="Sales Order" value={so.salesOrderNumber} />
+            <SummaryRow
+              label="Current Status"
+              value={String(so.status || '').replace(/_/g, ' ')}
+            />
+            <SummaryRow
+              label="Fulfilment Action"
+              value={
+                !hasRemainingDelivery
+                  ? 'Already Delivered'
+                  : activePendingDn
+                    ? `Complete ${activePendingDn.deliveryNumber}`
+                    : 'Create & Deliver 1 DN'
+              }
+              tone={hasRemainingDelivery ? 'emerald' : 'neutral'}
+            />
+            {costSummary.costsVisible && (
+              <>
+                <SummaryRow
+                  label="Planned Material COGS"
+                  value={fmtMoney(costSummary.plannedMaterialCost)}
+                />
+                <SummaryRow
+                  label="Entered Wastage Cost"
+                  value={fmtMoney(costSummary.wastageCost)}
+                  tone={costSummary.wastageCost > 0 ? 'amber' : 'neutral'}
+                />
+              </>
+            )}
+            <SummaryRow
+              label="Invoice Total"
+              value={fmtMoney(costSummary.orderTotal)}
+              emphasis
+              tone="brand"
+            />
+
+            <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 text-[11px] leading-relaxed text-slate-600 dark:border-white/[0.06] dark:bg-white/[0.03] dark:text-slate-300">
+              <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                <Truck className="h-3.5 w-3.5 text-emerald-600" />
+                Single-Click Atomic Posting
+              </div>
+              <ul className="list-disc space-y-1 pl-4">
+                <li>Marks Fulfilment Progress 100% delivered without creating duplicate DNs.</li>
+                <li>Deducts planned BOM usage + wastage once and logs spoilage GL & reports.</li>
+                <li>Posts the final Invoice and blocks duplicate invoicing for this order.</li>
+              </ul>
+            </div>
+          </FormSection>
+        </ModalBody>
+      )}
+
+      <ModalFooter
+        left={
+          <ModalStatus>
+            {alreadyInvoiced
+              ? 'Order already invoiced — duplicate creation blocked.'
+              : hasRemainingDelivery
+                ? activePendingDn
+                  ? `Will deliver ${activePendingDn.deliveryNumber}, deduct wastage, and post invoice.`
+                  : 'Will create 1 delivered DN, deduct BOM + wastage, and post invoice.'
+                : 'Will deduct BOM + wastage and post final invoice.'}
+          </ModalStatus>
+        }
+        right={
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={submitting}
+              onClick={onClose}
+            >
+              {alreadyInvoiced || loadError ? 'Close' : 'Cancel'}
+            </Button>
+            {!alreadyInvoiced && so && !loadError && !loadingWs && (
+              <Button
+                type="submit"
+                form={formId}
+                variant="emerald"
+                loading={submitting}
+                loadingLabel="Completing & Invoicing…"
+                disabled={alreadyInvoiced || stockShortfalls.length > 0 || invalidWasteInput}
+                icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+              >
+                Confirm Wastage & Generate Invoice
+              </Button>
+            )}
+          </div>
+        }
+      />
+    </ModalShell>
+  );
+};

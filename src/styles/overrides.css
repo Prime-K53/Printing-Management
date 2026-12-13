@@ -1,0 +1,277 @@
+/* ---------------------------------------------------------------------------
+   Legacy overrides — restyles the bespoke inline-Tailwind patterns the views
+   were written with, so every screen adopts the new modern-refined look
+   without rewriting each view. Placed last so these win the cascade; each
+   rule uses on the property it overrides so local one-off
+   utilities that don't set that property are unaffected.
+   --------------------------------------------------------------------------- */
+
+/* Cards: rounded-xl + bg-white + border -> Prime zoho-card (rounded-lg, shadow-sm) */
+.rounded-xl.bg-white.dark\:bg-slate-900.border,
+.rounded-xl.border.border-slate-200,
+.rounded-xl.border.border-slate-200\/80,
+.bg-white.dark\:bg-slate-900.rounded-xl.border,
+.rounded-xl.bg-white.dark\:bg-slate-900.border-slate-200.dark\:border-slate-800 {
+  box-shadow: var(--shadow-card);
+  border-color: rgb(226 232 240 / 0.8);
+}
+.dark .rounded-xl.bg-white.dark\:bg-slate-900.border,
+.dark .rounded-xl.border.border-slate-200,
+.dark .rounded-xl.bg-white.dark\:bg-slate-900 {
+  border-color: rgb(255 255 255 / 0.07);
+}
+
+/* Primary buttons: solid blue/brand -> WCAG AA solid brand-600 */
+.bg-blue-600.text-white,
+.bg-brand-600.text-white {
+  background: var(--color-brand-600);
+  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+}
+.bg-blue-600.text-white:hover,
+.bg-brand-600.text-white:hover {
+  background: var(--color-brand-700);
+}
+
+/* Dark/secondary buttons: solid slate -> crisp slate surface */
+.bg-slate-900.text-white,
+.bg-slate-800.text-white,
+.bg-slate-900.dark\:text-slate-900 {
+  background: linear-gradient(to bottom, #1e293b, #0f172a);
+  box-shadow: 0 1px 2px 0 rgb(15 23 42 / 0.04), 0 12px 28px -18px rgb(15 23 42 / 0.22);
+}
+
+/* Legacy blue links/text accents -> brand */
+.text-blue-600.dark\:text-blue-400,
+.text-blue-600 {
+  color: var(--color-brand-600);
+}
+.dark .text-blue-600.dark\:text-blue-400,
+.dark .text-blue-600 {
+  color: var(--color-brand-400);
+}
+
+/* Legacy blue button hovers -> brand hover */
+.hover\:bg-blue-500:hover,
+.hover\:bg-blue-400:hover {
+  background: var(--color-brand-500);
+}
+
+/* Standalone blue badges/pills (bg-blue-600 without text-white) -> brand */
+.bg-blue-600 {
+  background: var(--color-brand-600);
+}
+
+/* Legacy blue icon tints */
+.bg-blue-50,
+.bg-blue-50\/50 {
+  background: var(--color-brand-50);
+}
+/* Legacy blue borders */
+.border-blue-500,
+.border-blue-300,
+.border-blue-200 {
+  border-color: var(--color-brand-300);
+}
+.hover\:border-blue-500:hover,
+.hover\:border-blue-400:hover {
+  border-color: var(--color-brand-500);
+}
+
+/* Table headers: flat slate-50 -> flat slate-100 (Prime table-header) */
+.bg-slate-50.dark\:bg-slate-800\/60,
+.bg-slate-50 {
+  background: #f1f5f9;
+}
+.dark .bg-slate-50.dark\:bg-slate-800\/60 {
+  background: rgb(255 255 255 / 0.03);
+}
+
+/* Table row hovers -> brand tint */
+.hover\:bg-slate-50:hover,
+.hover\:bg-slate-50\/80:hover {
+  background: rgb(235 245 255 / 0.6);
+}
+.dark .hover\:bg-slate-50:hover,
+.dark .hover\:bg-slate-50\/80:hover {
+  background: rgb(255 255 255 / 0.04);
+}
+
+/* Workbench grid canvas -> brand-tinted */
+.bg-workbench-grid {
+  background-color: rgb(248 250 252 / 0.6);
+}
+.dark .bg-workbench-grid {
+  background-color: rgb(15 23 42 / 0.4);
+}
+
+/* Section headings: ensure the dark/white split is clean */
+.text-slate-900.dark\:text-white {
+  color: var(--color-slate-900);
+}
+.dark .text-slate-900.dark\:text-white {
+  color: #fff;
+}
+
+/* Comfortable measure on very wide monitors. */
+@media (min-width: 1600px) {
+  .app-canvas .page-shell {
+    max-width: 1560px;
+  }
+}
+
+
+/* ===========================================================================
+   Reference design (PrimeERPsystem) � Inter type, teal sidebar, gold accent.
+   Unlayered: outranks layered shell/tokens without !important.
+   =========================================================================== */
+:root {
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --color-gold: #d99a3f;
+  --color-gold-500: #f0b35c;
+  --sidebar-1: #0b3e39;
+  --sidebar-2: #082e2a;
+  --paper: #fefdfb;
+  --canvas: #f6f3ef;
+}
+
+/* Sidebar shell � deep teal gradient, white text */
+.app-sidebar {
+  background: linear-gradient(180deg, var(--sidebar-1), var(--sidebar-2));
+  border-right: 0;
+  color: rgba(255, 255, 255, 0.62);
+}
+.app-sidebar .nav-group-label { color: rgba(255, 255, 255, 0.4); }
+.app-sidebar .nav-group-label:hover { color: rgba(255, 255, 255, 0.8); }
+.app-sidebar .nav-item { color: rgba(255, 255, 255, 0.62); font-weight: 600; }
+.app-sidebar .nav-item:hover { color: #fff; background: rgba(255, 255, 255, 0.05); }
+.app-sidebar .nav-item-active {
+  color: #fff;
+  background: linear-gradient(90deg, rgba(217, 154, 63, 0.2), rgba(217, 154, 63, 0.04));
+  box-shadow: inset 3px 0 0 var(--color-gold);
+}
+.app-sidebar .nav-icon { color: rgba(255, 255, 255, 0.4); }
+.app-sidebar .nav-item-active .nav-icon { color: #fff; }
+.app-sidebar .nav-count { color: rgba(255, 255, 255, 0.55); }
+.app-sidebar .nav-count-active { color: #fff; background: rgba(217, 154, 63, 0.25); }
+
+/* Dashboard / cards � reference soft elevation + Inter numerals */
+.surface { box-shadow: 0 4px 20px -2px rgba(0,0,0,0.05); }
+.surface-hover:hover { box-shadow: 0 10px 30px -5px rgba(0,0,0,0.08); }
+
+/* ===========================================================================
+   Reference design � top bar, buttons, modals.
+   =========================================================================== */
+.app-topbar {
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  color: #1e293b;
+}
+.dark .app-topbar { background: #0f172a; border-bottom-color: rgba(255,255,255,0.08); color: #e2e8f0; }
+
+/* Buttons � blue default/outline, red destructive, 8px radius */
+.btn { border-radius: 8px; font-weight: 600; }
+.btn-primary,
+.btn.btn-primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+.btn-primary:hover:not(:disabled),
+.btn.btn-primary:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; }
+.btn-secondary,
+.btn.btn-secondary {
+  background: #ffffff;
+  border: 1px solid #2563eb;
+  color: #2563eb;
+}
+.btn-secondary:hover:not(:disabled),
+.btn.btn-secondary:hover:not(:disabled) { background: #eff6ff; }
+.btn-danger,
+.btn.btn-danger { background: #ef4444; border-color: #ef4444; color: #ffffff; }
+.btn-danger:hover:not(:disabled),
+.btn.btn-danger:hover:not(:disabled) { background: #dc2626; border-color: #dc2626; }
+.btn-ghost,
+.btn.btn-ghost { color: #475569; }
+.dark .btn-secondary,
+.dark .btn.btn-secondary { background: #0f172a; border-color: #3b82f6; color: #93c5fd; }
+
+/* Modals � white, 16px radius, soft shadow */
+.modal-themed {
+  background: #ffffff;
+  border-radius: 16px;
+  box-shadow: 0 20px 40px -10px rgba(0,0,0,0.12);
+}
+.dark .modal-themed { background: #0f172a; }
+
+/* Keyboard focus fallback for controls that use outline-none */
+.outline-none:focus-visible,
+.focus\:outline-none:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-modal-enter,
+  .animate-toast-enter,
+  .animate-pop-enter,
+  .flow-connector-animated,
+  .skeleton,
+  .animate-pulse,
+  .hdr-company-loading .hdr-company-name,
+  .hdr-menu-panel {
+    animation: none;
+  }
+
+  .surface,
+  .surface-hover,
+  .btn,
+  .app-input,
+  .data-table tbody tr,
+  .ribbon-btn,
+  .ribbon-cta,
+  .ribbon-cta-emerald,
+  .nav-item,
+  .hdr-nav-trigger,
+  .hdr-quick-btn {
+    transition: none;
+    transform: none;
+  }
+}
+
+@media print {
+  html,
+  body,
+  html.dark body {
+    background: #ffffff;
+    background-image: none;
+    color: #000000;
+  }
+
+  .no-print,
+  .app-topbar.no-print,
+  .app-sidebar.no-print,
+  .statusbar.no-print {
+    display: none;
+  }
+
+  .document-preview-backdrop.fixed {
+    position: static;
+    background: transparent;
+    padding: 0;
+    backdrop-filter: none;
+  }
+
+  .modal-themed.document-preview-shell {
+    max-width: 100%;
+    max-height: none;
+    box-shadow: none;
+    border: none;
+    border-radius: 0;
+    overflow: visible;
+  }
+
+  .document-print-sheet {
+    overflow: visible;
+    padding: 0;
+  }
+}

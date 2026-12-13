@@ -1,0 +1,595 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Eye,
+  FileText,
+  Printer,
+  RefreshCw,
+  Search,
+  Send,
+  Truck,
+  XCircle,
+} from 'lucide-react';
+import { Button, EmptyState, LoadingState, PageHeader, PageShell } from '../common/ui';
+import { SalesOrderDetailsWorkspace } from '../documents/SalesOrderDetailsWorkspace';
+import { RecordNumberLink } from '../common/RecordNumberLink';
+import { RowActionMenu, type RowActionItem } from '../common/RowActionMenu';
+import { SalesOrderCompleteInvoiceModal } from '../modals/SalesOrderCompleteInvoiceModal';
+import { SendDocumentModal, type SendDocumentPayload } from '../modals/SendDocumentModal';
+import { requestJson } from '../../services/http';
+import { commercialApi } from '../../services/commercialApi';
+import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
+import { formatCurrency } from '../../utils/currency';
+import { appDialog, StatusBadge } from '../../design-system';
+import { printVerifiedBackendDocument } from '../../pdf/verifiedPrint';
+
+function prettyStatus(status: string): string {
+  return String(status || 'draft').replace(/_/g, ' ');
+}
+
+export const SalesOrdersView: React.FC = () => {
+  const { companyProfile, customers, triggerShortcutNotice } = useAccounting();
+  const { hasPermission } = useAuth();
+  const currency = companyProfile.currency || 'K';
+  const fmt = (n: number) => formatCurrency(Number.isFinite(n) ? n : 0, currency);
+
+  const canWrite = hasPermission('sales_orders:write') || hasPermission('estimates:write');
+  const canInvoice = hasPermission('invoices:write');
+
+  const [rows, setRows] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'total_desc' | 'total_asc' | 'number_asc'>('date_desc');
+
+  const [soOpenId, setSoOpenId] = useState<number | null>(null);
+  const [soWorkspace, setSoWorkspace] = useState<any | null>(null);
+  const [soWorkspaceError, setSoWorkspaceError] = useState<string | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [, setBusy] = useState(false);
+  const [rowSendDoc, setRowSendDoc] = useState<SendDocumentPayload | null>(null);
+  const [completeInvoiceTarget, setCompleteInvoiceTarget] = useState<{
+    id: number;
+    workspace?: any | null;
+  } | null>(null);
+  const openingRef = useRef(false);
+  const clickGuardRef = useRef<{ id: number; at: number } | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await requestJson<{ salesOrders: any[] }>('/api/sales-orders');
+      setRows(res.salesOrders || []);
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to load sales orders', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [triggerShortcutNotice]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const openOrder = useCallback(
+    async (id: number, { force = false } = {}) => {
+      const now = Date.now();
+      if (
+        !force &&
+        clickGuardRef.current &&
+        clickGuardRef.current.id === id &&
+        now - clickGuardRef.current.at < 450
+      ) {
+        return;
+      }
+      if (openingRef.current && !force) return;
+      clickGuardRef.current = { id, at: now };
+      openingRef.current = true;
+      setSoOpenId(id);
+      setDetailLoading(true);
+      setSoWorkspaceError(null);
+      try {
+        const ws = await commercialApi.getSalesOrderWorkspace(id);
+        setSoWorkspace(ws);
+      } catch (err: any) {
+        const msg = err?.message || 'Failed to load sales order';
+        setSoWorkspaceError(msg);
+        triggerShortcutNotice(msg, 'error');
+      } finally {
+        setDetailLoading(false);
+        openingRef.current = false;
+      }
+    },
+    [triggerShortcutNotice]
+  );
+
+  const confirmOrder = async (id: number) => {
+    if (
+      !(await appDialog.confirm({
+        title: 'Confirm Sales Order',
+        message: 'Confirm this Sales Order? Stock will be reserved and work orders will be created.',
+        confirmLabel: 'Confirm',
+        tone: 'brand',
+      }))
+    )
+      return;
+    setBusy(true);
+    try {
+      await requestJson(`/api/sales-orders/${id}/confirm`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      triggerShortcutNotice('Sales Order confirmed');
+      await load();
+      if (soOpenId === id) await openOrder(id, { force: true });
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to confirm sales order', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelOrder = async (id: number) => {
+    if (
+      !(await appDialog.confirm({
+        title: 'Cancel Sales Order',
+        message: 'Cancel this Sales Order and release active reservations?',
+        confirmLabel: 'Cancel Order',
+        destructive: true,
+      }))
+    )
+      return;
+    setBusy(true);
+    try {
+      await requestJson(`/api/sales-orders/${id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'Cancelled from UI' }),
+      });
+      triggerShortcutNotice('Sales Order cancelled');
+      await load();
+      if (soOpenId === id) await openOrder(id, { force: true });
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to cancel sales order', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createDeliveryNoteFromSO = async (id: number) => {
+    setBusy(true);
+    try {
+      const target = (await requestJson<{ salesOrder: any }>(`/api/sales-orders/${id}`)).salesOrder;
+      const lines = (target.lines || [])
+        .map((l: any) => {
+          const remaining = Math.max(
+            0,
+            Number(l.quantity) - Number(l.qty_delivered) - Number(l.qty_cancelled)
+          );
+          return remaining > 0
+            ? {
+                description: l.description,
+                quantityDispatched: remaining,
+                salesOrderLineId: Number(l.id),
+              }
+            : null;
+        })
+        .filter(Boolean);
+      if (lines.length === 0) {
+        triggerShortcutNotice('No remaining lines to deliver for this Sales Order', 'error');
+        return;
+      }
+      if (
+        !(await appDialog.confirm({
+          title: 'Create Delivery Note',
+          message: `Create a delivery note for ${lines.length} remaining line(s)?`,
+          confirmLabel: 'Create',
+          tone: 'brand',
+        }))
+      )
+        return;
+      const res = await requestJson<any>('/api/delivery/notes', {
+        method: 'POST',
+        body: JSON.stringify({
+          customerId: Number(target.customer_id),
+          dispatchDate: new Date().toISOString().slice(0, 10),
+          lines,
+          notes: `From Sales Order ${target.sales_order_number}`,
+        }),
+      });
+      triggerShortcutNotice(`Delivery note ${res.deliveryNote?.deliveryNumber || ''} created`);
+      await load();
+      if (soOpenId === id) await openOrder(id, { force: true });
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to create delivery note', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const findCustomer = (customerId: any, fallbackName?: string) =>
+    customers.find(
+      c =>
+        String(c.id) === String(customerId) ||
+        (fallbackName && c.companyName?.toLowerCase() === fallbackName.toLowerCase())
+    );
+
+  const buildSendPayload = (order: any): SendDocumentPayload => {
+    const cust = findCustomer(order.customer_id, order.customer_name);
+    const lineSummary = Array.isArray(order.lines) && order.lines.length > 0
+      ? `Items (${order.lines.length}):\n${order.lines
+          .map((l: any, i: number) => `${i + 1}. ${l.description} — Qty ${Number(l.quantity)} (Delivered: ${Number(l.qty_delivered || 0)})`)
+          .join('\n')}`
+      : undefined;
+    return {
+      documentType: 'Sales Order',
+      documentNumber: order.sales_order_number || `SO-${order.id}`,
+      documentKind: 'sales_order',
+      documentId: Number(order.id),
+      customerId: order.customer_id ?? cust?.id,
+      sourceModule: 'sales_orders_list',
+      recipientName: order.customer_name || cust?.companyName || `Customer #${order.customer_id}`,
+      recipientEmail: cust?.email || order.customer_email || '',
+      recipientPhone: cust?.phone || order.customer_phone || '',
+      amountLabel: fmt(Number(order.total || 0)),
+      statusLabel: prettyStatus(order.status),
+      dateLabel: order.order_date ? String(order.order_date).slice(0, 10) : undefined,
+      summaryText: lineSummary,
+    };
+  };
+
+  const visibleRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filtered = rows.filter(r => {
+      if (statusFilter !== 'all' && String(r.status) !== statusFilter) return false;
+      if (!q) return true;
+      return [r.sales_order_number, r.customer_name, r.status, r.order_date].some(v =>
+        String(v || '').toLowerCase().includes(q)
+      );
+    });
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'date_asc') return String(a.order_date || '').localeCompare(String(b.order_date || ''));
+      if (sortBy === 'total_desc') return Number(b.total || 0) - Number(a.total || 0);
+      if (sortBy === 'total_asc') return Number(a.total || 0) - Number(b.total || 0);
+      if (sortBy === 'number_asc') return String(a.sales_order_number || '').localeCompare(String(b.sales_order_number || ''));
+      return String(b.order_date || '').localeCompare(String(a.order_date || ''));
+    });
+  }, [rows, search, statusFilter, sortBy]);
+
+  const rowMenuItems = (r: any): RowActionItem[] => {
+    const items: RowActionItem[] = [
+      {
+        id: 'view',
+        label: 'View details',
+        icon: <Eye className="h-3.5 w-3.5" />,
+        onClick: () => void openOrder(Number(r.id)),
+      },
+      {
+        id: 'send',
+        label: 'Send sales order',
+        icon: <Send className="h-3.5 w-3.5" />,
+        onClick: () => setRowSendDoc(buildSendPayload(r)),
+      },
+      {
+        id: 'print',
+        label: 'Print',
+        icon: <Printer className="h-3.5 w-3.5" />,
+        onClick: () => {
+          void printVerifiedBackendDocument('sales_order', Number(r.id)).catch(err =>
+            triggerShortcutNotice(err?.message || 'Unable to print verified sales order.', 'error')
+          );
+        },
+      },
+    ];
+    if (canWrite && r.status === 'draft') {
+      items.push({
+        id: 'confirm',
+        label: 'Confirm order',
+        icon: <CheckCircle2 className="h-3.5 w-3.5" />,
+        onClick: () => void confirmOrder(Number(r.id)),
+      });
+    }
+    if (canWrite && Boolean(r.can_deliver) && ['confirmed', 'partially_fulfilled'].includes(r.status)) {
+      items.push({
+        id: 'dn',
+        label: 'Create delivery note',
+        icon: <Truck className="h-3.5 w-3.5" />,
+        onClick: () => void createDeliveryNoteFromSO(Number(r.id)),
+      });
+    }
+    if (canInvoice && Boolean(r.can_invoice) && !['cancelled', 'closed'].includes(r.status)) {
+      items.push({
+        id: 'invoice',
+        label: 'Create invoice (with wastage)',
+        icon: <FileText className="h-3.5 w-3.5" />,
+        onClick: () => setCompleteInvoiceTarget({ id: Number(r.id), workspace: null }),
+      });
+    }
+    if (canWrite && !['cancelled', 'fulfilled', 'closed'].includes(r.status)) {
+      items.push({
+        id: 'cancel',
+        label: 'Cancel order',
+        icon: <XCircle className="h-3.5 w-3.5" />,
+        danger: true,
+        dividerBefore: true,
+        onClick: () => void cancelOrder(Number(r.id)),
+      });
+    }
+    return items;
+  };
+
+  return (
+    <PageShell>
+      <PageHeader
+        title="Sales Orders"
+        subtitle="Fulfillment orders from accepted quotations. Click any row to inspect fulfillment, send, deliver, or invoice."
+        icon={<Truck className="h-5 w-5" />}
+        actions={
+          soOpenId == null && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={load}
+              disabled={loading}
+              aria-label="Refresh sales orders"
+              icon={<RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />}
+            >
+              Refresh
+            </Button>
+          )
+        }
+      />
+
+      {soOpenId != null ? (
+        <SalesOrderDetailsWorkspace
+          workspace={soWorkspace}
+          loading={detailLoading}
+          error={soWorkspaceError}
+          onBack={() => {
+            setSoOpenId(null);
+            setSoWorkspace(null);
+            setSoWorkspaceError(null);
+          }}
+          onRefresh={() => void openOrder(soOpenId, { force: true })}
+          onConfirm={(id) => void confirmOrder(id)}
+          onCancel={(id) => void cancelOrder(id)}
+          onCreateDelivery={() => void createDeliveryNoteFromSO(soOpenId)}
+          onCreateInvoice={() =>
+            setCompleteInvoiceTarget({ id: soOpenId, workspace: soWorkspace })
+          }
+          onPrint={() =>
+            void printVerifiedBackendDocument('sales_order', soOpenId).catch(err =>
+              triggerShortcutNotice(err?.message || 'Unable to print verified sales order.', 'error')
+            )
+          }
+        />
+      ) : (
+        <>
+          <div className="surface overflow-hidden">
+            <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
+              <div className="relative w-64 min-w-44">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                <input
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  placeholder="Search SO #, customer, status..."
+                  className="app-input pl-8"
+                />
+              </div>
+              <div className="flex min-w-0 flex-nowrap items-center gap-2">
+              <div className="w-44 min-w-28">
+                <select
+                  aria-label="Filter by sales order status"
+                  value={statusFilter}
+                  onChange={e => setStatusFilter(e.target.value)}
+                  className="app-input"
+                >
+                  <option value="all">All statuses</option>
+                  <option value="draft">Draft</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="partially_fulfilled">Partially fulfilled</option>
+                  <option value="fulfilled">Fulfilled</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
+              <div className="w-36 min-w-28">
+                <select
+                  aria-label="Sort sales orders"
+                  value={sortBy}
+                  onChange={e => setSortBy(e.target.value as typeof sortBy)}
+                  className="app-input"
+                >
+                  <option value="date_desc">Date (Newest)</option>
+                  <option value="date_asc">Date (Oldest)</option>
+                  <option value="total_desc">Total (High–Low)</option>
+                  <option value="total_asc">Total (Low–High)</option>
+                  <option value="number_asc">SO # (A–Z)</option>
+                </select>
+              </div>
+              {(search || statusFilter !== 'all' || sortBy !== 'date_desc') && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => {
+                    setSearch('');
+                    setStatusFilter('all');
+                    setSortBy('date_desc');
+                  }}
+                >
+                  Reset filters
+                </Button>
+              )}
+            </div>
+            </div>
+            {loading && rows.length === 0 ? (
+              <LoadingState label="Loading sales orders…" />
+            ) : rows.length === 0 ? (
+              <EmptyState
+                title="No sales orders found"
+                description="Accepted quotations converted to sales orders will appear here for stock reservation and fulfillment."
+                icon={<Truck className="h-5 w-5" />}
+              />
+            ) : visibleRows.length === 0 ? (
+              <EmptyState
+                title="No sales orders match filters"
+                description="Adjust your search text or status filter."
+                icon={<Truck className="h-5 w-5" />}
+                action={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setSearch('');
+                      setStatusFilter('all');
+                    }}
+                  >
+                    Reset filters
+                  </Button>
+                }
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                    <tr>
+                      <th className="px-4 py-3">SO #</th>
+                      <th className="px-4 py-3">Customer</th>
+                      <th className="px-4 py-3">Date</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 numeric-cell">Total</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                    {visibleRows.map(r => (
+                      <tr
+                        key={r.id}
+                        data-testid={`sales-order-row-${r.id}`}
+                        onClick={() => void openOrder(Number(r.id))}
+                        className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50"
+                      >
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <RecordNumberLink
+                            number={r.sales_order_number}
+                            title={`Open sales order ${r.sales_order_number}`}
+                            onClick={() => void openOrder(Number(r.id))}
+                          />
+                        </td>
+                        <td className="px-4 py-3 font-medium">
+                          {r.customer_name || `Customer #${r.customer_id}`}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-slate-400">
+                          {r.order_date ? String(r.order_date).slice(0, 10) : '—'}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusBadge
+                              tone={
+                                r.status === 'confirmed'
+                                  ? 'info'
+                                  : r.status === 'fulfilled'
+                                    ? 'success'
+                                    : r.status === 'cancelled'
+                                      ? 'neutral'
+                                      : 'warning'
+                              }
+                            >
+                              {prettyStatus(r.status)}
+                            </StatusBadge>
+                            {r.invoicing_status === 'invoiced' && (
+                              <StatusBadge tone="success">Invoiced</StatusBadge>
+                            )}
+                            {r.invoicing_status === 'partially_invoiced' && (
+                              <StatusBadge tone="warning">Part-Invoiced</StatusBadge>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 numeric-cell font-mono font-semibold tabular-nums">
+                          {fmt(Number(r.total || 0))}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-right">
+                          <div
+                            className="inline-flex items-center justify-end gap-1.5"
+                            onClick={e => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => void openOrder(Number(r.id))}
+                              className="rounded border border-slate-200 px-2 py-1 text-2xs font-semibold dark:border-slate-700"
+                            >
+                              View
+                            </button>
+                            {canWrite && r.status === 'draft' && (
+                              <button
+                                type="button"
+                                onClick={() => void confirmOrder(Number(r.id))}
+                                className="rounded bg-brand-50 px-2 py-1 text-2xs font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
+                              >
+                                Confirm
+                              </button>
+                            )}
+                            {canWrite &&
+                              Boolean(r.can_deliver) &&
+                              ['confirmed', 'partially_fulfilled'].includes(r.status) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void createDeliveryNoteFromSO(Number(r.id))}
+                                  className="rounded bg-teal-50 px-2 py-1 text-2xs font-semibold text-teal-700 dark:bg-teal-900/20 dark:text-teal-300"
+                                >
+                                  Create DN
+                                </button>
+                              )}
+                            {canInvoice &&
+                              Boolean(r.can_invoice) &&
+                              !['cancelled', 'closed'].includes(r.status) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCompleteInvoiceTarget({
+                                      id: Number(r.id),
+                                      workspace: null,
+                                    })
+                                  }
+                                  className="rounded bg-emerald-50 px-2 py-1 text-2xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
+                                >
+                                  Create Invoice
+                                </button>
+                              )}
+                            <RowActionMenu
+                              items={rowMenuItems(r)}
+                              label={`Actions for ${r.sales_order_number}`}
+                            />
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      <SendDocumentModal
+        open={Boolean(rowSendDoc)}
+        onClose={() => setRowSendDoc(null)}
+        document={rowSendDoc}
+      />
+
+      <SalesOrderCompleteInvoiceModal
+        open={Boolean(completeInvoiceTarget)}
+        salesOrderId={completeInvoiceTarget?.id ?? null}
+        initialWorkspace={completeInvoiceTarget?.workspace ?? null}
+        onClose={() => setCompleteInvoiceTarget(null)}
+        onCompleted={() => {
+          void load();
+          if (soOpenId != null) {
+            void openOrder(soOpenId, { force: true });
+          }
+        }}
+      />
+    </PageShell>
+  );
+};

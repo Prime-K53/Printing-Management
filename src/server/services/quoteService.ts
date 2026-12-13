@@ -1,0 +1,1012 @@
+import type { Transaction } from '@electric-sql/pglite';
+import { AccountingError, ActorContext } from './accountingEngine.ts';
+import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
+import { assertIsoDate, resolveUnifiedNumberingConfig } from './commercialHelpers.ts';
+import { formatUnifiedDocumentNumber } from '../../shared/settingsSchema.ts';
+import { writeAuditLog } from '../audit.ts';
+import { createInvoiceOrSalesReceipt } from './salesService.ts';
+import { resolveAuthoritativeItemCost } from './costingService.ts';
+
+/**
+ * Versioned quote documents for commercial work.
+ *
+ * A quote owns an ordered series of immutable versions; each version is a
+ * snapshot of its lines and totals. Revising a quote adds a new version rather
+ * than mutating history. Status transitions are explicit and validated against
+ * a transition matrix. An accepted quote can be converted to a real invoice.
+ */
+
+export interface QuotePrintSpec {
+  paper?: string | null;
+  substrate?: string | null;
+  dimensions?: string | null;
+  sidesOrColors?: string | null;
+  finishing?: string | null;
+  artworkProofStatus?: string | null;
+  notes?: string | null;
+}
+
+export interface QuoteLineInput {
+  description: string;
+  quantity: string | number;
+  rate: string | number;
+  /** Optional internal estimated unit cost (for margin analysis). */
+  unitCost?: string | number | null;
+  /** Catalog item being quoted. Must be a non-raw-material inventory item. */
+  itemId?: number | string | null;
+  /** Optional item variant id when quoting a specific variant (e.g. 20p/30p/50p). */
+  variantId?: number | string | null;
+  /** Optional variant label snapshot. */
+  variantName?: string | null;
+  /** Structured print spec for custom print lines. */
+  printSpec?: QuotePrintSpec | null;
+  /** Optional deposit/milestone percentage (0-100). */
+  depositPercent?: string | number | null;
+  /** Explicit pre-delivery invoice flag (deposit/milestone). */
+  preDeliveryInvoiceAllowed?: boolean | null;
+}
+
+export interface CreateQuoteInput {
+  customerId: number;
+  title: string;
+  validUntil?: string | null;
+  notes?: string | null;
+  taxRate?: string | number | null;
+  lines: QuoteLineInput[];
+}
+
+export interface AddVersionInput {
+  lines: QuoteLineInput[];
+  notes?: string | null;
+  taxRate?: string | number | null;
+}
+
+const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'declined', 'expired', 'converted', 'converted_to_sales_order'] as const;
+type QuoteStatus = (typeof QUOTE_STATUSES)[number];
+
+/**
+ * Allowed status transitions. A quote must be sent before it can be accepted or
+ * declined, and only an accepted quote can be converted. Terminal states
+ * (declined, expired, converted, converted_to_sales_order) cannot transition further.
+ */
+const QUOTE_TRANSITIONS: Record<QuoteStatus, QuoteStatus[]> = {
+  draft: ['sent'],
+  sent: ['accepted', 'declined', 'expired'],
+  accepted: ['converted', 'converted_to_sales_order', 'expired'],
+  declined: [],
+  expired: [],
+  converted: [],
+  converted_to_sales_order: [],
+};
+
+function assertQuoteTransition(from: string, to: QuoteStatus): void {
+  const allowed = QUOTE_TRANSITIONS[from as QuoteStatus] || [];
+  if (!allowed.includes(to)) {
+    throw new AccountingError(
+      409,
+      `Cannot change quote status from '${from}' to '${to}'`,
+      'INVALID_QUOTE_TRANSITION'
+    );
+  }
+}
+
+function toId(value: unknown, field: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new AccountingError(400, `${field} must be a positive integer`, 'INVALID_ID');
+  }
+  return n;
+}
+
+/**
+ * Validate and normalize quote lines.
+ *
+ * A line may reference an inventory item so the quote carries the item through
+ * to the invoice it converts into (inventory relief, income account and COGS
+ * all depend on that link). `raw_material` is never sellable: the database
+ * rejects it on invoice_lines, so accepting it on a quote would produce a
+ * document that can never be converted. It is rejected here, authoritatively,
+ * rather than relying on the client to filter the picker.
+ */
+function normalizePrintSpec(spec: QuotePrintSpec | null | undefined) {
+  if (!spec || typeof spec !== 'object') return null;
+  const clean = {
+    paper: spec.paper?.toString().trim() || null,
+    substrate: spec.substrate?.toString().trim() || null,
+    dimensions: spec.dimensions?.toString().trim() || null,
+    sidesOrColors: spec.sidesOrColors?.toString().trim() || null,
+    finishing: spec.finishing?.toString().trim() || null,
+    artworkProofStatus: spec.artworkProofStatus?.toString().trim() || null,
+    notes: spec.notes?.toString().trim() || null,
+  };
+  return Object.values(clean).some(v => v) ? clean : null;
+}
+
+async function normalizeLines(
+  tx: Transaction,
+  companyId: number,
+  lines: QuoteLineInput[]
+): Promise<Array<{ itemId: number | null; variantId: number | null; variantName: string | null; description: string; quantity: string; rate: string; unitCost: string; amount: string; fulfillmentType: 'stock' | 'custom_print'; bomComponentCount: number; printSpec: any; depositPercent: string; preDeliveryInvoiceAllowed: boolean }>> {
+  if (!Array.isArray(lines) || lines.length === 0) {
+    throw new AccountingError(400, 'At least one line is required', 'LINES_REQUIRED');
+  }
+
+  const requestedIds = new Set<number>();
+  const requestedItemVariantKeys = new Set<string>();
+  for (const l of lines) {
+    if (l.itemId === null || l.itemId === undefined || String(l.itemId).trim() === '') continue;
+    const n = Number(l.itemId);
+    if (!Number.isInteger(n) || n <= 0) {
+      throw new AccountingError(400, `Invalid inventory item '${l.itemId}'`, 'INVALID_ID');
+    }
+    requestedIds.add(n);
+    if (l.variantId !== null && l.variantId !== undefined && String(l.variantId).trim() !== '') {
+      const vid = Number(l.variantId);
+      if (!Number.isInteger(vid) || vid <= 0) {
+        throw new AccountingError(400, `Invalid variant '${l.variantId}'`, 'INVALID_ID');
+      }
+      requestedItemVariantKeys.add(`${n}:${vid}`);
+    }
+  }
+
+  const items = new Map<number, { name: string; item_type: string; sales_price: string; bom_component_count: number; authoritative_unit_cost: string }>();
+  for (const itemId of requestedIds) {
+    const res = await tx.query<{ name: string; item_type: string; sales_price: string; bom_component_count: number }>(
+      `SELECT i.name, i.item_type, COALESCE(i.sales_price, 0)::text AS sales_price,
+              (SELECT COUNT(*)::int FROM item_bom_components b WHERE b.company_id = i.company_id AND b.parent_item_id = i.id AND b.parent_variant_id IS NULL) AS bom_component_count
+         FROM inventory_items i
+        WHERE i.company_id = $1 AND i.id = $2 AND i.is_active = TRUE`,
+      [companyId, itemId]
+    );
+    if (res.rows.length === 0) {
+      throw new AccountingError(404, `Inventory item ${itemId} not found or inactive`, 'ITEM_NOT_FOUND');
+    }
+    const authCost = await resolveAuthoritativeItemCost(tx, companyId, itemId);
+    items.set(itemId, {
+      ...res.rows[0],
+      authoritative_unit_cost: authCost.effectiveUnitCost,
+    });
+  }
+
+  const variantsByKey = new Map<string, { variant_name: string; sales_price: string; bom_component_count: number; authoritative_unit_cost: string }>();
+  for (const key of requestedItemVariantKeys) {
+    const [itemIdStr, vidStr] = key.split(':');
+    const itemId = Number(itemIdStr);
+    const vid = Number(vidStr);
+    const vRes = await tx.query<{ variant_name: string; sales_price: string; bom_component_count: number }>(
+      `SELECT v.variant_name, COALESCE(v.sales_price, 0)::text AS sales_price,
+              (SELECT COUNT(*)::int FROM item_bom_components b WHERE b.company_id = v.company_id AND b.parent_item_id = v.item_id AND b.parent_variant_id = v.id) AS bom_component_count
+         FROM item_variants v
+        WHERE v.company_id = $1 AND v.item_id = $2 AND v.id = $3 AND v.is_active = TRUE`,
+      [companyId, itemId, vid]
+    );
+    if (vRes.rows.length === 0) {
+      throw new AccountingError(404, `Item variant ${vid} not found or inactive`, 'VARIANT_NOT_FOUND');
+    }
+    const authVarCost = await resolveAuthoritativeItemCost(tx, companyId, itemId, 'HALF_EVEN', vid);
+    variantsByKey.set(key, {
+      ...vRes.rows[0],
+      authoritative_unit_cost: authVarCost.effectiveUnitCost,
+    });
+  }
+
+  return lines.map((l, i) => {
+    let itemId: number | null = null;
+    let variantId: number | null = null;
+    let variantName: string | null = l.variantName ? String(l.variantName).trim() || null : null;
+    let fulfillmentType: 'stock' | 'custom_print' = 'custom_print';
+    let catalogItem: { name: string; item_type: string; sales_price: string; bom_component_count: number; authoritative_unit_cost: string } | undefined;
+    let catalogVariant: { variant_name: string; sales_price: string; bom_component_count: number; authoritative_unit_cost: string } | undefined;
+    if (l.itemId !== null && l.itemId !== undefined && String(l.itemId).trim() !== '') {
+      itemId = Number(l.itemId);
+      catalogItem = items.get(itemId)!;
+      if (catalogItem.item_type === 'raw_material') {
+        throw new AccountingError(
+          400,
+          `Raw material "${catalogItem.name}" is for internal production only and cannot be quoted.`,
+          'RAW_MATERIAL_NOT_QUOTEABLE'
+        );
+      }
+      fulfillmentType = catalogItem.item_type === 'stationery' ? 'stock' : 'custom_print';
+      if (l.variantId !== null && l.variantId !== undefined && String(l.variantId).trim() !== '') {
+        variantId = Number(l.variantId);
+        catalogVariant = variantsByKey.get(`${itemId}:${variantId}`);
+        if (catalogVariant && !variantName) variantName = catalogVariant.variant_name;
+      }
+    }
+
+    const qty4 = parseDecimal4(l.quantity ?? 0);
+    const hasExplicitRate = l.rate !== undefined && l.rate !== null && String(l.rate).trim() !== '';
+    const defaultRate =
+      catalogVariant && Number(catalogVariant.sales_price) > 0
+        ? catalogVariant.sales_price
+        : catalogItem?.sales_price ?? 0;
+    const rate4 = parseDecimal4(hasExplicitRate ? l.rate! : defaultRate);
+    const hasPositiveExplicitCost =
+      l.unitCost !== undefined && l.unitCost !== null && String(l.unitCost).trim() !== '' && Number(l.unitCost) > 0;
+    const defaultCost =
+      catalogVariant?.authoritative_unit_cost ?? catalogItem?.authoritative_unit_cost ?? l.unitCost ?? 0;
+    const unitCost4 = parseDecimal4(hasPositiveExplicitCost ? l.unitCost! : defaultCost);
+    if (qty4 <= 0n || rate4 < 0n || unitCost4 < 0n) {
+      throw new AccountingError(400, `Line ${i + 1} has an invalid quantity, rate or unit cost`, 'INVALID_LINE');
+    }
+
+    const dep4 = parseDecimal4(l.depositPercent ?? 0);
+    if (dep4 < 0n || dep4 > 1_000_000n) {
+      throw new AccountingError(400, `Line ${i + 1} deposit percent must be between 0 and 100`, 'INVALID_DEPOSIT_PERCENT');
+    }
+    const depositPercent = formatDecimal4(dep4);
+    const preDeliveryInvoiceAllowed = Boolean(l.preDeliveryInvoiceAllowed) || dep4 > 0n;
+    const printSpec = normalizePrintSpec(l.printSpec);
+
+    const bomComponentCount =
+      itemId != null
+        ? Number(
+            (catalogVariant && catalogVariant.bom_component_count > 0
+              ? catalogVariant.bom_component_count
+              : catalogItem?.bom_component_count) || 0
+          )
+        : 0;
+    return {
+      itemId,
+      variantId,
+      variantName,
+      description: String(l.description || '').trim() || catalogItem?.name || `Line ${i + 1}`,
+      quantity: formatDecimal4(qty4),
+      rate: formatDecimal4(rate4),
+      unitCost: formatDecimal4(unitCost4),
+      amount: formatDecimal4((qty4 * rate4) / 10000n),
+      fulfillmentType,
+      bomComponentCount,
+      printSpec,
+      depositPercent,
+      preDeliveryInvoiceAllowed,
+    };
+  });
+}
+
+function sumLines(lines: Array<{ amount: string }>): bigint {
+  return lines.reduce((sum, l) => sum + parseDecimal4(l.amount), 0n);
+}
+
+function sumCosts(lines: Array<{ quantity: string; unitCost: string }>): bigint {
+  return lines.reduce((sum, l) => {
+    const qty4 = parseDecimal4(l.quantity);
+    const uc4 = parseDecimal4(l.unitCost);
+    return sum + (qty4 * uc4) / 10000n;
+  }, 0n);
+}
+
+/** Compute tax (decimal4) from a subtotal (decimal4) and a percentage rate. */
+function computeTax4(subtotal4: bigint, taxRatePct: string | number | null | undefined): bigint {
+  const rate4 = parseDecimal4(taxRatePct ?? 0); // percentage scaled ×10000 (e.g. 16% → 160000)
+  if (rate4 <= 0n) return 0n;
+  return (subtotal4 * rate4) / 1_000_000n;
+}
+
+async function loadQuote(tx: Transaction, companyId: number, id: number, forUpdate = false) {
+  const res = await tx.query<{
+    id: number;
+    quote_number: string;
+    customer_id: number;
+    title: string;
+    status: string;
+    current_version: number;
+    total: string;
+    total_cost: string;
+    tax_rate: string;
+    valid_until: string | null;
+    notes: string | null;
+    decided_at: string | null;
+    sales_order_id: number | null;
+    invoice_id: number | null;
+    invoice_number: string | null;
+    payment_terms: string | null;
+    delivery_terms: string | null;
+    internal_notes: string | null;
+    customer_name?: string;
+    customer_contact_name?: string | null;
+    customer_code?: string | null;
+    customer_email?: string | null;
+    customer_phone?: string | null;
+    customer_billing_address?: string | null;
+    customer_shipping_address?: string | null;
+    customer_terms?: string | null;
+    customer_credit_limit?: string | null;
+    customer_balance?: string | null;
+    customer_currency?: string | null;
+    created_at?: string;
+    updated_at?: string;
+  }>(
+    `SELECT q.id, q.quote_number, q.customer_id, q.title, q.status, q.current_version,
+            q.total::text AS total, q.total_cost::text AS total_cost, q.tax_rate::text AS tax_rate,
+            q.valid_until::text AS valid_until, q.notes, q.decided_at::text AS decided_at,
+            q.sales_order_id, q.invoice_id, i.invoice_number AS invoice_number,
+            q.payment_terms, q.delivery_terms, q.internal_notes,
+            c.company_name AS customer_name, c.name AS customer_contact_name,
+            c.customer_code, c.email AS customer_email, c.phone AS customer_phone,
+            c.billing_address AS customer_billing_address, c.shipping_address AS customer_shipping_address,
+            c.terms_label AS customer_terms, c.credit_limit::text AS customer_credit_limit,
+            c.balance::text AS customer_balance, c.currency_code AS customer_currency,
+            q.created_at::text AS created_at, q.updated_at::text AS updated_at
+       FROM quotes q
+       JOIN customers c ON c.company_id = q.company_id AND c.id = q.customer_id
+       LEFT JOIN invoices i ON i.company_id = q.company_id AND i.id = q.invoice_id
+      WHERE q.company_id = $1 AND q.id = $2
+      ${forUpdate ? 'FOR UPDATE OF q' : ''}`,
+    [companyId, id]
+  );
+  if (res.rows.length === 0) {
+    throw new AccountingError(404, 'Quote not found', 'QUOTE_NOT_FOUND');
+  }
+  return res.rows[0];
+}
+
+/** Lazily mark overdue quotes (past valid_until) as expired so the status is accurate. */
+async function expireOverdueQuotes(tx: Transaction, companyId: number): Promise<void> {
+  await tx.query(
+    `UPDATE quotes
+        SET status = 'expired', updated_at = NOW()
+      WHERE company_id = $1
+        AND status IN ('draft', 'sent')
+        AND valid_until IS NOT NULL
+        AND valid_until < CURRENT_DATE`,
+    [companyId]
+  );
+}
+
+export async function listQuotes(tx: Transaction, companyId: number, includeCosts = true) {
+  await expireOverdueQuotes(tx, companyId);
+  const res = await tx.query(
+    `SELECT q.id, q.quote_number, q.customer_id, c.company_name AS customer_name, q.title, q.status,
+            q.current_version, q.total::text AS total, q.total_cost::text AS total_cost,
+            q.tax_rate::text AS tax_rate, q.valid_until::text AS valid_until, q.created_at::text AS created_at,
+            q.sales_order_id,
+            COALESCE(v.has_stock, false) AS has_stock,
+            COALESCE(v.has_custom_print, false) AS has_custom_print,
+            COALESCE(v.has_deposit, false) AS has_deposit
+       FROM quotes q
+       JOIN customers c ON c.company_id = q.company_id AND c.id = q.customer_id
+       LEFT JOIN LATERAL (
+         SELECT
+           bool_or(COALESCE((l->>'fulfillmentType') = 'stock', false)) AS has_stock,
+           bool_or(COALESCE((l->>'fulfillmentType') = 'custom_print', false)) AS has_custom_print,
+           bool_or(COALESCE((l->>'depositPercent')::numeric, 0) > 0 OR COALESCE((l->>'preDeliveryInvoiceAllowed')::boolean, false)) AS has_deposit
+         FROM quote_versions qv, jsonb_array_elements(COALESCE(qv.lines, '[]'::jsonb)) l
+         WHERE qv.company_id = q.company_id AND qv.quote_id = q.id AND qv.version_no = q.current_version
+       ) v ON TRUE
+      WHERE q.company_id = $1
+      ORDER BY q.created_at DESC`,
+    [companyId]
+  );
+  return res.rows.map(r => {
+    if (includeCosts) return r;
+    const { total_cost, ...rest } = r as any;
+    return rest;
+  });
+}
+
+
+export async function getQuote(
+  tx: Transaction,
+  companyId: number,
+  id: number,
+  includeCosts = true,
+  includeInternal = true
+) {
+  const quote = await loadQuote(tx, companyId, toId(id, 'quote id'));
+  const versions = await tx.query(
+    `SELECT v.id, v.version_no, v.lines, v.subtotal::text AS subtotal, v.tax_rate::text AS tax_rate,
+            v.tax_amount::text AS tax_amount, v.total::text AS total, v.notes,
+            v.created_at::text AS created_at, v.created_by, u.username AS created_by_username
+       FROM quote_versions v
+       LEFT JOIN users u ON u.id = v.created_by
+      WHERE v.company_id = $1 AND v.quote_id = $2
+      ORDER BY v.version_no ASC`,
+    [companyId, Number(quote.id)]
+  );
+  let q: any = quote;
+  let vs: any = versions.rows;
+  if (!includeCosts) {
+    const { total_cost, ...rest } = q;
+    q = rest;
+    vs = vs.map((v: any) => ({
+      ...v,
+      lines: Array.isArray(v.lines)
+        ? v.lines.map((l: any) => {
+            const { unitCost, ...lr } = l || {};
+            return lr;
+          })
+        : v.lines,
+    }));
+  }
+  if (!includeInternal) {
+    // Internal commentary is commercial-sensitive: strip it server-side for
+    // callers without estimates:write rather than trusting the client.
+    delete q.internal_notes;
+  }
+  // Authoritative customer record (no duplicated contact data on quotes).
+  q.customer = {
+    id: Number(q.customer_id),
+    name: q.customer_name || null,
+    contactName: q.customer_contact_name || null,
+    code: q.customer_code || null,
+    email: q.customer_email || null,
+    phone: q.customer_phone || null,
+    billingAddress: q.customer_billing_address || null,
+    shippingAddress: q.customer_shipping_address || null,
+    terms: q.customer_terms || null,
+    creditLimit: q.customer_credit_limit ?? null,
+    balance: q.customer_balance ?? null,
+    currency: q.customer_currency || null,
+  };
+  const v1 = vs.find((v: any) => Number(v.version_no) === 1) || vs[0] || null;
+  q.created_by = v1?.created_by_username || null;
+  return { quote: q, versions: vs };
+}
+
+async function nextQuoteNumber(tx: Transaction, companyId: number): Promise<string> {
+  // Lock the company row so concurrent quote creates cannot draw the same
+  // number (mirrors generateNextDocNumber for invoices/payments).
+  await tx.query(`SELECT id FROM companies WHERE id = $1 FOR UPDATE`, [companyId]);
+  const { unifiedDesign, zeroPadding, documentNumbering } = await resolveUnifiedNumberingConfig(tx, companyId);
+  if (unifiedDesign) {
+    const prefix = (documentNumbering.quotePrefix || 'EST').trim().toUpperCase() || 'EST';
+    const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = `^${esc(prefix)}-${esc(unifiedDesign)}-([0-9]+)$`;
+    const m = await tx.query<{ max_seq: string | null }>(
+      `SELECT MAX(SUBSTRING(quote_number FROM $2)::BIGINT)::text AS max_seq
+         FROM quotes WHERE company_id = $1 AND quote_number ~ $2`,
+      [companyId, pattern]
+    );
+    const seq = Number(m.rows[0]?.max_seq ?? 0) + 1;
+    return formatUnifiedDocumentNumber(prefix, unifiedDesign, seq, zeroPadding);
+  }
+  // Monotonic MAX(id) so deleting rows can never reuse a quote number.
+  const res = await tx.query<{ next: string | null }>(
+    `SELECT (COALESCE(MAX(id), 0) + 1)::text AS next FROM quotes WHERE company_id = $1`,
+    [companyId]
+  );
+  const seq = Number(res.rows[0]?.next || 1);
+  return `QT-${new Date().getFullYear()}-${String(seq).padStart(5, '0')}`;
+}
+
+export async function createQuote(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  input: CreateQuoteInput
+) {
+  const customerId = toId(input.customerId, 'customerId');
+  const title = String(input.title || '').trim();
+  if (!title) throw new AccountingError(400, 'Quote title is required', 'TITLE_REQUIRED');
+
+  const customerRes = await tx.query<{ id: number }>(
+    `SELECT id FROM customers WHERE company_id = $1 AND id = $2 LIMIT 1`,
+    [companyId, customerId]
+  );
+  if (customerRes.rows.length === 0) {
+    throw new AccountingError(404, 'Customer not found', 'CUSTOMER_NOT_FOUND');
+  }
+
+  const validUntil = input.validUntil ? assertIsoDate(input.validUntil, 'validUntil') : null;
+  const taxRate = input.taxRate ?? 0;
+  const lines = await normalizeLines(tx, companyId, input.lines);
+  const subtotal4 = sumLines(lines);
+  const totalCost4 = sumCosts(lines);
+  const tax4 = computeTax4(subtotal4, taxRate);
+  const total4 = subtotal4 + tax4;
+  const quoteNumber = await nextQuoteNumber(tx, companyId);
+
+  const ins = await tx.query<{ id: number }>(
+    `INSERT INTO quotes (company_id, quote_number, customer_id, title, status, current_version, total, tax_rate, valid_until, notes, total_cost)
+     VALUES ($1, $2, $3, $4, 'draft', 1, $5::NUMERIC(19,4), $6::NUMERIC(9,6), $7::DATE, $8, $9::NUMERIC(19,4))
+     RETURNING id`,
+    [companyId, quoteNumber, customerId, title, formatDecimal4(total4), taxRate, validUntil, input.notes?.trim() || null, formatDecimal4(totalCost4)]
+  );
+  const id = Number(ins.rows[0].id);
+
+  await tx.query(
+    `INSERT INTO quote_versions (company_id, quote_id, version_no, lines, subtotal, tax_rate, tax_amount, total, notes, created_by)
+     VALUES ($1, $2, 1, $3::JSONB, $4::NUMERIC(19,4), $5::NUMERIC(9,6), $6::NUMERIC(19,4), $7::NUMERIC(19,4), $8, $9)`,
+    [companyId, id, JSON.stringify(lines), formatDecimal4(subtotal4), taxRate, formatDecimal4(tax4), formatDecimal4(total4), input.notes?.trim() || null, actor.userId]
+  );
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'quote.create',
+    tableName: 'quotes',
+    recordId: id,
+    newValues: { quoteNumber, title, total: formatDecimal4(total4) },
+  });
+
+  return getQuote(tx, companyId, id);
+}
+
+export async function addQuoteVersion(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  id: number,
+  input: AddVersionInput
+) {
+  const quoteId = toId(id, 'quote id');
+  const quote = await loadQuote(tx, companyId, quoteId, true);
+  if (quote.status === 'converted' || quote.status === 'converted_to_sales_order') {
+    throw new AccountingError(409, 'Converted quotes cannot be revised', 'QUOTE_CONVERTED');
+  }
+  if (quote.status === 'declined' || quote.status === 'expired') {
+    throw new AccountingError(409, `Cannot revise a ${quote.status} quote`, 'QUOTE_NOT_REVISABLE');
+  }
+
+  const lines = await normalizeLines(tx, companyId, input.lines);
+  const subtotal4 = sumLines(lines);
+  const totalCost4 = sumCosts(lines);
+  const taxRate = input.taxRate !== undefined ? input.taxRate : quote.tax_rate;
+  const tax4 = computeTax4(subtotal4, taxRate);
+  const total4 = subtotal4 + tax4;
+  const nextVersion = Number(quote.current_version) + 1;
+
+  await tx.query(
+    `INSERT INTO quote_versions (company_id, quote_id, version_no, lines, subtotal, tax_rate, tax_amount, total, notes, created_by)
+     VALUES ($1, $2, $3, $4::JSONB, $5::NUMERIC(19,4), $6::NUMERIC(9,6), $7::NUMERIC(19,4), $8::NUMERIC(19,4), $9, $10)`,
+    [companyId, quoteId, nextVersion, JSON.stringify(lines), formatDecimal4(subtotal4), taxRate, formatDecimal4(tax4), formatDecimal4(total4), input.notes?.trim() || null, actor.userId]
+  );
+
+  // A revised sent quote must be re-sent (back to draft); an accepted quote keeps
+  // its accepted status (the customer already approved the engagement).
+  const nextStatus = quote.status === 'sent' ? 'draft' : quote.status;
+
+  await tx.query(
+    `UPDATE quotes
+        SET current_version = $2, total = $3::NUMERIC(19,4), tax_rate = $4::NUMERIC(9,6), status = $5, total_cost = $7::NUMERIC(19,4), updated_at = NOW()
+      WHERE company_id = $1 AND id = $6`,
+    [companyId, nextVersion, formatDecimal4(total4), taxRate, nextStatus, quoteId, formatDecimal4(totalCost4)]
+  );
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'quote.add_version',
+    tableName: 'quotes',
+    recordId: quoteId,
+    newValues: { version: nextVersion, total: formatDecimal4(total4), status: nextStatus },
+  });
+
+  return getQuote(tx, companyId, quoteId);
+}
+
+export async function setQuoteStatus(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  id: number,
+  status: string
+) {
+  const quoteId = toId(id, 'quote id');
+  const next = String(status || '').toLowerCase() as QuoteStatus;
+  if (!QUOTE_STATUSES.includes(next)) {
+    throw new AccountingError(400, `Invalid quote status '${status}'`, 'INVALID_QUOTE_STATUS');
+  }
+  const quote = await loadQuote(tx, companyId, quoteId, true);
+  if (quote.status === next) {
+    return getQuote(tx, companyId, quoteId);
+  }
+  assertQuoteTransition(quote.status, next);
+
+  await tx.query(
+    `UPDATE quotes SET status = $2, updated_at = NOW() WHERE company_id = $1 AND id = $3`,
+    [companyId, next, quoteId]
+  );
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'quote.status_change',
+    tableName: 'quotes',
+    recordId: quoteId,
+    oldValues: { status: quote.status },
+    newValues: { status: next },
+  });
+  return getQuote(tx, companyId, quoteId);
+}
+
+export async function approveQuote(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  id: number,
+  note?: string
+) {
+  const quoteId = toId(id, 'quote id');
+  const quote = await loadQuote(tx, companyId, quoteId, true);
+  if (quote.status === 'accepted' || quote.status === 'converted') {
+    return getQuote(tx, companyId, quoteId);
+  }
+  if (quote.status !== 'draft' && quote.status !== 'sent') {
+    throw new AccountingError(409, `Quote ${quote.quote_number} in status "${quote.status}" cannot be approved`, 'INVALID_QUOTE_TRANSITION');
+  }
+  await tx.query(
+    `UPDATE quotes SET status = 'accepted', decided_at = NOW(), updated_at = NOW() WHERE company_id = $1 AND id = $2`,
+    [companyId, quoteId]
+  );
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'quote.approve',
+    tableName: 'quotes',
+    recordId: quoteId,
+    oldValues: { status: quote.status },
+    newValues: { status: 'accepted', note: note || null },
+  });
+  return getQuote(tx, companyId, quoteId);
+}
+
+export async function rejectQuote(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  id: number,
+  reason?: string
+) {
+  const quoteId = toId(id, 'quote id');
+  const quote = await loadQuote(tx, companyId, quoteId, true);
+  if (quote.status === 'declined') return getQuote(tx, companyId, quoteId);
+  if (quote.status !== 'draft' && quote.status !== 'sent') {
+    throw new AccountingError(409, `Quote ${quote.quote_number} in status "${quote.status}" cannot be rejected`, 'INVALID_QUOTE_TRANSITION');
+  }
+  await tx.query(
+    `UPDATE quotes SET status = 'declined', decided_at = NOW(), updated_at = NOW() WHERE company_id = $1 AND id = $2`,
+    [companyId, quoteId]
+  );
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'quote.reject',
+    tableName: 'quotes',
+    recordId: quoteId,
+    oldValues: { status: quote.status },
+    newValues: { status: 'declined', reason: reason || null },
+  });
+  return getQuote(tx, companyId, quoteId);
+}
+
+/**
+ * Convert an accepted quote into a real invoice using the current version's
+ * lines. The quote is flipped to `converted` (and linked to the invoice) only
+ * after the invoice is created.
+ *
+ * Idempotent: the quote row is locked FOR UPDATE, so concurrent conversions
+ * serialise. If the quote is already converted and linked, the existing invoice
+ * is returned as a replay — a repeated or racing click can never produce a
+ * second invoice for the same quotation.
+ */
+export async function convertQuoteToInvoice(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  id: number
+) {
+  const quoteId = toId(id, 'quote id');
+  const quote = await loadQuote(tx, companyId, quoteId, true);
+  if (quote.status === 'converted') {
+    if (quote.invoice_id != null) {
+      const linked = await tx.query<any>(
+        `SELECT id, invoice_number, customer_id, invoice_date::text AS invoice_date,
+                due_date::text AS due_date, status, subtotal::text AS subtotal,
+                tax_rate::text AS tax_rate, tax_amount::text AS tax_amount,
+                total::text AS total, amount_paid::text AS amount_paid,
+                balance_due::text AS balance_due, notes
+           FROM invoices
+          WHERE company_id = $1 AND id = $2 LIMIT 1`,
+        [companyId, quote.invoice_id]
+      );
+      if (linked.rows.length > 0) {
+        const inv = linked.rows[0];
+        return {
+          quote: await getQuote(tx, companyId, quoteId),
+          invoice: {
+            id: Number(inv.id),
+            invoiceNumber: inv.invoice_number,
+            customerId: Number(inv.customer_id),
+            invoiceDate: inv.invoice_date,
+            dueDate: inv.due_date,
+            status: inv.status,
+            subtotal: inv.subtotal,
+            taxRate: inv.tax_rate,
+            taxAmount: inv.tax_amount,
+            total: inv.total,
+            amountPaid: inv.amount_paid,
+            balanceDue: inv.balance_due,
+            notes: inv.notes,
+          },
+          idempotentReplay: true,
+        };
+      }
+    }
+    throw new AccountingError(409, `Quote ${quote.quote_number} has already been converted`, 'QUOTE_CONVERTED');
+  }
+  if (quote.status !== 'accepted') {
+    throw new AccountingError(409, 'Only an accepted quote can be converted', 'QUOTE_NOT_ACCEPTED');
+  }
+
+  const verRes = await tx.query<{ lines: unknown }>(
+    `SELECT lines FROM quote_versions
+      WHERE company_id = $1 AND quote_id = $2 AND version_no = $3 LIMIT 1`,
+    [companyId, quoteId, Number(quote.current_version)]
+  );
+  const rawLines = Array.isArray(verRes.rows[0]?.lines) ? (verRes.rows[0].lines as any[]) : [];
+  // Keep the inventory item link: the invoice derives its income account,
+  // inventory relief and COGS from the item. No unit cost is carried over —
+  // cost is resolved from inventory at posting time, not frozen at quote time.
+  const lines = rawLines.map(l => ({
+    itemId: l.itemId !== null && l.itemId !== undefined ? Number(l.itemId) : null,
+    variantId: l.variantId !== null && l.variantId !== undefined ? Number(l.variantId) : null,
+    variantName: l.variantName ? String(l.variantName) : null,
+    description: String(l.description || ''),
+    quantity: String(l.quantity ?? 1),
+    rate: String(l.rate ?? 0),
+    taxable: true,
+  }));
+  if (lines.length === 0) {
+    throw new AccountingError(409, 'Quote has no lines to convert', 'QUOTE_NO_LINES');
+  }
+
+  // The invoice preserves the approved commercial details of the quotation.
+  const commercial: string[] = [];
+  if (quote.payment_terms) commercial.push(`Payment terms: ${quote.payment_terms}`);
+  if (quote.delivery_terms) commercial.push(`Delivery terms: ${quote.delivery_terms}`);
+  const result = await createInvoiceOrSalesReceipt(tx, companyId, actor, {
+    customerId: Number(quote.customer_id),
+    taxRate: quote.tax_rate,
+    notes: [`Converted from Quote ${quote.quote_number}`, ...commercial].join(' · '),
+    lines,
+  });
+  const invoice = (result as any)?.invoice ?? result;
+  const invoiceId = invoice?.id != null ? Number(invoice.id) : null;
+
+  await tx.query(
+    `UPDATE quotes SET status = 'converted', invoice_id = $3, updated_at = NOW()
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, quoteId, invoiceId]
+  );
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'quote.convert',
+    tableName: 'quotes',
+    recordId: quoteId,
+    newValues: { status: 'converted', invoiceId },
+  });
+
+  return { quote: await getQuote(tx, companyId, quoteId), invoice };
+}
+
+export async function deleteQuote(tx: Transaction, companyId: number, actor: ActorContext, id: number) {
+  const quoteId = toId(id, 'quote id');
+  const quote = await loadQuote(tx, companyId, quoteId, true);
+  if (['accepted', 'converted', 'converted_to_sales_order'].includes(quote.status)) {
+    throw new AccountingError(409, `Cannot delete a ${quote.status} quote`, 'QUOTE_DELETE_BLOCKED');
+  }
+  await writeAuditLog(tx, { companyId, actorUserId: actor.userId, actorUsername: actor.username, action: 'QUOTE_DELETED', tableName: 'quotes', recordId: quoteId, oldValues: { quoteNumber: quote.quote_number, status: quote.status } });
+  await tx.query(`DELETE FROM quotes WHERE company_id = $1 AND id = $2`, [companyId, quoteId]);
+  return { deleted: true, id: quoteId };
+}
+
+/** Re-send a quote that is already in `sent` state; records an audit event. */
+export async function resendQuote(tx: Transaction, companyId: number, actor: ActorContext, id: number) {
+  const quoteId = toId(id, 'quote id');
+  const quote = await loadQuote(tx, companyId, quoteId, true);
+  if (quote.status !== 'sent') {
+    throw new AccountingError(
+      409,
+      `Only a sent quote can be resent (current status: '${quote.status}')`,
+      'QUOTE_NOT_SENT'
+    );
+  }
+  await tx.query(`UPDATE quotes SET updated_at = NOW() WHERE company_id = $1 AND id = $2`, [companyId, quoteId]);
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'quote.resend',
+    tableName: 'quotes',
+    recordId: quoteId,
+    newValues: { status: 'sent', quoteNumber: quote.quote_number },
+  });
+  return getQuote(tx, companyId, quoteId);
+}
+
+/**
+ * Renew an expired quote: back to `draft` with a fresh validity window so the
+ * lazy auto-expiry sweep does not immediately re-close it. An explicit future
+ * `validUntil` is honoured; otherwise validity extends at least 30 days.
+ */
+export async function renewQuote(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  id: number,
+  validUntil?: string | null
+) {
+  const quoteId = toId(id, 'quote id');
+  const quote = await loadQuote(tx, companyId, quoteId, true);
+  if (quote.status !== 'expired') {
+    throw new AccountingError(
+      409,
+      `Only an expired quote can be renewed (current status: '${quote.status}')`,
+      'QUOTE_NOT_EXPIRED'
+    );
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  let provided: string | null = null;
+  if (validUntil) {
+    provided = assertIsoDate(validUntil, 'validUntil');
+    if (provided <= today) {
+      throw new AccountingError(400, 'validUntil must be a future date', 'INVALID_VALID_UNTIL');
+    }
+  }
+  await tx.query(
+    `UPDATE quotes
+        SET status = 'draft',
+            valid_until = CASE WHEN $3::DATE IS NOT NULL THEN $3::DATE
+                               ELSE GREATEST(valid_until, CURRENT_DATE + 30) END,
+            updated_at = NOW()
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, quoteId, provided]
+  );
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'quote.renew',
+    tableName: 'quotes',
+    recordId: quoteId,
+    oldValues: { status: 'expired', validUntil: quote.valid_until },
+    newValues: { status: 'draft', validUntil: provided },
+  });
+  return getQuote(tx, companyId, quoteId);
+}
+
+/**
+ * Duplicate any quotation into a fresh draft, copying the current version's
+ * immutable snapshot (lines, totals, terms) and the customer link. The source
+ * quote is untouched; the copy gets its own number from the same sequence.
+ */
+export async function duplicateQuote(tx: Transaction, companyId: number, actor: ActorContext, id: number) {
+  const quoteId = toId(id, 'quote id');
+  const quote = await loadQuote(tx, companyId, quoteId, true);
+  const verRes = await tx.query<{
+    lines: unknown;
+    subtotal: string;
+    tax_rate: string;
+    tax_amount: string;
+    total: string;
+    notes: string | null;
+  }>(
+    `SELECT lines, subtotal::text AS subtotal, tax_rate::text AS tax_rate,
+            tax_amount::text AS tax_amount, total::text AS total, notes
+       FROM quote_versions
+      WHERE company_id = $1 AND quote_id = $2 AND version_no = $3 LIMIT 1`,
+    [companyId, quoteId, Number(quote.current_version)]
+  );
+  const v = verRes.rows[0];
+  if (!v || !Array.isArray(v.lines) || v.lines.length === 0) {
+    throw new AccountingError(409, 'Quote has no lines to duplicate', 'QUOTE_NO_LINES');
+  }
+
+  const quoteNumber = await nextQuoteNumber(tx, companyId);
+  const today = new Date().toISOString().slice(0, 10);
+  // Copy a still-valid expiry; otherwise leave open-ended (NULL never auto-expires).
+  const validUntil = quote.valid_until && quote.valid_until > today ? quote.valid_until : null;
+
+  const ins = await tx.query<{ id: number }>(
+    `INSERT INTO quotes (
+       company_id, quote_number, customer_id, title, status, current_version,
+       total, tax_rate, valid_until, notes, total_cost,
+       payment_terms, delivery_terms, internal_notes
+     ) VALUES ($1, $2, $3, $4, 'draft', 1, $5::NUMERIC(19,4), $6::NUMERIC(9,6), $7::DATE, $8,
+               $9::NUMERIC(19,4), $10, $11, $12)
+     RETURNING id`,
+    [
+      companyId,
+      quoteNumber,
+      quote.customer_id,
+      `${quote.title} (Copy)`,
+      v.total,
+      v.tax_rate,
+      validUntil,
+      v.notes,
+      quote.total_cost,
+      quote.payment_terms,
+      quote.delivery_terms,
+      quote.internal_notes,
+    ]
+  );
+  const newId = Number(ins.rows[0].id);
+
+  await tx.query(
+    `INSERT INTO quote_versions (company_id, quote_id, version_no, lines, subtotal, tax_rate, tax_amount, total, notes, created_by)
+     VALUES ($1, $2, 1, $3::JSONB, $4::NUMERIC(19,4), $5::NUMERIC(9,6), $6::NUMERIC(19,4), $7::NUMERIC(19,4), $8, $9)`,
+    [companyId, newId, JSON.stringify(v.lines), v.subtotal, v.tax_rate, v.tax_amount, v.total, v.notes, actor.userId]
+  );
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'quote.duplicate',
+    tableName: 'quotes',
+    recordId: newId,
+    newValues: { quoteNumber, sourceQuoteId: quoteId, sourceQuoteNumber: quote.quote_number },
+  });
+
+  return getQuote(tx, companyId, newId);
+}
+
+/**
+ * Update the commercial-information block of a quotation (payment terms,
+ * delivery terms, internal notes). Converted quotations are frozen: their
+ * commercial details are already carried by the linked invoice/SO.
+ */
+export async function updateQuoteCommercial(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  id: number,
+  patch: { paymentTerms?: string | null; deliveryTerms?: string | null; internalNotes?: string | null }
+) {
+  const quoteId = toId(id, 'quote id');
+  const quote = await loadQuote(tx, companyId, quoteId, true);
+  if (['converted', 'converted_to_sales_order'].includes(quote.status)) {
+    throw new AccountingError(409, 'Converted quotations cannot be edited', 'QUOTE_EDIT_BLOCKED');
+  }
+
+  const trim = (v: string | null | undefined): string | null => {
+    const s = String(v ?? '').trim();
+    return s.length > 0 ? s : null;
+  };
+  const updates: string[] = [];
+  const params: unknown[] = [companyId, quoteId];
+  const oldValues: Record<string, unknown> = {};
+  const newValues: Record<string, unknown> = {};
+
+  const apply = (column: string, key: 'paymentTerms' | 'deliveryTerms' | 'internalNotes', next: string | null) => {
+    const prev = (quote as any)[column] ?? null;
+    if (next === prev) return;
+    params.push(next);
+    updates.push(`${column} = $${params.length}`);
+    oldValues[key] = prev;
+    newValues[key] = next;
+  };
+
+  if (patch.paymentTerms !== undefined) apply('payment_terms', 'paymentTerms', trim(patch.paymentTerms));
+  if (patch.deliveryTerms !== undefined) apply('delivery_terms', 'deliveryTerms', trim(patch.deliveryTerms));
+  if (patch.internalNotes !== undefined) apply('internal_notes', 'internalNotes', trim(patch.internalNotes));
+
+  if (updates.length === 0) {
+    return getQuote(tx, companyId, quoteId);
+  }
+
+  await tx.query(
+    `UPDATE quotes SET ${updates.join(', ')}, updated_at = NOW() WHERE company_id = $1 AND id = $2`,
+    params
+  );
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'quote.update_commercial',
+    tableName: 'quotes',
+    recordId: quoteId,
+    oldValues,
+    newValues,
+  });
+  return getQuote(tx, companyId, quoteId);
+}

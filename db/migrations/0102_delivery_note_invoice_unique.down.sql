@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS uq_delivery_notes_company_invoice_active;

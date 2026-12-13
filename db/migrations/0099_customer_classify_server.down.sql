@@ -1,0 +1,2 @@
+-- Migration 0099 DOWN.
+DROP FUNCTION IF EXISTS classify_customer_server(BIGINT, BIGINT, TEXT, BIGINT, VARCHAR);

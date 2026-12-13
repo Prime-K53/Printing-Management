@@ -1,0 +1,223 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { useAccounting } from '../../context/AccountingContext';
+import { formatCurrency } from '../../utils/currency';
+import { Button, InlineAlert, LoadingState, PageHeader, PageShell, Panel, StatusBadge } from '../common/ui';
+import { taxApi, ApiTaxCode } from '../../services/taxApi';
+import { Percent, Settings } from 'lucide-react';
+
+/**
+ * Tax codes & rates: manage the per-company tax code registry (rate +
+ * jurisdiction) and review the tax collected by jurisdiction for a period.
+ */
+export const TaxCodesView: React.FC = () => {
+  const { companyProfile, triggerShortcutNotice, openSettingsDestination } = useAccounting();
+  const currency = companyProfile.currency || 'K';
+
+  const [codes, setCodes] = useState<ApiTaxCode[]>([]);
+  const [summary, setSummary] = useState<any | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [rate, setRate] = useState('');
+  const [jurisdiction, setJurisdiction] = useState('');
+
+  const [startDate, setStartDate] = useState(() => `${new Date().getFullYear()}-01-01`);
+  const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [c, s] = await Promise.all([taxApi.listCodes(), taxApi.summary(startDate, endDate)]);
+      setCodes(c);
+      setSummary(s);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load tax codes');
+    } finally {
+      setLoading(false);
+    }
+  }, [startDate, endDate]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await taxApi.createCode({ code, name, rate, jurisdiction: jurisdiction || 'General' });
+      triggerShortcutNotice(`Tax code ${code.toUpperCase()} created`);
+      setCode('');
+      setName('');
+      setRate('');
+      await load();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to create tax code');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <PageShell>
+      <PageHeader
+        title="Tax Codes & Rates"
+        subtitle="Define tax codes (rate + jurisdiction) and review tax collected by jurisdiction."
+        icon={<Percent className="h-5 w-5" />}
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => openSettingsDestination('discount_pricing_rules')}
+            icon={<Settings className="h-3.5 w-3.5" />}
+          >
+            Configure Tax &amp; Discount Rules
+          </Button>
+        }
+      />
+
+      {error && (
+        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </InlineAlert>
+      )}
+
+      {/* Create tax code */}
+      <form onSubmit={handleCreate} className="surface grid grid-cols-1 items-end gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
+        <label className="block">
+          <span className="app-label">Code</span>
+          <input value={code} onChange={e => setCode(e.target.value)} required className="app-input app-input-mono" />
+        </label>
+        <label className="block">
+          <span className="app-label">Name</span>
+          <input value={name} onChange={e => setName(e.target.value)} required className="app-input" />
+        </label>
+        <label className="block">
+          <span className="app-label">Rate (%)</span>
+          <input type="number" min="0" step="0.0001" value={rate} onChange={e => setRate(e.target.value)} required className="app-input app-input-mono" />
+        </label>
+        <label className="block">
+          <span className="app-label">Jurisdiction</span>
+          <input value={jurisdiction} onChange={e => setJurisdiction(e.target.value)} placeholder="General" className="app-input" />
+        </label>
+        <Button type="submit" variant="primary" loading={busy} loadingLabel="Adding…" icon={<Percent className="h-3.5 w-3.5" />}>
+          Add Code
+        </Button>
+      </form>
+
+      {/* Codes table */}
+      <div className="register-shell">
+        {loading ? (
+          <LoadingState label="Loading tax codes…" />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Code</th>
+                  <th>Name</th>
+                  <th className="numeric-cell">Rate</th>
+                  <th>Jurisdiction</th>
+                  <th>Active</th>
+                </tr>
+              </thead>
+              <tbody>
+                {codes.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-slate-400">
+                      No tax codes defined.
+                    </td>
+                  </tr>
+                ) : (
+                  codes.map(c => (
+                    <tr key={c.id}>
+                      <td className="font-mono font-bold">{c.code}</td>
+                      <td className="font-medium">{c.name}</td>
+                      <td className="numeric-cell font-mono">{(Number(c.rate) || 0).toFixed(4)}%</td>
+                      <td className="text-slate-500 dark:text-slate-400">{c.jurisdiction}</td>
+                      <td>
+                        <StatusBadge tone={c.is_active ? 'success' : 'neutral'}>
+                          {c.is_active ? 'Yes' : 'No'}
+                        </StatusBadge>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Tax summary by jurisdiction */}
+      <Panel
+        title="Tax Collected by Jurisdiction"
+        bodyClassName="p-0"
+        actions={
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              aria-label="Tax summary start date"
+              value={startDate}
+              onChange={e => setStartDate(e.target.value)}
+              className="app-input w-auto"
+            />
+            <input
+              type="date"
+              aria-label="Tax summary end date"
+              value={endDate}
+              onChange={e => setEndDate(e.target.value)}
+              className="app-input w-auto"
+            />
+          </div>
+        }
+      >
+        <div className="overflow-x-auto">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Jurisdiction</th>
+                <th className="numeric-cell">Invoices</th>
+                <th className="numeric-cell">Taxable Sales</th>
+                <th className="numeric-cell">Tax Collected</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(summary?.rows || []).length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-8 text-center text-slate-400">
+                    No invoices in this period.
+                  </td>
+                </tr>
+              ) : (
+                (summary?.rows || []).map((r: any) => (
+                  <tr key={r.jurisdiction}>
+                    <td className="font-semibold">{r.jurisdiction}</td>
+                    <td className="numeric-cell font-mono">{r.invoiceCount}</td>
+                    <td className="numeric-cell font-mono">{formatCurrency(Number(r.taxableSales), currency)}</td>
+                    <td className="numeric-cell font-mono font-semibold">{formatCurrency(Number(r.taxCollected), currency)}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+            {summary?.totals && (
+              <tfoot className="bg-slate-50/70 font-bold dark:bg-white/[0.03]">
+                <tr>
+                  <td className="px-2.5 py-2">Total</td>
+                  <td className="numeric-cell px-2.5 py-2 font-mono">{summary.totals.invoiceCount}</td>
+                  <td className="numeric-cell px-2.5 py-2 font-mono">{formatCurrency(Number(summary.totals.taxableSales), currency)}</td>
+                  <td className="numeric-cell px-2.5 py-2 font-mono">{formatCurrency(Number(summary.totals.taxCollected), currency)}</td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      </Panel>
+    </PageShell>
+  );
+};
