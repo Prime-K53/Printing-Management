@@ -117,6 +117,8 @@ export interface CashFlowAccountBalance {
   accountId: number;
   code: string;
   name: string;
+  detailType?: string;
+  bankKind?: string | null;
   balance: string;
 }
 
@@ -1185,12 +1187,16 @@ export interface PosRefund {
   reason: string | null;
   status: string;
   createdAt: string;
+  refundAccountId?: number | null;
 }
 
 export const posRefundApi = {
   list: (filters: { posOrderId?: number; shiftId?: number } = {}) =>
     requestJson<{ refunds: PosRefund[] }>(`/api/pos/refunds${buildQuery(filters)}`),
-  create: (orderId: number, payload: { amount: number; reason?: string; shiftId?: number }) =>
+  create: (
+    orderId: number,
+    payload: { amount: number; reason?: string; shiftId?: number; refundAccountId?: number | null }
+  ) =>
     requestJson<{ refund: PosRefund }>(`/api/pos/orders/${orderId}/refund`, {
       method: 'POST',
       body: JSON.stringify(payload),

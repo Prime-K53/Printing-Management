@@ -99,7 +99,11 @@ const ACCOUNT_TYPE_OPTIONS: Array<{ value: ApiAccountType; label: string; defaul
 ];
 
 const DETAIL_OPTIONS_BY_TYPE: Record<ApiAccountType, Array<{ value: ApiDetailType; label: string }>> = {
-  Bank: [{ value: 'bank', label: 'Bank' }],
+  Bank: [
+    { value: 'bank', label: 'Bank Account' },
+    { value: 'cash', label: 'Cash Account' },
+    { value: 'mobile_money', label: 'Mobile Money Wallet' },
+  ],
   AccountsReceivable: [{ value: 'accounts_receivable', label: 'Accounts Receivable' }],
   OtherCurrentAsset: [
     { value: 'other_current_asset', label: 'Other Current Asset' },
@@ -1102,12 +1106,19 @@ export const ChartOfAccountsView: React.FC = () => {
     setAcctSaving(true);
     setErrorBanner(null);
     try {
+      const derivedBankKind =
+        acctType === 'CreditCard'
+          ? 'credit_card'
+          : acctType === 'Bank'
+          ? (acctDetailType === 'cash' || acctDetailType === 'mobile_money' ? acctDetailType : 'bank')
+          : undefined;
       if (accountModalMode === 'create') {
         await accountingApi.createAccount({
           code: acctCode.trim() || null,
           name: acctName.trim(),
           accountType: acctType,
           detailType: acctDetailType,
+          bankKind: derivedBankKind,
           parentId: acctParentId ? Number(acctParentId) : null,
           description: acctDesc.trim() || undefined,
         });
@@ -1117,6 +1128,7 @@ export const ChartOfAccountsView: React.FC = () => {
           code: acctCode.trim() || null,
           name: acctName.trim(),
           detailType: acctDetailType,
+          bankKind: derivedBankKind,
           parentId: acctParentId ? Number(acctParentId) : null,
           description: acctDesc.trim() || null,
         });
@@ -1558,7 +1570,11 @@ export const ChartOfAccountsView: React.FC = () => {
                               </div>
                             </td>
                             <td className="px-4 py-2.5 text-2xs text-slate-500">
-                              {acc.account_type.replace(/([A-Z])/g, ' $1').trim()} ·{' '}
+                              {acc.account_type === 'Bank' && (acc.bank_kind === 'cash' || acc.detail_type === 'cash')
+                                ? 'Cash Account'
+                                : acc.account_type === 'Bank' && (acc.bank_kind === 'mobile_money' || acc.detail_type === 'mobile_money')
+                                ? 'Mobile Money'
+                                : acc.account_type.replace(/([A-Z])/g, ' $1').trim()} ·{' '}
                               <span className="uppercase">{acc.normal_balance}</span>
                             </td>
                             <td

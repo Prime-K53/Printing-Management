@@ -43,6 +43,12 @@ import {
   Download,
   BookOpen,
   Layers,
+  Wallet,
+  Landmark,
+  Smartphone,
+  FileText,
+  Pencil,
+  Banknote,
 } from 'lucide-react';
 import {
   Button,
@@ -59,6 +65,11 @@ import {
 } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { TableSelectionBar } from '../common/TableSelectionBar';
+import {
+  FinancialAccountSelector,
+  FINANCIAL_CATEGORY_LABELS,
+} from '../common/FinancialAccountSelector';
+import type { ApiAccountStatement, ApiFinancialAccountsSummary } from '../../services/commercialApi';
 
 interface BankRegisterTableProps {
   transactions: ApiBankTransaction[];
@@ -674,11 +685,24 @@ export const BankingRegisterView: React.FC = () => {
   const canWrite = hasPermission('banking:write');
 
   const [bankAccounts, setBankAccounts] = useState<ApiBankAccount[]>([]);
+  const [summary, setSummary] = useState<ApiFinancialAccountsSummary | null>(null);
+  const [categoryTab, setCategoryTab] = useState<'all' | 'cash' | 'bank' | 'mobile_money' | 'credit_card'>('all');
+  const [viewMode, setViewMode] = useState<'register' | 'statement'>('register');
   const [selectedGlAccountId, setSelectedGlAccountId] = useState<number>(0);
   const [transactions, setTransactions] = useState<ApiBankTransaction[]>([]);
   const [rules, setRules] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<ApiAccount[]>([]);
   const [vendors, setVendors] = useState<any[]>([]);
+
+  // Account Statement state
+  const [statement, setStatement] = useState<ApiAccountStatement | null>(null);
+  const [stmtLoading, setStmtLoading] = useState(false);
+  const [stmtStartDate, setStmtStartDate] = useState(() => {
+    const d = new Date();
+    d.setDate(1);
+    return d.toISOString().slice(0, 10);
+  });
+  const [stmtEndDate, setStmtEndDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -689,8 +713,20 @@ export const BankingRegisterView: React.FC = () => {
   // Pending feed categorization state per row
   const [catSelection, setCatSelection] = useState<Record<number, number>>({});
 
-  // Modals: Check/Expense, Deposit, Transfer, Import, Rules
-  const [modalKind, setModalKind] = useState<'expense' | 'deposit' | 'transfer' | 'import' | 'rules' | null>(null);
+  // Modals: Check/Expense, Deposit, Transfer, Import, Rules, Account Create/Edit
+  const [modalKind, setModalKind] = useState<'expense' | 'deposit' | 'transfer' | 'import' | 'rules' | 'account' | null>(null);
+  const [editingBankAcct, setEditingBankAcct] = useState<ApiBankAccount | null>(null);
+
+  // Add / Edit Financial Account form
+  const [acctCategory, setAcctCategory] = useState<'cash' | 'bank' | 'mobile_money' | 'credit_card'>('bank');
+  const [acctName, setAcctName] = useState('');
+  const [acctCode, setAcctCode] = useState('');
+  const [acctInstitution, setAcctInstitution] = useState('');
+  const [acctMask, setAcctMask] = useState('');
+  const [acctOpeningBal, setAcctOpeningBal] = useState('');
+  const [acctOpeningDate, setAcctOpeningDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [acctDesc, setAcctDesc] = useState('');
+  const [acctIsActive, setAcctIsActive] = useState(true);
 
   // Expense / Check form
   const [expType, setExpType] = useState<'Check' | 'Debit' | 'Credit Card Charge' | 'Fee'>('Check');
@@ -710,10 +746,14 @@ export const BankingRegisterView: React.FC = () => {
   const [depDate, setDepDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [depMemo, setDepMemo] = useState('');
 
-  // Transfer form
+  // Transfer form (supports same-category & cross-category + optional fee)
+  const [xferFromAcctId, setXferFromAcctId] = useState<number>(0);
   const [xferToAcctId, setXferToAcctId] = useState<number>(0);
   const [xferAmount, setXferAmount] = useState('0');
+  const [xferFeeAmount, setXferFeeAmount] = useState('');
+  const [xferFeeAcctId, setXferFeeAcctId] = useState<number>(0);
   const [xferDate, setXferDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [xferRefNum, setXferRefNum] = useState('');
   const [xferMemo, setXferMemo] = useState('');
 
   // Import CSV/OFX form
@@ -730,13 +770,15 @@ export const BankingRegisterView: React.FC = () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [baList, ruleList, acctList, vList] = await Promise.all([
+      const [baList, sumRes, ruleList, acctList, vList] = await Promise.all([
         commercialApi.listBankAccounts(),
+        commercialApi.getFinancialAccountsSummary().catch(() => null),
         commercialApi.listBankRules(),
         accountingApi.listAccounts(),
         commercialApi.listVendors(),
       ]);
       setBankAccounts(baList);
+      setSummary(sumRes);
       setRules(ruleList);
       setAccounts(acctList);
       setVendors(vList);
@@ -755,13 +797,20 @@ export const BankingRegisterView: React.FC = () => {
       }
 
       const expAcct = acctList.find(a => a.account_type === 'Expense' && a.is_active);
+      const feeAcct = acctList.find(a => a.code === '6810' && a.is_active) || expAcct;
       const revAcct = acctList.find(a => a.account_type === 'Income' && a.is_active);
       if (expAcct && !expOffsetAcctId) {
         setExpOffsetAcctId(expAcct.id);
         setRuleTargetAcctId(expAcct.id);
       }
+      if (feeAcct && !xferFeeAcctId) {
+        setXferFeeAcctId(feeAcct.id);
+      }
       if (revAcct && !depSourceAcctId) {
         setDepSourceAcctId(revAcct.id);
+      }
+      if (activeGl && !xferFromAcctId) {
+        setXferFromAcctId(activeGl);
       }
       const otherBank = baList.find(b => b.glAccountId !== activeGl);
       if (otherBank && !xferToAcctId) {
@@ -772,7 +821,7 @@ export const BankingRegisterView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [activeCompany?.id, selectedGlAccountId, expOffsetAcctId, depSourceAcctId, xferToAcctId]);
+  }, [activeCompany?.id, selectedGlAccountId, expOffsetAcctId, xferFeeAcctId, depSourceAcctId, xferFromAcctId, xferToAcctId]);
 
   useEffect(() => {
     loadData();
@@ -783,6 +832,26 @@ export const BankingRegisterView: React.FC = () => {
     window.addEventListener(ACCOUNTING_UPDATED_EVENT, handler);
     return () => window.removeEventListener(ACCOUNTING_UPDATED_EVENT, handler);
   }, [loadData]);
+
+  const loadStatement = useCallback(async () => {
+    if (!selectedGlAccountId || viewMode !== 'statement') return;
+    setStmtLoading(true);
+    try {
+      const stmt = await commercialApi.getAccountStatement(selectedGlAccountId, {
+        startDate: stmtStartDate || undefined,
+        endDate: stmtEndDate || undefined,
+      });
+      setStatement(stmt);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to load account statement');
+    } finally {
+      setStmtLoading(false);
+    }
+  }, [selectedGlAccountId, viewMode, stmtStartDate, stmtEndDate]);
+
+  useEffect(() => {
+    void loadStatement();
+  }, [loadStatement]);
 
   const pendingFeedItems = transactions.filter(t => t.status === 'pending_import');
   const printQueueChecks = transactions.filter(t => t.status === 'posted' && t.printLater && !t.printedAt);
@@ -850,20 +919,99 @@ export const BankingRegisterView: React.FC = () => {
     }
   };
 
+  const openCreateAccountModal = (defaultCat: 'cash' | 'bank' | 'mobile_money' | 'credit_card' = 'bank') => {
+    setEditingBankAcct(null);
+    setAcctCategory(defaultCat);
+    setAcctName('');
+    setAcctCode('');
+    setAcctInstitution(
+      defaultCat === 'cash' ? 'Cash Drawer' : defaultCat === 'mobile_money' ? 'Airtel Money / TNM Mpamba' : ''
+    );
+    setAcctMask('');
+    setAcctOpeningBal('');
+    setAcctOpeningDate(new Date().toISOString().slice(0, 10));
+    setAcctDesc('');
+    setAcctIsActive(true);
+    setModalKind('account');
+  };
+
+  const openEditBankAccountModal = (b: ApiBankAccount) => {
+    setEditingBankAcct(b);
+    const cat =
+      b.accountCategory === 'cash' || b.accountCategory === 'mobile_money' || b.accountCategory === 'credit_card'
+        ? b.accountCategory
+        : 'bank';
+    setAcctCategory(cat);
+    setAcctName(b.accountName);
+    setAcctCode(b.accountCode || '');
+    setAcctInstitution(b.institutionName || '');
+    setAcctMask(b.accountMask || '');
+    setAcctOpeningBal('');
+    setAcctDesc(b.description || '');
+    setAcctIsActive(b.isActive ?? true);
+    setModalKind('account');
+  };
+
+  const handleSaveBankAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      if (editingBankAcct) {
+        await commercialApi.updateBankAccount(editingBankAcct.id, {
+          accountName: acctName.trim(),
+          accountCode: acctCode.trim() || null,
+          category: acctCategory,
+          institutionName: acctInstitution.trim() || undefined,
+          accountMask: acctMask.trim() || undefined,
+          description: acctDesc.trim() || null,
+          isActive: acctIsActive,
+        });
+        triggerShortcutNotice(`Updated financial account ${acctName.trim()}`);
+      } else {
+        const created = await commercialApi.linkBankAccount({
+          accountName: acctName.trim(),
+          accountCode: acctCode.trim() || null,
+          category: acctCategory,
+          institutionName: acctInstitution.trim() || undefined,
+          accountMask: acctMask.trim() || undefined,
+          openingBalance: acctOpeningBal.trim() ? acctOpeningBal : undefined,
+          openingBalanceDate: acctOpeningDate || undefined,
+          description: acctDesc.trim() || undefined,
+        });
+        triggerShortcutNotice(`Created financial account ${created.accountCode} · ${created.accountName}`);
+        setSelectedGlAccountId(created.glAccountId);
+      }
+      setModalKind(null);
+      await loadData();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to save financial account');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleTransferSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setErrorMsg(null);
     try {
+      const fromId = xferFromAcctId || selectedGlAccountId;
       await commercialApi.recordTransfer({
-        fromAccountId: selectedGlAccountId,
+        fromAccountId: fromId,
         toAccountId: xferToAcctId,
         amount: xferAmount,
         txnDate: xferDate,
+        referenceNumber: xferRefNum.trim() || undefined,
         memo: xferMemo || undefined,
+        feeAmount: xferFeeAmount && Number(xferFeeAmount) > 0 ? xferFeeAmount : undefined,
+        feeAccountId: xferFeeAmount && Number(xferFeeAmount) > 0 ? (xferFeeAcctId || undefined) : undefined,
       }, `bank-xfer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       triggerShortcutNotice('Funds transfer posted to GL');
       setModalKind(null);
+      setXferFeeAmount('');
+      setXferRefNum('');
+      setXferMemo('');
       await loadData();
     } catch (err: any) {
       setErrorMsg(err?.message || 'Transfer failed');
@@ -916,16 +1064,40 @@ export const BankingRegisterView: React.FC = () => {
     }
   };
 
+  const visibleBankAccounts = bankAccounts.filter(b => {
+    if (categoryTab === 'all') return true;
+    if (categoryTab === 'bank') return b.accountCategory === 'bank' || b.accountCategory === 'clearing';
+    return b.accountCategory === categoryTab;
+  });
+
+  const selectedBankAcct = bankAccounts.find(b => b.glAccountId === selectedGlAccountId) || null;
+
+  const categoryBadge = (b: ApiBankAccount) => {
+    if (b.accountCategory === 'cash') return { label: 'Cash', tone: 'success' as const, Icon: Banknote };
+    if (b.accountCategory === 'mobile_money') return { label: 'Mobile Money', tone: 'info' as const, Icon: Smartphone };
+    if (b.accountCategory === 'credit_card') return { label: 'Credit Card', tone: 'warning' as const, Icon: CreditCard };
+    if (b.accountCategory === 'clearing') return { label: 'Clearing', tone: 'neutral' as const, Icon: Wallet };
+    return { label: 'Bank', tone: 'info' as const, Icon: Landmark };
+  };
+
   return (
     <PageShell>
       <PageHeader
-        title="Cash, Banking & Check Register"
-        subtitle="Live PostgreSQL bank & credit card registers with double-entry GL posting, CSV/OFX imports, banking rules & check print queue."
-        icon={<CreditCard className="w-5 h-5" strokeWidth={1.75} />}
+        title="Financial Accounts, Cash & Banking"
+        subtitle="Manage Cash, Bank, Mobile Money wallets, and Credit Card accounts with double-entry GL posting, transfers, statements & reconciliation."
+        icon={<Wallet className="w-5 h-5" strokeWidth={1.75} />}
         actions={
           <>
             {canWrite && (
               <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => openCreateAccountModal(categoryTab === 'all' ? 'bank' : categoryTab)}
+                  icon={<Plus className="w-3.5 h-3.5" />}
+                >
+                  Add Financial Account
+                </Button>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -945,10 +1117,18 @@ export const BankingRegisterView: React.FC = () => {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => setModalKind('transfer')}
+                  onClick={() => {
+                    const fromId = selectedGlAccountId || bankAccounts[0]?.glAccountId || 0;
+                    setXferFromAcctId(fromId);
+                    if (!xferToAcctId || xferToAcctId === fromId) {
+                      const other = bankAccounts.find(b => b.glAccountId !== fromId);
+                      setXferToAcctId(other?.glAccountId || 0);
+                    }
+                    setModalKind('transfer');
+                  }}
                   icon={<ArrowLeftRight className="w-3.5 h-3.5" />}
                 >
-                  Transfer
+                  Transfer Funds
                 </Button>
                 <Button
                   variant="secondary"
@@ -964,7 +1144,7 @@ export const BankingRegisterView: React.FC = () => {
                   onClick={() => setModalKind('expense')}
                   icon={<CreditCard className="w-3.5 h-3.5" />}
                 >
-                  Write Check / Expense
+                  Record Payment / Check
                 </Button>
               </>
             )}
@@ -986,37 +1166,198 @@ export const BankingRegisterView: React.FC = () => {
         </InlineAlert>
       )}
 
-      {/* Bank & Credit Card Account Strip */}
-      <div className="grid grid-cols-1 min-[600px]:grid-cols-2 min-[900px]:grid-cols-3 gap-4">
-        {bankAccounts.map(b => {
-          const isSelected = b.glAccountId === selectedGlAccountId;
-          return (
+      {/* Consolidated Category Balance Totals */}
+      {summary && (
+        <div className="grid grid-cols-1 min-[600px]:grid-cols-2 min-[1000px]:grid-cols-4 gap-4">
+          <button
+            type="button"
+            onClick={() => setCategoryTab(prev => (prev === 'cash' ? 'all' : 'cash'))}
+            className={`surface p-4 text-left transition-all ${categoryTab === 'cash' ? 'ring-1 ring-emerald-500 border-emerald-500' : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'}`}
+          >
+            <div className="flex items-center justify-between text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <span>Cash Accounts</span>
+              <Banknote className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            </div>
+            <div className="font-mono text-lg font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums">
+              {formatCurrency(summary.totalCash, currency)}
+            </div>
+            <div className="text-2xs text-slate-500 mt-1">
+              {bankAccounts.filter(b => b.accountCategory === 'cash').length} account(s)
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCategoryTab(prev => (prev === 'bank' ? 'all' : 'bank'))}
+            className={`surface p-4 text-left transition-all ${categoryTab === 'bank' ? 'ring-1 ring-brand-500 border-brand-500' : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'}`}
+          >
+            <div className="flex items-center justify-between text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <span>Bank Accounts</span>
+              <Landmark className="w-4 h-4 text-brand-600 dark:text-brand-400" />
+            </div>
+            <div className="font-mono text-lg font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums">
+              {formatCurrency(summary.totalBank, currency)}
+            </div>
+            <div className="text-2xs text-slate-500 mt-1">
+              {bankAccounts.filter(b => b.accountCategory === 'bank').length} bank account(s)
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCategoryTab(prev => (prev === 'mobile_money' ? 'all' : 'mobile_money'))}
+            className={`surface p-4 text-left transition-all ${categoryTab === 'mobile_money' ? 'ring-1 ring-sky-500 border-sky-500' : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'}`}
+          >
+            <div className="flex items-center justify-between text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <span>Mobile Money Wallets</span>
+              <Smartphone className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+            </div>
+            <div className="font-mono text-lg font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums">
+              {formatCurrency(summary.totalMobileMoney, currency)}
+            </div>
+            <div className="text-2xs text-slate-500 mt-1">
+              {bankAccounts.filter(b => b.accountCategory === 'mobile_money').length} wallet(s)
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCategoryTab('all')}
+            className="surface p-4 text-left bg-slate-50/60 dark:bg-white/[0.02] hover:bg-slate-100/60 dark:hover:bg-white/[0.04] transition-all"
+          >
+            <div className="flex items-center justify-between text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <span>Total Business Funds</span>
+              <Wallet className="w-4 h-4 text-slate-700 dark:text-slate-300" />
+            </div>
+            <div className="font-mono text-lg font-bold text-emerald-700 dark:text-emerald-400 mt-1.5 tabular-nums">
+              {formatCurrency(summary.totalBusinessFunds, currency)}
+            </div>
+            <div className="text-2xs text-slate-500 mt-1 font-mono tabular-nums">
+              Net Liquid: {formatCurrency(summary.netLiquidFunds, currency)}
+            </div>
+          </button>
+        </div>
+      )}
+
+      {/* Category Filter Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] rounded-lg text-xs font-medium">
+          {(
+            [
+              { id: 'all', label: `All Accounts (${bankAccounts.length})` },
+              { id: 'cash', label: `Cash (${bankAccounts.filter(b => b.accountCategory === 'cash').length})` },
+              { id: 'bank', label: `Bank (${bankAccounts.filter(b => b.accountCategory === 'bank' || b.accountCategory === 'clearing').length})` },
+              { id: 'mobile_money', label: `Mobile Money (${bankAccounts.filter(b => b.accountCategory === 'mobile_money').length})` },
+              { id: 'credit_card', label: `Credit Card (${bankAccounts.filter(b => b.accountCategory === 'credit_card').length})` },
+            ] as const
+          ).map(tab => (
             <button
-              key={b.id}
+              key={tab.id}
               type="button"
+              onClick={() => setCategoryTab(tab.id)}
+              className={`px-3 py-1.5 rounded-md whitespace-nowrap transition-colors ${
+                categoryTab === tab.id
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {selectedBankAcct && (
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] rounded-lg text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => setViewMode('register')}
+              className={`px-3 py-1.5 rounded-md inline-flex items-center gap-1.5 transition-colors ${
+                viewMode === 'register'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              Account Register
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('statement')}
+              className={`px-3 py-1.5 rounded-md inline-flex items-center gap-1.5 transition-colors ${
+                viewMode === 'statement'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Account Statement
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Financial Account Cards Grid */}
+      <div className="grid grid-cols-1 min-[600px]:grid-cols-2 min-[900px]:grid-cols-3 gap-4">
+        {visibleBankAccounts.map(b => {
+          const isSelected = b.glAccountId === selectedGlAccountId;
+          const badge = categoryBadge(b);
+          const CatIcon = badge.Icon;
+          return (
+            <div
+              key={b.id}
+              role="button"
+              tabIndex={0}
               onClick={() => setSelectedGlAccountId(b.glAccountId)}
-              className={`surface p-4 text-left transition-all ${
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setSelectedGlAccountId(b.glAccountId);
+                }
+              }}
+              className={`surface p-4 text-left transition-all cursor-pointer ${
                 isSelected
                   ? 'border-brand-600 bg-brand-50/50 dark:border-brand-500 dark:bg-brand-500/10 ring-1 ring-brand-600/40'
                   : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  {b.accountCode} · {b.institutionName}
+                <span className="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">
+                  {b.accountCode} · {b.institutionName}{b.accountMask ? ` (${b.accountMask})` : ''}
                 </span>
-                {b.pendingImportCount > 0 && (
-                  <StatusBadge tone="warning">
-                    {b.pendingImportCount} Pending Review
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <StatusBadge tone={badge.tone}>
+                    <CatIcon className="w-3 h-3 inline mr-1" />
+                    {badge.label}
                   </StatusBadge>
-                )}
+                  {canWrite && (
+                    <button
+                      type="button"
+                      onClick={e => {
+                        e.stopPropagation();
+                        openEditBankAccountModal(b);
+                      }}
+                      title={`Edit ${b.accountName}`}
+                      aria-label={`Edit ${b.accountName}`}
+                      className="p-1 rounded hover:bg-slate-200/70 dark:hover:bg-white/10 text-slate-500"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="font-semibold text-sm text-slate-900 dark:text-white mt-1">{b.accountName}</div>
+              <div className="font-semibold text-sm text-slate-900 dark:text-white mt-1.5">{b.accountName}</div>
               <div className="font-mono text-lg font-bold text-slate-900 dark:text-slate-100 mt-2 tabular-nums">
                 {formatCurrency(b.glBalance, currency)}
               </div>
-              <div className="text-2xs text-slate-500 dark:text-slate-400 mt-1">Next Check #: {b.nextCheckNumber}</div>
-            </button>
+              <div className="flex items-center justify-between text-2xs text-slate-500 dark:text-slate-400 mt-1">
+                <span>{b.accountCategory === 'bank' ? `Next Check #: ${b.nextCheckNumber}` : (b.description || FINANCIAL_CATEGORY_LABELS[b.accountCategory])}</span>
+                {b.pendingImportCount > 0 && (
+                  <StatusBadge tone="warning">
+                    {b.pendingImportCount} Pending
+                  </StatusBadge>
+                )}
+              </div>
+            </div>
           );
         })}
       </div>
@@ -1112,61 +1453,227 @@ export const BankingRegisterView: React.FC = () => {
         </div>
       )}
 
-      {/* Search and Filters */}
-      <div className="surface p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3 w-full min-[900px]:w-auto">
-          <div className="relative w-full min-[600px]:w-72">
-            <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              placeholder="Search payee, check #, category..."
-              className="app-input !pl-9 text-xs"
-            />
-          </div>
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] rounded-lg text-xs font-medium max-w-full">
-            {(['all', 'cleared', 'uncleared', 'pending_import'] as const).map(mode => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setClearedFilter(mode)}
-                className={`px-2.5 py-1 rounded-md capitalize whitespace-nowrap shrink-0 transition-colors ${
-                  clearedFilter === mode
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
+      {viewMode === 'statement' && selectedBankAcct ? (
+        <div className="surface overflow-hidden">
+          <div className="surface-header flex-wrap gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div>
+                <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <span>{selectedBankAcct.accountCode} · {selectedBankAcct.accountName}</span>
+                  <StatusBadge tone={statement?.isReconciledToGl === false ? 'warning' : 'success'}>
+                    {statement?.isReconciledToGl === false ? 'GL Differs' : 'GL Tied Out'}
+                  </StatusBadge>
+                </div>
+                <div className="text-2xs text-slate-500 dark:text-slate-400">
+                  {FINANCIAL_CATEGORY_LABELS[selectedBankAcct.accountCategory] || 'Financial Account'} · {selectedBankAcct.institutionName}
+                  {selectedBankAcct.accountMask ? ` (${selectedBankAcct.accountMask})` : ''}
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <input
+                type="date"
+                value={stmtStartDate}
+                onChange={e => setStmtStartDate(e.target.value)}
+                aria-label="Statement start date"
+                className="app-input !w-auto app-input-mono !py-1.5"
+              />
+              <span className="text-slate-400">to</span>
+              <input
+                type="date"
+                value={stmtEndDate}
+                onChange={e => setStmtEndDate(e.target.value)}
+                aria-label="Statement end date"
+                className="app-input !w-auto app-input-mono !py-1.5"
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Download className="w-3.5 h-3.5" />}
+                disabled={!statement}
+                onClick={() => {
+                  if (!statement) return;
+                  downloadSafeCsv(
+                    `statement-${selectedBankAcct.accountCode || selectedBankAcct.glAccountId}-${stmtStartDate}-to-${stmtEndDate}.csv`,
+                    ['Date', 'Reference', 'Payee / Description', 'Offset Account', 'Inflow', 'Outflow', 'Running Balance', 'Cleared'],
+                    statement.entries.map(e => [
+                      e.date,
+                      e.refNumber || e.type,
+                      e.payee,
+                      e.offsetAccountName || '',
+                      e.inflow.toFixed(2),
+                      e.outflow.toFixed(2),
+                      e.runningBalance.toFixed(2),
+                      e.cleared ? 'Yes' : 'No',
+                    ])
+                  );
+                }}
               >
-                {mode === 'pending_import' ? 'Pending Feed' : mode}
-              </button>
-            ))}
+                Export CSV
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Printer className="w-3.5 h-3.5" />}
+                onClick={() => window.print()}
+              >
+                Print
+              </Button>
+            </div>
           </div>
-        </div>
-        <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">{visibleTxs.length} of {transactions.length} Transactions</div>
-      </div>
 
-      {/* Register Table */}
-      {loading ? (
-        <div className="surface px-4 py-10 text-center font-sans text-slate-500 dark:text-slate-400">
-          <Loader2 className="w-4 h-4 animate-spin inline mr-2" />
-          Loading register...
+          {stmtLoading ? (
+            <div className="px-4 py-10 text-center text-xs text-slate-500">
+              <Loader2 className="w-4 h-4 animate-spin inline mr-2" />
+              Loading account statement...
+            </div>
+          ) : statement ? (
+            <div className="p-4 space-y-4">
+              <div className="grid grid-cols-2 min-[900px]:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-lg border border-slate-200 dark:border-white/[0.08] p-3">
+                  <div className="text-2xs uppercase text-slate-500">Opening Balance</div>
+                  <div className="font-mono font-bold text-sm mt-1 tabular-nums text-slate-900 dark:text-white">
+                    {formatCurrency(statement.openingBalance, currency)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 dark:border-white/[0.08] p-3">
+                  <div className="text-2xs uppercase text-slate-500">Total Inflows</div>
+                  <div className="font-mono font-bold text-sm mt-1 tabular-nums text-emerald-700 dark:text-emerald-400">
+                    +{formatCurrency(statement.totalInflows, currency)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 dark:border-white/[0.08] p-3">
+                  <div className="text-2xs uppercase text-slate-500">Total Outflows</div>
+                  <div className="font-mono font-bold text-sm mt-1 tabular-nums text-rose-700 dark:text-rose-400">
+                    -{formatCurrency(statement.totalOutflows, currency)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 dark:border-white/[0.08] p-3 bg-slate-50/70 dark:bg-white/[0.03]">
+                  <div className="text-2xs uppercase text-slate-500">Closing Balance</div>
+                  <div className="font-mono font-bold text-sm mt-1 tabular-nums text-slate-900 dark:text-white">
+                    {formatCurrency(statement.closingBalance, currency)}
+                  </div>
+                  <div className="text-2xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                    GL: {formatCurrency(statement.glBalance, currency)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="data-table w-full text-left text-xs">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Reference</th>
+                      <th>Payee / Description</th>
+                      <th>Offset Account</th>
+                      <th className="text-right">Inflow</th>
+                      <th className="text-right">Outflow</th>
+                      <th className="text-right">Running Balance</th>
+                      <th className="text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="font-mono">
+                    {statement.entries.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="px-4 py-8 text-center font-sans text-slate-400">
+                          No posted transactions between {stmtStartDate} and {stmtEndDate}.
+                        </td>
+                      </tr>
+                    ) : (
+                      statement.entries.map(entry => (
+                        <tr key={entry.id}>
+                          <td className="whitespace-nowrap">{entry.date}</td>
+                          <td className="whitespace-nowrap text-slate-500">{entry.refNumber || entry.type}</td>
+                          <td className="font-sans">
+                            <div className="font-semibold text-slate-900 dark:text-white">{entry.payee}</div>
+                            {entry.memo && <div className="text-2xs text-slate-500">{entry.memo}</div>}
+                          </td>
+                          <td className="font-sans text-slate-600 dark:text-slate-300">{entry.offsetAccountName || entry.category || '—'}</td>
+                          <td className="text-right tabular-nums text-emerald-700 dark:text-emerald-400">
+                            {entry.inflow > 0 ? `+${formatCurrency(entry.inflow, currency)}` : '—'}
+                          </td>
+                          <td className="text-right tabular-nums text-rose-700 dark:text-rose-400">
+                            {entry.outflow > 0 ? `-${formatCurrency(entry.outflow, currency)}` : '—'}
+                          </td>
+                          <td className="text-right font-bold tabular-nums">{formatCurrency(entry.runningBalance, currency)}</td>
+                          <td className="text-center font-sans">
+                            {entry.reconciliationId ? (
+                              <StatusBadge tone="success">Reconciled</StatusBadge>
+                            ) : entry.cleared ? (
+                              <StatusBadge tone="info">Cleared</StatusBadge>
+                            ) : (
+                              <StatusBadge tone="neutral">Posted</StatusBadge>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : (
-        <BankRegisterTable
-          transactions={visibleTxs}
-          allTransactions={transactions}
-          currency={currency}
-          tableDensity={tableDensity}
-          authenticated={authenticated}
-          permissions={permissions}
-          role={activeCompany?.role || null}
-          companyId={activeCompany?.id ?? null}
-          canWrite={canWrite}
-          onSelectBankAccount={(gl) => setSelectedGlAccountId(gl)}
-          onOpenGlAccount={() => setCurrentView('accounts')}
-          reload={loadData}
-          notify={(m, t) => triggerShortcutNotice(m, t)}
-        />
+        <>
+          {/* Search and Filters */}
+          <div className="surface p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3 w-full min-[900px]:w-auto">
+              <div className="relative w-full min-[600px]:w-72">
+                <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  placeholder="Search payee, check #, category..."
+                  className="app-input !pl-9 text-xs"
+                />
+              </div>
+              <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100/80 dark:bg-white/[0.04] border border-slate-200 dark:border-white/[0.08] rounded-lg text-xs font-medium max-w-full">
+                {(['all', 'cleared', 'uncleared', 'pending_import'] as const).map(mode => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setClearedFilter(mode)}
+                    className={`px-2.5 py-1 rounded-md capitalize whitespace-nowrap shrink-0 transition-colors ${
+                      clearedFilter === mode
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {mode === 'pending_import' ? 'Pending Feed' : mode}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">{visibleTxs.length} of {transactions.length} Transactions</div>
+          </div>
+
+          {/* Register Table */}
+          {loading ? (
+            <div className="surface px-4 py-10 text-center font-sans text-slate-500 dark:text-slate-400">
+              <Loader2 className="w-4 h-4 animate-spin inline mr-2" />
+              Loading register...
+            </div>
+          ) : (
+            <BankRegisterTable
+              transactions={visibleTxs}
+              allTransactions={transactions}
+              currency={currency}
+              tableDensity={tableDensity}
+              authenticated={authenticated}
+              permissions={permissions}
+              role={activeCompany?.role || null}
+              companyId={activeCompany?.id ?? null}
+              canWrite={canWrite}
+              onSelectBankAccount={(gl) => setSelectedGlAccountId(gl)}
+              onOpenGlAccount={() => setCurrentView('accounts')}
+              reload={loadData}
+              notify={(m, t) => triggerShortcutNotice(m, t)}
+            />
+          )}
+        </>
       )}
 
       {/* EXPENSE / CHECK MODAL */}
@@ -1179,6 +1686,16 @@ export const BankingRegisterView: React.FC = () => {
         />
         <form id="bank-expense-form" onSubmit={handleExpenseSubmit}>
           <ModalBody>
+            <FormField label="Pay From Financial Account" required>
+              <FinancialAccountSelector
+                value={selectedGlAccountId}
+                onChange={val => setSelectedGlAccountId(Number(val))}
+                accounts={bankAccounts}
+                includeCreditCard
+                currency={currency}
+                required
+              />
+            </FormField>
             <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
               <FormField label="Type">
                 <select value={expType} onChange={e => setExpType(e.target.value as any)} className="app-input">
@@ -1256,6 +1773,16 @@ export const BankingRegisterView: React.FC = () => {
         />
         <form id="bank-deposit-form" onSubmit={handleDepositSubmit}>
           <ModalBody>
+            <FormField label="Deposit Into Financial Account" required>
+              <FinancialAccountSelector
+                value={selectedGlAccountId}
+                onChange={val => setSelectedGlAccountId(Number(val))}
+                accounts={bankAccounts}
+                includeCreditCard
+                currency={currency}
+                required
+              />
+            </FormField>
             <FormField label="Received From" required>
               <input type="text" value={depFrom} onChange={e => setDepFrom(e.target.value)} placeholder="Customer / Owner / Source" className="app-input" required />
             </FormField>
@@ -1286,33 +1813,212 @@ export const BankingRegisterView: React.FC = () => {
         </form>
       </ModalShell>
 
+      {/* ADD / EDIT FINANCIAL ACCOUNT MODAL */}
+      <ModalShell open={modalKind === 'account'} onClose={() => setModalKind(null)} size="md">
+        <ModalHeader
+          title={editingBankAcct ? `Edit Financial Account` : 'Add Financial Account'}
+          subtitle="Creates or updates an account in the authoritative Chart of Accounts & Banking Register"
+          icon={<Wallet className="w-4 h-4" strokeWidth={1.75} />}
+          tone="brand"
+          onClose={() => setModalKind(null)}
+        />
+        <form id="bank-account-form" onSubmit={handleSaveBankAccount}>
+          <ModalBody>
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
+              <FormField label="Account Category" required>
+                <select
+                  value={acctCategory}
+                  onChange={e => setAcctCategory(e.target.value as any)}
+                  disabled={Boolean(editingBankAcct?.accountType === 'CreditCard')}
+                  className="app-input"
+                >
+                  <option value="cash">Cash Account</option>
+                  <option value="bank">Bank Account</option>
+                  <option value="mobile_money">Mobile Money Wallet</option>
+                  {(!editingBankAcct || editingBankAcct.accountType === 'CreditCard') && (
+                    <option value="credit_card">Credit Card</option>
+                  )}
+                </select>
+              </FormField>
+              <FormField label="Account Code (Auto if blank)">
+                <input
+                  type="text"
+                  value={acctCode}
+                  onChange={e => setAcctCode(e.target.value)}
+                  disabled={Boolean(editingBankAcct?.isControl)}
+                  placeholder="e.g. 1025"
+                  className="app-input app-input-mono"
+                />
+              </FormField>
+            </div>
+            <FormField label="Account Name" required>
+              <input
+                type="text"
+                value={acctName}
+                onChange={e => setAcctName(e.target.value)}
+                placeholder={
+                  acctCategory === 'cash'
+                    ? 'e.g. Petty Cash Box'
+                    : acctCategory === 'mobile_money'
+                    ? 'e.g. Airtel Money Merchant'
+                    : 'e.g. Standard Bank Payroll'
+                }
+                className="app-input"
+                required
+              />
+            </FormField>
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
+              <FormField label={acctCategory === 'mobile_money' ? 'Provider / Network' : 'Institution / Location'}>
+                <input
+                  type="text"
+                  value={acctInstitution}
+                  onChange={e => setAcctInstitution(e.target.value)}
+                  placeholder={
+                    acctCategory === 'cash'
+                      ? 'Cash Register'
+                      : acctCategory === 'mobile_money'
+                      ? 'Airtel / TNM'
+                      : 'Bank Name'
+                  }
+                  className="app-input"
+                />
+              </FormField>
+              <FormField label={acctCategory === 'mobile_money' ? 'Till / Phone / Wallet #' : 'Account Mask / #'}>
+                <input
+                  type="text"
+                  value={acctMask}
+                  onChange={e => setAcctMask(e.target.value)}
+                  placeholder="e.g. •••• 4821"
+                  className="app-input app-input-mono"
+                />
+              </FormField>
+            </div>
+            {!editingBankAcct && (
+              <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
+                <FormField label={`Opening Balance (${currency})`}>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={acctOpeningBal}
+                    onChange={e => setAcctOpeningBal(e.target.value)}
+                    placeholder="0.00"
+                    className="app-input app-input-mono font-bold"
+                  />
+                </FormField>
+                <FormField label="Opening Date">
+                  <input
+                    type="date"
+                    value={acctOpeningDate}
+                    onChange={e => setAcctOpeningDate(e.target.value)}
+                    className="app-input app-input-mono"
+                  />
+                </FormField>
+              </div>
+            )}
+            <FormField label="Description / Notes">
+              <input
+                type="text"
+                value={acctDesc}
+                onChange={e => setAcctDesc(e.target.value)}
+                placeholder="Optional account usage notes"
+                className="app-input"
+              />
+            </FormField>
+            {editingBankAcct && !editingBankAcct.isSystem && !editingBankAcct.isControl && (
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={acctIsActive}
+                  onChange={e => setAcctIsActive(e.target.checked)}
+                />
+                <span>Account is active for receipts, payments, and transfers</span>
+              </label>
+            )}
+          </ModalBody>
+          <ModalFooter
+            onCancel={() => setModalKind(null)}
+            form="bank-account-form"
+            submitLabel={editingBankAcct ? 'Save Changes' : 'Create Account'}
+            busy={busy}
+            tone="brand"
+          />
+        </form>
+      </ModalShell>
+
       {/* TRANSFER MODAL */}
-      <ModalShell open={modalKind === 'transfer'} onClose={() => setModalKind(null)} size="md">
+      <ModalShell open={modalKind === 'transfer'} onClose={() => setModalKind(null)} size="lg">
         <ModalHeader
           title="Transfer Funds Between Accounts"
+          subtitle="Same-category & cross-category transfers (never posted as income or expense)"
           icon={<ArrowLeftRight className="w-4 h-4" strokeWidth={1.75} />}
           tone="brand"
           onClose={() => setModalKind(null)}
         />
         <form id="bank-transfer-form" onSubmit={handleTransferSubmit}>
           <ModalBody>
-            <FormField label="Transfer To Account" required>
-              <select value={xferToAcctId} onChange={e => setXferToAcctId(Number(e.target.value))} className="app-input" required>
-                {bankAccounts.filter(b => b.glAccountId !== selectedGlAccountId).map(b => (
-                  <option key={b.id} value={b.glAccountId}>{b.accountCode} - {b.accountName}</option>
-                ))}
-              </select>
-            </FormField>
             <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
-              <FormField label="Date">
-                <input type="date" value={xferDate} onChange={e => setXferDate(e.target.value)} className="app-input app-input-mono" />
+              <FormField label="Transfer From (Source)" required>
+                <FinancialAccountSelector
+                  value={xferFromAcctId || selectedGlAccountId}
+                  onChange={val => {
+                    const id = Number(val);
+                    setXferFromAcctId(id);
+                    if (id === xferToAcctId) {
+                      const other = bankAccounts.find(b => b.glAccountId !== id);
+                      setXferToAcctId(other?.glAccountId || 0);
+                    }
+                  }}
+                  accounts={bankAccounts}
+                  includeCreditCard
+                  includeUndeposited
+                  currency={currency}
+                  required
+                />
               </FormField>
-              <FormField label="Amount" required>
-                <input type="number" step="0.01" value={xferAmount} onChange={e => setXferAmount(e.target.value)} className="app-input app-input-mono font-bold" required />
+              <FormField label="Transfer To (Destination)" required>
+                <FinancialAccountSelector
+                  value={xferToAcctId}
+                  onChange={val => setXferToAcctId(Number(val))}
+                  accounts={bankAccounts}
+                  includeCreditCard
+                  includeUndeposited
+                  excludeAccountIds={[xferFromAcctId || selectedGlAccountId]}
+                  currency={currency}
+                  required
+                />
+              </FormField>
+            </div>
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-3 gap-3 text-xs">
+              <FormField label="Date" required>
+                <input type="date" value={xferDate} onChange={e => setXferDate(e.target.value)} className="app-input app-input-mono" required />
+              </FormField>
+              <FormField label={`Transfer Amount (${currency})`} required>
+                <input type="number" step="0.01" min="0.01" value={xferAmount} onChange={e => setXferAmount(e.target.value)} className="app-input app-input-mono font-bold" required />
+              </FormField>
+              <FormField label="Reference #">
+                <input type="text" value={xferRefNum} onChange={e => setXferRefNum(e.target.value)} placeholder="Auto if blank" className="app-input app-input-mono" />
+              </FormField>
+            </div>
+            <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
+              <FormField label={`Transfer Fee (${currency}, Optional)`}>
+                <input type="number" step="0.01" min="0" value={xferFeeAmount} onChange={e => setXferFeeAmount(e.target.value)} placeholder="0.00" className="app-input app-input-mono" />
+              </FormField>
+              <FormField label="Fee Expense Account">
+                <select
+                  value={xferFeeAcctId}
+                  onChange={e => setXferFeeAcctId(Number(e.target.value))}
+                  disabled={!xferFeeAmount || Number(xferFeeAmount) <= 0}
+                  className="app-input"
+                >
+                  {accounts.filter(a => a.is_active && (a.account_type === 'Expense' || a.account_type === 'OtherExpense')).map(a => (
+                    <option key={a.id} value={a.id}>{a.code} - {a.name}</option>
+                  ))}
+                </select>
               </FormField>
             </div>
             <FormField label="Memo">
-              <input type="text" value={xferMemo} onChange={e => setXferMemo(e.target.value)} className="app-input" />
+              <input type="text" value={xferMemo} onChange={e => setXferMemo(e.target.value)} placeholder="e.g. Deposit cash takings into Operating Bank" className="app-input" />
             </FormField>
           </ModalBody>
           <ModalFooter
@@ -1320,7 +2026,7 @@ export const BankingRegisterView: React.FC = () => {
             form="bank-transfer-form"
             submitLabel="Post Transfer"
             busy={busy}
-            disabled={!xferToAcctId}
+            disabled={!xferToAcctId || (xferFromAcctId || selectedGlAccountId) === xferToAcctId}
             tone="brand"
           />
         </form>

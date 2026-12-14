@@ -32,6 +32,8 @@ export interface CashFlowAccountBalance {
   accountId: number;
   code: string;
   name: string;
+  detailType: string;
+  bankKind: string | null;
   balance: string;
 }
 
@@ -110,8 +112,8 @@ export async function getCashFlowForecast(
 
   const [bankRes, arRes, soRes, milestoneRes, apRes, poRes, histInRes, histOutRes, payrollRes] =
     await Promise.all([
-      tx.query<{ id: number; code: string | null; name: string; balance: string }>(
-        `SELECT id, code, name, COALESCE(balance, 0)::NUMERIC(19,4)::text AS balance
+      tx.query<{ id: number; code: string | null; name: string; detail_type: string; bank_kind: string | null; balance: string }>(
+        `SELECT id, code, name, detail_type, bank_kind, COALESCE(balance, 0)::NUMERIC(19,4)::text AS balance
            FROM accounts
           WHERE company_id = $1 AND is_active = TRUE AND account_type = 'Bank'
           ORDER BY code ASC NULLS LAST, id ASC`,
@@ -217,6 +219,8 @@ export async function getCashFlowForecast(
     accountId: Number(r.id),
     code: r.code || '',
     name: r.name,
+    detailType: r.detail_type,
+    bankKind: r.bank_kind,
     balance: round2(toNum(r.balance)).toFixed(2),
   }));
   const openingCash = round2(bankAccounts.reduce((s, a) => s + toNum(a.balance), 0));

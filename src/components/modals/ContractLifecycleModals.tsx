@@ -29,6 +29,7 @@ import {
   mutationErrorMessage,
 } from './ContractModalShared';
 import { MobileRecordCard, StatusBadge } from '../common/ui';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 /* ------------------------------------------------------------------ *
@@ -267,19 +268,14 @@ export const CancelContractModal: React.FC<{ contract: PrintingContract; onClose
               </label>
             </div>
             {mode === 'refund' && (
-              <Field label="Refund bank account">
-                <select
+              <Field label="Refund financial account (Cash, Bank, Mobile Money)">
+                <FinancialAccountSelector
                   value={refundBankAccountId}
-                  onChange={e => setRefundBankAccountId(e.target.value)}
+                  onChange={setRefundBankAccountId}
+                  placeholder={banks.length === 0 ? 'No active financial accounts' : undefined}
                   className={inputClsModal}
-                >
-                  {banks.length === 0 && <option value="">No active bank accounts</option>}
-                  {banks.map((b: any) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
+                  ariaLabel="Refund financial account"
+                />
               </Field>
             )}
             <p className="text-body text-ink-3">
@@ -401,19 +397,14 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
           />
         </Field>
         <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
-          <Field label="Deposit bank account">
-            <select
+          <Field label="Deposit financial account">
+            <FinancialAccountSelector
               value={bankAccountId}
-              onChange={e => setBankAccountId(e.target.value)}
+              onChange={setBankAccountId}
+              placeholder={banks.length === 0 ? 'No active financial accounts' : undefined}
               className={inputClsModal}
-            >
-              {banks.length === 0 && <option value="">No active bank accounts</option>}
-              {banks.map((b: any) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+              ariaLabel="Deposit financial account"
+            />
           </Field>
           <Field label="Deposit date">
             <input

@@ -2,9 +2,13 @@ import { Transaction } from '@electric-sql/pglite';
 import {
   AccountingError,
   ActorContext,
+  BankKind,
   JournalLineInput,
+  createAccount,
   postJournalEntry,
+  postOpeningBalances,
   reverseJournalEntry,
+  updateAccount,
 } from './accountingEngine.ts';
 import { writeAuditLog } from '../audit.ts';
 import { formatDecimal2, formatDecimal4, parseDecimal4, toMoneyNumber } from '../lib/decimal.ts';
@@ -17,17 +21,42 @@ import {
   todayIsoDate,
 } from './commercialHelpers.ts';
 
+export type FinancialAccountCategory = 'cash' | 'bank' | 'mobile_money' | 'credit_card';
+
+export function deriveFinancialAccountCategory(
+  accountType: string,
+  bankKind?: string | null,
+  detailType?: string | null
+): FinancialAccountCategory {
+  if (accountType === 'CreditCard' || bankKind === 'credit_card' || detailType === 'credit_card') {
+    return 'credit_card';
+  }
+  if (bankKind === 'cash' || detailType === 'cash') return 'cash';
+  if (bankKind === 'mobile_money' || detailType === 'mobile_money') return 'mobile_money';
+  return 'bank';
+}
+
 // ============================================================================
 // BANK & CASH ACCOUNTS
 // ============================================================================
 
-export async function listBankAccounts(tx: Transaction, companyId: number) {
+export async function listBankAccounts(
+  tx: Transaction,
+  companyId: number,
+  options: { includeInactive?: boolean } = {}
+) {
+  const activeFilter = options.includeInactive ? '' : 'AND ba.is_active = TRUE AND a.is_active = TRUE';
   const res = await tx.query<{
     id: number;
     gl_account_id: number;
     account_code: string | null;
     account_name: string;
     account_type: string;
+    detail_type: string;
+    bank_kind: string | null;
+    description: string | null;
+    is_system: boolean;
+    is_control: boolean;
     institution_name: string;
     account_mask: string | null;
     feed_provider: string;
@@ -37,13 +66,14 @@ export async function listBankAccounts(tx: Transaction, companyId: number) {
     is_active: boolean;
   }>(
     `SELECT ba.id, ba.gl_account_id, a.code AS account_code, a.name AS account_name,
-            a.account_type, ba.institution_name, ba.account_mask, ba.feed_provider,
+            a.account_type, a.detail_type, a.bank_kind, a.description, a.is_system, a.is_control,
+            ba.institution_name, ba.account_mask, ba.feed_provider,
             ba.last_synced_at::text, ba.next_check_number,
             COALESCE(a.balance, 0)::NUMERIC(19,4)::text AS gl_balance,
-            ba.is_active
+            (ba.is_active AND a.is_active) AS is_active
        FROM bank_accounts ba
        JOIN accounts a ON a.company_id = ba.company_id AND a.id = ba.gl_account_id
-      WHERE ba.company_id = $1 AND ba.is_active = TRUE
+      WHERE ba.company_id = $1 ${activeFilter}
       ORDER BY a.code ASC NULLS LAST, ba.id ASC`,
     [companyId]
   );
@@ -59,22 +89,55 @@ export async function listBankAccounts(tx: Transaction, companyId: number) {
   const pendingMap = new Map<number, number>();
   for (const p of pendingRes.rows) pendingMap.set(Number(p.account_id), Number(p.cnt));
 
-  return res.rows.map(r => ({
-    id: Number(r.id),
-    glAccountId: Number(r.gl_account_id),
-    accountCode: r.account_code || '',
-    accountName: r.account_name,
-    accountType: r.account_type,
-    institutionName: r.institution_name,
-    accountMask: r.account_mask || '',
-    feedProvider: r.feed_provider,
-    lastSyncedAt: r.last_synced_at,
-    nextCheckNumber: Number(r.next_check_number),
-    glBalance: toMoneyNumber(parseDecimal4(r.gl_balance)),
-    glBalanceStr: r.gl_balance,
-    pendingImportCount: pendingMap.get(Number(r.gl_account_id)) ?? 0,
-    isActive: Boolean(r.is_active),
-  }));
+  return res.rows.map(r => {
+    const accountCategory = deriveFinancialAccountCategory(r.account_type, r.bank_kind, r.detail_type);
+    return {
+      id: Number(r.id),
+      glAccountId: Number(r.gl_account_id),
+      accountCode: r.account_code || '',
+      accountName: r.account_name,
+      accountType: r.account_type,
+      detailType: r.detail_type,
+      bankKind: (r.bank_kind || accountCategory) as BankKind,
+      accountCategory,
+      description: r.description || '',
+      isSystem: Boolean(r.is_system),
+      isControl: Boolean(r.is_control),
+      institutionName: r.institution_name,
+      accountMask: r.account_mask || '',
+      feedProvider: r.feed_provider,
+      lastSyncedAt: r.last_synced_at,
+      nextCheckNumber: Number(r.next_check_number),
+      glBalance: toMoneyNumber(parseDecimal4(r.gl_balance)),
+      glBalanceStr: r.gl_balance,
+      pendingImportCount: pendingMap.get(Number(r.gl_account_id)) ?? 0,
+      isActive: Boolean(r.is_active),
+    };
+  });
+}
+
+async function generateNextFinancialAccountCode(
+  tx: Transaction,
+  companyId: number,
+  category: FinancialAccountCategory
+): Promise<string> {
+  const existingRes = await tx.query<{ code: string | null }>(
+    `SELECT code FROM accounts WHERE company_id = $1 AND code IS NOT NULL`,
+    [companyId]
+  );
+  const used = new Set(existingRes.rows.map(r => String(r.code || '').trim().toLowerCase()));
+  const ranges: Record<FinancialAccountCategory, number[]> = {
+    cash: [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1060, 1061, 1062, 1063, 1064, 1065],
+    bank: [1021, 1022, 1023, 1024, 1025, 1026, 1027, 1028, 1029, 1011, 1012, 1013, 1014, 1015, 1070, 1071, 1072],
+    mobile_money: [1033, 1034, 1035, 1036, 1037, 1038, 1039, 1040, 1041, 1042, 1080, 1081, 1082],
+    credit_card: [2051, 2052, 2053, 2054, 2055, 2056, 2057, 2058, 2059],
+  };
+  for (const cand of ranges[category]) {
+    if (!used.has(String(cand))) return String(cand);
+  }
+  let n = category === 'credit_card' ? 2060 : 1090;
+  while (used.has(String(n))) n += 1;
+  return String(n);
 }
 
 export async function linkBankAccount(
@@ -82,16 +145,51 @@ export async function linkBankAccount(
   companyId: number,
   actor: ActorContext,
   input: {
-    glAccountId: number;
-    institutionName: string;
+    glAccountId?: number;
+    name?: string;
+    accountName?: string;
+    code?: string | null;
+    category?: FinancialAccountCategory;
+    bankKind?: BankKind;
+    description?: string | null;
+    institutionName?: string;
     accountMask?: string | null;
     feedProvider?: 'manual' | 'simplefin' | 'mercury' | 'ofx' | 'csv';
     nextCheckNumber?: number;
+    openingBalance?: string | number | null;
+    openingDate?: string | null;
   }
 ) {
-  const glAccountId = Number(input.glAccountId);
-  const acctRes = await tx.query<{ id: number; name: string; account_type: string }>(
-    `SELECT id, name, account_type FROM accounts WHERE company_id = $1 AND id = $2 LIMIT 1`,
+  let glAccountId = input.glAccountId ? Number(input.glAccountId) : 0;
+
+  if (!glAccountId) {
+    const accountName = String(input.accountName || input.name || input.institutionName || '').trim();
+    if (!accountName) {
+      throw new AccountingError(
+        400,
+        'Account name or existing GL account ID is required',
+        'MISSING_ACCOUNT_NAME'
+      );
+    }
+    const rawCat = input.category || input.bankKind || 'bank';
+    if (!['cash', 'bank', 'mobile_money', 'credit_card'].includes(rawCat)) {
+      throw new AccountingError(400, `Invalid account category '${rawCat}'`, 'INVALID_BANK_KIND');
+    }
+    const category = rawCat as FinancialAccountCategory;
+    const code = input.code?.trim() || (await generateNextFinancialAccountCode(tx, companyId, category));
+    const created = await createAccount(tx, companyId, actor, {
+      code,
+      name: accountName,
+      accountType: category === 'credit_card' ? 'CreditCard' : 'Bank',
+      detailType: category,
+      bankKind: category,
+      description: input.description ?? null,
+    });
+    glAccountId = created.id;
+  }
+
+  const acctRes = await tx.query<{ id: number; name: string; account_type: string; detail_type: string; bank_kind: string | null }>(
+    `SELECT id, name, account_type, detail_type, bank_kind FROM accounts WHERE company_id = $1 AND id = $2 LIMIT 1`,
     [companyId, glAccountId]
   );
   if (acctRes.rows.length === 0) throw new AccountingError(404, 'GL account not found');
@@ -110,12 +208,41 @@ export async function linkBankAccount(
      ) VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT (company_id, gl_account_id)
      DO UPDATE SET institution_name = EXCLUDED.institution_name,
-                   account_mask = EXCLUDED.account_mask,
+                   account_mask = COALESCE(EXCLUDED.account_mask, bank_accounts.account_mask),
                    feed_provider = EXCLUDED.feed_provider,
+                   next_check_number = EXCLUDED.next_check_number,
                    is_active = TRUE
      RETURNING id`,
     [companyId, glAccountId, institutionName, input.accountMask?.trim() || null, provider, nextCheck]
   );
+
+  // Optional explicit opening balance (only when caller explicitly passes > 0; never fabricated by default)
+  const opening4 = input.openingBalance !== undefined && input.openingBalance !== null && input.openingBalance !== ''
+    ? parseDecimal4(input.openingBalance)
+    : 0n;
+  if (opening4 < 0n) {
+    throw new AccountingError(400, 'Opening balance cannot be negative', 'INVALID_OPENING_BALANCE');
+  }
+  if (opening4 > 0n) {
+    const eqRes = await tx.query<{ id: number }>(
+      `SELECT id FROM accounts
+        WHERE company_id = $1 AND account_type = 'Equity' AND is_active = TRUE
+        ORDER BY CASE WHEN code = '3900' THEN 0 WHEN code = '3000' THEN 1 ELSE 2 END, id ASC
+        LIMIT 1`,
+      [companyId]
+    );
+    if (eqRes.rows.length === 0) {
+      throw new AccountingError(400, 'No active Equity account found for opening balance offset', 'MISSING_EQUITY_ACCOUNT');
+    }
+    const openingDate = input.openingDate ? assertIsoDate(input.openingDate, 'openingDate') : todayIsoDate();
+    await postOpeningBalances(tx, companyId, actor, {
+      txnDate: openingDate,
+      description: `Opening balance — ${acct.name}`,
+      reference: `OB-${glAccountId}`,
+      autoBalanceAccountId: Number(eqRes.rows[0].id),
+      lines: [{ accountId: glAccountId, amount: formatDecimal4(opening4) }],
+    });
+  }
 
   await writeAuditLog(tx, {
     companyId,
@@ -124,11 +251,437 @@ export async function linkBankAccount(
     action: 'BANK_ACCOUNT_LINKED',
     tableName: 'bank_accounts',
     recordId: Number(ins.rows[0].id),
-    newValues: { glAccountId, institutionName, provider },
+    newValues: { glAccountId, institutionName, provider, openingBalance: opening4 > 0n ? formatDecimal4(opening4) : '0.0000' },
   });
 
   const all = await listBankAccounts(tx, companyId);
   return all.find(b => b.id === Number(ins.rows[0].id))!;
+}
+
+export async function updateBankAccount(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  bankAccountOrGlId: number,
+  input: {
+    accountName?: string;
+    name?: string;
+    code?: string | null;
+    category?: FinancialAccountCategory;
+    description?: string | null;
+    institutionName?: string;
+    accountMask?: string | null;
+    feedProvider?: 'manual' | 'simplefin' | 'mercury' | 'ofx' | 'csv';
+    nextCheckNumber?: number;
+    isActive?: boolean;
+  }
+) {
+  const idNum = Number(bankAccountOrGlId);
+  if (!Number.isInteger(idNum) || idNum <= 0) {
+    throw new AccountingError(400, 'Invalid financial account id', 'INVALID_BANK_ACCOUNT');
+  }
+
+  let baRes = await tx.query<{
+    id: number;
+    gl_account_id: number;
+    institution_name: string;
+    account_mask: string | null;
+    feed_provider: string;
+    next_check_number: number;
+    is_active: boolean;
+  }>(
+    `SELECT id, gl_account_id, institution_name, account_mask, feed_provider, next_check_number, is_active
+       FROM bank_accounts
+      WHERE company_id = $1 AND id = $2
+      LIMIT 1`,
+    [companyId, idNum]
+  );
+  if (baRes.rows.length === 0) {
+    baRes = await tx.query(
+      `SELECT id, gl_account_id, institution_name, account_mask, feed_provider, next_check_number, is_active
+         FROM bank_accounts
+        WHERE company_id = $1 AND gl_account_id = $2
+        LIMIT 1`,
+      [companyId, idNum]
+    );
+  }
+  if (baRes.rows.length === 0) {
+    throw new AccountingError(404, 'Financial account not found', 'BANK_ACCOUNT_NOT_FOUND');
+  }
+  const ba = baRes.rows[0];
+  const glAccountId = Number(ba.gl_account_id);
+
+  const glUpdates: Parameters<typeof updateAccount>[4] = {};
+  const nextName = input.accountName ?? input.name;
+  if (nextName !== undefined) glUpdates.name = nextName;
+  if (input.code !== undefined) glUpdates.code = input.code;
+  if (input.description !== undefined) glUpdates.description = input.description;
+  if (input.isActive !== undefined) glUpdates.isActive = input.isActive;
+  if (input.category !== undefined) {
+    if (!['cash', 'bank', 'mobile_money', 'credit_card'].includes(input.category)) {
+      throw new AccountingError(400, `Invalid account category '${input.category}'`, 'INVALID_BANK_KIND');
+    }
+    glUpdates.bankKind = input.category;
+    glUpdates.detailType = input.category;
+  }
+
+  if (Object.keys(glUpdates).length > 0) {
+    await updateAccount(tx, companyId, actor, glAccountId, glUpdates);
+  }
+
+  const nextInst =
+    input.institutionName !== undefined ? String(input.institutionName).trim() || ba.institution_name : ba.institution_name;
+  const nextMask = input.accountMask !== undefined ? (input.accountMask?.trim() || null) : ba.account_mask;
+  const nextProvider = input.feedProvider || ba.feed_provider;
+  const nextCheck =
+    input.nextCheckNumber !== undefined ? Math.max(1, Number(input.nextCheckNumber)) : Number(ba.next_check_number);
+  const nextActive = input.isActive !== undefined ? Boolean(input.isActive) : Boolean(ba.is_active);
+
+  await tx.query(
+    `UPDATE bank_accounts
+        SET institution_name = $3,
+            account_mask = $4,
+            feed_provider = $5,
+            next_check_number = $6,
+            is_active = $7
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, Number(ba.id), nextInst, nextMask, nextProvider, nextCheck, nextActive]
+  );
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'BANK_ACCOUNT_UPDATED',
+    tableName: 'bank_accounts',
+    recordId: Number(ba.id),
+    newValues: { glAccountId, institutionName: nextInst, accountMask: nextMask, nextCheckNumber: nextCheck, isActive: nextActive },
+  });
+
+  const all = await listBankAccounts(tx, companyId, { includeInactive: true });
+  return all.find(b => b.id === Number(ba.id))!;
+}
+
+export async function getFinancialAccountsSummary(
+  tx: Transaction,
+  companyId: number,
+  range: { startDate?: string; endDate?: string; includeInactive?: boolean } = {}
+) {
+  const today = todayIsoDate();
+  const startDate = range.startDate ? assertIsoDate(range.startDate, 'startDate') : `${today.slice(0, 4)}-01-01`;
+  const endDate = range.endDate ? assertIsoDate(range.endDate, 'endDate') : today;
+
+  const [accounts, flowRes] = await Promise.all([
+    listBankAccounts(tx, companyId, { includeInactive: range.includeInactive }),
+    tx.query<{
+      account_id: number;
+      receipts: string;
+      payments: string;
+      transfers_in: string;
+      transfers_out: string;
+      txn_count: string;
+    }>(
+      `SELECT account_id,
+              COALESCE(SUM(CASE WHEN amount > 0 AND txn_type <> 'Transfer' THEN amount ELSE 0 END), 0)::NUMERIC(19,4)::text AS receipts,
+              COALESCE(SUM(CASE WHEN amount < 0 AND txn_type <> 'Transfer' THEN ABS(amount) ELSE 0 END), 0)::NUMERIC(19,4)::text AS payments,
+              COALESCE(SUM(CASE WHEN amount > 0 AND txn_type = 'Transfer' THEN amount ELSE 0 END), 0)::NUMERIC(19,4)::text AS transfers_in,
+              COALESCE(SUM(CASE WHEN amount < 0 AND txn_type = 'Transfer' THEN ABS(amount) ELSE 0 END), 0)::NUMERIC(19,4)::text AS transfers_out,
+              COUNT(*)::text AS txn_count
+         FROM bank_transactions
+        WHERE company_id = $1
+          AND status = 'posted'
+          AND txn_date >= $2::DATE
+          AND txn_date <= $3::DATE
+        GROUP BY account_id`,
+      [companyId, startDate, endDate]
+    ),
+  ]);
+
+  const flowMap = new Map<
+    number,
+    { receipts4: bigint; payments4: bigint; transfersIn4: bigint; transfersOut4: bigint; count: number }
+  >();
+  for (const r of flowRes.rows) {
+    flowMap.set(Number(r.account_id), {
+      receipts4: parseDecimal4(r.receipts),
+      payments4: parseDecimal4(r.payments),
+      transfersIn4: parseDecimal4(r.transfers_in),
+      transfersOut4: parseDecimal4(r.transfers_out),
+      count: Number(r.txn_count),
+    });
+  }
+
+  let totalCash4 = 0n;
+  let totalBank4 = 0n;
+  let totalMobileMoney4 = 0n;
+  let totalCreditCardDebt4 = 0n;
+  let grandReceipts4 = 0n;
+  let grandPayments4 = 0n;
+  let grandTransfersIn4 = 0n;
+  let grandTransfersOut4 = 0n;
+
+  const accountSummaries = accounts.map(a => {
+    const bal4 = parseDecimal4(a.glBalanceStr);
+    const f = flowMap.get(a.glAccountId) ?? {
+      receipts4: 0n,
+      payments4: 0n,
+      transfersIn4: 0n,
+      transfersOut4: 0n,
+      count: 0,
+    };
+
+    if (a.accountCategory === 'cash') totalCash4 += bal4;
+    else if (a.accountCategory === 'mobile_money') totalMobileMoney4 += bal4;
+    else if (a.accountCategory === 'credit_card') totalCreditCardDebt4 += bal4;
+    else totalBank4 += bal4;
+
+    grandReceipts4 += f.receipts4;
+    grandPayments4 += f.payments4;
+    grandTransfersIn4 += f.transfersIn4;
+    grandTransfersOut4 += f.transfersOut4;
+
+    const netPeriod4 = f.receipts4 - f.payments4 + f.transfersIn4 - f.transfersOut4;
+
+    return {
+      ...a,
+      totalReceipts: toMoneyNumber(f.receipts4),
+      totalPayments: toMoneyNumber(f.payments4),
+      totalTransfersIn: toMoneyNumber(f.transfersIn4),
+      totalTransfersOut: toMoneyNumber(f.transfersOut4),
+      netPeriodChange: toMoneyNumber(netPeriod4),
+      transactionCount: f.count,
+    };
+  });
+
+  const totalBusinessFunds4 = totalCash4 + totalBank4 + totalMobileMoney4;
+  const netLiquidFunds4 = totalBusinessFunds4 - totalCreditCardDebt4;
+
+  return {
+    period: { startDate, endDate },
+    totals: {
+      totalCash: toMoneyNumber(totalCash4),
+      totalCashStr: formatDecimal4(totalCash4),
+      totalBank: toMoneyNumber(totalBank4),
+      totalBankStr: formatDecimal4(totalBank4),
+      totalMobileMoney: toMoneyNumber(totalMobileMoney4),
+      totalMobileMoneyStr: formatDecimal4(totalMobileMoney4),
+      totalBusinessFunds: toMoneyNumber(totalBusinessFunds4),
+      totalBusinessFundsStr: formatDecimal4(totalBusinessFunds4),
+      totalCreditCardDebt: toMoneyNumber(totalCreditCardDebt4),
+      totalCreditCardDebtStr: formatDecimal4(totalCreditCardDebt4),
+      netLiquidFunds: toMoneyNumber(netLiquidFunds4),
+      netLiquidFundsStr: formatDecimal4(netLiquidFunds4),
+      totalReceipts: toMoneyNumber(grandReceipts4),
+      totalPayments: toMoneyNumber(grandPayments4),
+      totalTransfersIn: toMoneyNumber(grandTransfersIn4),
+      totalTransfersOut: toMoneyNumber(grandTransfersOut4),
+      cashAccountCount: accounts.filter(a => a.accountCategory === 'cash').length,
+      bankAccountCount: accounts.filter(a => a.accountCategory === 'bank').length,
+      mobileMoneyAccountCount: accounts.filter(a => a.accountCategory === 'mobile_money').length,
+      creditCardAccountCount: accounts.filter(a => a.accountCategory === 'credit_card').length,
+    },
+    accounts: accountSummaries,
+  };
+}
+
+export async function getAccountStatement(
+  tx: Transaction,
+  companyId: number,
+  accountIdOrBankId: number,
+  options: { startDate?: string; endDate?: string } = {}
+) {
+  const idNum = Number(accountIdOrBankId);
+  if (!Number.isInteger(idNum) || idNum <= 0) {
+    throw new AccountingError(400, 'Valid account id is required', 'INVALID_BANK_ACCOUNT');
+  }
+
+  const today = todayIsoDate();
+  const startDate = options.startDate ? assertIsoDate(options.startDate, 'startDate') : `${today.slice(0, 7)}-01`;
+  const endDate = options.endDate ? assertIsoDate(options.endDate, 'endDate') : today;
+  if (endDate < startDate) {
+    throw new AccountingError(400, 'endDate cannot be earlier than startDate', 'INVALID_DATE_RANGE');
+  }
+
+  let acctRes = await tx.query<{
+    id: number;
+    code: string | null;
+    name: string;
+    account_type: string;
+    detail_type: string;
+    bank_kind: string | null;
+    normal_balance: 'debit' | 'credit';
+    balance: string;
+    bank_account_id: number | null;
+    institution_name: string | null;
+    account_mask: string | null;
+  }>(
+    `SELECT a.id, a.code, a.name, a.account_type, a.detail_type, a.bank_kind, a.normal_balance,
+            COALESCE(a.balance, 0)::NUMERIC(19,4)::text AS balance,
+            ba.id AS bank_account_id, ba.institution_name, ba.account_mask
+       FROM accounts a
+       LEFT JOIN bank_accounts ba ON ba.company_id = a.company_id AND ba.gl_account_id = a.id
+      WHERE a.company_id = $1 AND a.id = $2
+      LIMIT 1`,
+    [companyId, idNum]
+  );
+
+  if (acctRes.rows.length === 0) {
+    acctRes = await tx.query(
+      `SELECT a.id, a.code, a.name, a.account_type, a.detail_type, a.bank_kind, a.normal_balance,
+              COALESCE(a.balance, 0)::NUMERIC(19,4)::text AS balance,
+              ba.id AS bank_account_id, ba.institution_name, ba.account_mask
+         FROM bank_accounts ba
+         JOIN accounts a ON a.company_id = ba.company_id AND a.id = ba.gl_account_id
+        WHERE ba.company_id = $1 AND ba.id = $2
+        LIMIT 1`,
+      [companyId, idNum]
+    );
+  }
+
+  if (acctRes.rows.length === 0) {
+    throw new AccountingError(404, 'Financial account not found', 'BANK_ACCOUNT_NOT_FOUND');
+  }
+  const acct = acctRes.rows[0];
+  if (acct.account_type !== 'Bank' && acct.account_type !== 'CreditCard') {
+    throw new AccountingError(400, 'Statements are only available for financial accounts', 'INVALID_BANK_ACCOUNT');
+  }
+  const glAccountId = Number(acct.id);
+  const category = deriveFinancialAccountCategory(acct.account_type, acct.bank_kind, acct.detail_type);
+
+  const [openRegRes, periodTxnsRes, glOpenRes, glCloseRes] = await Promise.all([
+    tx.query<{ bal: string }>(
+      `SELECT COALESCE(SUM(amount), 0)::NUMERIC(19,4)::text AS bal
+         FROM bank_transactions
+        WHERE company_id = $1
+          AND account_id = $2
+          AND status = 'posted'
+          AND txn_date < $3::DATE`,
+      [companyId, glAccountId, startDate]
+    ),
+    tx.query<any>(
+      `SELECT bt.id, bt.txn_date::text, bt.payee, bt.txn_type, bt.ref_number, bt.memo,
+              bt.amount::text, bt.is_cleared, bt.reconciliation_id, bt.journal_txn_id,
+              bt.category, bt.offset_account_id, oa.name AS offset_account_name,
+              bt.transfer_pair_txn_id
+         FROM bank_transactions bt
+         LEFT JOIN accounts oa ON oa.company_id = bt.company_id AND oa.id = bt.offset_account_id
+        WHERE bt.company_id = $1
+          AND bt.account_id = $2
+          AND bt.status = 'posted'
+          AND bt.txn_date >= $3::DATE
+          AND bt.txn_date <= $4::DATE
+        ORDER BY bt.txn_date ASC, bt.id ASC`,
+      [companyId, glAccountId, startDate, endDate]
+    ),
+    tx.query<{ net: string }>(
+      `SELECT COALESCE(SUM(l.debit - l.credit), 0)::NUMERIC(19,4)::text AS net
+         FROM journal_lines l
+         JOIN journal_transactions t ON t.company_id = l.company_id AND t.id = l.transaction_id
+        WHERE l.company_id = $1
+          AND l.account_id = $2
+          AND t.is_posted = TRUE
+          AND l.basis IN ('both', 'accrual')
+          AND t.txn_date < $3::DATE`,
+      [companyId, glAccountId, startDate]
+    ),
+    tx.query<{ net: string }>(
+      `SELECT COALESCE(SUM(l.debit - l.credit), 0)::NUMERIC(19,4)::text AS net
+         FROM journal_lines l
+         JOIN journal_transactions t ON t.company_id = l.company_id AND t.id = l.transaction_id
+        WHERE l.company_id = $1
+          AND l.account_id = $2
+          AND t.is_posted = TRUE
+          AND l.basis IN ('both', 'accrual')
+          AND t.txn_date <= $3::DATE`,
+      [companyId, glAccountId, endDate]
+    ),
+  ]);
+
+  const opening4 = parseDecimal4(openRegRes.rows[0]?.bal ?? '0');
+  const glOpenRaw4 = parseDecimal4(glOpenRes.rows[0]?.net ?? '0');
+  const glCloseRaw4 = parseDecimal4(glCloseRes.rows[0]?.net ?? '0');
+  const glOpening4 = acct.normal_balance === 'credit' ? -glOpenRaw4 : glOpenRaw4;
+  const glClosing4 = acct.normal_balance === 'credit' ? -glCloseRaw4 : glCloseRaw4;
+
+  let running4 = opening4;
+  let totalReceipts4 = 0n;
+  let totalPayments4 = 0n;
+  let totalTransfersIn4 = 0n;
+  let totalTransfersOut4 = 0n;
+
+  const lines = periodTxnsRes.rows.map((r: any) => {
+    const amt4 = parseDecimal4(r.amount);
+    running4 += amt4;
+
+    if (r.txn_type === 'Transfer') {
+      if (amt4 >= 0n) totalTransfersIn4 += amt4;
+      else totalTransfersOut4 += -amt4;
+    } else {
+      if (amt4 >= 0n) totalReceipts4 += amt4;
+      else totalPayments4 += -amt4;
+    }
+
+    return {
+      id: Number(r.id),
+      date: r.txn_date,
+      payee: r.payee,
+      type: r.txn_type,
+      refNumber: r.ref_number || '',
+      memo: r.memo || '',
+      category: r.category || '',
+      offsetAccountId: r.offset_account_id !== null ? Number(r.offset_account_id) : null,
+      offsetAccountName: r.offset_account_name || '',
+      inflow: amt4 > 0n ? toMoneyNumber(amt4) : 0,
+      outflow: amt4 < 0n ? toMoneyNumber(-amt4) : 0,
+      amount: toMoneyNumber(amt4),
+      amountStr: r.amount,
+      runningBalance: toMoneyNumber(running4),
+      runningBalanceStr: formatDecimal4(running4),
+      cleared: Boolean(r.is_cleared),
+      reconciliationId: r.reconciliation_id !== null ? Number(r.reconciliation_id) : null,
+      journalTxnId: r.journal_txn_id !== null ? Number(r.journal_txn_id) : null,
+      transferPairTxnId: r.transfer_pair_txn_id !== null ? Number(r.transfer_pair_txn_id) : null,
+    };
+  });
+
+  const totalInflows4 = totalReceipts4 + totalTransfersIn4;
+  const totalOutflows4 = totalPayments4 + totalTransfersOut4;
+  const netChange4 = running4 - opening4;
+  const glRegisterSignedClosing4 = acct.normal_balance === 'credit' ? -running4 : running4;
+
+  return {
+    account: {
+      id: acct.bank_account_id ? Number(acct.bank_account_id) : glAccountId,
+      glAccountId,
+      code: acct.code || '',
+      name: acct.name,
+      accountType: acct.account_type,
+      accountCategory: category,
+      bankKind: acct.bank_kind || category,
+      institutionName: acct.institution_name || acct.name,
+      accountMask: acct.account_mask || '',
+      currentGlBalance: toMoneyNumber(parseDecimal4(acct.balance)),
+    },
+    period: { startDate, endDate },
+    summary: {
+      openingBalance: toMoneyNumber(opening4),
+      openingBalanceStr: formatDecimal4(opening4),
+      totalReceipts: toMoneyNumber(totalReceipts4),
+      totalPayments: toMoneyNumber(totalPayments4),
+      totalTransfersIn: toMoneyNumber(totalTransfersIn4),
+      totalTransfersOut: toMoneyNumber(totalTransfersOut4),
+      totalInflows: toMoneyNumber(totalInflows4),
+      totalOutflows: toMoneyNumber(totalOutflows4),
+      netChange: toMoneyNumber(netChange4),
+      closingBalance: toMoneyNumber(running4),
+      closingBalanceStr: formatDecimal4(running4),
+      glOpeningBalance: toMoneyNumber(glOpening4),
+      glClosingBalance: toMoneyNumber(glClosing4),
+      isReconciledToGl: glRegisterSignedClosing4 === glCloseRaw4,
+      transactionCount: lines.length,
+    },
+    transactions: lines,
+  };
 }
 
 // ============================================================================
@@ -757,12 +1310,15 @@ export async function recordTransfer(
     fromAccountId: number;
     toAccountId: number;
     amount: string | number;
+    feeAmount?: string | number | null;
+    feeAccountId?: number | null;
     txnDate?: string;
+    refNumber?: string | null;
     memo?: string | null;
     idempotencyKey?: string | null;
   }
 ) {
-  const idem = await checkRouteIdempotency<{ fromTransaction: any; toTransaction: any }>(
+  const idem = await checkRouteIdempotency<{ fromTransaction: any; toTransaction: any; feeTransaction?: any | null }>(
     tx,
     companyId,
     'bank_transfer_create',
@@ -778,43 +1334,103 @@ export async function recordTransfer(
   }
   if (fromId === toId) throw new AccountingError(400, 'Transfer source and destination accounts must differ');
 
-  const accts = await tx.query<{ id: number; name: string; account_type: string }>(
-    `SELECT id, name, account_type FROM accounts WHERE company_id = $1 AND id IN ($2, $3)`,
+  const accts = await tx.query<{ id: number; name: string; account_type: string; is_active: boolean }>(
+    `SELECT id, name, account_type, is_active FROM accounts WHERE company_id = $1 AND id IN ($2, $3)`,
     [companyId, fromId, toId]
   );
   const fromAcct = accts.rows.find(a => Number(a.id) === fromId);
   const toAcct = accts.rows.find(a => Number(a.id) === toId);
   if (!fromAcct || !toAcct) throw new AccountingError(404, 'Transfer account not found');
+  if (!fromAcct.is_active || !toAcct.is_active) {
+    throw new AccountingError(400, 'Both transfer accounts must be active');
+  }
   const validTypes = new Set(['Bank', 'CreditCard', 'OtherCurrentAsset']);
   if (!validTypes.has(fromAcct.account_type) || !validTypes.has(toAcct.account_type)) {
-    throw new AccountingError(400, 'Transfers are supported between Bank, CreditCard, and Cash accounts');
+    throw new AccountingError(400, 'Transfers are supported between Cash, Bank, Mobile Money, and CreditCard accounts');
   }
 
   const amt4 = parseDecimal4(input.amount);
   if (amt4 <= 0n) throw new AccountingError(400, 'Transfer amount must be positive');
-  const txnDate = input.txnDate ? assertIsoDate(input.txnDate, 'txnDate') : todayIsoDate();
-  const refNumber = await generateNextDocNumber(tx, companyId, 'bank_transactions', 'ref_number', 'XFER');
 
-  const postedJe = await postJournalEntry(tx, companyId, actor, {
-    txnDate,
-    description: `Funds Transfer ${refNumber}: ${fromAcct.name} -> ${toAcct.name}`,
-    reference: refNumber,
-    sourceType: 'transfer',
-    idempotencyKey: `${routeIdKey(input.idempotencyKey, refNumber)}-je`,
-    lines: [
+  const fee4 =
+    input.feeAmount !== undefined && input.feeAmount !== null && input.feeAmount !== ''
+      ? parseDecimal4(input.feeAmount)
+      : 0n;
+  if (fee4 < 0n) throw new AccountingError(400, 'Transfer fee cannot be negative');
+
+  let feeAcct: { id: number; name: string } | null = null;
+  if (fee4 > 0n) {
+    if (input.feeAccountId) {
+      const faRes = await tx.query<{ id: number; name: string; account_type: string; is_active: boolean }>(
+        `SELECT id, name, account_type, is_active FROM accounts WHERE company_id = $1 AND id = $2 LIMIT 1`,
+        [companyId, Number(input.feeAccountId)]
+      );
+      if (faRes.rows.length === 0 || !faRes.rows[0].is_active) {
+        throw new AccountingError(404, 'Transfer fee expense account not found or inactive');
+      }
+      if (!['Expense', 'CostOfGoodsSold', 'OtherExpense'].includes(faRes.rows[0].account_type)) {
+        throw new AccountingError(400, 'Transfer fee account must be an Expense account');
+      }
+      feeAcct = { id: Number(faRes.rows[0].id), name: faRes.rows[0].name };
+    } else {
+      const defFee = await tx.query<{ id: number; name: string }>(
+        `SELECT id, name FROM accounts
+          WHERE company_id = $1 AND is_active = TRUE AND account_type IN ('Expense', 'OtherExpense')
+          ORDER BY CASE WHEN code = '6810' THEN 0 WHEN LOWER(name) LIKE '%bank charge%' OR LOWER(name) LIKE '%fee%' THEN 1 ELSE 2 END, id ASC
+          LIMIT 1`,
+        [companyId]
+      );
+      if (defFee.rows.length === 0) {
+        throw new AccountingError(400, 'No active Expense account found for transfer fee');
+      }
+      feeAcct = { id: Number(defFee.rows[0].id), name: defFee.rows[0].name };
+    }
+  }
+
+  const txnDate = input.txnDate ? assertIsoDate(input.txnDate, 'txnDate') : todayIsoDate();
+  const refNumber =
+    input.refNumber?.trim() ||
+    (await generateNextDocNumber(tx, companyId, 'bank_transactions', 'ref_number', 'XFER'));
+
+  // Principal transfer NEVER affects Income or Expense: Dr Destination, Cr Source
+  const jeLines: JournalLineInput[] = [
+    {
+      accountId: toId,
+      debit: formatDecimal4(amt4),
+      credit: '0.0000',
+      description: `Transfer In from ${fromAcct.name}`,
+    },
+    {
+      accountId: fromId,
+      debit: '0.0000',
+      credit: formatDecimal4(amt4),
+      description: `Transfer Out to ${toAcct.name}`,
+    },
+  ];
+  if (fee4 > 0n && feeAcct) {
+    jeLines.push(
       {
-        accountId: toId,
-        debit: formatDecimal4(amt4),
+        accountId: feeAcct.id,
+        debit: formatDecimal4(fee4),
         credit: '0.0000',
-        description: `Transfer In from ${fromAcct.name}`,
+        description: `Transfer Fee (${refNumber})`,
       },
       {
         accountId: fromId,
         debit: '0.0000',
-        credit: formatDecimal4(amt4),
-        description: `Transfer Out to ${toAcct.name}`,
-      },
-    ],
+        credit: formatDecimal4(fee4),
+        description: `Transfer Fee deducted from ${fromAcct.name}`,
+      }
+    );
+  }
+
+  const postedJe = await postJournalEntry(tx, companyId, actor, {
+    txnDate,
+    description: `Funds Transfer ${refNumber}: ${fromAcct.name} -> ${toAcct.name}${fee4 > 0n ? ` (Fee ${formatDecimal2(fee4)})` : ''}`,
+    reference: refNumber,
+    sourceType: 'transfer',
+    idempotencyKey: `${routeIdKey(input.idempotencyKey, refNumber)}-je`,
+    lines: jeLines,
   });
 
   const [fromBa, toBa] = await Promise.all([
@@ -871,11 +1487,44 @@ export async function recordTransfer(
   );
   const inId = Number(inIns.rows[0].id);
 
-  await tx.query(`UPDATE bank_transactions SET transfer_pair_txn_id = $3 WHERE company_id = $1 AND id = $2`, [
-    companyId,
-    outId,
-    inId,
-  ]);
+  let feeTxnId: number | null = null;
+  if (fee4 > 0n && feeAcct) {
+    const feeIns = await tx.query<{ id: number }>(
+      `INSERT INTO bank_transactions (
+         company_id, account_id, bank_account_id, txn_date, payee, txn_type,
+         ref_number, memo, amount, is_cleared, status, offset_account_id, journal_txn_id, category
+       ) VALUES ($1, $2, $3, $4::DATE, $5, 'Fee', $6, $7, $8::NUMERIC(19,4), FALSE, 'posted', $9, $10, $11)
+       RETURNING id`,
+      [
+        companyId,
+        fromId,
+        fromBa.rows[0] ? Number(fromBa.rows[0].id) : null,
+        txnDate,
+        `Transfer Fee (${refNumber})`,
+        `${refNumber}-FEE`,
+        input.memo?.trim() ? `Transfer fee: ${input.memo.trim()}` : `Transfer fee for ${fromAcct.name} -> ${toAcct.name}`,
+        formatDecimal4(-fee4),
+        feeAcct.id,
+        postedJe.transaction.id,
+        feeAcct.name,
+      ]
+    );
+    feeTxnId = Number(feeIns.rows[0].id);
+  }
+
+  await tx.query(
+    `UPDATE bank_transactions
+        SET transfer_pair_txn_id = $3,
+            transfer_fee_txn_id = $4
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, outId, inId, feeTxnId]
+  );
+  if (feeTxnId) {
+    await tx.query(
+      `UPDATE bank_transactions SET transfer_fee_txn_id = $3 WHERE company_id = $1 AND id = $2`,
+      [companyId, inId, feeTxnId]
+    );
+  }
 
   await writeAuditLog(tx, {
     companyId,
@@ -884,7 +1533,16 @@ export async function recordTransfer(
     action: 'BANK_TRANSFER_POSTED',
     tableName: 'bank_transactions',
     recordId: outId,
-    newValues: { refNumber, fromId, toId, amount: formatDecimal4(amt4), journalTxnId: postedJe.transaction.id },
+    newValues: {
+      refNumber,
+      fromId,
+      toId,
+      amount: formatDecimal4(amt4),
+      feeAmount: formatDecimal4(fee4),
+      feeAccountId: feeAcct?.id ?? null,
+      feeTxnId,
+      journalTxnId: postedJe.transaction.id,
+    },
   });
 
   const [fromList, toList] = await Promise.all([
@@ -894,6 +1552,7 @@ export async function recordTransfer(
   const resPayload = {
     fromTransaction: fromList.find(t => t.id === outId)!,
     toTransaction: toList.find(t => t.id === inId)!,
+    feeTransaction: feeTxnId ? (fromList.find(t => t.id === feeTxnId) ?? null) : null,
   };
   await saveRouteIdempotency(
     tx,
@@ -922,10 +1581,11 @@ export async function voidBankTransaction(
     reconciliation_id: number | null;
     journal_txn_id: number | null;
     transfer_pair_txn_id: number | null;
+    transfer_fee_txn_id: number | null;
     txn_type: string;
     ref_number: string | null;
   }>(
-    `SELECT id, status, reconciliation_id, journal_txn_id, transfer_pair_txn_id, txn_type, ref_number
+    `SELECT id, status, reconciliation_id, journal_txn_id, transfer_pair_txn_id, transfer_fee_txn_id, txn_type, ref_number
        FROM bank_transactions WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, bankTxnId]
   );
@@ -936,10 +1596,7 @@ export async function voidBankTransaction(
     throw new AccountingError(409, 'Cannot void a reconciled bank transaction; reverse the reconciliation first', 'RECONCILED_ENTRY_LOCKED');
   }
   if (bt.journal_txn_id) {
-    // F1 fix: if this bank transaction was created directly by a customer payment,
-    // bill payment, or sales receipt, voiding only the bank transaction would reverse
-    // the GL while leaving the subledger document active/paid. Require voiding via
-    // the source document so AR/AP subledgers stay in sync with the GL.
+    // Guard subledger-owned transactions so AR/AP/Payroll/POS/Wallet stay in sync with the GL.
     const linkedPmt = await tx.query<{ payment_number: string }>(
       `SELECT payment_number FROM payments
         WHERE company_id = $1 AND journal_txn_id = $2 AND is_voided = FALSE LIMIT 1`,
@@ -988,6 +1645,30 @@ export async function voidBankTransaction(
         'LINKED_SOURCE_DOCUMENT'
       );
     }
+    const linkedPayroll = await tx.query<{ run_number: string }>(
+      `SELECT run_number FROM pay_runs
+        WHERE company_id = $1 AND journal_txn_id = $2 AND status = 'processed' LIMIT 1`,
+      [companyId, bt.journal_txn_id]
+    );
+    if (linkedPayroll.rows.length > 0) {
+      throw new AccountingError(
+        409,
+        `Bank transaction is linked to payroll run ${linkedPayroll.rows[0].run_number}.`,
+        'LINKED_SOURCE_DOCUMENT'
+      );
+    }
+    const linkedWallet = await tx.query<{ id: number }>(
+      `SELECT id FROM customer_wallet_transactions
+        WHERE company_id = $1 AND journal_txn_id = $2 LIMIT 1`,
+      [companyId, bt.journal_txn_id]
+    );
+    if (linkedWallet.rows.length > 0) {
+      throw new AccountingError(
+        409,
+        'Bank transaction is linked to a customer wallet transaction.',
+        'LINKED_SOURCE_DOCUMENT'
+      );
+    }
 
     const reconLineRes = await tx.query<{ cnt: string }>(
       `SELECT COUNT(*)::text AS cnt
@@ -997,6 +1678,31 @@ export async function voidBankTransaction(
     );
     if (Number(reconLineRes.rows[0]?.cnt ?? 0) > 0) {
       throw new AccountingError(409, 'Cannot void a bank transaction with reconciled journal lines; reverse the reconciliation first', 'RECONCILED_ENTRY_LOCKED');
+    }
+  }
+
+  // Ensure any paired transfer legs or linked fee transactions are also unreconciled before voiding
+  if (bt.transfer_pair_txn_id || bt.transfer_fee_txn_id || bt.txn_type === 'Fee') {
+    const siblingRecon = await tx.query<{ id: number }>(
+      `SELECT id FROM bank_transactions
+        WHERE company_id = $1
+          AND reconciliation_id IS NOT NULL
+          AND (id = $2 OR id = $3 OR transfer_fee_txn_id = $4 OR ($5::BIGINT IS NOT NULL AND journal_txn_id = $5))
+        LIMIT 1`,
+      [
+        companyId,
+        bt.transfer_pair_txn_id ?? -1,
+        bt.transfer_fee_txn_id ?? -1,
+        bankTxnId,
+        bt.journal_txn_id,
+      ]
+    );
+    if (siblingRecon.rows.length > 0) {
+      throw new AccountingError(
+        409,
+        'A linked leg of this transfer is reconciled; reverse its reconciliation first',
+        'RECONCILED_ENTRY_LOCKED'
+      );
     }
   }
 
@@ -1025,6 +1731,21 @@ export async function voidBankTransaction(
       companyId,
       Number(bt.transfer_pair_txn_id),
     ]);
+  }
+  if (bt.transfer_fee_txn_id) {
+    await tx.query(`UPDATE bank_transactions SET status = 'voided' WHERE company_id = $1 AND id = $2`, [
+      companyId,
+      Number(bt.transfer_fee_txn_id),
+    ]);
+  }
+  if (bt.txn_type === 'Fee' && bt.journal_txn_id) {
+    await tx.query(
+      `UPDATE bank_transactions
+          SET status = 'voided'
+        WHERE company_id = $1
+          AND (transfer_fee_txn_id = $2 OR (journal_txn_id = $3 AND txn_type = 'Transfer'))`,
+      [companyId, bankTxnId, bt.journal_txn_id]
+    );
   }
 
   await writeAuditLog(tx, {

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { FinancialAccountSelector } from '../../common/FinancialAccountSelector';
 import {
   ArrowRightLeft,
   Calendar,
@@ -1092,7 +1093,17 @@ export const FinancialPanels: React.FC<SettingsPanelProps> = ({
           }
         >
           <div className="grid gap-4 sm:grid-cols-2">
-            {pickAcct('Default Bank / Deposit Account', 'defaultDepositAccountId', 'Used as default deposit destination for customer payments.', true)}
+            <FieldRow label="Default Cash / Bank / Mobile Money Deposit Account" hint="Used as default deposit destination for customer payments.">
+              <FinancialAccountSelector
+                value={coaForm.defaultDepositAccountId}
+                onChange={val => setCoaForm({ ...coaForm, defaultDepositAccountId: val })}
+                accounts={accounts}
+                includeUndeposited
+                disabled={!canEdit}
+                placeholder="— Select Account —"
+                className="app-input w-full font-mono text-xs"
+              />
+            </FieldRow>
             {pickAcct('Referral & Customer Wallet Liability (2310)', 'walletLiabilityAccountCode', 'Liability control account for spend-only customer & referral wallet credits.')}
             {pickAcct('Accounts Receivable Control', 'defaultArAccountCode', 'Open customer balances control account.')}
             {pickAcct('Accounts Payable Control', 'defaultApAccountCode', 'Open supplier bill balances control account.')}
@@ -1292,18 +1303,14 @@ export const FinancialPanels: React.FC<SettingsPanelProps> = ({
               />
             </FieldRow>
             <FieldRow label="Linked GL Deposit Account">
-              <select
-                className="app-input w-full font-mono"
+              <FinancialAccountSelector
                 value={acctGlId}
-                onChange={e => setAcctGlId(e.target.value)}
-              >
-                <option value="">— Optional GL Link —</option>
-                {bankAccounts.map(a => (
-                  <option key={a.id} value={a.id}>
-                    {a.code ? `${a.code} · ${a.name}` : a.name}
-                  </option>
-                ))}
-              </select>
+                onChange={val => setAcctGlId(val)}
+                accounts={accounts}
+                includeUndeposited
+                placeholder="— Optional GL Link —"
+                className="app-input w-full font-mono text-xs"
+              />
             </FieldRow>
             <div className="flex items-center justify-between gap-2">
               <label className="inline-flex items-center gap-1.5 text-2xs font-medium text-slate-700 dark:text-slate-300">

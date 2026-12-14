@@ -179,11 +179,13 @@ export async function getPosCatalogAndOrders(tx: Transaction, companyId: number)
         [companyId]
       ),
       tx.query<any>(
-        `SELECT id, code, name, account_type, balance::text
-           FROM accounts
-          WHERE company_id = $1 AND is_active = TRUE
-            AND account_type IN ('Bank', 'OtherCurrentAsset')
-          ORDER BY CASE WHEN code IN ('1050', '1030', '1010') THEN 0 ELSE 1 END, code ASC, name ASC`,
+        `SELECT a.id, a.code, a.name, a.account_type, a.detail_type, a.bank_kind,
+                a.balance::text, ba.institution_name, ba.account_mask
+           FROM accounts a
+           LEFT JOIN bank_accounts ba ON ba.company_id = a.company_id AND ba.gl_account_id = a.id
+          WHERE a.company_id = $1 AND a.is_active = TRUE
+            AND a.account_type IN ('Bank', 'OtherCurrentAsset')
+          ORDER BY CASE WHEN a.code IN ('1050', '1030', '1010') THEN 0 ELSE 1 END, a.code ASC, a.name ASC`,
         [companyId]
       ),
       tx.query<any>(
@@ -2292,6 +2294,7 @@ export interface PosRefundInput {
   amount: number | string;
   reason?: string | null;
   shiftId?: number | null;
+  refundAccountId?: number | null;
   /** Return refunded stock to inventory (restores FIFO cost to the original lots). */
   restock?: boolean;
   /**
@@ -2328,6 +2331,7 @@ export interface PosRefundResult {
   restocked?: boolean;
   restockedCost?: string;
   journalTxnId?: number | null;
+  refundAccountId?: number | null;
 }
 
 /**
@@ -2588,7 +2592,29 @@ export async function createPosRefund(
   const ctx = await resolveCommercialContext(tx, companyId, actor);
   const wfAccts = await resolveWorkflowAccounts(tx, companyId, actor);
   const smartAccts = await resolveSmartOpsAccounts(tx, companyId, actor);
-  const depositAccountId = po.deposit_to_account_id ? Number(po.deposit_to_account_id) : wfAccts.undeposited1050;
+
+  let depositAccountId = po.deposit_to_account_id ? Number(po.deposit_to_account_id) : wfAccts.undeposited1050;
+  if (input.refundAccountId != null && Number(input.refundAccountId) > 0) {
+    const requestedAcctId = Number(input.refundAccountId);
+    const acctRes = await tx.query<{ id: number; account_type: string }>(
+      `SELECT id, account_type
+         FROM accounts
+        WHERE company_id = $1 AND id = $2 AND is_active = TRUE`,
+      [companyId, requestedAcctId]
+    );
+    if (
+      acctRes.rows.length === 0 ||
+      !['Bank', 'OtherCurrentAsset', 'CreditCard'].includes(acctRes.rows[0].account_type)
+    ) {
+      throw new AccountingError(
+        400,
+        'POS refund account must be an active Cash, Bank, Mobile Money, Undeposited Funds, or Credit Card account',
+        'INVALID_REFUND_ACCOUNT'
+      );
+    }
+    depositAccountId = requestedAcctId;
+  }
+
   let taxRefund4 = 0n;
   if (orderTotal4 > 0n && orderTax4 > 0n) {
     taxRefund4 = divRoundBigInt(amount4 * orderTax4, orderTotal4, ctx.roundingMode);
@@ -2644,8 +2670,9 @@ export async function createPosRefund(
     }
   }
 
+  const refundDate = todayIsoDate();
   const postedRefundJe = await postJournalEntry(tx, companyId, actor, {
-    txnDate: todayIsoDate(),
+    txnDate: refundDate,
     description: `POS Refund #${refundId} (${po.receipt_number || `Order #${po.id}`})`,
     reference: po.receipt_number || `POS-REF-${refundId}`,
     sourceType: 'pos_refund',
@@ -2654,6 +2681,49 @@ export async function createPosRefund(
     lines: refundJeLines,
   });
   const refundJournalTxnId = postedRefundJe.transaction.id;
+
+  const refundAcctMeta = await tx.query<{ account_type: string }>(
+    `SELECT account_type FROM accounts WHERE company_id = $1 AND id = $2 LIMIT 1`,
+    [companyId, depositAccountId]
+  );
+  const refundAcctType = refundAcctMeta.rows[0]?.account_type;
+  if (refundAcctType === 'Bank' || refundAcctType === 'CreditCard') {
+    const baRes = await tx.query<{ id: number }>(
+      `SELECT id FROM bank_accounts WHERE company_id = $1 AND gl_account_id = $2 LIMIT 1`,
+      [companyId, depositAccountId]
+    );
+    let customerName = 'Walk-in Customer';
+    if (po.customer_id) {
+      const custRes = await tx.query<{ company_name: string | null; name: string | null }>(
+        `SELECT company_name, name FROM customers WHERE company_id = $1 AND id = $2 LIMIT 1`,
+        [companyId, Number(po.customer_id)]
+      );
+      customerName = custRes.rows[0]?.company_name || custRes.rows[0]?.name || customerName;
+    }
+    await tx.query(
+      `INSERT INTO bank_transactions (
+         company_id, account_id, bank_account_id, txn_date, payee, txn_type,
+         ref_number, memo, amount, is_cleared, status, offset_account_id, journal_txn_id, customer_id, category
+       ) VALUES (
+         $1, $2, $3, $4::DATE, $5, $6,
+         $7, $8, $9::NUMERIC(19,4), FALSE, 'posted', $10, $11, $12, 'POS Refund'
+       )`,
+      [
+        companyId,
+        depositAccountId,
+        baRes.rows[0] ? Number(baRes.rows[0].id) : null,
+        refundDate,
+        customerName,
+        refundAcctType === 'CreditCard' ? 'Credit Card Refund' : 'Debit',
+        po.receipt_number || `POS-REF-${refundId}`,
+        input.reason?.trim() || `POS Refund #${refundId}`,
+        formatDecimal4(-amount4),
+        smartAccts.revenue4000,
+        refundJournalTxnId,
+        po.customer_id ? Number(po.customer_id) : null,
+      ]
+    );
+  }
 
   await tx.query(
     `UPDATE pos_refunds SET journal_txn_id = $3 WHERE company_id = $1 AND id = $2`,
@@ -2679,6 +2749,7 @@ export async function createPosRefund(
     restocked,
     restockedCost: formatDecimal4(totalRestockedCost4),
     journalTxnId: refundJournalTxnId,
+    refundAccountId: depositAccountId,
   };
 }
 

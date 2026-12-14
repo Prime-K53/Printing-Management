@@ -85,7 +85,9 @@ export const PL_TYPES = new Set<AccountType>([
 ]);
 
 export const ALL_DETAIL_TYPES = [
+  'cash',
   'bank',
+  'mobile_money',
   'accounts_receivable',
   'other_current_asset',
   'fixed_asset',
@@ -104,6 +106,8 @@ export const ALL_DETAIL_TYPES = [
 ] as const;
 
 export type DetailType = (typeof ALL_DETAIL_TYPES)[number];
+
+export type BankKind = 'cash' | 'bank' | 'mobile_money' | 'credit_card';
 
 const DEFAULT_DETAIL_BY_TYPE: Record<AccountType, DetailType> = {
   Bank: 'bank',
@@ -124,7 +128,9 @@ const DEFAULT_DETAIL_BY_TYPE: Record<AccountType, DetailType> = {
 };
 
 const DETAIL_COMPATIBLE_TYPES: Record<DetailType, AccountType[]> = {
+  cash: ['Bank'],
   bank: ['Bank'],
+  mobile_money: ['Bank'],
   accounts_receivable: ['AccountsReceivable'],
   other_current_asset: ['OtherCurrentAsset', 'Inventory'],
   fixed_asset: ['FixedAsset'],
@@ -213,7 +219,7 @@ export interface AccountRow {
   name: string;
   account_type: AccountType;
   detail_type: DetailType;
-  bank_kind: 'bank' | 'credit_card' | null;
+  bank_kind: BankKind | null;
   description: string | null;
   parent_id: number | null;
   normal_balance: 'debit' | 'credit';
@@ -251,16 +257,20 @@ function validateAccountCode(code: string | null | undefined): string | null {
 function resolveDetailType(
   accountType: AccountType,
   requestedDetail?: string | null,
-  bankKind?: 'bank' | 'credit_card' | null
+  bankKind?: BankKind | null
 ): DetailType {
-  if (bankKind === 'bank') {
+  if (bankKind === 'cash' || bankKind === 'bank' || bankKind === 'mobile_money') {
     if (accountType !== 'Bank') {
-      throw new AccountingError(400, `bank_kind 'bank' requires account_type 'Bank'`, 'INVALID_BANK_KIND');
+      throw new AccountingError(400, `bank_kind '${bankKind}' requires account_type 'Bank'`, 'INVALID_BANK_KIND');
     }
-    if (requestedDetail && requestedDetail !== 'bank') {
-      throw new AccountingError(400, `A bank account must use detail_type 'bank'`, 'INVALID_DETAIL_TYPE');
+    if (requestedDetail && !['cash', 'bank', 'mobile_money'].includes(requestedDetail)) {
+      throw new AccountingError(
+        400,
+        `A ${bankKind} financial account must use detail_type 'cash', 'bank', or 'mobile_money'`,
+        'INVALID_DETAIL_TYPE'
+      );
     }
-    return 'bank';
+    return (requestedDetail as DetailType) || bankKind;
   }
   if (bankKind === 'credit_card') {
     if (accountType !== 'CreditCard') {
@@ -414,7 +424,7 @@ export async function createAccount(
     name: string;
     accountType: AccountType;
     detailType?: string | null;
-    bankKind?: 'bank' | 'credit_card' | null;
+    bankKind?: BankKind | null;
     description?: string | null;
     parentId?: number | null;
     isContra?: boolean;
@@ -430,9 +440,20 @@ export async function createAccount(
 
   const isContra = Boolean(input.isContra);
   const code = validateAccountCode(input.code);
-  const bankKind =
-    input.bankKind ??
-    (input.accountType === 'Bank' ? 'bank' : input.accountType === 'CreditCard' ? 'credit_card' : null);
+  const inferredBankKind: BankKind | null =
+    input.accountType === 'Bank'
+      ? input.detailType === 'cash'
+        ? 'cash'
+        : input.detailType === 'mobile_money'
+          ? 'mobile_money'
+          : 'bank'
+      : input.accountType === 'CreditCard'
+        ? 'credit_card'
+        : null;
+  const bankKind: BankKind | null = input.bankKind ?? inferredBankKind;
+  if (bankKind && !['cash', 'bank', 'mobile_money', 'credit_card'].includes(bankKind)) {
+    throw new AccountingError(400, `Invalid bankKind '${bankKind}'`, 'INVALID_BANK_KIND');
+  }
   const detailType = resolveDetailType(input.accountType, input.detailType, bankKind);
   const normalBalance = normalBalanceFor(input.accountType, isContra);
   const parentId = input.parentId ? Number(input.parentId) : null;
@@ -494,6 +515,23 @@ export async function createAccount(
     parent_id: ins.rows[0].parent_id !== null ? Number(ins.rows[0].parent_id) : null,
   };
 
+  if (created.account_type === 'Bank' || created.account_type === 'CreditCard') {
+    const defaultMask = created.code
+      ? created.code.slice(0, 12)
+      : bankKind === 'cash'
+        ? 'CASH'
+        : bankKind === 'mobile_money'
+          ? 'MOMO'
+          : 'ACCT';
+    await tx.query(
+      `INSERT INTO bank_accounts (
+         company_id, gl_account_id, institution_name, account_mask, feed_provider, next_check_number, is_active
+       ) VALUES ($1, $2, $3, $4, 'manual', 1001, TRUE)
+       ON CONFLICT (company_id, gl_account_id) DO NOTHING`,
+      [companyId, created.id, created.name.slice(0, 150), defaultMask]
+    );
+  }
+
   await writeAuditLog(tx, {
     companyId,
     actorUserId: actor.userId,
@@ -501,7 +539,7 @@ export async function createAccount(
     action: 'ACCOUNT_CREATED',
     tableName: 'accounts',
     recordId: created.id,
-    newValues: { code: created.code, name: created.name, accountType: created.account_type, detailType },
+    newValues: { code: created.code, name: created.name, accountType: created.account_type, detailType, bankKind },
   });
 
   return created;
@@ -518,6 +556,7 @@ export async function updateAccount(
     description?: string | null;
     parentId?: number | null;
     detailType?: string | null;
+    bankKind?: BankKind | null;
     isActive?: boolean;
     isContra?: boolean;
   }
@@ -575,10 +614,23 @@ export async function updateAccount(
     await assertParentValid(tx, companyId, accountId, nextParentId);
   }
 
+  let nextBankKind: BankKind | null = existing.bank_kind;
+  if (updates.bankKind !== undefined) {
+    nextBankKind = updates.bankKind;
+  } else if (
+    existing.account_type === 'Bank' &&
+    updates.detailType &&
+    ['cash', 'bank', 'mobile_money'].includes(updates.detailType)
+  ) {
+    nextBankKind = updates.detailType as BankKind;
+  }
+
   const nextDetailType =
     updates.detailType !== undefined
-      ? resolveDetailType(existing.account_type, updates.detailType, existing.bank_kind)
-      : existing.detail_type;
+      ? resolveDetailType(existing.account_type, updates.detailType, nextBankKind)
+      : updates.bankKind !== undefined
+        ? resolveDetailType(existing.account_type, null, nextBankKind)
+        : existing.detail_type;
 
   const nextIsActive = updates.isActive !== undefined ? updates.isActive : existing.is_active;
   if (!nextIsActive && existing.is_active) {
@@ -601,7 +653,8 @@ export async function updateAccount(
             description = $5,
             parent_id = $6,
             detail_type = $7,
-            is_active = $8
+            bank_kind = $8,
+            is_active = $9
       WHERE company_id = $1 AND id = $2
       RETURNING id, company_id, code, name, account_type, detail_type, bank_kind,
                 description, parent_id, normal_balance, is_system, is_control, is_contra, is_active,
@@ -614,9 +667,17 @@ export async function updateAccount(
       updates.description !== undefined ? updates.description?.trim() || null : existing.description,
       nextParentId,
       nextDetailType,
+      nextBankKind,
       nextIsActive,
     ]
   );
+
+  if (existing.account_type === 'Bank' || existing.account_type === 'CreditCard') {
+    await tx.query(
+      `UPDATE bank_accounts SET is_active = $3 WHERE company_id = $1 AND gl_account_id = $2`,
+      [companyId, accountId, nextIsActive]
+    );
+  }
 
   await writeAuditLog(tx, {
     companyId,
@@ -625,8 +686,8 @@ export async function updateAccount(
     action: 'ACCOUNT_UPDATED',
     tableName: 'accounts',
     recordId: accountId,
-    oldValues: { code: existing.code, name: existing.name, isActive: existing.is_active, detailType: existing.detail_type },
-    newValues: { code: nextCode, name: nextName, isActive: nextIsActive, detailType: nextDetailType },
+    oldValues: { code: existing.code, name: existing.name, isActive: existing.is_active, detailType: existing.detail_type, bankKind: existing.bank_kind },
+    newValues: { code: nextCode, name: nextName, isActive: nextIsActive, detailType: nextDetailType, bankKind: nextBankKind },
   });
 
   return {

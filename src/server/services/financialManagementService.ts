@@ -605,8 +605,8 @@ export async function getFinancialAnalyticsDashboard(
     getProfitAndLoss(tx, companyId, { startDate: yearStart, endDate: rangeEnd }),
     getArAgingReport(tx, companyId, agingAsOf),
     getApAgingReport(tx, companyId, agingAsOf),
-    tx.query<{ id: number; code: string | null; name: string; account_type: string; balance: string }>(
-      `SELECT a.id, a.code, a.name, a.account_type, COALESCE(a.balance, 0)::NUMERIC(19,4)::text AS balance
+    tx.query<{ id: number; code: string | null; name: string; account_type: string; detail_type: string; bank_kind: string | null; balance: string }>(
+      `SELECT a.id, a.code, a.name, a.account_type, a.detail_type, a.bank_kind, COALESCE(a.balance, 0)::NUMERIC(19,4)::text AS balance
          FROM accounts a
         WHERE a.company_id = $1 AND a.is_active = TRUE AND a.account_type IN ('Bank', 'CreditCard')
         ORDER BY a.code ASC NULLS LAST`,
@@ -663,16 +663,36 @@ export async function getFinancialAnalyticsDashboard(
   ]);
 
   let bankCash4 = 0n;
+  let totalCash4 = 0n;
+  let totalBank4 = 0n;
+  let totalMobileMoney4 = 0n;
   let ccLiability4 = 0n;
   const cashAccountList = cashAccounts.rows.map(c => {
     const b4 = parseDecimal4(c.balance);
-    if (c.account_type === 'Bank') bankCash4 += b4;
-    else ccLiability4 += b4;
+    const category =
+      c.account_type === 'CreditCard'
+        ? 'credit_card'
+        : c.bank_kind === 'cash' || c.detail_type === 'cash'
+          ? 'cash'
+          : c.bank_kind === 'mobile_money' || c.detail_type === 'mobile_money'
+            ? 'mobile_money'
+            : 'bank';
+    if (c.account_type === 'Bank') {
+      bankCash4 += b4;
+      if (category === 'cash') totalCash4 += b4;
+      else if (category === 'mobile_money') totalMobileMoney4 += b4;
+      else totalBank4 += b4;
+    } else {
+      ccLiability4 += b4;
+    }
     return {
       accountId: Number(c.id),
       code: c.code || '',
       name: c.name,
       accountType: c.account_type,
+      detailType: c.detail_type,
+      bankKind: c.bank_kind,
+      accountCategory: category,
       balance: toMoneyNumber(b4),
     };
   });
@@ -705,6 +725,10 @@ export async function getFinancialAnalyticsDashboard(
       ytdExpenses: toMoneyNumber(parseDecimal4(pnl.totals.totalExpenses)),
       ytdNetIncome: toMoneyNumber(net4),
       netProfitMarginPct: netMarginPct,
+      totalCash: toMoneyNumber(totalCash4),
+      totalBank: toMoneyNumber(totalBank4),
+      totalMobileMoney: toMoneyNumber(totalMobileMoney4),
+      totalBusinessFunds: toMoneyNumber(bankCash4),
       totalBankCash: toMoneyNumber(bankCash4),
       creditCardDebt: toMoneyNumber(ccLiability4),
       netLiquidCash: toMoneyNumber(bankCash4 - ccLiability4),

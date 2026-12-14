@@ -431,6 +431,35 @@ export async function runPayroll(
   );
   const runId = Number(runIns.rows[0].id);
 
+  const totalNet4 = parseDecimal4(totalNet);
+  if (totalNet4 > 0n) {
+    const baRes = await tx.query<{ id: number }>(
+      `SELECT id FROM bank_accounts WHERE company_id = $1 AND gl_account_id = $2 LIMIT 1`,
+      [companyId, bankAccountId]
+    );
+    await tx.query(
+      `INSERT INTO bank_transactions (
+         company_id, account_id, bank_account_id, txn_date, payee, txn_type,
+         ref_number, memo, amount, is_cleared, status, offset_account_id, journal_txn_id, category
+       ) VALUES (
+         $1, $2, $3, $4::DATE, $5, 'Debit',
+         $6, $7, $8::NUMERIC(19,4), FALSE, 'posted', $9, $10, 'Payroll Expenses'
+       )`,
+      [
+        companyId,
+        bankAccountId,
+        baRes.rows[0] ? Number(baRes.rows[0].id) : null,
+        payDate,
+        `Payroll Run ${runNumber}`,
+        runNumber,
+        `Payroll disbursement (${payPeriodStart} -> ${payPeriodEnd})`,
+        formatDecimal4(-totalNet4),
+        salaryExpenseAccount,
+        posted.transaction.id,
+      ]
+    );
+  }
+
   for (const c of computations) {
     await tx.query(
       `INSERT INTO pay_stubs (

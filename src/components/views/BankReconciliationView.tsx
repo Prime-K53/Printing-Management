@@ -28,6 +28,10 @@ import {
   StatusBadge,
 } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import {
+  FinancialAccountSelector,
+  FINANCIAL_CATEGORY_LABELS,
+} from '../common/FinancialAccountSelector';
 
 export const BankReconciliationView: React.FC = () => {
   const { width } = useResponsiveHeader();
@@ -172,30 +176,34 @@ export const BankReconciliationView: React.FC = () => {
   return (
     <PageShell>
       <PageHeader
-        title="Bank Account Reconciliation"
-        subtitle="Exact decimal zero-difference reconciliation with immutable GL period locking and audited reversal support."
+        title="Financial Account Reconciliation"
+        subtitle={(() => {
+          const sel = bankAccounts.find(b => b.glAccountId === selectedAccountId);
+          if (!sel) {
+            return 'Exact decimal zero-difference reconciliation across Cash, Bank, Mobile Money, and Credit Card accounts.';
+          }
+          const catLabel = FINANCIAL_CATEGORY_LABELS[sel.accountCategory] || 'Financial Account';
+          return `${catLabel} · ${sel.institutionName}${sel.accountMask ? ` (${sel.accountMask})` : ''} — Exact zero-difference reconciliation with GL lock.`;
+        })()}
         icon={<Scale className="w-5 h-5" strokeWidth={1.75} />}
         actions={
           <div className="flex flex-wrap items-center gap-2 w-full min-[600px]:w-auto">
             <label htmlFor="recon-acct-select" className="text-xs font-semibold text-slate-600 dark:text-slate-300">Account:</label>
-            <select
+            <FinancialAccountSelector
               id="recon-acct-select"
               value={selectedAccountId}
-              onChange={e => {
-                const nextId = Number(e.target.value);
+              onChange={val => {
+                const nextId = Number(val);
                 const acct = bankAccounts.find(b => b.glAccountId === nextId);
                 setSelectedAccountId(nextId);
                 if (acct) setStatementEndingBalance(String(acct.glBalance));
                 setClearedIds(undefined);
               }}
+              accounts={bankAccounts}
+              includeCreditCard
+              currency={currency}
               className="app-input w-full min-[600px]:!w-auto text-xs font-semibold"
-            >
-              {bankAccounts.map(b => (
-                <option key={b.id} value={b.glAccountId}>
-                  {b.accountCode} - {b.accountName} ({formatCurrency(b.glBalance, currency)})
-                </option>
-              ))}
-            </select>
+            />
           </div>
         }
       />

@@ -5,6 +5,7 @@ import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { appDialog } from '../../design-system';
 import { ModalHeader, ModalShell } from '../common/ui';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import type { ContractAssessmentMilestone } from '../../types/accounting';
 import {
@@ -1000,12 +1001,15 @@ export const NewContractModal: React.FC<{
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <label className="font-semibold text-ink-2 dark:text-ink-2">Deposit bank account</label>
-                  <select value={depositBankAccountId} onChange={e => setDepositBankAccountId(e.target.value)} className="app-input" required>
-                    {bankAccounts.map(a => (
-                      <option key={a.id} value={a.id}>{a.code} - {a.name}</option>
-                    ))}
-                  </select>
+                  <label className="font-semibold text-ink-2 dark:text-ink-2">Deposit financial account</label>
+                  <FinancialAccountSelector
+                    accounts={bankAccounts}
+                    value={depositBankAccountId}
+                    onChange={setDepositBankAccountId}
+                    className="app-input"
+                    ariaLabel="Deposit financial account"
+                    required
+                  />
                 </div>
               </section>
 

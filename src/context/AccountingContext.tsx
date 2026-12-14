@@ -1275,16 +1275,30 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   const refreshAccountsFromBackend = () =>
     runFinancialLoad('accounts', async () => {
       const list = await accountingApi.listAccounts(true);
-      const mapped: Account[] = list.map((a: ApiAccount) => ({
-        id: String(a.id),
-        code: a.code || '',
-        name: a.name,
-        type: a.account_type as any,
-        description: a.description || undefined,
-        parentId: a.parent_id !== null ? String(a.parent_id) : undefined,
-        balance: a.balanceNum,
-        isSystem: a.is_system,
-      }));
+      const mapped: Account[] = list.map((a: ApiAccount) => {
+        const dt = String(a.detail_type || '').toLowerCase();
+        const bk = a.bank_kind;
+        let accountCategory: Account['accountCategory'] | undefined;
+        if (a.account_type === 'CreditCard' || bk === 'credit_card') accountCategory = 'credit_card';
+        else if (bk === 'cash' || dt === 'cash') accountCategory = 'cash';
+        else if (bk === 'mobile_money' || dt === 'mobile_money') accountCategory = 'mobile_money';
+        else if (a.account_type === 'Bank' && (a.code === '1030' || /clearing/i.test(a.name))) accountCategory = 'clearing';
+        else if (a.account_type === 'Bank' || bk === 'bank') accountCategory = 'bank';
+
+        return {
+          id: String(a.id),
+          code: a.code || '',
+          name: a.name,
+          type: a.account_type as any,
+          detailType: a.detail_type,
+          bankKind: a.bank_kind,
+          accountCategory,
+          description: a.description || undefined,
+          parentId: a.parent_id !== null ? String(a.parent_id) : undefined,
+          balance: a.balanceNum,
+          isSystem: a.is_system,
+        };
+      });
       // An empty list is a real answer from the server, not a failure: publish
       // it so a genuine zero is never confused with unavailable data.
       setAccounts(mapped);

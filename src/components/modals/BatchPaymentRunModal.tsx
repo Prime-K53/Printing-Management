@@ -4,6 +4,7 @@ import { commercialApi } from '../../services/commercialApi';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { InlineAlert, MobileRecordCard, ModalBody, ModalHeader, ModalShell } from '../common/ui';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 interface Props {
@@ -11,7 +12,15 @@ interface Props {
   onClose: () => void;
   onSuccess: () => void;
   bills: any[];
-  bankAccounts: Array<{ id: number; name: string; code?: string }>;
+  bankAccounts: Array<{
+    id: number;
+    name: string;
+    code?: string;
+    account_type?: string;
+    detail_type?: string | null;
+    bank_kind?: string | null;
+    balance?: number;
+  }>;
 }
 
 export const BatchPaymentRunModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, bills, bankAccounts }) => {
@@ -80,16 +89,17 @@ export const BatchPaymentRunModal: React.FC<Props> = ({ isOpen, onClose, onSucce
 
           <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
             <div>
-              <label htmlFor="batch-bank" className="app-label">Bank account</label>
-              <select
+              <label htmlFor="batch-bank" className="app-label">Pay from account</label>
+              <FinancialAccountSelector
                 id="batch-bank"
-                value={bankAccountId}
-                onChange={e => setBankAccountId(Number(e.target.value))}
+                ariaLabel="Pay from account"
+                accounts={bankAccounts as any}
+                value={bankAccountId || ''}
+                onChange={val => setBankAccountId(Number(val))}
+                includeCreditCard
+                placeholder="Select financial account"
                 className="app-input"
-              >
-                <option value={0}>Select bank account</option>
-                {bankAccounts.map(a => <option key={a.id} value={a.id}>{a.code ? `${a.code} - ` : ''}{a.name}</option>)}
-              </select>
+              />
             </div>
             <div>
               <label htmlFor="batch-date" className="app-label">Payment date</label>

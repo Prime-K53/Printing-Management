@@ -83,7 +83,11 @@ async function seedDefaultCoa(tx: SqlExecutor, companyId: number): Promise<Recor
        normal_balance, is_system, is_control, is_contra, balance
      )
      VALUES
+       ($1, '1000', 'Main Cash', 'Bank', 'cash', 'cash', 'debit', true, false, false, 0.0000),
        ($1, '1010', 'Operating Checking', 'Bank', 'bank', 'bank', 'debit', true, true, false, 0.0000),
+       ($1, '1020', 'Business Reserve Bank', 'Bank', 'bank', 'bank', 'debit', true, false, false, 0.0000),
+       ($1, '1031', 'Airtel Money', 'Bank', 'mobile_money', 'mobile_money', 'debit', true, false, false, 0.0000),
+       ($1, '1032', 'TNM Mpamba', 'Bank', 'mobile_money', 'mobile_money', 'debit', true, false, false, 0.0000),
        ($1, '1100', 'Accounts Receivable', 'AccountsReceivable', 'accounts_receivable', NULL, 'debit', true, true, false, 0.0000),
        ($1, '1200', 'Inventory Asset', 'Inventory', 'other_current_asset', NULL, 'debit', true, true, false, 0.0000),
        ($1, '1500', 'Printing Presses & Equipment', 'FixedAsset', 'fixed_asset', NULL, 'debit', true, false, false, 0.0000),
@@ -184,21 +188,23 @@ export async function createCompanyInTx(
     [companyId]
   );
 
-  if (accountsByCode['1010']) {
-    await tx.query(
-      `INSERT INTO bank_accounts (company_id, gl_account_id, institution_name, account_mask, feed_provider, next_check_number)
-       VALUES ($1, $2, 'Zanaco Business Banking', '4410', 'manual', 4411)
-       ON CONFLICT DO NOTHING`,
-      [companyId, accountsByCode['1010']]
-    );
-  }
-  if (accountsByCode['2050']) {
-    await tx.query(
-      `INSERT INTO bank_accounts (company_id, gl_account_id, institution_name, account_mask, feed_provider, next_check_number)
-       VALUES ($1, $2, 'Stanbic Corporate Card', '8821', 'manual', 1001)
-       ON CONFLICT DO NOTHING`,
-      [companyId, accountsByCode['2050']]
-    );
+  const registerSeeds: Array<[string, string, string, number]> = [
+    ['1000', 'Main Cash Till', 'CASH-1', 1001],
+    ['1010', 'Zanaco Business Banking', '4410', 4411],
+    ['1020', 'National Bank Business', '2048', 1001],
+    ['1031', 'Airtel Money', 'AIRTEL', 1001],
+    ['1032', 'TNM Mpamba', 'MPAMBA', 1001],
+    ['2050', 'Stanbic Corporate Card', '8821', 1001],
+  ];
+  for (const [code, institution, mask, nextCheck] of registerSeeds) {
+    if (accountsByCode[code]) {
+      await tx.query(
+        `INSERT INTO bank_accounts (company_id, gl_account_id, institution_name, account_mask, feed_provider, next_check_number)
+         VALUES ($1, $2, $3, $4, 'manual', $5)
+         ON CONFLICT DO NOTHING`,
+        [companyId, accountsByCode[code], institution, mask, nextCheck]
+      );
+    }
   }
 
   await seedCompanySettingsDefaults(tx, companyId);

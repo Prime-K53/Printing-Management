@@ -13,6 +13,7 @@ import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModa
 import { aiApi, AiProposedAction } from '../../services/v2Api';
 import { useFxRates } from '../../hooks/useFxRates';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 type Line = {
@@ -255,6 +256,7 @@ export const NewInvoiceModal: React.FC<{
   const [otherCharges, setOtherCharges] = useState('');
   const [taxPercent, setTaxPercent] = useState(0);
   const [bankAccountId, setBankAccountId] = useState<string>('');
+  const [depositAccounts, setDepositAccounts] = useState<ApiAccount[]>([]);
 
   const [creditProfile, setCreditProfile] = useState<CreditProfile | null>(null);
   const [creditLoading, setCreditLoading] = useState(false);
@@ -380,8 +382,18 @@ export const NewInvoiceModal: React.FC<{
         const firstCustomer = pre ?? custs[0] ?? null;
         setCustomerId(firstCustomer ? String(firstCustomer.id) : '');
         setInvoiceCurrency(firstCustomer?.currencyCode || baseCurrency || '');
-        const banks = accts.filter(a => a.account_type === 'Bank' && a.is_active);
-        setBankAccountId(banks[0] ? String(banks[0].id) : '');
+        const banks = accts.filter(
+          a => (a.account_type === 'Bank' || a.account_type === 'OtherCurrentAsset') && a.is_active
+        );
+        setDepositAccounts(banks);
+        const preferred =
+          (companyProfile.defaultBankAccountId
+            ? banks.find(a => String(a.id) === String(companyProfile.defaultBankAccountId))
+            : null) ||
+          banks.find(a => a.code === '1010') ||
+          banks.find(a => a.code === '1000') ||
+          banks[0];
+        setBankAccountId(preferred ? String(preferred.id) : '');
         setLoading(false);
       })
       .catch(err => {
@@ -1207,6 +1219,23 @@ export const NewInvoiceModal: React.FC<{
                     No exchange rate for {currency}. Add one in FX settings before saving.
                   </p>
                 )}
+              </div>
+            )}
+            {!isEstimate && !isQuoteMode && (
+              <div>
+                <label className="mb-1.5 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-deposit-account">
+                  {isReceiptDefault ? 'Deposit to account' : 'Deposit to (Save & Pay)'}
+                </label>
+                <FinancialAccountSelector
+                  id="inv-deposit-account"
+                  ariaLabel="Deposit to account"
+                  accounts={depositAccounts}
+                  value={bankAccountId}
+                  onChange={setBankAccountId}
+                  includeUndeposited
+                  showBalance={false}
+                  className="app-input"
+                />
               </div>
             )}
           </div>

@@ -15,11 +15,16 @@ export type AccountType =
   | 'Expense'
   | 'OtherExpense';
 
+export type FinancialAccountCategory = 'cash' | 'bank' | 'mobile_money' | 'credit_card' | 'clearing';
+
 export interface Account {
   id: string;
   code: string;
   name: string;
   type: AccountType;
+  detailType?: string;
+  bankKind?: 'cash' | 'bank' | 'mobile_money' | 'credit_card' | null;
+  accountCategory?: FinancialAccountCategory;
   description?: string;
   parentId?: string;
   balance: number;

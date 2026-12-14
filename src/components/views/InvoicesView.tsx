@@ -27,6 +27,7 @@ import { formatCurrency } from '../../utils/currency';
 import { appDialog, confirmActionModal } from '../../design-system';
 import { RecordNumberLink } from '../common/RecordNumberLink';
 import { TableSelectionBar } from '../common/TableSelectionBar';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import {
   Button,
   FormField,
@@ -3774,11 +3775,14 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 )}
                 {docMode === 'sales_receipt' && (
                   <FormField label="Deposit To Account">
-                    <select value={docDepositAcctId} onChange={e => setDocDepositAcctId(Number(e.target.value))} className="app-input">
-                      {bankAccounts.map(b => (
-                        <option key={b.id} value={b.id}>{b.code} - {b.name}</option>
-                      ))}
-                    </select>
+                    <FinancialAccountSelector
+                      accounts={accounts}
+                      value={docDepositAcctId}
+                      onChange={val => setDocDepositAcctId(Number(val))}
+                      includeUndeposited
+                      className="app-input"
+                      ariaLabel="Deposit To Account"
+                    />
                   </FormField>
                 )}
               </div>
@@ -3868,9 +3872,14 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <FormField label="Deposit To">
-                <select value={pmtDepositAcctId} onChange={e => setPmtDepositAcctId(Number(e.target.value))} className="app-input">
-                  {bankAccounts.map(b => (<option key={b.id} value={b.id}>{b.code} - {b.name}</option>))}
-                </select>
+                <FinancialAccountSelector
+                  accounts={accounts}
+                  value={pmtDepositAcctId}
+                  onChange={val => setPmtDepositAcctId(Number(val))}
+                  includeUndeposited
+                  className="app-input"
+                  ariaLabel="Deposit To"
+                />
               </FormField>
               <FormField label="Currency">
                 <select value={pmtCurrency} onChange={e => setPmtCurrency(e.target.value)} className="app-input">

@@ -409,6 +409,13 @@ export interface ApiBankAccount {
   accountCode: string;
   accountName: string;
   accountType: string;
+  detailType: string;
+  bankKind: 'cash' | 'bank' | 'mobile_money' | 'credit_card' | null;
+  accountCategory: 'cash' | 'bank' | 'mobile_money' | 'credit_card' | 'clearing';
+  description: string | null;
+  isSystem: boolean;
+  isControl: boolean;
+  isActive: boolean;
   institutionName: string;
   accountMask: string;
   feedProvider: string;
@@ -416,6 +423,56 @@ export interface ApiBankAccount {
   nextCheckNumber: number;
   glBalance: number;
   pendingImportCount: number;
+}
+
+export interface ApiFinancialAccountSummaryRow extends ApiBankAccount {
+  periodReceipts: number;
+  periodPayments: number;
+  periodTransfersIn: number;
+  periodTransfersOut: number;
+}
+
+export interface ApiFinancialAccountsSummary {
+  totalCash: number;
+  totalBank: number;
+  totalMobileMoney: number;
+  totalClearing: number;
+  totalCreditCardDebt: number;
+  totalBusinessFunds: number;
+  netLiquidFunds: number;
+  accounts: ApiFinancialAccountSummaryRow[];
+}
+
+export interface ApiAccountStatementEntry {
+  id: number;
+  date: string;
+  payee: string;
+  type: string;
+  refNumber: string;
+  memo: string;
+  category: string;
+  offsetAccountName: string;
+  inflow: number;
+  outflow: number;
+  netAmount: number;
+  runningBalance: number;
+  cleared: boolean;
+  reconciliationId: number | null;
+  journalTxnId: number | null;
+}
+
+export interface ApiAccountStatement {
+  account: ApiBankAccount;
+  startDate: string | null;
+  endDate: string | null;
+  openingBalance: number;
+  totalInflows: number;
+  totalOutflows: number;
+  netChange: number;
+  closingBalance: number;
+  glBalance: number;
+  isReconciledToGl: boolean;
+  entries: ApiAccountStatementEntry[];
 }
 
 export interface ApiBankTransaction {
@@ -1016,13 +1073,59 @@ export const commercialApi = {
     const d = await requestJson<{ bankAccounts: ApiBankAccount[] }>('/api/banking/accounts');
     return d.bankAccounts;
   },
-  async linkBankAccount(payload: any): Promise<ApiBankAccount> {
+  async getFinancialAccountsSummary(params: { startDate?: string; endDate?: string } = {}): Promise<ApiFinancialAccountsSummary> {
+    const d = await requestJson<{ summary: ApiFinancialAccountsSummary }>(
+      `/api/banking/summary${buildQuery(params)}`
+    );
+    return d.summary;
+  },
+  async linkBankAccount(payload: {
+    glAccountId?: number | null;
+    accountName?: string;
+    accountCode?: string | null;
+    category?: 'cash' | 'bank' | 'mobile_money' | 'credit_card';
+    institutionName?: string;
+    accountMask?: string;
+    openingBalance?: number | string;
+    openingBalanceDate?: string;
+    description?: string;
+    nextCheckNumber?: number;
+  }): Promise<ApiBankAccount> {
     const d = await requestJson<{ bankAccount: ApiBankAccount }>('/api/banking/accounts', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
     emitAccountingUpdated();
     return d.bankAccount;
+  },
+  async updateBankAccount(
+    id: number,
+    payload: {
+      accountName?: string;
+      accountCode?: string | null;
+      category?: 'cash' | 'bank' | 'mobile_money' | 'credit_card';
+      institutionName?: string;
+      accountMask?: string;
+      description?: string | null;
+      nextCheckNumber?: number;
+      isActive?: boolean;
+    }
+  ): Promise<ApiBankAccount> {
+    const d = await requestJson<{ bankAccount: ApiBankAccount }>(`/api/banking/accounts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    emitAccountingUpdated();
+    return d.bankAccount;
+  },
+  async getAccountStatement(
+    glAccountId: number,
+    params: { startDate?: string; endDate?: string } = {}
+  ): Promise<ApiAccountStatement> {
+    const d = await requestJson<{ statement: ApiAccountStatement }>(
+      `/api/banking/accounts/${glAccountId}/statement${buildQuery(params)}`
+    );
+    return d.statement;
   },
   async listBankTransactions(params: { accountId?: number; status?: string } = {}): Promise<ApiBankTransaction[]> {
     const d = await requestJson<{ transactions: ApiBankTransaction[] }>(`/api/banking/transactions${buildQuery(params)}`);
@@ -1053,7 +1156,19 @@ export const commercialApi = {
     emitAccountingUpdated();
     return d.transaction;
   },
-  async recordTransfer(payload: any, idempotencyKey?: string) {
+  async recordTransfer(
+    payload: {
+      fromAccountId: number;
+      toAccountId: number;
+      amount: string | number;
+      txnDate?: string;
+      memo?: string;
+      referenceNumber?: string;
+      feeAmount?: string | number;
+      feeAccountId?: number | null;
+    },
+    idempotencyKey?: string
+  ) {
     const d = await requestJson<any>('/api/banking/transfers', {
       method: 'POST',
       headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,

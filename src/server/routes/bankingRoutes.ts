@@ -9,6 +9,8 @@ import {
   createBankRule,
   deleteBankRule,
   dismissDuplicateFeedItem,
+  getAccountStatement,
+  getFinancialAccountsSummary,
   importBankStatement,
   linkBankAccount,
   listBankAccounts,
@@ -22,6 +24,7 @@ import {
   recordTransfer,
   reverseReconciliation,
   toggleBankTransactionCleared,
+  updateBankAccount,
   voidBankTransaction,
 } from '../services/bankingService.ts';
 
@@ -49,13 +52,28 @@ export function createBankingRouter(db: ServerDatabase): Router {
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
 
-  // Bank & Credit Card Accounts
+  // Bank, Cash & Mobile Money Accounts
   router.get('/banking/accounts', requirePermission('banking:read'), async (req: Request, res: Response) => {
     try {
+      const includeInactive = req.query.includeInactive === 'true';
       const bankAccounts = await db.withCompanyDb(req.auth!.companyId, tx =>
-        listBankAccounts(tx, req.auth!.companyId)
+        listBankAccounts(tx, req.auth!.companyId, { includeInactive })
       );
       return res.json({ companyId: req.auth!.companyId, bankAccounts });
+    } catch (err) {
+      return handleBankingError(res, err);
+    }
+  });
+
+  router.get('/banking/summary', requirePermission('banking:read'), async (req: Request, res: Response) => {
+    try {
+      const startDate = req.query.startDate ? String(req.query.startDate) : undefined;
+      const endDate = req.query.endDate ? String(req.query.endDate) : undefined;
+      const includeInactive = req.query.includeInactive === 'true';
+      const summary = await db.withCompanyDb(req.auth!.companyId, tx =>
+        getFinancialAccountsSummary(tx, req.auth!.companyId, { startDate, endDate, includeInactive })
+      );
+      return res.json({ companyId: req.auth!.companyId, ...summary });
     } catch (err) {
       return handleBankingError(res, err);
     }
@@ -67,6 +85,34 @@ export function createBankingRouter(db: ServerDatabase): Router {
         linkBankAccount(tx, req.auth!.companyId, toActor(req), req.body || {})
       );
       return res.status(201).json({ bankAccount });
+    } catch (err) {
+      return handleBankingError(res, err);
+    }
+  });
+
+  router.patch('/banking/accounts/:id', requirePermission('banking:write'), async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid financial account id' });
+      const bankAccount = await db.withCompanyDb(req.auth!.companyId, tx =>
+        updateBankAccount(tx, req.auth!.companyId, toActor(req), id, req.body || {})
+      );
+      return res.json({ bankAccount });
+    } catch (err) {
+      return handleBankingError(res, err);
+    }
+  });
+
+  router.get('/banking/accounts/:id/statement', requirePermission('banking:read'), async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid financial account id' });
+      const startDate = req.query.startDate ? String(req.query.startDate) : undefined;
+      const endDate = req.query.endDate ? String(req.query.endDate) : undefined;
+      const statement = await db.withCompanyDb(req.auth!.companyId, tx =>
+        getAccountStatement(tx, req.auth!.companyId, id, { startDate, endDate })
+      );
+      return res.json({ companyId: req.auth!.companyId, statement });
     } catch (err) {
       return handleBankingError(res, err);
     }

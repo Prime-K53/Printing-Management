@@ -20,6 +20,7 @@ import { OnlineStatusBanner } from '../pos/OnlineStatusBanner';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { printingApi } from '../../services/printingApi';
 import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModal';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { normalizePhoneToInternational, type WhatsAppDeliveryState } from '../../shared/whatsapp';
 import type { WhatsAppDeliveryDto } from '../../services/whatsappApi';
 import {
@@ -202,13 +203,27 @@ export const PosModal: React.FC = () => {
     if (!catalog) return;
     const accts = catalog.depositAccounts;
     if (tenderMode === 'cash') {
-      const a = accts.find(x => x.code === '1050') || accts.find(x => x.code === '1010') || accts[0];
+      const a =
+        accts.find(x => x.code === '1000' || x.bankKind === 'cash' || x.detailType === 'cash') ||
+        accts.find(x => x.code === '1050') ||
+        accts.find(x => x.code === '1010') ||
+        accts[0];
       if (a) setDepositAccountId(String(a.id));
-    } else if (tenderMode === 'mobile_money' || tenderMode === 'card') {
+    } else if (tenderMode === 'mobile_money') {
+      const a =
+        accts.find(x => x.bankKind === 'mobile_money' || x.detailType === 'mobile_money') ||
+        accts.find(x => x.code === '1030') ||
+        accts.find(x => x.code === '1010') ||
+        accts[0];
+      if (a) setDepositAccountId(String(a.id));
+    } else if (tenderMode === 'card') {
       const a = accts.find(x => x.code === '1030') || accts.find(x => x.code === '1010') || accts[0];
       if (a) setDepositAccountId(String(a.id));
     } else if (tenderMode === 'bank_transfer') {
-      const a = accts.find(x => x.code === '1010') || accts[0];
+      const a =
+        accts.find(x => x.code === '1010') ||
+        accts.find(x => x.bankKind === 'bank' || x.detailType === 'bank') ||
+        accts[0];
       if (a) setDepositAccountId(String(a.id));
     }
   }, [tenderMode, catalog]);
@@ -384,10 +399,12 @@ export const PosModal: React.FC = () => {
     const half = Math.round((totalDue / 2) * 100) / 100;
     const rem = Math.round((totalDue - half) * 100) / 100;
     const cashAcct =
+      catalog?.depositAccounts.find(a => a.code === '1000' || a.bankKind === 'cash' || a.detailType === 'cash')?.id ??
       catalog?.depositAccounts.find(a => a.code === '1050')?.id ??
       catalog?.depositAccounts[0]?.id ??
       '';
     const mobAcct =
+      catalog?.depositAccounts.find(a => a.bankKind === 'mobile_money' || a.detailType === 'mobile_money')?.id ??
       catalog?.depositAccounts.find(a => a.code === '1030')?.id ??
       catalog?.depositAccounts[0]?.id ??
       '';
@@ -1731,18 +1748,16 @@ export const PosModal: React.FC = () => {
                 {tenderMode !== 'split' && tenderMode !== 'on_account' && (
                   <>
                     <div>
-                      <label className="app-label">Deposit to GL account</label>
-                      <select
-                        className="app-input"
+                      <label className="app-label">Deposit to account</label>
+                      <FinancialAccountSelector
+                        accounts={catalog?.depositAccounts || []}
                         value={depositAccountId}
-                        onChange={e => setDepositAccountId(e.target.value)}
-                      >
-                        {catalog?.depositAccounts.map(a => (
-                          <option key={a.id} value={a.id}>
-                            {a.code} · {a.name}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setDepositAccountId}
+                        includeUndeposited
+                        showBalance={false}
+                        className="app-input"
+                        ariaLabel="Deposit to account"
+                      />
                     </div>
 
                     {tenderMode === 'cash' ? (
@@ -1806,23 +1821,21 @@ export const PosModal: React.FC = () => {
                           <option value="Card">Card</option>
                           <option value="Bank Transfer">Bank</option>
                         </select>
-                        <select
-                          className="app-input"
+                        <FinancialAccountSelector
+                          accounts={catalog?.depositAccounts || []}
                           value={row.depositAccountId}
-                          onChange={e =>
+                          onChange={val =>
                             setSplitTenders(prev =>
                               prev.map((r, i) =>
-                                i === idx ? { ...r, depositAccountId: e.target.value } : r
+                                i === idx ? { ...r, depositAccountId: val } : r
                               )
                             )
                           }
-                        >
-                          {catalog?.depositAccounts.map(a => (
-                            <option key={a.id} value={a.id}>
-                              {a.code} · {a.name}
-                            </option>
-                          ))}
-                        </select>
+                          includeUndeposited
+                          showBalance={false}
+                          className="app-input"
+                          ariaLabel={`Split tender ${idx + 1} account`}
+                        />
                         <input
                           type="number"
                           min="0"

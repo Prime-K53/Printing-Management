@@ -37,6 +37,7 @@ import {
   PageHeader,
   Tabs,
 } from '../common/ui';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   ApprovalPolicy,
@@ -2164,19 +2165,16 @@ export const FinanceControlsView: React.FC = () => {
           className="flex min-h-0 flex-1 flex-col"
         >
           <ModalBody className="space-y-4">
-            <FormField label="Pay From Bank / Cash Account" required>
-              <select
+            <FormField label="Pay From Financial Account (Cash, Bank, Mobile Money)" required>
+              <FinancialAccountSelector
+                accounts={bankAccounts}
                 value={reimburseBankGlId}
-                onChange={e => setReimburseBankGlId(e.target.value)}
+                onChange={setReimburseBankGlId}
+                includeCreditCard
                 className="app-input"
+                ariaLabel="Pay From Financial Account"
                 required
-              >
-                {bankAccounts.map(b => (
-                  <option key={b.id} value={b.glAccountId}>
-                    {b.accountCode} · {b.accountName}
-                  </option>
-                ))}
-              </select>
+              />
             </FormField>
             <FormField label="Debit Expense Account (GL)" required>
               <select

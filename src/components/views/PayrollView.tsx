@@ -3,10 +3,12 @@ import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { PayrollItem, PayrollRun } from '../../types/accounting';
 import { payrollApi } from '../../services/payrollApi';
+import { emitAccountingUpdated } from '../../services/accountingApi';
 import { calculatePayrollItem } from '../../services/taxCalculation';
 import { formatCurrency } from '../../utils/currency';
 import { printVerifiedBackendDocument, printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
 import { FinancialDataNotice } from '../common/FinancialDataNotice';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { financialFigureSourceFromDomains, resolveFinancialFigureState } from '../common/financialDataState';
 import { AdvancedActionsMenu } from '../actions/AdvancedActionsMenu';
 import { resolveActions } from '../../actions/evaluateActions';
@@ -84,7 +86,13 @@ export const PayrollView: React.FC = () => {
   const [payPeriodEnd, setPayPeriodEnd] = useState('2026-11-08');
   const [payDate, setPayDate] = useState(new Date().toISOString().split('T')[0]);
   const [bankAccountId, setBankAccountId] = useState(
-    accounts.find(a => a.code === '1020')?.id || companyProfile.defaultBankAccountId
+    (companyProfile.defaultBankAccountId && accounts.some(a => a.id === companyProfile.defaultBankAccountId)
+      ? companyProfile.defaultBankAccountId
+      : '') ||
+      accounts.find(a => a.code === '1010')?.id ||
+      accounts.find(a => a.code === '1020')?.id ||
+      accounts.find(a => a.type === 'Bank')?.id ||
+      ''
   );
 
   // Hours inputs for each employee in the wizard
@@ -151,6 +159,12 @@ export const PayrollView: React.FC = () => {
         })),
       });
 
+      emitAccountingUpdated();
+      await Promise.all([
+        refreshFinancialData('payrollRuns'),
+        refreshFinancialData('accounts'),
+        refreshFinancialData('bankTransactions'),
+      ]);
       triggerShortcutNotice(
         `Payroll ${run.runNumber} posted ${run.entryNumber}: ${formatCurrency(run.totalNet, currency)} net to ${run.items.length} employee(s)`
       );
@@ -309,7 +323,7 @@ export const PayrollView: React.FC = () => {
               </p>
             </div>
             <div className="min-[600px]:text-right">
-              <span className="text-2xs uppercase font-semibold tracking-wider text-slate-500 dark:text-slate-400">Payroll Checking:</span>
+              <span className="text-2xs uppercase font-semibold tracking-wider text-slate-500 dark:text-slate-400">Disbursement Account:</span>
               <div className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                 {formatCurrency(accounts.find(a => a.id === bankAccountId)?.balance || 0, currency)} Available
               </div>
@@ -346,21 +360,16 @@ export const PayrollView: React.FC = () => {
               />
             </div>
             <div>
-              <label className="app-label">Disbursement Bank Account</label>
-              <select
+              <label className="app-label">Disbursement Account</label>
+              <FinancialAccountSelector
                 value={bankAccountId ?? ''}
-                onChange={e => setBankAccountId(e.target.value)}
+                onChange={val => setBankAccountId(val)}
+                includeCreditCard
+                currency={currency}
+                placeholder="Select financial account…"
                 className="app-input"
-              >
-                <option value="">Select bank account…</option>
-                {accounts
-                  .filter(a => a.type === 'Bank')
-                  .map(a => (
-                    <option key={a.id} value={a.id}>
-                      {a.code} · {a.name}
-                    </option>
-                  ))}
-              </select>
+                ariaLabel="Disbursement Account"
+              />
             </div>
           </div>
 

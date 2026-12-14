@@ -18,7 +18,9 @@ export type ApiAccountType =
   | 'OtherExpense';
 
 export type ApiDetailType =
+  | 'cash'
   | 'bank'
+  | 'mobile_money'
   | 'accounts_receivable'
   | 'other_current_asset'
   | 'fixed_asset'
@@ -42,7 +44,7 @@ export interface ApiAccount {
   name: string;
   account_type: ApiAccountType;
   detail_type: ApiDetailType;
-  bank_kind: 'bank' | 'credit_card' | null;
+  bank_kind: 'cash' | 'bank' | 'mobile_money' | 'credit_card' | null;
   description: string | null;
   parent_id: number | null;
   normal_balance: 'debit' | 'credit';
@@ -358,6 +360,7 @@ export const accountingApi = {
     name: string;
     accountType: ApiAccountType;
     detailType?: ApiDetailType;
+    bankKind?: 'cash' | 'bank' | 'mobile_money' | 'credit_card' | null;
     description?: string;
     parentId?: number | null;
   }, idempotencyKey?: string | null): Promise<ApiAccount> {
@@ -377,6 +380,7 @@ export const accountingApi = {
       name?: string;
       description?: string | null;
       detailType?: ApiDetailType;
+      bankKind?: 'cash' | 'bank' | 'mobile_money' | 'credit_card' | null;
       parentId?: number | null;
       isActive?: boolean;
     }

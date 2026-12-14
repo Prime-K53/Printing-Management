@@ -623,7 +623,7 @@ export const DashboardView: React.FC = () => {
 
           <StatCard
             variant="glass"
-            label="Liquid Bank Cash"
+            label="Liquid Business Funds"
             tone="neutral"
             icon={<Landmark className="w-4 h-4" />}
             loading={loading && !overview}
@@ -633,7 +633,22 @@ export const DashboardView: React.FC = () => {
               </span>
             }
             onClick={() => setCurrentView('banking')}
-            hint={`${(overview?.cashAccounts || []).length} active cash GLs`}
+            hint={(() => {
+              const rows: any[] = overview?.cashAccounts || [];
+              const sumCat = (cat: string) =>
+                rows
+                  .filter(a => {
+                    const k = String(a.accountCategory || a.bankKind || a.detailType || '').toLowerCase();
+                    if (cat === 'cash') return k === 'cash';
+                    if (cat === 'mobile_money') return k === 'mobile_money';
+                    return k === 'bank' || k === 'clearing' || (!k && a.type === 'Bank');
+                  })
+                  .reduce((s, a) => s + Number(a.balance || 0), 0);
+              const cashVal = Number(kpis.totalCash ?? sumCat('cash'));
+              const bankVal = Number(kpis.totalBank ?? sumCat('bank'));
+              const momoVal = Number(kpis.totalMobileMoney ?? sumCat('mobile_money'));
+              return `Cash ${formatCompactMoney(cashVal, currency)} · Bank ${formatCompactMoney(bankVal, currency)} · MoMo ${formatCompactMoney(momoVal, currency)}`;
+            })()}
             footer={
               <div className="kpi-meta-row">
                 <span>Less: Card / Short-Term Debt</span>
@@ -996,9 +1011,18 @@ export const DashboardView: React.FC = () => {
 
           <div className="px-4 py-3.5 min-[600px]:px-5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60 dark:bg-white/[0.02]">
             <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-800 dark:text-slate-200">Cash Accounts Summary</div>
-              <div className="text-2xs text-slate-600 dark:text-slate-400 truncate">
-                {(overview?.cashAccounts || []).length} active cash/card GL accounts tracked
+              <div className="text-xs font-bold text-slate-800 dark:text-slate-200">Financial Accounts Summary (Cash, Bank &amp; Mobile Money)</div>
+              <div className="text-2xs text-slate-600 dark:text-slate-400 truncate font-mono tabular-nums">
+                {(() => {
+                  const rows: any[] = overview?.cashAccounts || [];
+                  const cashCnt = rows.filter(a => (a.accountCategory || a.bankKind || a.detailType) === 'cash').length;
+                  const momoCnt = rows.filter(a => (a.accountCategory || a.bankKind || a.detailType) === 'mobile_money').length;
+                  const bankCnt = rows.filter(a => {
+                    const k = a.accountCategory || a.bankKind || a.detailType;
+                    return (k === 'bank' || k === 'clearing' || (!k && a.type === 'Bank'));
+                  }).length;
+                  return `${cashCnt} Cash · ${bankCnt} Bank · ${momoCnt} Mobile Money account(s)`;
+                })()}
               </div>
             </div>
             <Button
@@ -1006,7 +1030,7 @@ export const DashboardView: React.FC = () => {
               size="sm"
               onClick={() => setCurrentView('reconciliation')}
             >
-              Reconcile Bank
+              Reconcile Accounts
             </Button>
           </div>
         </section>

@@ -959,7 +959,7 @@ export function createSmartOpsRouter(db: ServerDatabase): Router {
     try {
       const orderId = Number(req.params.id);
       if (!Number.isInteger(orderId) || orderId <= 0) return res.status(400).json({ error: 'Invalid POS order id' });
-      const { amount, reason, shiftId, restock, restockLines, returnLines } = req.body || {};
+      const { amount, reason, shiftId, refundAccountId, restock, restockLines, returnLines } = req.body || {};
       if (amount === undefined || amount === null || amount === '') {
         return res.status(400).json({ error: 'amount is required' });
       }
@@ -969,6 +969,7 @@ export function createSmartOpsRouter(db: ServerDatabase): Router {
           amount,
           reason: reason ?? null,
           shiftId: shiftId ?? null,
+          refundAccountId: refundAccountId != null && refundAccountId !== '' ? Number(refundAccountId) : null,
           restock: Boolean(restock),
           restockLines: Array.isArray(restockLines) ? restockLines : undefined,
           returnLines: Array.isArray(returnLines) ? returnLines : undefined,

@@ -2,9 +2,10 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { commercialApi, ApiInvoice, ApiCustomer } from '../../services/commercialApi';
-import { accountingApi, ApiAccount } from '../../services/accountingApi';
+import { accountingApi, ApiAccount, emitAccountingUpdated } from '../../services/accountingApi';
 import { CheckCircle2, Save, Receipt, CreditCard, Landmark, X, Banknote, Smartphone } from 'lucide-react';
 import { ModalHeader, ModalShell, InlineAlert } from '../common/ui';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
 
 export const ReceivePaymentModal: React.FC = () => {
@@ -68,7 +69,16 @@ export const ReceivePaymentModal: React.FC = () => {
       setWallets(wals || []);
       const banks = accts.filter(a => a.account_type === 'Bank' || a.account_type === 'OtherCurrentAsset');
       setBankAccounts(banks);
-      if (banks.length) setDepositToAccountId(String(banks[0].id));
+      if (banks.length) {
+        const preferred =
+          (companyProfile.defaultBankAccountId
+            ? banks.find(a => String(a.id) === String(companyProfile.defaultBankAccountId))
+            : null) ||
+          banks.find(a => a.code === '1000') ||
+          banks.find(a => a.code === '1010') ||
+          banks[0];
+        setDepositToAccountId(String(preferred.id));
+      }
       setLoading(false);
     }).catch(err => { setError(err?.message || 'Failed to load data'); setLoading(false); });
   }, [isReceivePaymentOpen]);
@@ -400,10 +410,17 @@ export const ReceivePaymentModal: React.FC = () => {
                   <input type="date" value={date} onChange={e => setDate(e.target.value)} className="app-input" required />
                 </div>
                 <div>
-                  <label className="app-label">Deposit to account <span className="text-rose-600">*</span></label>
-                  <select value={depositToAccountId} onChange={e => setDepositToAccountId(e.target.value)} className="app-input" required>
-                    {bankAccounts.map(acc => <option key={acc.id} value={acc.id}>{acc.code} — {acc.name}</option>)}
-                  </select>
+                  <label htmlFor="receive-payment-account" className="app-label">Deposit / Refund Account (Cash, Bank, Mobile Money) <span className="text-rose-600">*</span></label>
+                  <FinancialAccountSelector
+                    id="receive-payment-account"
+                    ariaLabel="Deposit to account"
+                    accounts={bankAccounts}
+                    value={depositToAccountId}
+                    onChange={setDepositToAccountId}
+                    includeUndeposited
+                    className="app-input"
+                    required
+                  />
                 </div>
               </div>
 
@@ -686,7 +703,8 @@ export const ReceivePaymentModal: React.FC = () => {
                                         bankAccountId: Number(depositToAccountId),
                                         idempotencyKey: `wallet-refund-${walletId}-${Date.now()}`,
                                       });
-                                      triggerShortcutNotice?.(`Refunded ${formatCurrency(amt, baseCurrency)} to bank`);
+                                      emitAccountingUpdated();
+                                      triggerShortcutNotice?.(`Refunded ${formatCurrency(amt, baseCurrency)} from selected financial account`);
                                     } else if (walletAction === 'apply_invoice') {
                                       const invId = Number(walletActionTargetId);
                                       if (!Number.isInteger(invId) || invId <= 0) {

@@ -435,6 +435,10 @@ export interface ApiPosCatalog {
     code: string;
     name: string;
     accountType: string;
+    detailType?: string;
+    bankKind?: string | null;
+    institutionName?: string | null;
+    accountMask?: string | null;
     balance: number;
   }>;
   activePromotions: Array<{

@@ -53,6 +53,7 @@ import {
   Tabs,
   type Tone,
 } from '../common/ui';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 
 type ExpenseSourceTab = 'all' | 'direct' | 'bills' | 'claims';
 type DatePreset = 'all' | 'this_month' | 'last_30' | 'this_year';
@@ -1096,18 +1097,16 @@ export const ExpensesView: React.FC = () => {
                     : undefined
                 }
               >
-                <select
+                <FinancialAccountSelector
+                  accounts={bankAccounts}
                   value={bankGlAccountId}
-                  onChange={e => setBankGlAccountId(e.target.value)}
+                  onChange={setBankGlAccountId}
+                  includeCreditCard
+                  currency={currency}
                   className="app-input"
+                  ariaLabel="Paid From Account"
                   required
-                >
-                  {bankAccounts.map(b => (
-                    <option key={b.id} value={b.glAccountId}>
-                      {b.accountCode} · {b.accountName}
-                    </option>
-                  ))}
-                </select>
+                />
               </FormField>
 
               <FormField label="Date" required>

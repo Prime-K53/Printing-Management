@@ -11,6 +11,7 @@ import {
   ModalHeader,
   ModalShell,
 } from '../common/ui';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 
 function numberToWords(num: number, currencyWord = 'Kwacha'): string {
   if (num === 0) return `Zero and 00/100 ${currencyWord}`;
@@ -223,22 +224,20 @@ export const WriteCheckModal: React.FC = () => {
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
                 <FormField
-                  label="Bank Account"
+                  label="Paid From Account"
                   required
                   hint={currentBank ? `Available: ${formatCurrency(currentBankBalance, currency)}` : undefined}
                 >
-                  <select
+                  <FinancialAccountSelector
+                    accounts={bankAccounts}
                     value={bankAccountId}
-                    onChange={e => setBankAccountId(e.target.value)}
+                    onChange={setBankAccountId}
+                    includeCreditCard
+                    currency={currency}
                     className="app-input"
+                    ariaLabel="Paid From Account"
                     required
-                  >
-                    {bankAccounts.map(b => (
-                      <option key={b.id} value={b.glAccountId}>
-                        {b.accountCode} - {b.accountName}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </FormField>
 
                 <FormField label="Payee" required>

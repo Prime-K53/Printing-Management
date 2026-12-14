@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { RotateCcw, RefreshCw, AlertTriangle, Receipt } from 'lucide-react';
 import { posRefundApi, PosRefund } from '../../services/v2Api';
-import { smartOpsApi } from '../../services/smartOpsApi';
+import { smartOpsApi, type ApiPosCatalog } from '../../services/smartOpsApi';
+import { emitAccountingUpdated } from '../../services/accountingApi';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { EmptyState, InlineAlert, MobileRecordCard, Panel, StatusBadge } from '../common/ui';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 /**
@@ -22,7 +24,9 @@ export const RefundPanel: React.FC = () => {
 
   const [orders, setOrders] = useState<any[]>([]);
   const [refunds, setRefunds] = useState<PosRefund[]>([]);
+  const [depositAccounts, setDepositAccounts] = useState<ApiPosCatalog['depositAccounts']>([]);
   const [selectedOrderId, setSelectedOrderId] = useState<string>('');
+  const [refundAccountId, setRefundAccountId] = useState<string>('');
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -56,6 +60,18 @@ export const RefundPanel: React.FC = () => {
       ]);
       setOrders(catalog.recentOrders || []);
       setRefunds(refundList.refunds || []);
+      const depAccts = catalog.depositAccounts || [];
+      setDepositAccounts(depAccts);
+      if (depAccts.length > 0) {
+        setRefundAccountId(prev => {
+          if (prev && depAccts.some(a => String(a.id) === prev)) return prev;
+          const preferred =
+            depAccts.find(a => a.code === '1000' || a.bankKind === 'cash' || a.detailType === 'cash') ||
+            depAccts.find(a => a.code === '1010') ||
+            depAccts[0];
+          return preferred ? String(preferred.id) : '';
+        });
+      }
     } catch (err: any) {
       setError(err?.message || 'Failed to load POS refund data');
     } finally {
@@ -81,7 +97,9 @@ export const RefundPanel: React.FC = () => {
       const res = await posRefundApi.create(selectedOrder.id, {
         amount: Number(amount),
         reason: reason.trim() || undefined,
+        refundAccountId: refundAccountId ? Number(refundAccountId) : undefined,
       });
+      emitAccountingUpdated();
       triggerShortcutNotice(
         `Refund ${formatCurrency(Number(res.refund.amount), currency)} recorded for ${selectedOrder.receiptNumber}`
       );
@@ -153,16 +171,32 @@ export const RefundPanel: React.FC = () => {
           </label>
         </div>
 
-        <label className="block text-xs">
-          <span className="font-semibold text-slate-700 dark:text-slate-300">Reason</span>
-          <input
-            type="text"
-            value={reason}
-            onChange={e => setReason(e.target.value)}
-            placeholder="e.g. customer changed mind, pricing error"
-            className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
-          />
-        </label>
+        <div className="grid gap-3 min-[600px]:grid-cols-2">
+          <label className="block text-xs">
+            <span className="font-semibold text-slate-700 dark:text-slate-300">Refund from account</span>
+            <FinancialAccountSelector
+              accounts={depositAccounts}
+              value={refundAccountId}
+              onChange={setRefundAccountId}
+              includeCreditCard
+              includeUndeposited
+              showBalance={false}
+              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+              ariaLabel="Refund from account"
+            />
+          </label>
+
+          <label className="block text-xs">
+            <span className="font-semibold text-slate-700 dark:text-slate-300">Reason</span>
+            <input
+              type="text"
+              value={reason}
+              onChange={e => setReason(e.target.value)}
+              placeholder="e.g. customer changed mind, pricing error"
+              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+            />
+          </label>
+        </div>
 
         {selectedOrder && refundable <= 0 && (
           <InlineAlert tone="warning">

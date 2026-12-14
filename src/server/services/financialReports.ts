@@ -3,6 +3,7 @@ import {
   AccountType,
   AccountingError,
   BALANCE_SHEET_TYPES,
+  BankKind,
   DEBIT_NORMAL_TYPES,
   DetailType,
   getCompanyAccountingPrefs,
@@ -50,7 +51,7 @@ interface AccountMeta {
   name: string;
   accountType: AccountType;
   detailType: DetailType;
-  bankKind: 'bank' | 'credit_card' | null;
+  bankKind: BankKind | null;
   parentId: number | null;
   normalBalance: 'debit' | 'credit';
   isActive: boolean;
@@ -63,7 +64,7 @@ async function loadCompanyChart(tx: Transaction, companyId: number): Promise<Map
     name: string;
     account_type: AccountType;
     detail_type: DetailType;
-    bank_kind: 'bank' | 'credit_card' | null;
+    bank_kind: BankKind | null;
     parent_id: number | null;
     normal_balance: 'debit' | 'credit';
     is_active: boolean;
@@ -1003,7 +1004,7 @@ export async function getCashFlowStatement(
 
   const chart = await loadCompanyChart(tx, companyId);
   const cashAccountIds = Array.from(chart.values())
-    .filter(m => m.accountType === 'Bank' || m.bankKind === 'bank')
+    .filter(m => m.accountType === 'Bank' || m.bankKind === 'bank' || m.bankKind === 'cash' || m.bankKind === 'mobile_money')
     .map(m => m.id);
 
   // Check fixed_asset_types linked accounts if populated

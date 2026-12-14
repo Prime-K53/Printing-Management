@@ -178,6 +178,7 @@ export function createAccountingRouter(db: ServerDatabase): Router {
           description: req.body?.description,
           parentId: req.body?.parentId,
           detailType: req.body?.detailType,
+          bankKind: req.body?.bankKind,
           isActive: req.body?.isActive,
         })
       );

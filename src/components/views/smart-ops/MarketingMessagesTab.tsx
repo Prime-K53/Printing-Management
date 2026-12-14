@@ -19,6 +19,7 @@ import {
 import { useAccounting } from '../../../context/AccountingContext';
 import { formatCurrency } from '../../../utils/currency';
 import { EmptyState, FormField, InlineAlert, Panel, StatCard } from '../../common/ui';
+import { FinancialAccountSelector } from '../../common/FinancialAccountSelector';
 import { normalizePhoneToInternational } from '../../../shared/whatsapp';
 import { openWhatsAppConversation, resolveCountryContextFromProfile } from '../../../services/whatsappDelivery';
 
@@ -694,18 +695,16 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
                       ))}
                     </select>
                   </FormField>
-                  <FormField label="Paid From Bank / Cash">
-                    <select
-                      className="app-input"
+                  <FormField label="Paid From Cash / Bank / Mobile Money">
+                    <FinancialAccountSelector
+                      accounts={paymentAccounts}
                       value={campPayAccountId}
-                      onChange={e => setCampPayAccountId(e.target.value)}
-                    >
-                      {paymentAccounts.map(a => (
-                        <option key={a.id} value={a.id}>
-                          {a.code} · {a.name}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setCampPayAccountId}
+                      includeCreditCard
+                      includeUndeposited
+                      className="app-input"
+                      ariaLabel="Paid From Account"
+                    />
                   </FormField>
                 </div>
               )}

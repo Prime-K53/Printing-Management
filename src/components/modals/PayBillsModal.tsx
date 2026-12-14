@@ -3,6 +3,7 @@ import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { commercialApi, ApiBill, ApiVendor } from '../../services/commercialApi';
 import { accountingApi, ApiAccount } from '../../services/accountingApi';
+import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { useFxRates } from '../../hooks/useFxRates';
 import {
   ArrowRightLeft,
@@ -87,8 +88,12 @@ export interface PayBillsModalProps {
 
 function accountMatchesMethod(account: ApiAccount, method: BillPaymentMethod): boolean {
   const name = `${account.name} ${account.detail_type || ''} ${account.bank_kind || ''}`.toLowerCase();
+  const detail = String(account.detail_type || '').toLowerCase();
+  const kind = String(account.bank_kind || '').toLowerCase();
   if (method === 'Cash') {
     return (
+      kind === 'cash' ||
+      detail === 'cash' ||
       account.account_type === 'OtherCurrentAsset' ||
       name.includes('cash') ||
       name.includes('petty') ||
@@ -97,24 +102,19 @@ function accountMatchesMethod(account: ApiAccount, method: BillPaymentMethod): b
   }
   if (method === 'Mobile Money') {
     return (
+      kind === 'mobile_money' ||
+      detail === 'mobile_money' ||
       name.includes('mobile') ||
       name.includes('momo') ||
       name.includes('mpamba') ||
       name.includes('airtel') ||
-      name.includes('wallet') ||
-      account.account_type === 'OtherCurrentAsset'
+      name.includes('wallet')
     );
   }
   if (method === 'Credit Card') {
-    return account.account_type === 'CreditCard' || name.includes('card');
+    return account.account_type === 'CreditCard' || kind === 'credit_card' || name.includes('card');
   }
-  return account.account_type === 'Bank';
-}
-
-function accountKindTag(account: ApiAccount): string {
-  if (account.account_type === 'CreditCard') return 'Card';
-  if (account.account_type === 'OtherCurrentAsset') return 'Cash / Asset';
-  return 'Bank';
+  return account.account_type === 'Bank' && kind !== 'cash' && kind !== 'mobile_money';
 }
 
 export const PayBillsModal: React.FC<PayBillsModalProps> = ({
@@ -597,22 +597,20 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
                     <label htmlFor="pay-bills-account" className="app-label">
                       Pay from account <span className="text-rose-600">*</span>
                     </label>
-                    <select
+                    <FinancialAccountSelector
                       id="pay-bills-account"
+                      ariaLabel="Pay from account"
+                      accounts={paymentAccounts}
                       value={payFromAccountId}
-                      onChange={e => {
-                        setPayFromAccountId(e.target.value);
+                      onChange={val => {
+                        setPayFromAccountId(val);
                         setAccountManuallySelected(true);
                       }}
+                      includeCreditCard
+                      includeUndeposited
                       className="app-input"
                       required
-                    >
-                      {paymentAccounts.map(acc => (
-                        <option key={acc.id} value={acc.id}>
-                          {acc.code} — {acc.name} ({accountKindTag(acc)})
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </div>
                 </div>
 
