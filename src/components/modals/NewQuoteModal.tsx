@@ -147,7 +147,7 @@ const SearchDropdown: React.FC<{
           }
           if (e.key === 'Escape') setOpen(false);
         }}
-        className="w-full min-w-0 flex-1 border-0 bg-transparent px-0 py-1.5 text-body text-slate-900 outline-none placeholder:text-slate-600 focus:ring-0 dark:text-white"
+        className="search-dropdown-input w-full min-w-0 flex-1 border-0 bg-transparent px-0 py-1.5 text-body text-slate-900 outline-none placeholder:text-slate-600 focus:ring-0 dark:text-white"
       />
       {open && (
         <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-pop dark:border-white/10 dark:bg-slate-900">
@@ -189,7 +189,7 @@ export const NewQuoteModal: React.FC<{
   onClose: () => void;
   onCreated?: (quote: ApiQuoteDetail) => void;
 }> = ({ initialCustomerId = null, open, onClose, onCreated }) => {
-  const { companyProfile, examPapers, triggerShortcutNotice, showTransactionSuccess } = useAccounting();
+  const { companyProfile, triggerShortcutNotice, showTransactionSuccess } = useAccounting();
   const { width: viewportWidth } = useResponsiveHeader();
   const isMobileLines = viewportWidth < 768;
 
@@ -299,17 +299,6 @@ export const NewQuoteModal: React.FC<{
     const svc = catalog.filter(c => c.itemType.includes('service'));
     return svc.length ? svc : catalog.filter(c => !c.itemType.includes('raw_material'));
   }, [catalog]);
-
-  const examCatalog = useMemo(
-    () =>
-      (examPapers || []).map((p: any) => ({
-        id: p.id,
-        name: p.name || p.title || `Exam ${p.id}`,
-        price: Number(p.price ?? p.rate ?? p.unitPrice ?? 0),
-        itemType: 'exam',
-      })),
-    [examPapers]
-  );
 
   const validityDays = (label: string) => VALIDITY_OPTIONS.find(t => t.label === label)?.days ?? 30;
   useEffect(() => {
@@ -895,10 +884,9 @@ export const NewQuoteModal: React.FC<{
             </div>
           )}
 
-          <div className="relative z-20 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="relative z-20 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <SearchDropdown label="Item" placeholder="Search inventory…" items={itemCatalog} onPick={addItem} formatMoney={fmt} />
             <SearchDropdown label="Services" placeholder="Search services…" items={serviceCatalog} onPick={addItem} formatMoney={fmt} />
-            <SearchDropdown label="Exams" placeholder="Search examinations…" items={examCatalog as any} onPick={addItem} formatMoney={fmt} />
           </div>
 
           <div className="flex items-center gap-2.5 text-caption text-slate-500 dark:text-slate-400">

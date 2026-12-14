@@ -213,6 +213,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .animate-modal-enter,
+  .animate-modal-zoom,
   .animate-toast-enter,
   .animate-pop-enter,
   .flow-connector-animated,

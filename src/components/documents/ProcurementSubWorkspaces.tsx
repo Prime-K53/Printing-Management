@@ -19,8 +19,7 @@ import {
   openVendorRecord,
 } from '../../services/recordNavigation';
 import { TransactionAuditTimeline } from '../../transaction-interaction';
-import { printVerifiedBackendDocument } from '../../pdf/verifiedPrint';
-import { appDialog } from '../../design-system';
+import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import {
   Button,
   EmptyState,
@@ -70,6 +69,7 @@ export const GoodsReceiptDetailsWorkspace: React.FC<GoodsReceiptDetailsWorkspace
   onOpenBill,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const [activeTab, setActiveTab] = useState<'items' | 'journal' | 'related' | 'attachments' | 'activity'>('items');
   const fmtMoney = (v: string | number | null | undefined) =>
     formatCurrency(Number(v ?? 0), companyProfile.currency);
@@ -147,15 +147,7 @@ export const GoodsReceiptDetailsWorkspace: React.FC<GoodsReceiptDetailsWorkspace
           <Button
             size="sm"
             variant="secondary"
-            onClick={() =>
-              void printVerifiedBackendDocument('goods_receipt', gr.id).catch(err =>
-                void appDialog.alert({
-                  title: 'Verification QR Required',
-                  message: err?.message || 'Unable to prepare verified GRN print',
-                  tone: 'amber',
-                })
-              )
-            }
+            onClick={() => void openDocumentPreviewFor('goods_receipt', gr.id, 'Unable to load goods receipt preview')}
           >
             <Printer className="h-3.5 w-3.5" />
             Print GRN
@@ -332,6 +324,7 @@ export const SupplierPaymentDetailsWorkspace: React.FC<SupplierPaymentDetailsWor
   onOpenBill,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const [activeTab, setActiveTab] = useState<'allocations' | 'journal' | 'related' | 'attachments' | 'activity'>('allocations');
   const fmtMoney = (v: string | number | null | undefined) =>
     formatCurrency(Number(v ?? 0), workspace?.payment?.currencyCode || companyProfile.currency);
@@ -413,15 +406,7 @@ export const SupplierPaymentDetailsWorkspace: React.FC<SupplierPaymentDetailsWor
           <Button
             size="sm"
             variant="secondary"
-            onClick={() =>
-              void printVerifiedBackendDocument('supplier_payment', payment.id).catch(err =>
-                void appDialog.alert({
-                  title: 'Verification QR Required',
-                  message: err?.message || 'Unable to prepare verified payment voucher print',
-                  tone: 'amber',
-                })
-              )
-            }
+            onClick={() => void openDocumentPreviewFor('supplier_payment', payment.id, 'Unable to load supplier payment preview')}
           >
             <Printer className="h-3.5 w-3.5" />
             Print Voucher
@@ -590,6 +575,7 @@ export const RequisitionDetailsWorkspace: React.FC<RequisitionDetailsWorkspacePr
   onOpenPurchaseOrder,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const [activeTab, setActiveTab] = useState<'items' | 'related' | 'approvals' | 'attachments' | 'activity'>('items');
   const fmtMoney = (v: string | number | null | undefined) =>
     formatCurrency(Number(v ?? 0), companyProfile.currency);
@@ -663,15 +649,7 @@ export const RequisitionDetailsWorkspace: React.FC<RequisitionDetailsWorkspacePr
           <Button
             size="sm"
             variant="secondary"
-            onClick={() =>
-              void printVerifiedBackendDocument('purchase_requisition', req.id).catch(err =>
-                void appDialog.alert({
-                  title: 'Verification QR Required',
-                  message: err?.message || 'Unable to prepare verified requisition print',
-                  tone: 'amber',
-                })
-              )
-            }
+            onClick={() => void openDocumentPreviewFor('purchase_requisition', req.id, 'Unable to load purchase requisition preview')}
           >
             <Printer className="h-3.5 w-3.5" />
             Print
@@ -839,6 +817,7 @@ export const VendorCreditDetailsWorkspace: React.FC<VendorCreditDetailsWorkspace
   onOpenBill,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const [activeTab, setActiveTab] = useState<'items' | 'applications' | 'journal' | 'related' | 'attachments' | 'activity'>('items');
   const fmtMoney = (v: string | number | null | undefined) =>
     formatCurrency(Number(v ?? 0), companyProfile.currency);
@@ -923,15 +902,7 @@ export const VendorCreditDetailsWorkspace: React.FC<VendorCreditDetailsWorkspace
           <Button
             size="sm"
             variant="secondary"
-            onClick={() =>
-              void printVerifiedBackendDocument('vendor_credit', vc.id).catch(err =>
-                void appDialog.alert({
-                  title: 'Verification QR Required',
-                  message: err?.message || 'Unable to prepare verified vendor credit print',
-                  tone: 'amber',
-                })
-              )
-            }
+            onClick={() => void openDocumentPreviewFor('vendor_credit', vc.id, 'Unable to load vendor credit preview')}
           >
             <Printer className="h-3.5 w-3.5" />
             Print

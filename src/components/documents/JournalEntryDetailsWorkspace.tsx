@@ -12,8 +12,7 @@ import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { navigateByRecordReference } from '../../services/recordNavigation';
 import { TransactionAuditTimeline } from '../../transaction-interaction';
-import { printVerifiedBackendDocument } from '../../pdf/verifiedPrint';
-import { appDialog } from '../../design-system';
+import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import {
   Button,
   InlineAlert,
@@ -57,6 +56,7 @@ export const JournalEntryDetailsWorkspace: React.FC<JournalEntryDetailsWorkspace
   onOpenJournalById,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const [activeTab, setActiveTab] = useState<JeTabId>('lines');
 
   const fmtMoney = (v: string | number | null | undefined) =>
@@ -145,15 +145,7 @@ export const JournalEntryDetailsWorkspace: React.FC<JournalEntryDetailsWorkspace
           <Button
             size="sm"
             variant="secondary"
-            onClick={() =>
-              void printVerifiedBackendDocument('journal_entry', journal.id).catch(err =>
-                void appDialog.alert({
-                  title: 'Verification QR Required',
-                  message: err?.message || 'Unable to prepare verified journal voucher print',
-                  tone: 'amber',
-                })
-              )
-            }
+            onClick={() => void openDocumentPreviewFor('journal_entry', journal.id, 'Unable to load journal entry preview')}
           >
             <Printer className="h-3.5 w-3.5" />
             Print Voucher

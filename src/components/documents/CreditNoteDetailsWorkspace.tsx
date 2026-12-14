@@ -19,8 +19,7 @@ import {
 } from '../../services/recordNavigation';
 import { SendDocumentModal } from '../modals/SendDocumentModal';
 import { TransactionAuditTimeline } from '../../transaction-interaction';
-import { printVerifiedBackendDocument } from '../../pdf/verifiedPrint';
-import { appDialog } from '../../design-system';
+import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import {
   Button,
   EmptyState,
@@ -66,6 +65,7 @@ export const CreditNoteDetailsWorkspace: React.FC<CreditNoteDetailsWorkspaceProp
   moreActionsNode,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const [activeTab, setActiveTab] = useState<CreditTabId>('items');
   const [sendOpen, setSendOpen] = useState(false);
 
@@ -146,15 +146,7 @@ export const CreditNoteDetailsWorkspace: React.FC<CreditNoteDetailsWorkspaceProp
           <Button
             size="sm"
             variant="secondary"
-            onClick={() =>
-              void printVerifiedBackendDocument('credit_memo', creditNote.id).catch(err =>
-                void appDialog.alert({
-                  title: 'Verification QR Required',
-                  message: err?.message || 'Unable to prepare verified print document',
-                  tone: 'amber',
-                })
-              )
-            }
+            onClick={() => void openDocumentPreviewFor('credit_memo', creditNote.id, 'Unable to load credit note preview')}
           >
             <Printer className="h-3.5 w-3.5" />
             Print

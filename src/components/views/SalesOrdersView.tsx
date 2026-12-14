@@ -23,7 +23,7 @@ import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../utils/currency';
 import { appDialog, StatusBadge } from '../../design-system';
-import { printVerifiedBackendDocument } from '../../pdf/verifiedPrint';
+import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 
 function prettyStatus(status: string): string {
   return String(status || 'draft').replace(/_/g, ' ');
@@ -31,6 +31,7 @@ function prettyStatus(status: string): string {
 
 export const SalesOrdersView: React.FC = () => {
   const { companyProfile, customers, triggerShortcutNotice } = useAccounting();
+const openDocumentPreviewFor = useBackendDocumentPreview();
   const { hasPermission } = useAuth();
   const { width: viewportWidth } = useResponsiveHeader();
   const isMobileView = viewportWidth < 768;
@@ -278,9 +279,7 @@ export const SalesOrdersView: React.FC = () => {
         label: 'Print',
         icon: <Printer className="h-3.5 w-3.5" />,
         onClick: () => {
-          void printVerifiedBackendDocument('sales_order', Number(r.id)).catch(err =>
-            triggerShortcutNotice(err?.message || 'Unable to print verified sales order.', 'error')
-          );
+          void openDocumentPreviewFor('sales_order', Number(r.id), 'Unable to load sales order preview');
         },
       },
     ];
@@ -360,11 +359,7 @@ export const SalesOrdersView: React.FC = () => {
           onCreateInvoice={() =>
             setCompleteInvoiceTarget({ id: soOpenId, workspace: soWorkspace })
           }
-          onPrint={() =>
-            void printVerifiedBackendDocument('sales_order', soOpenId).catch(err =>
-              triggerShortcutNotice(err?.message || 'Unable to print verified sales order.', 'error')
-            )
-          }
+          onPrint={() => void openDocumentPreviewFor('sales_order', soOpenId, 'Unable to load sales order preview')}
         />
       ) : (
         <>

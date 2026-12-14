@@ -281,6 +281,32 @@ export const validateDocumentData = (
     return { valid: true };
   }
 
+  if (
+    type === "GOODS_RECEIPT" ||
+    type === "PURCHASE_REQUISITION" ||
+    type === "VENDOR_CREDIT" ||
+    type === "EXPENSE_CLAIM" ||
+    type === "JOURNAL_ENTRY"
+  ) {
+    const docNumber =
+      data.number ||
+      data.documentNumber ||
+      data.receiptNumber ||
+      data.requisitionNumber ||
+      data.creditNumber ||
+      data.claimNumber ||
+      data.entryNumber ||
+      data.journalEntryNumber;
+    if (!docNumber)
+      return {
+        valid: false,
+        error: `${type} is missing required field: Document number`,
+      };
+    const r = checkArray(data, "items", type, "document lines");
+    if (r) return { valid: false, error: r };
+    return { valid: true };
+  }
+
   if (type === "ACCOUNT_STATEMENT" || type === "ACCOUNT_STATEMENT_SUMMARY") {
     const r1 = requireFields(
       data,

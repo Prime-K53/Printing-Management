@@ -19,8 +19,7 @@ import {
   openInventoryRecord,
 } from '../../services/recordNavigation';
 import { TransactionAuditTimeline } from '../../transaction-interaction';
-import { printVerifiedBackendDocument } from '../../pdf/verifiedPrint';
-import { appDialog } from '../../design-system';
+import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import {
   Button,
   EmptyState,
@@ -81,6 +80,7 @@ export const WorkOrderDetailsWorkspace: React.FC<WorkOrderDetailsWorkspaceProps>
   onUpdateStatus,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const [activeTab, setActiveTab] = useState<WoTabId>('specs');
 
   const fmtMoney = (v: string | number | null | undefined) =>
@@ -190,15 +190,7 @@ export const WorkOrderDetailsWorkspace: React.FC<WorkOrderDetailsWorkspaceProps>
           <Button
             size="sm"
             variant="secondary"
-            onClick={() =>
-              void printVerifiedBackendDocument('work_order', workOrder.id).catch(err =>
-                void appDialog.alert({
-                  title: 'Verification QR Required',
-                  message: err?.message || 'Unable to prepare verified work order job sheet',
-                  tone: 'amber',
-                })
-              )
-            }
+            onClick={() => void openDocumentPreviewFor('work_order', workOrder.id, 'Unable to load work order preview')}
           >
             <Printer className="h-3.5 w-3.5" />
             Print Job Sheet

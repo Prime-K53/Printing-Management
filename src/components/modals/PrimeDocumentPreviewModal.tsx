@@ -26,8 +26,12 @@ export const PrimeDocumentPreviewModal: React.FC = () => {
     return mapPreviewModelToPrimeDoc(previewDocument);
   }, [previewDocument]);
 
-  // Stored files / attachments keep the legacy viewer.
-  if (previewDocument && previewDocument.kind === 'attachment') {
+  // Stored files / attachments keep the legacy viewer. Kinds with no
+  // PrimeDocument DocType mapping (e.g. goods receipts, journals) also use
+  // the legacy generic preview so the preview modal always opens instead of
+  // silently doing nothing; its Print button still runs the verified
+  // server-side print for the kind.
+  if (previewDocument && (previewDocument.kind === 'attachment' || !mapped)) {
     return <DocumentPreviewModal />;
   }
 

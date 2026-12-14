@@ -1112,6 +1112,19 @@ interface ModalShellProps {
    * (e.g. 60) so they always appear in front instead of behind it.
    */
   overlayZIndex?: number;
+  /**
+   * Centre the panel both axes at every viewport (instead of the default
+   * top-anchored layout) and play a zoom-in-from-centre enter animation
+   * instead of the standard modal slide. Intended for small nested pickers
+   * shown over another modal.
+   */
+  centered?: boolean;
+  /**
+   * Backdrop treatment. `blur` (default) is the shared dark scrim +
+   * backdrop blur. `dim` is a flat dark scrim with NO blur, so a nested
+   * picker does not blur the modal underneath it. `none` is transparent.
+   */
+  backdrop?: 'blur' | 'dim' | 'none';
 }
 
 export const ModalShell: React.FC<ModalShellProps> = ({
@@ -1124,6 +1137,8 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   beforeClose,
   variant = 'standard',
   overlayZIndex,
+  centered = false,
+  backdrop = 'blur',
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
@@ -1200,12 +1215,20 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   if (!open) return null;
 
   const isCompactMobile = variant === 'standard' && size === 'sm';
-  const backdropAlignClass =
-    variant === 'sheet'
+  const backdropAlignClass = centered
+    ? 'items-center p-4'
+    : variant === 'sheet'
       ? 'items-end p-0 min-[600px]:items-start min-[600px]:p-6 min-[900px]:p-8'
       : isCompactMobile
       ? 'items-center p-3 min-[600px]:items-start min-[600px]:p-6 min-[900px]:p-8'
       : 'items-stretch p-0 min-[600px]:items-start min-[600px]:p-6 min-[900px]:p-8';
+
+  const backdropClass =
+    backdrop === 'dim'
+      ? 'bg-slate-950/40'
+      : backdrop === 'none'
+        ? ''
+        : 'bg-slate-950/60 backdrop-blur-sm';
 
   const mobilePanelModeClass =
     variant === 'sheet'
@@ -1220,7 +1243,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
     <div
       data-modal-variant={variant}
       style={overlayZIndex !== undefined ? { zIndex: overlayZIndex } : undefined}
-      className={`fixed inset-0 z-50 flex justify-center overflow-y-auto bg-slate-950/60 backdrop-blur-sm ${backdropAlignClass}`}
+      className={`fixed inset-0 z-50 flex justify-center overflow-y-auto ${backdropClass} ${backdropAlignClass}`}
       onMouseDown={e => {
         if (e.target === e.currentTarget) void requestCloseRef.current();
       }}
@@ -1231,7 +1254,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`animate-modal-enter relative flex w-full ${widthClass[size]} flex-col overflow-hidden border border-slate-200/80 bg-white shadow-2xl outline-none dark:border-white/[0.08] dark:bg-slate-900 ${variant !== 'pos' ? 'modal-themed' : ''} ${mobilePanelModeClass} ${className}`}
+        className={`${centered ? 'animate-modal-zoom' : 'animate-modal-enter'} relative flex w-full ${widthClass[size]} flex-col overflow-hidden border border-slate-200/80 bg-white shadow-2xl outline-none dark:border-white/[0.08] dark:bg-slate-900 ${variant !== 'pos' ? 'modal-themed' : ''} ${mobilePanelModeClass} ${className}`}
       >
         {children}
       </div>

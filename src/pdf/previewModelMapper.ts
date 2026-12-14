@@ -28,7 +28,24 @@ export function mapKindToDocType(kind: DocumentPreviewKind): DocType | null {
     case 'exam_batch':
       return 'EXAMINATION_INVOICE';
     case 'printing_job':
+    case 'work_order':
       return 'WORK_ORDER';
+    case 'sales_order':
+      return 'SALES_ORDER';
+    case 'delivery_note':
+      return 'DELIVERY_NOTE';
+    case 'supplier_payment':
+      return 'SUPPLIER_PAYMENT';
+    case 'goods_receipt':
+      return 'GOODS_RECEIPT';
+    case 'purchase_requisition':
+      return 'PURCHASE_REQUISITION';
+    case 'vendor_credit':
+      return 'VENDOR_CREDIT';
+    case 'expense_claim':
+      return 'EXPENSE_CLAIM';
+    case 'journal_entry':
+      return 'JOURNAL_ENTRY';
     case 'attachment':
     default:
       return null;
@@ -54,6 +71,9 @@ export function mapPreviewModelToPrimeDoc(doc: DocumentPreviewModel): {
   if (doc.posMeta) {
     const pm = doc.posMeta;
     const posData: Record<string, unknown> = {
+      ...(typeof doc.backendId === 'number' && doc.backendId > 0
+        ? { backendId: doc.backendId, documentId: doc.backendId }
+        : {}),
       number: doc.documentNumber,
       receiptNumber: doc.documentNumber,
       date: doc.documentDate,
@@ -103,6 +123,12 @@ export function mapPreviewModelToPrimeDoc(doc: DocumentPreviewModel): {
   const taxAmt = totals.taxAmount ?? 0;
 
   const base: Record<string, unknown> = {
+    // Backend identity rides along so verification-QR preparation resolves
+    // the stored record (and its authoritative content hash — the printed
+    // fingerprint) instead of minting a number-only snapshot token.
+    ...(typeof doc.backendId === 'number' && doc.backendId > 0
+      ? { backendId: doc.backendId, documentId: doc.backendId }
+      : {}),
     number: doc.documentNumber,
     documentNumber: doc.documentNumber,
     invoiceNumber: doc.documentNumber,
@@ -121,8 +147,14 @@ export function mapPreviewModelToPrimeDoc(doc: DocumentPreviewModel): {
     paymentMethod: doc.terms || 'Cash',
     clientName: counterpartyName,
     customerName: counterpartyName,
-    supplierName: type === 'BILL' || type === 'PO' ? counterpartyName : '',
-    supplier: type === 'BILL' || type === 'PO' ? counterpartyName : '',
+    supplierName:
+      type === 'BILL' || type === 'PO' || type === 'SUPPLIER_PAYMENT' || type === 'GOODS_RECEIPT' || type === 'VENDOR_CREDIT'
+        ? counterpartyName
+        : '',
+    supplier:
+      type === 'BILL' || type === 'PO' || type === 'SUPPLIER_PAYMENT' || type === 'GOODS_RECEIPT' || type === 'VENDOR_CREDIT'
+        ? counterpartyName
+        : '',
     accountRole: doc.counterparty?.accountRole,
     departmentName: doc.counterparty?.departmentName,
     departmentCode: doc.counterparty?.departmentCode,
@@ -211,6 +243,48 @@ export function mapPreviewModelToPrimeDoc(doc: DocumentPreviewModel): {
     if (ex.deliveryNotes) base.deliveryNotes = ex.deliveryNotes;
     if (ex.terms) base.terms = ex.terms;
     if (ex.notes) base.notes = ex.notes;
+  }
+
+  if (type === 'DELIVERY_NOTE' && doc.deliveryMeta) {
+    const dm = doc.deliveryMeta;
+    const proof = dm.proof;
+    base.deliveryNoteNumber = doc.documentNumber;
+    base.dnNumber = doc.documentNumber;
+    base.driverName = dm.driverName || '';
+    base.vehicleNo = dm.vehicleReg || '';
+    base.deliveryAddress = dm.deliveryAddress || doc.counterparty?.address || '';
+    base.recipientName = proof?.recipientName || dm.recipientName || '';
+    base.invoiceNumber = dm.invoiceNumber || doc.documentNumber;
+    base.linkedInvoiceNumber = dm.invoiceNumber || '';
+    base.salesOrderNumber = dm.salesOrderNumber || '';
+    if (proof?.signatureDataUrl) {
+      base.signatureDataUrl = proof.signatureDataUrl;
+    }
+    base.pod = proof
+      ? {
+          recipientName: proof.recipientName,
+          signatureDataUrl: proof.signatureDataUrl,
+          remarks: proof.remarks || '',
+          locationStamp:
+            proof.gpsLatitude != null && proof.gpsLongitude != null
+              ? { lat: proof.gpsLatitude, lng: proof.gpsLongitude }
+              : undefined,
+        }
+      : undefined;
+  }
+
+  if (
+    type === 'GOODS_RECEIPT' ||
+    type === 'PURCHASE_REQUISITION' ||
+    type === 'VENDOR_CREDIT' ||
+    type === 'EXPENSE_CLAIM' ||
+    type === 'JOURNAL_ENTRY'
+  ) {
+    // Shared voucher renderer (PrimeDocument) keys off the server preview's
+    // own title/counterparty label.
+    base.documentTitle = doc.title;
+    base.counterpartyLabel = doc.counterparty?.roleLabel || '';
+    if (doc.journalEntryNumber) base.journalEntryNumber = doc.journalEntryNumber;
   }
 
   return { type, data: base as unknown as PrimeDocData };

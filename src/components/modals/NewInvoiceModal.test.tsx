@@ -105,12 +105,24 @@ describe('NewInvoiceModal', () => {
     await openAndLoad();
 
     fireEvent.change(screen.getByLabelText('Item'), { target: { value: 'A4' } });
-    fireEvent.mouseDown(await screen.findByText('A4 Paper'));
+    const resultRow = (await screen.findByText('A4 Paper')).closest('button');
+    // Variant row advertises the lowest variant price with a dropdown chevron
+    expect(resultRow?.textContent).toContain('From');
+    expect(resultRow?.textContent).toContain('55');
+    expect(resultRow?.querySelector('svg')).not.toBeNull();
+    fireEvent.mouseDown(resultRow as HTMLElement);
 
     // Popup appears (in front of the main modal) and nothing is added yet
     expect(await screen.findByText('Choose variant — A4 Paper')).toBeInTheDocument();
     const dialogs = screen.getAllByRole('dialog');
-    expect(dialogs[dialogs.length - 1].parentElement?.style.zIndex).toBe('60');
+    const pickerDialog = dialogs[dialogs.length - 1];
+    const pickerOverlay = pickerDialog.parentElement;
+    expect(pickerOverlay?.style.zIndex).toBe('60');
+    // Centred with a zoom enter, and no blur behind the picker (the invoice
+    // modal underneath stays sharp instead of being blurred out)
+    expect(pickerOverlay?.className).toContain('items-center');
+    expect(pickerOverlay?.className).not.toContain('backdrop-blur');
+    expect(pickerDialog.className).toContain('animate-modal-zoom');
     expect(screen.queryByDisplayValue('A4 Paper — A4 80gsm')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Add variant A4 100gsm to invoice' }));

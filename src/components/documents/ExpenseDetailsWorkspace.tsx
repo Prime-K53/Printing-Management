@@ -19,8 +19,7 @@ import { formatCurrency } from '../../utils/currency';
 import { navigateByRecordReference } from '../../services/recordNavigation';
 import { SendDocumentModal } from '../modals/SendDocumentModal';
 import { TransactionAuditTimeline } from '../../transaction-interaction';
-import { printVerifiedBackendDocument } from '../../pdf/verifiedPrint';
-import { appDialog } from '../../design-system';
+import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import {
   Button,
   InlineAlert,
@@ -70,6 +69,7 @@ export const ExpenseDetailsWorkspace: React.FC<ExpenseDetailsWorkspaceProps> = (
   moreActionsNode,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const [activeTab, setActiveTab] = useState<ExpenseTabId>('details');
   const [sendOpen, setSendOpen] = useState(false);
 
@@ -240,15 +240,7 @@ export const ExpenseDetailsWorkspace: React.FC<ExpenseDetailsWorkspaceProps> = (
           <Button
             size="sm"
             variant="secondary"
-            onClick={() =>
-              void printVerifiedBackendDocument('expense_claim', expense.id).catch(err =>
-                void appDialog.alert({
-                  title: 'Verification QR Required',
-                  message: err?.message || 'Unable to prepare verified expense voucher print',
-                  tone: 'amber',
-                })
-              )
-            }
+            onClick={() => void openDocumentPreviewFor('expense_claim', expense.id, 'Unable to load expense preview')}
           >
             <Printer className="h-3.5 w-3.5" />
             Print

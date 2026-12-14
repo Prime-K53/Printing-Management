@@ -69,6 +69,15 @@ const KIND_LABELS: Record<DocumentPreviewKind, string> = {
   contract: 'Printing Contract',
   exam_batch: 'Exam Production Sheet',
   printing_job: 'Quick Print Job',
+  sales_order: 'Sales Order',
+  delivery_note: 'Delivery Note / POD',
+  work_order: 'Work Order',
+  supplier_payment: 'Supplier Payment',
+  goods_receipt: 'Goods Receipt',
+  purchase_requisition: 'Purchase Requisition',
+  vendor_credit: 'Vendor Credit',
+  expense_claim: 'Expense Claim',
+  journal_entry: 'Journal Entry',
   attachment: 'Uploaded File',
 };
 

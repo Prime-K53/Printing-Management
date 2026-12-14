@@ -124,7 +124,7 @@ const SearchDropdown: React.FC<{
           }
           if (e.key === 'Escape') setOpen(false);
         }}
-        className="w-full min-w-0 flex-1 border-0 bg-transparent px-0 py-1.5 text-body text-slate-900 outline-none placeholder:text-slate-500 focus:ring-0 dark:text-white dark:placeholder:text-slate-400"
+        className="search-dropdown-input w-full min-w-0 flex-1 border-0 bg-transparent px-0 py-1.5 text-body text-slate-900 outline-none placeholder:text-slate-500 focus:ring-0 dark:text-white dark:placeholder:text-slate-400"
       />
       {open && (
         <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-pop dark:border-white/10 dark:bg-slate-900">
@@ -294,11 +294,6 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
     () => catalog.filter(c => c.isStockable && !c.itemType.includes('raw_material')),
     [catalog]
   );
-  const serviceCatalog = useMemo(() => {
-    const svc = catalog.filter(c => !c.isStockable || c.itemType.includes('service'));
-    return svc.length > 0 ? svc : catalog;
-  }, [catalog]);
-
   const lowStockItems = useMemo(
     () =>
       catalog.filter(
@@ -902,7 +897,7 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
             )}
           </div>
 
-          <div className="relative z-20 grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
+          <div className="relative z-20 grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
             <SearchDropdown
               label="Raw stock"
               placeholder="Paper, toner, ink…"
@@ -914,13 +909,6 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
               label="Inventory"
               placeholder="Search stock items…"
               items={stockCatalog.length > 0 ? stockCatalog : catalog}
-              onPick={addItem}
-              formatMoney={fmt}
-            />
-            <SearchDropdown
-              label="Services"
-              placeholder="Search services / other…"
-              items={serviceCatalog}
               onPick={addItem}
               formatMoney={fmt}
             />

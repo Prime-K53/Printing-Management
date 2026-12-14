@@ -778,15 +778,14 @@ export const PosModal: React.FC = () => {
     Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   const itemPriceLabel = (item: ApiPosCatalog['items'][number]) => {
+    const hasVariants = item.variants.length > 0;
     const variantPrices = item.variants
       .map(v => Number(v.salesPrice))
-      .filter(n => Number.isFinite(n));
-    const unique = Array.from(new Set(variantPrices.map(n => n.toFixed(4))));
-    const hasRange = item.variants.length > 0 && unique.length > 1;
-    const minPrice = variantPrices.length > 0 ? Math.min(...variantPrices) : item.salesPrice;
-    return hasRange ? (
+      .filter(n => Number.isFinite(n) && n > 0);
+    const fromPrice = variantPrices.length > 0 ? Math.min(...variantPrices) : item.salesPrice;
+    return hasVariants ? (
       <span className="inline-flex items-center gap-1">
-        <span>From {formatCurrency(minPrice, currency)}</span>
+        <span>From {formatCurrency(fromPrice, currency)}</span>
         <ChevronDown className="h-3 w-3" aria-hidden="true" />
       </span>
     ) : (
@@ -1959,6 +1958,8 @@ export const PosModal: React.FC = () => {
         size="sm"
         titleId="pos-variant-picker-title"
         overlayZIndex={60}
+        centered
+        backdrop="dim"
       >
         <ModalHeader
           titleId="pos-variant-picker-title"

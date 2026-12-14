@@ -43,7 +43,7 @@ import {
   QueuedDeliveryOp,
   retryFailedSyncOps,
 } from '../../services/deliveryOfflineSync';
-import { printVerifiedBackendDocument } from '../../pdf/verifiedPrint';
+import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 
 interface DeliveryNoteLine {
   id?: number;
@@ -102,6 +102,7 @@ export const DeliveryNotesView: React.FC = () => {
   const { width } = useResponsiveHeader();
   const isMobileLayout = width < 768;
   const { customers, triggerShortcutNotice } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const { activeCompany, hasPermission } = useAuth();
   const companyId = activeCompany?.id ?? 1;
   const canWrite = hasPermission('delivery:write');
@@ -1290,11 +1291,7 @@ export const DeliveryNotesView: React.FC = () => {
                     )}
                     {note.status === 'delivered' && (
                       <button
-                        onClick={() =>
-                          void printVerifiedBackendDocument('delivery_note', note.id).catch(err =>
-                            triggerShortcutNotice(err?.message || 'Unable to print POD', 'error')
-                          )
-                        }
+                        onClick={() => void openDocumentPreviewFor('delivery_note', note.id, 'Unable to load POD preview')}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold hover:bg-slate-200 text-2xs transition-colors"
                       >
                         <Printer className="h-3 w-3" />
@@ -1529,11 +1526,7 @@ export const DeliveryNotesView: React.FC = () => {
                           )}
                           {note.status === 'delivered' && (
                             <button
-                              onClick={() =>
-                                void printVerifiedBackendDocument('delivery_note', note.id).catch(err =>
-                                  triggerShortcutNotice(err?.message || 'Unable to print POD', 'error')
-                                )
-                              }
+                              onClick={() => void openDocumentPreviewFor('delivery_note', note.id, 'Unable to load POD preview')}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold hover:bg-slate-200 text-2xs transition-colors"
                             >
                               <Printer className="h-3 w-3" />

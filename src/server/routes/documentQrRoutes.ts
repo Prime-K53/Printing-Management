@@ -134,7 +134,7 @@ export function createDocumentQrRoutes(db: ServerDatabase): Router {
 
         const docNum = body.documentNumber != null ? String(body.documentNumber).trim() : '';
         let documentId = Number(body.documentId || 0);
-        const isSnapshot = Boolean(body.snapshot) || !Number.isInteger(documentId) || documentId <= 0;
+        let isSnapshot = Boolean(body.snapshot) || !Number.isInteger(documentId) || documentId <= 0;
         if (isSnapshot) {
           if (!docNum) {
             return res.status(400).json({
@@ -142,6 +142,29 @@ export function createDocumentQrRoutes(db: ServerDatabase): Router {
             });
           }
           documentId = documentQrService.computeSnapshotKeyId(entry.kind, docNum);
+          // Snapshot previews (caller knows the document number but sent no
+          // backend id) must still resolve the stored record when one exists,
+          // so the token carries the authoritative content hash that drives
+          // the printed fingerprint and verify-page integrity check. Table /
+          // column identifiers come from the static registry, never the body.
+          if (entry.lookupStrategy === 'db_table' && entry.authoritativeTable && entry.numberColumn) {
+            try {
+              const idColumn = entry.idColumn || 'id';
+              const found = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+                tx.query<{ id: number }>(
+                  `SELECT "${idColumn}" AS id FROM "${entry.authoritativeTable}" WHERE company_id = $1 AND "${entry.numberColumn}" = $2 LIMIT 1`,
+                  [auth.companyId, docNum],
+                ),
+              );
+              const realId = Number(found.rows[0]?.id);
+              if (Number.isInteger(realId) && realId > 0) {
+                documentId = realId;
+                isSnapshot = false;
+              }
+            } catch {
+              // Fall back to the snapshot identity (e.g. unsynced draft).
+            }
+          }
         }
 
         const baseUrl = String(body.baseUrl || `${req.protocol}://${req.get('host') || ''}` || '').replace(

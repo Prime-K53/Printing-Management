@@ -13,7 +13,7 @@ import { FinancialDataNotice } from '../common/FinancialDataNotice';
 import { resolveFinancialFigureState } from '../common/financialDataState';
 import { formatCurrency } from '../../utils/currency';
 import { confirmActionModal } from '../../design-system';
-import { printVerifiedBackendDocument } from '../../pdf/verifiedPrint';
+import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import { parseWorkspaceLocation } from '../../routing/workspaceRoutes';
 import {
   consumePendingViewTabTarget,
@@ -360,6 +360,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
     setActiveFinancialYearId,
     setCurrentView,
   } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
   const { width: billsViewportWidth } = useResponsiveHeader();
   const isBillsMobile = billsViewportWidth < 768;
@@ -1560,11 +1561,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
             setPoWorkspaceError(null);
           }}
           onRefresh={() => void openPoWorkspace(poOpenId, true)}
-          onPrintPreview={() =>
-            void printVerifiedBackendDocument('purchase_order', poOpenId).catch(err =>
-              triggerShortcutNotice(err?.message || 'Unable to print verified purchase order.', 'error')
-            )
-          }
+          onPrintPreview={() => void openDocumentPreviewFor('purchase_order', poOpenId, 'Unable to load purchase order preview')}
           onRecordGoodsReceipt={async (id) => {
             setBusy(true);
             setErrorMsg(null);
@@ -3920,10 +3917,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
         subtitle={detailBill ? `${detailBill.vendorName || 'Vendor'} · Issued ${detailBill.billDate} · Due ${detailBill.dueDate || '—'}` : undefined}
         onPrint={
           detailBill
-            ? () =>
-                void printVerifiedBackendDocument('bill', Number(detailBill.id)).catch(err =>
-                  triggerShortcutNotice(err?.message || 'Unable to print verified bill.', 'error')
-                )
+            ? () => void openDocumentPreviewFor('bill', Number(detailBill.id), 'Unable to load bill preview')
             : undefined
         }
         sendPayload={
@@ -3972,10 +3966,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
         subtitle={detailBillPayment ? `${detailBillPayment.vendorName || 'Vendor'} · ${detailBillPayment.paymentDate}` : undefined}
         onPrint={
           detailBillPayment
-            ? () =>
-                void printVerifiedBackendDocument('supplier_payment', Number(detailBillPayment.id)).catch(err =>
-                  triggerShortcutNotice(err?.message || 'Unable to print verified supplier payment.', 'error')
-                )
+            ? () => void openDocumentPreviewFor('supplier_payment', Number(detailBillPayment.id), 'Unable to load supplier payment preview')
             : undefined
         }
         sendPayload={
@@ -4026,10 +4017,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
         subtitle={detailPo ? `${detailPo.vendorName || 'Vendor'} · Order date ${detailPo.poDate}${detailPo.expectedDate ? ` · Expected ${detailPo.expectedDate}` : ''}` : undefined}
         onPrint={
           detailPo
-            ? () =>
-                void printVerifiedBackendDocument('purchase_order', Number(detailPo.id)).catch(err =>
-                  triggerShortcutNotice(err?.message || 'Unable to print verified purchase order.', 'error')
-                )
+            ? () => void openDocumentPreviewFor('purchase_order', Number(detailPo.id), 'Unable to load purchase order preview')
             : undefined
         }
         sendPayload={

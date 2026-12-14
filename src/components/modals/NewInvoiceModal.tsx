@@ -7,7 +7,7 @@ import { accountingApi, ACCOUNTING_UPDATED_EVENT, ApiAccount } from '../../servi
 import { openQuoteRecord } from '../../services/recordNavigation';
 import { ModalHeader, ModalShell, Button, InlineAlert } from '../common/ui';
 import { appDialog } from '../../design-system';
-import { Sparkles, Copy, FileText, X } from 'lucide-react';
+import { Sparkles, Copy, FileText, X, ChevronDown } from 'lucide-react';
 import { printingApi } from '../../services/printingApi';
 import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModal';
 import { aiApi, AiProposedAction } from '../../services/v2Api';
@@ -155,31 +155,39 @@ const SearchDropdown: React.FC<{
           }
           if (e.key === 'Escape') setOpen(false);
         }}
-        className="w-full min-w-0 flex-1 border-0 bg-transparent px-0 py-1.5 text-body text-slate-900 outline-none placeholder:text-slate-600 focus:ring-0 dark:text-white"
+        className="search-dropdown-input w-full min-w-0 flex-1 border-0 bg-transparent px-0 py-1.5 text-body text-slate-900 outline-none placeholder:text-slate-600 focus:ring-0 dark:text-white"
       />
       {open && (
         <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-56 overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-pop dark:border-white/10 dark:bg-slate-900">
           {filtered.length === 0 && (
             <div className="px-3 py-2 text-caption text-slate-400">No matches</div>
           )}
-          {filtered.map((it, i) => (
-            <button
-              type="button"
-              key={it.id}
-              onMouseDown={e => {
-                e.preventDefault();
-                pick(it);
-              }}
-              className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-body transition-colors hover:bg-brand-50 dark:hover:bg-white/[0.06] ${
-                i === 0 ? 'bg-slate-50 dark:bg-white/[0.03]' : ''
-              }`}
-            >
-              <span className="truncate text-slate-700 dark:text-slate-200">{it.name}</span>
-              <span className="shrink-0 font-mono text-2xs text-slate-500 dark:text-slate-400">
-                {formatMoney(it.price)}
-              </span>
-            </button>
-          ))}
+          {filtered.map((it, i) => {
+            const hasVariants = (it.variants?.length ?? 0) > 0;
+            const variantPrices = (it.variants ?? [])
+              .map(v => Number(v.salesPrice))
+              .filter(n => Number.isFinite(n) && n > 0);
+            const fromPrice = variantPrices.length > 0 ? Math.min(...variantPrices) : it.price;
+            return (
+              <button
+                type="button"
+                key={it.id}
+                onMouseDown={e => {
+                  e.preventDefault();
+                  pick(it);
+                }}
+                className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-body transition-colors hover:bg-brand-50 dark:hover:bg-white/[0.06] ${
+                  i === 0 ? 'bg-slate-50 dark:bg-white/[0.03]' : ''
+                }`}
+              >
+                <span className="truncate text-slate-700 dark:text-slate-200">{it.name}</span>
+                <span className="inline-flex shrink-0 items-center gap-1 font-mono text-2xs text-slate-500 dark:text-slate-400">
+                  <span>{hasVariants ? `From ${formatMoney(fromPrice)}` : formatMoney(it.price)}</span>
+                  {hasVariants && <ChevronDown className="h-3 w-3 text-slate-400" aria-hidden="true" />}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
@@ -199,7 +207,6 @@ export const NewInvoiceModal: React.FC<{
     setCurrentView,
     newInvoiceMode,
     companyProfile,
-    examPapers,
     triggerShortcutNotice,
     showTransactionSuccess,
   } = useAccounting();
@@ -310,17 +317,6 @@ export const NewInvoiceModal: React.FC<{
     const svc = catalog.filter(c => c.itemType.includes('service'));
     return svc.length ? svc : catalog.filter(c => !c.itemType.includes('raw_material'));
   }, [catalog]);
-
-  const examCatalog = useMemo(
-    () =>
-      (examPapers || []).map((p: any) => ({
-        id: p.id,
-        name: p.name || p.title || `Exam ${p.id}`,
-        price: Number(p.price ?? p.rate ?? p.unitPrice ?? 0),
-        itemType: 'exam',
-      })),
-    [examPapers]
-  );
 
   const termsDays = (label: string) =>
     paymentTerms.find(t => t.name === label)?.netDays ??
@@ -1046,14 +1042,14 @@ export const NewInvoiceModal: React.FC<{
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto min-[900px]:flex-row min-[900px]:overflow-hidden">
         {/* Sidebar */}
-        <aside className="space-y-5 border-b border-slate-200 bg-slate-50/70 p-4 min-[600px]:p-5 text-body dark:border-white/[0.08] dark:bg-slate-900/50 min-[900px]:min-h-0 min-[900px]:w-[290px] min-[900px]:shrink-0 min-[900px]:overflow-y-auto min-[900px]:border-b-0 min-[900px]:border-r">
-          <div className="space-y-2.5">
+        <aside className="space-y-3 border-b border-slate-200 bg-slate-50/70 p-4 min-[600px]:px-5 min-[600px]:py-3.5 text-body dark:border-white/[0.08] dark:bg-slate-900/50 min-[900px]:min-h-0 min-[900px]:w-[290px] min-[900px]:shrink-0 min-[900px]:overflow-y-auto min-[900px]:border-b-0 min-[900px]:border-r">
+          <div className="space-y-2">
             <div className="flex items-center gap-2 text-2xs font-bold uppercase tracking-[0.1em] text-brand-600 dark:text-brand-400">
               <span>Customer</span>
               <span className="h-px flex-1 bg-slate-200 dark:bg-white/[0.08]" />
             </div>
             <div>
-              <label className="mb-1.5 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-customer">
+              <label className="mb-1 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-customer">
                 Bill to <span className="text-rose-600 dark:text-rose-400">*</span>
               </label>
               <select
@@ -1082,7 +1078,7 @@ export const NewInvoiceModal: React.FC<{
               disabled={loading}
             />
             {selectedCustomer && (
-              <div className="surface border-l-[3px] border-l-brand-600 p-3.5 text-caption">
+              <div className="surface border-l-[3px] border-l-brand-600 p-3 text-caption">
                 <div className="font-semibold text-slate-900 dark:text-white">{selectedCustomer.companyName}</div>
                 {selectedBranch && (
                   <div className="mt-0.5 text-2xs font-medium text-brand-700 dark:text-brand-300">
@@ -1135,13 +1131,13 @@ export const NewInvoiceModal: React.FC<{
             )}
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2">
             <div className="flex items-center gap-2 text-2xs font-bold uppercase tracking-[0.1em] text-brand-600 dark:text-brand-400">
               <span>{isQuoteMode ? 'Quotation details' : 'Invoice details'}</span>
               <span className="h-px flex-1 bg-slate-200 dark:bg-white/[0.08]" />
             </div>
             <div>
-              <label className="mb-1.5 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-number">
+              <label className="mb-1 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-number">
                 {isQuoteMode
                   ? 'Quotation number'
                   : isEstimate
@@ -1165,7 +1161,7 @@ export const NewInvoiceModal: React.FC<{
               </p>
             </div>
             <div>
-              <label className="mb-1.5 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-date">
+              <label className="mb-1 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-date">
                 {isQuoteMode ? 'Quotation date' : 'Invoice date'} <span className="text-rose-600 dark:text-rose-400">*</span>
               </label>
               <input
@@ -1179,7 +1175,7 @@ export const NewInvoiceModal: React.FC<{
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <div>
-                <label className="mb-1.5 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-terms">
+                <label className="mb-1 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-terms">
                   Terms
                 </label>
                 <select id="inv-terms" value={terms} onChange={e => setTerms(e.target.value)} className="app-input">
@@ -1191,7 +1187,7 @@ export const NewInvoiceModal: React.FC<{
                 </select>
               </div>
               <div>
-                <label className="mb-1.5 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-due">
+                <label className="mb-1 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-due">
                   {isQuoteMode ? 'Valid until' : 'Due date'}
                 </label>
                 <input
@@ -1205,7 +1201,7 @@ export const NewInvoiceModal: React.FC<{
             </div>
             {isForeign && (
               <div>
-                <label className="mb-1.5 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-currency">
+                <label className="mb-1 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-currency">
                   Currency
                 </label>
                 <div className="app-input flex items-center justify-between font-mono">
@@ -1223,7 +1219,7 @@ export const NewInvoiceModal: React.FC<{
             )}
             {!isEstimate && !isQuoteMode && (
               <div>
-                <label className="mb-1.5 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-deposit-account">
+                <label className="mb-1 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-deposit-account">
                   {isReceiptDefault ? 'Deposit to account' : 'Deposit to (Save & Pay)'}
                 </label>
                 <FinancialAccountSelector
@@ -1248,7 +1244,7 @@ export const NewInvoiceModal: React.FC<{
             <textarea
               value={notes}
               onChange={e => setNotes(e.target.value)}
-              rows={3}
+              rows={2}
               placeholder="Add a note for the customer…"
               className="app-input !h-auto resize-none py-2"
             />
@@ -1256,7 +1252,7 @@ export const NewInvoiceModal: React.FC<{
         </aside>
 
         {/* Line items */}
-        <section className="min-w-0 space-y-4 p-4 min-[600px]:p-6 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:overflow-y-auto">
+        <section className="min-w-0 space-y-2.5 p-4 min-[600px]:px-6 min-[600px]:py-4 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:overflow-y-auto">
           <div className="flex items-center gap-2 text-2xs font-bold uppercase tracking-[0.1em] text-brand-600 dark:text-brand-400">
             <span>Line items</span>
             <span className="h-px flex-1 bg-slate-200 dark:bg-white/[0.08]" />
@@ -1331,10 +1327,9 @@ export const NewInvoiceModal: React.FC<{
             </div>
           )}
 
-          <div className="relative z-20 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="relative z-20 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <SearchDropdown label="Item" placeholder="Search inventory…" items={itemCatalog} onPick={handlePickItem} formatMoney={fmt} />
             <SearchDropdown label="Services" placeholder="Search services…" items={serviceCatalog} onPick={handlePickItem} formatMoney={fmt} />
-            <SearchDropdown label="Exams" placeholder="Search examinations…" items={examCatalog as any} onPick={handlePickItem} formatMoney={fmt} />
           </div>
 
           <div className="flex items-center gap-2.5 text-caption text-slate-500 dark:text-slate-400">
@@ -1511,7 +1506,7 @@ export const NewInvoiceModal: React.FC<{
             </div>
             )}
             {validLineCount === 0 && (
-              <div className="border-t border-slate-200/80 px-3 py-3 text-center text-caption text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
+              <div className="border-t border-slate-200/80 px-3 py-2 text-center text-caption text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
                 Search for an item above, or type a description to add the first line
               </div>
             )}
@@ -1620,7 +1615,7 @@ export const NewInvoiceModal: React.FC<{
               )}
             </div>
 
-            <div className="modal-paper space-y-2 p-3.5 text-caption">
+            <div className="modal-paper space-y-1.5 p-3 text-caption">
               <div className="modal-section-title">
                 <span>Price &amp; margin preview</span>
               </div>
@@ -1668,7 +1663,7 @@ export const NewInvoiceModal: React.FC<{
                   {fmt(taxAmount)}
                 </span>
               </div>
-              <div className="flex justify-between gap-2 border-t border-slate-200 pt-2 font-semibold dark:border-white/[0.08]">
+              <div className="flex justify-between gap-2 border-t border-slate-200 pt-1.5 font-semibold dark:border-white/[0.08]">
                 <span className="text-slate-600 dark:text-slate-300">Total Due</span>
                 <span className="font-mono text-[15px] tabular-nums text-brand-600 dark:text-brand-400">
                   {fmt(total)}
@@ -1691,7 +1686,7 @@ export const NewInvoiceModal: React.FC<{
         </div>
       )}
 
-      <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 min-[600px]:px-[22px] py-3.5 dark:border-white/10">
+      <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 min-[600px]:px-[22px] py-2.5 dark:border-white/10">
         <span className="modal-status">
           {loading
             ? 'Loading customers & items…'
@@ -1734,6 +1729,8 @@ export const NewInvoiceModal: React.FC<{
         size="sm"
         titleId="invoice-variant-picker-title"
         overlayZIndex={60}
+        centered
+        backdrop="dim"
       >
         <ModalHeader
           titleId="invoice-variant-picker-title"

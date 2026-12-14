@@ -44,6 +44,11 @@ export const PAGINATED_DOCUMENT_TYPES: ReadonlySet<string> = new Set([
   'SALES_EXCHANGE',
   'ACCOUNT_STATEMENT',
   'ACCOUNT_STATEMENT_SUMMARY',
+  'GOODS_RECEIPT',
+  'PURCHASE_REQUISITION',
+  'VENDOR_CREDIT',
+  'EXPENSE_CLAIM',
+  'JOURNAL_ENTRY',
 ]);
 
 export const isPaginatedDocumentType = (type: string): boolean =>
@@ -165,6 +170,36 @@ export function paginationIdentity(
         title: 'Exchange Note',
         number: firstText((data as any).exchangeNumber, data.number, 'EX'),
         customer: customer || firstText(data.customerName),
+      };
+    case 'GOODS_RECEIPT':
+      return {
+        title: 'Goods Received Note',
+        number: firstText(data.number, (data as any).documentNumber, 'GRN'),
+        customer: customer || firstText(data.supplierName, data.customerName),
+      };
+    case 'PURCHASE_REQUISITION':
+      return {
+        title: 'Purchase Requisition',
+        number: firstText(data.number, (data as any).documentNumber, 'PR'),
+        customer: customer || firstText(data.customerName),
+      };
+    case 'VENDOR_CREDIT':
+      return {
+        title: 'Vendor Credit',
+        number: firstText(data.number, (data as any).documentNumber, 'VC'),
+        customer: customer || firstText(data.supplierName, data.customerName),
+      };
+    case 'EXPENSE_CLAIM':
+      return {
+        title: 'Expense Claim',
+        number: firstText(data.number, (data as any).documentNumber, 'EXP'),
+        customer: customer || firstText(data.customerName),
+      };
+    case 'JOURNAL_ENTRY':
+      return {
+        title: 'Journal Entry',
+        number: firstText((data as any).journalEntryNumber, data.number, 'JE'),
+        customer,
       };
     case 'ACCOUNT_STATEMENT':
     case 'ACCOUNT_STATEMENT_SUMMARY':

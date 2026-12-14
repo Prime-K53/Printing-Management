@@ -162,11 +162,22 @@ describe('PosModal', () => {
     });
     render(<PosModal />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Select variant for A4 Ream Counter Pack' }));
+    const catalogCard = await screen.findByRole('button', { name: 'Select variant for A4 Ream Counter Pack' });
+    // Variant card advertises the lowest variant price with a dropdown chevron
+    expect(catalogCard.textContent).toContain('From');
+    expect(catalogCard.textContent).toContain('900');
+    expect(catalogCard.querySelector('svg')).not.toBeNull();
+    fireEvent.click(catalogCard);
 
     expect(await screen.findByText('Choose variant — A4 Ream Counter Pack')).toBeInTheDocument();
     const dialogs = screen.getAllByRole('dialog');
-    expect(dialogs[dialogs.length - 1].parentElement?.style.zIndex).toBe('60');
+    const pickerDialog = dialogs[dialogs.length - 1];
+    const pickerOverlay = pickerDialog.parentElement;
+    expect(pickerOverlay?.style.zIndex).toBe('60');
+    // Centred with a zoom enter, and no blur behind the picker
+    expect(pickerOverlay?.className).toContain('items-center');
+    expect(pickerOverlay?.className).not.toContain('backdrop-blur');
+    expect(pickerDialog.className).toContain('animate-modal-zoom');
     // Nothing added until a variant is chosen
     expect(screen.queryByLabelText(/Decrease quantity for/)).not.toBeInTheDocument();
 

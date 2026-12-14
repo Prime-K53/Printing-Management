@@ -26,8 +26,7 @@ import {
 import { RecordNumberLink } from '../common/RecordNumberLink';
 import { SendDocumentModal } from '../modals/SendDocumentModal';
 import { TransactionAuditTimeline } from '../../transaction-interaction';
-import { printVerifiedBackendDocument } from '../../pdf/verifiedPrint';
-import { appDialog } from '../../design-system';
+import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import {
   Button,
   EmptyState,
@@ -91,6 +90,7 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
   moreActionsNode,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const { width: viewportWidth } = useResponsiveHeader();
   const isMobileView = viewportWidth < 768;
   const [activeTab, setActiveTab] = useState<SoTabId>('items');
@@ -298,13 +298,7 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
     if (onPrint) {
       onPrint();
     } else {
-      void printVerifiedBackendDocument('sales_order', so.id).catch(err =>
-        void appDialog.alert({
-          title: 'Verification QR Required',
-          message: err?.message || 'Unable to prepare verified sales order print',
-          tone: 'amber',
-        })
-      );
+      void openDocumentPreviewFor('sales_order', so.id, 'Unable to load sales order preview');
     }
   };
 

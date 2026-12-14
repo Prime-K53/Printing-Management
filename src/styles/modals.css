@@ -185,6 +185,19 @@
   outline: 0;
 }
 
+/* SearchDropdown inputs are borderless/transparent inside a wrapper that
+   carries the focus-within ring (border-brand-600 + ring). Suppress the
+   inner green focus-visible outline drawn by base.css/overrides.css
+   (input:focus-visible / .outline-none:focus-visible), which would
+   otherwise render a stray rectangle around only the input box. */
+.search-dropdown-input:focus,
+.search-dropdown-input:focus-visible,
+.modal-themed .search-dropdown-input:focus,
+.modal-themed .search-dropdown-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 .dark .modal-themed .app-input:focus,
 .dark .modal-themed :where(input, select, textarea):not(.border-0):not(.bg-transparent):focus {
   box-shadow: 0 0 0 3px rgb(77 163 255 / 0.2);

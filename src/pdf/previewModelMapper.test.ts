@@ -83,6 +83,22 @@ const makeReceiptPreviewModel = (
   ...overrides,
 });
 
+describe('backend identity passthrough (verification fingerprint)', () => {
+  it('carries backendId/documentId into the PDF data so QR preparation resolves the stored record hash', () => {
+    const mapped = mapPreviewModelToPrimeDoc(makeReceiptPreviewModel());
+    expect((mapped?.data as any).backendId).toBe(7);
+    expect((mapped?.data as any).documentId).toBe(7);
+  });
+
+  it('omits backend identity for local-only models without a backend id', () => {
+    const mapped = mapPreviewModelToPrimeDoc(
+      makeReceiptPreviewModel({ backendId: undefined, id: 'local-1' }),
+    );
+    expect((mapped?.data as any).backendId).toBeUndefined();
+    expect((mapped?.data as any).documentId).toBeUndefined();
+  });
+});
+
 describe('payment receipt preview mapping', () => {
   it('carries applied invoice numbers through (deduped) for the Reference row', () => {
     const mapped = mapPreviewModelToPrimeDoc(
@@ -91,6 +107,77 @@ describe('payment receipt preview mapping', () => {
     expect(mapped?.type).toBe('RECEIPT');
     expect((mapped?.data as any).appliedInvoices).toEqual(['INV-1', 'INV-2']);
   });
+
+  it('maps delivery notes to DELIVERY_NOTE with driver, vehicle, signature and GPS POD data', () => {
+    const model: DocumentPreviewModel = {
+      kind: 'delivery_note',
+      id: 42,
+      backendId: 42,
+      title: 'DELIVERY NOTE / POD',
+      documentNumber: 'DN-0042',
+      status: 'delivered',
+      documentDate: '2026-12-10',
+      currencyCode: 'ZMW',
+      company: { name: 'Prime Educational Press', currency: 'ZMW' },
+      counterparty: { roleLabel: 'Deliver To', name: 'Lusaka Boys Secondary School' },
+      lines: [{ description: 'Exercise Books', quantity: 60, rate: 0, amount: 0 }],
+      totals: { subtotal: 0, taxAmount: 0, total: 0 },
+      deliveryMeta: {
+        driverName: 'Chanda Mwila',
+        vehicleReg: 'BAF 1234',
+        recipientName: 'Mr. Banda',
+        invoiceNumber: 'INV-100',
+        proof: {
+          recipientName: 'Mr. Banda',
+          signatureDataUrl: 'data:image/png;base64,abc',
+          remarks: 'Received in good condition',
+          gpsLatitude: -15.3875,
+          gpsLongitude: 28.3228,
+        },
+      },
+    };
+    const mapped = mapPreviewModelToPrimeDoc(model);
+    expect(mapped?.type).toBe('DELIVERY_NOTE');
+    expect((mapped?.data as any).deliveryNoteNumber).toBe('DN-0042');
+    expect((mapped?.data as any).driverName).toBe('Chanda Mwila');
+    expect((mapped?.data as any).vehicleNo).toBe('BAF 1234');
+    expect((mapped?.data as any).signatureDataUrl).toContain('data:image/png;base64,');
+    expect((mapped?.data as any).pod.locationStamp).toEqual({ lat: -15.3875, lng: 28.3228 });
+    expect(validateDocumentData('DELIVERY_NOTE', mapped?.data)).toEqual({ valid: true });
+  });
+
+  it.each([
+    ['goods_receipt', 'GOODS_RECEIPT', 'Supplier', 'GRN-1'],
+    ['purchase_requisition', 'PURCHASE_REQUISITION', 'Demand Source', 'PR-1'],
+    ['vendor_credit', 'VENDOR_CREDIT', 'Vendor / Supplier', 'VC-1'],
+    ['expense_claim', 'EXPENSE_CLAIM', 'Claimant', 'EXP-1'],
+    ['journal_entry', 'JOURNAL_ENTRY', 'Source', 'JE-1'],
+  ] as const)(
+    'maps %s to %s so its preview uses the paginated PDF viewer',
+    (kind, docType, roleLabel, number) => {
+      const model: DocumentPreviewModel = {
+        kind,
+        id: 5,
+        backendId: 5,
+        title: number,
+        documentNumber: number,
+        status: 'posted',
+        documentDate: '2026-12-01',
+        currencyCode: 'ZMW',
+        company: { name: 'Prime Printing', currency: 'ZMW' },
+        counterparty: { roleLabel, name: 'Counterparty' },
+        lines: [{ description: 'Line', quantity: 2, rate: 50, amount: 100 }],
+        totals: { subtotal: 100, taxAmount: 0, total: 100 },
+        journalEntryNumber: kind === 'journal_entry' ? number : undefined,
+      };
+      const mapped = mapPreviewModelToPrimeDoc(model);
+      expect(mapped?.type).toBe(docType);
+      expect((mapped?.data as any).number).toBe(number);
+      expect((mapped?.data as any).documentTitle).toBe(number);
+      expect((mapped?.data as any).backendId).toBe(5);
+      expect(validateDocumentData(docType, mapped?.data).valid).toBe(true);
+    },
+  );
 
   it('falls back to invoice numbers parsed from allocation line descriptions', () => {
     const mapped = mapPreviewModelToPrimeDoc(

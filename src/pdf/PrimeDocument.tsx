@@ -711,7 +711,12 @@ interface DocProps {
     | "SUBSCRIPTION"
     | "PRINTING_CONTRACT"
     | "CONTRACT_SCHEDULE"
-    | "CONTRACT_COMPLETION_RECEIPT";
+    | "CONTRACT_COMPLETION_RECEIPT"
+    | "GOODS_RECEIPT"
+    | "PURCHASE_REQUISITION"
+    | "VENDOR_CREDIT"
+    | "EXPENSE_CLAIM"
+    | "JOURNAL_ENTRY";
   data: PrimeDocData;
   configOverride?: CompanyConfig | null;
   /**
@@ -8203,6 +8208,283 @@ export const PrimeDocument = ({
               companyName={companyName}
               legalFooterLine1={resolveFooterText(config, "", false)}
               legalFooterLine2={buildFooterContactLine(config)}
+              fontScale={fontScale}
+              flowing
+            />
+          </View>
+        </Page>
+      </Document>
+    );
+  }
+
+  if (
+    type === "GOODS_RECEIPT" ||
+    type === "PURCHASE_REQUISITION" ||
+    type === "VENDOR_CREDIT" ||
+    type === "EXPENSE_CLAIM" ||
+    type === "JOURNAL_ENTRY"
+  ) {
+    const gd = dataAny;
+    const items = (Array.isArray(gd.items) ? gd.items : []) as Array<
+      Record<string, unknown>
+    >;
+    const docTitle = String(gd.documentTitle || toTitleCase(type));
+    const docNumber = String(gd.number || gd.documentNumber || "");
+    const isCancelled = isCancelledStatus(String(gd.status || ""), gd);
+    const linesTotal = items.reduce((sum, it) => sum + Number(it.total || 0), 0);
+    const total = Number(gd.totalAmount || gd.total || 0) || linesTotal;
+    const counterpartyLabel = String(
+      gd.counterpartyLabel ||
+        (type === "PURCHASE_REQUISITION"
+          ? "Demand Source"
+          : type === "EXPENSE_CLAIM"
+            ? "Claimant"
+            : type === "JOURNAL_ENTRY"
+              ? "Source"
+              : "Supplier"),
+    );
+    const counterpartyName = String(
+      gd.supplierName || gd.customerName || gd.clientName || "",
+    );
+    const totalLabel =
+      type === "JOURNAL_ENTRY"
+        ? "Total Debit"
+        : type === "PURCHASE_REQUISITION"
+          ? "Estimated Total"
+          : "Total";
+    const signatureLabels: Record<string, [string, string]> = {
+      GOODS_RECEIPT: ["Received By (Supplier)", "Checked By"],
+      PURCHASE_REQUISITION: ["Requested By", "Approved By"],
+      VENDOR_CREDIT: ["Issued By", "Received By"],
+      EXPENSE_CLAIM: ["Claimed By", "Authorized By"],
+      JOURNAL_ENTRY: ["Prepared By", "Posted By"],
+    };
+    const [sigLeft, sigRight] = signatureLabels[type];
+    const metaLine = (label: string, value: unknown) => (
+      <Text
+        style={{
+          fontSize: 11 * fontScale,
+          color: monoText(mode, "#111111"),
+          marginBottom: 4,
+        }}
+      >
+        <Text style={{ fontWeight: "bold" }}>{label}: </Text>
+        {String(value ?? "—")}
+      </Text>
+    );
+    return (
+      <Document title={`${docTitle} - ${docNumber}`} author={companyName}>
+        <Page size="A4" style={[s.page, pageStyle]}>
+          {channel === "portal" && <PortalCopyWatermark colorMode={mode} />}
+          {isCancelled && <CancelledWatermark colorMode={mode} />}
+          <PaginationFurniture
+            colorMode={mode}
+            identity={paginationIdentity(type, gd, counterpartyName)}
+            companyName={companyName}
+          />
+
+          <View
+            style={{
+              position: "relative",
+              alignItems: "center",
+              marginBottom: 6,
+              paddingTop: 2,
+            }}
+          >
+            {!!logo && (
+              <Image
+                src={logo}
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: 0,
+                  width: templateSettings.logoWidth,
+                }}
+              />
+            )}
+            <View style={{ alignItems: "center", width: "100%" }}>
+              <Text
+                style={{
+                  fontSize: contractPreambleNameFontSize,
+                  fontWeight: "bold",
+                  color: monoText(mode, "#000"),
+                  textAlign: "center",
+                }}
+              >
+                {companyName}
+              </Text>
+              {!!companyAddress && (
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: monoText(mode, "#334155"),
+                    textAlign: "center",
+                    marginTop: 2,
+                  }}
+                >
+                  {companyAddress}
+                </Text>
+              )}
+              {!!companyContact && (
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: monoText(mode, "#334155"),
+                    textAlign: "center",
+                    marginTop: 2,
+                  }}
+                >
+                  {companyContact}
+                </Text>
+              )}
+            </View>
+          </View>
+
+          <Text
+            style={{
+              fontSize: contractPreambleTitleFontSize,
+              fontWeight: "bold",
+              color: monoText(mode, "#000"),
+              textAlign: "center",
+              marginTop: 8,
+              marginBottom: 8,
+            }}
+          >
+            {docTitle}
+          </Text>
+          <View
+            style={{
+              height: 1,
+              backgroundColor: monoLine(mode, "#9ca3af"),
+              marginBottom: 10,
+            }}
+          />
+
+          {!!counterpartyName && (
+            <View style={{ marginBottom: 8 }}>
+              <Text
+                style={{
+                  fontSize: 10 * fontScale,
+                  fontWeight: "bold",
+                  color: monoText(mode, "#64748b"),
+                  textTransform: "uppercase",
+                  marginBottom: 4,
+                }}
+              >
+                {counterpartyLabel}
+              </Text>
+              <Text
+                style={{
+                  fontSize: 12 * fontScale,
+                  fontWeight: "bold",
+                  color: monoText(mode, "#111111"),
+                }}
+              >
+                {counterpartyName}
+              </Text>
+              {!!gd.address && (
+                <Text
+                  style={{
+                    fontSize: 11 * fontScale,
+                    color: monoText(mode, "#334155"),
+                    marginTop: 2,
+                  }}
+                >
+                  {String(gd.address)}
+                </Text>
+              )}
+            </View>
+          )}
+
+          <View style={{ flexDirection: "row", gap: 12, marginBottom: 10 }}>
+            <View style={{ flex: 1 }}>
+              {metaLine("Document No", docNumber || "—")}
+              {metaLine("Date", gd.date || "—")}
+              {metaLine("Currency", currency)}
+            </View>
+            <View style={{ flex: 1, paddingLeft: 24 }}>
+              {metaLine("Status", gd.status || "—")}
+              {!!gd.dueDate && metaLine("Needed By", gd.dueDate)}
+              {!!gd.journalEntryNumber &&
+                metaLine("Journal Entry", gd.journalEntryNumber)}
+            </View>
+          </View>
+          <View
+            style={{
+              height: 1,
+              backgroundColor: monoLine(mode, "#9ca3af"),
+              marginBottom: 10,
+            }}
+          />
+
+          <View>
+            <View style={s.tableHeader}>
+              <Text style={s.colSn}>SN</Text>
+              <Text style={s.colDesc}>Description</Text>
+              <Text style={s.colQty}>Qty</Text>
+              <Text style={s.colPrice}>Rate</Text>
+              <Text style={s.colTotal}>Amount</Text>
+            </View>
+            {items.map((item, i) => (
+              <View key={i} style={s.row} wrap={false}>
+                <Text style={s.colSn}>{i + 1}</Text>
+                <Text style={s.colDesc}>{String(item.desc || "")}</Text>
+                <Text style={s.colQty}>{String(item.qty ?? "")}</Text>
+                <Text style={s.colPrice}>
+                  {currency} {formatAmount(Number(item.price || 0))}
+                </Text>
+                <Text style={s.colTotal}>
+                  {currency} {formatAmount(Number(item.total || 0))}
+                </Text>
+              </View>
+            ))}
+            <View style={s.row} wrap={false}>
+              <Text style={s.colSn} />
+              <Text style={s.colDesc} />
+              <Text style={s.colQty} />
+              <Text style={s.colPrice}>{totalLabel}</Text>
+              <Text style={s.colTotal}>
+                {currency} {formatAmount(total)}
+              </Text>
+            </View>
+          </View>
+
+          {!!gd.notes && (
+            <View style={{ marginTop: 12, marginBottom: 10 }}>
+              <Text
+                style={{
+                  fontSize: 11 * fontScale,
+                  color: monoText(mode, "#334155"),
+                  lineHeight: 1.6,
+                }}
+              >
+                {String(gd.notes)}
+              </Text>
+            </View>
+          )}
+
+          <View style={s.signatureBlock}>
+            <View>
+              <View style={s.sigLine} />
+              <Text>{sigLeft}</Text>
+            </View>
+            <View>
+              <View style={s.sigLine} />
+              <Text>{sigRight}</Text>
+            </View>
+          </View>
+
+          <View wrap={false} style={{ marginTop: 10 }}>
+            <VerificationLabel fontScale={fontScale} />
+            <SecurityFooter
+              colorMode={mode}
+              data={gd}
+              companyName={companyName}
+              legalFooterLine1={`This is a computer-generated document issued by ${companyName}.`}
+              legalFooterLine2={buildFooterContactLine(
+                config,
+                gd as Record<string, unknown>,
+              )}
               fontScale={fontScale}
               flowing
             />

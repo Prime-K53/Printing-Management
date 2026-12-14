@@ -12,7 +12,8 @@ import {
 } from '../../types/documents';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { appDialog } from '../../design-system';
-import { printVerifiedBackendDocument, printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
+import { printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
+import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import { AdvancedActionsMenu } from '../actions/AdvancedActionsMenu';
 import { ExamGroupWorkflowModal } from './ExamGroupWorkflowModal';
 import { SendDocumentModal } from '../modals/SendDocumentModal';
@@ -97,6 +98,7 @@ export const ExaminationView: React.FC = () => {
     triggerShortcutNotice,
     showTransactionSuccess,
   } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
   const canReadCosts = hasPermission('exams:view_confidential');
   const canCreateExam = hasPermission('exams:create');
@@ -2825,17 +2827,19 @@ export const ExaminationView: React.FC = () => {
                   void openLinkedInvoicePreview(detailPaper);
                 } else {
                   const batchId = Number(detailPaper.id);
-                  const action =
-                    Number.isInteger(batchId) && batchId > 0
-                      ? printVerifiedBackendDocument('exam_batch', batchId)
-                      : printWorkspaceWithVerifiedQr({
-                          documentKind: 'exam_batch',
-                          documentNumber: detailPaper.jobNumber || 'EXAM-BATCH',
-                          title: `${detailPaper.assessmentName} · ${detailPaper.className}`,
-                        });
-                  void action.catch(err =>
-                    triggerShortcutNotice(err?.message || 'Unable to print verified exam batch.', 'error')
-                  );
+                  if (Number.isInteger(batchId) && batchId > 0) {
+                    void openDocumentPreviewFor('exam_batch', batchId, 'Unable to load examination preview');
+                  } else {
+                    // No persisted batch record to preview — print the drawer
+                    // view as-is (verified-QR workspace print fallback).
+                    void printWorkspaceWithVerifiedQr({
+                      documentKind: 'exam_batch',
+                      documentNumber: detailPaper.jobNumber || 'EXAM-BATCH',
+                      title: `${detailPaper.assessmentName} · ${detailPaper.className}`,
+                    }).catch(err =>
+                      triggerShortcutNotice(err?.message || 'Unable to print verified exam batch.', 'error')
+                    );
+                  }
                 }
               }
             : undefined

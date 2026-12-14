@@ -20,6 +20,15 @@ export type DocumentPreviewKind =
   | 'contract'
   | 'exam_batch'
   | 'printing_job'
+  | 'sales_order'
+  | 'delivery_note'
+  | 'work_order'
+  | 'supplier_payment'
+  | 'goods_receipt'
+  | 'purchase_requisition'
+  | 'vendor_credit'
+  | 'expense_claim'
+  | 'journal_entry'
   | 'attachment';
 
 export type UnifiedDocumentCategory =
@@ -233,6 +242,40 @@ export interface DocumentPreviewModel {
       status: string;
     }>;
   };
+  deliveryMeta?: {
+    driverName?: string | null;
+    vehicleReg?: string | null;
+    deliveryAddress?: string | null;
+    dispatchedAt?: string | null;
+    deliveredAt?: string | null;
+    recipientName?: string | null;
+    invoiceNumber?: string | null;
+    salesOrderNumber?: string | null;
+    cancelledAt?: string | null;
+    cancellationReason?: string | null;
+    proof?: {
+      recipientName: string;
+      signatureDataUrl: string;
+      photoDataUrl?: string | null;
+      remarks?: string | null;
+      gpsLatitude?: number | null;
+      gpsLongitude?: number | null;
+      gpsAccuracyMeters?: number | null;
+      gpsCapturedAt?: string | null;
+      deliveredAt?: string | null;
+      confirmationMode?: string | null;
+      exceptionReason?: string | null;
+      serverVerifiedAt?: string | null;
+    } | null;
+    attempts?: Array<{
+      attemptNumber: number;
+      attemptedAt: string;
+      outcome: string;
+      reason: string;
+      notes?: string | null;
+      driverName?: string | null;
+    }>;
+  };
   quickPrintMeta?: {
     jobType: string;
     pages: number;
@@ -341,6 +384,7 @@ export function mapApiPreviewToModel(raw: any, fallbackCurrency = 'K'): Document
     notes: raw.notes || '',
     contractMeta: raw.contractMeta,
     examMeta: raw.examMeta,
+    deliveryMeta: raw.deliveryMeta,
     fileMeta: raw.fileMeta,
     attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
     linkedInvoiceRef: linkedInvoiceId

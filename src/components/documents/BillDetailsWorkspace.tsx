@@ -25,7 +25,7 @@ import {
 } from '../../services/recordNavigation';
 import { SendDocumentModal } from '../modals/SendDocumentModal';
 import { TransactionAuditTimeline } from '../../transaction-interaction';
-import { printVerifiedBackendDocument } from '../../pdf/verifiedPrint';
+import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import {
   Button,
   EmptyState,
@@ -93,6 +93,7 @@ export const BillDetailsWorkspace: React.FC<BillDetailsWorkspaceProps> = ({
   moreActionsNode,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const [activeTab, setActiveTab] = useState<BillTabId>('items');
   const [sendOpen, setSendOpen] = useState(false);
   const [printError, setPrintError] = useState<string | null>(null);
@@ -219,11 +220,11 @@ export const BillDetailsWorkspace: React.FC<BillDetailsWorkspaceProps> = ({
           <Button
             size="sm"
             variant="secondary"
-            onClick={() => {
+            onClick={async () => {
               setPrintError(null);
-              void printVerifiedBackendDocument('bill', bill.id).catch(err =>
-                setPrintError(err?.message || 'Unable to prepare verified bill printout.')
-              );
+              if (!(await openDocumentPreviewFor('bill', bill.id, 'Unable to load bill preview'))) {
+                setPrintError('Unable to load bill preview.');
+              }
             }}
           >
             <Printer className="h-3.5 w-3.5" />

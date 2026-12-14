@@ -35,8 +35,7 @@ import {
   type TabOption,
 } from '../common/ui';
 import { TransactionAuditTimeline } from '../../transaction-interaction';
-import { printVerifiedBackendDocument } from '../../pdf/verifiedPrint';
-import { appDialog } from '../../design-system';
+import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import {
   docStatusTone,
   fmtDate,
@@ -116,6 +115,7 @@ export const DeliveryNoteDetailsWorkspace: React.FC<DeliveryNoteWorkspaceProps> 
   onCancel,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
+  const openDocumentPreviewFor = useBackendDocumentPreview();
   const currency = companyProfile.currency || 'K';
 
   const [rawData, setRawData] = useState<any | null>(null);
@@ -291,15 +291,7 @@ export const DeliveryNoteDetailsWorkspace: React.FC<DeliveryNoteWorkspaceProps> 
           <Button
             size="sm"
             variant="secondary"
-            onClick={() =>
-              void printVerifiedBackendDocument('delivery_note', dn.id).catch(err =>
-                void appDialog.alert({
-                  title: 'Verification QR Required',
-                  message: err?.message || 'Unable to prepare verified delivery note print',
-                  tone: 'amber',
-                })
-              )
-            }
+            onClick={() => void openDocumentPreviewFor('delivery_note', dn.id, 'Unable to load delivery note preview')}
           >
             <Printer className="h-3.5 w-3.5" />
             Print Delivery Note / POD
