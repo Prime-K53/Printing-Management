@@ -23,6 +23,12 @@ export interface ApiCustomer {
   balance: number;
   balanceStr: string;
   isActive: boolean;
+  accountRole?: string;
+  schoolParentCustomerId?: number | null;
+  departmentCode?: string | null;
+  parentSchoolName?: string | null;
+  parentBillingAddress?: string | null;
+  parentPhone?: string | null;
 }
 
 export interface ApiDepartment {
@@ -93,6 +99,21 @@ export interface ApiInvoice {
   disputedAt?: string | null;
   disputeReason?: string | null;
   notes: string;
+  customerCode?: string | null;
+  accountRole?: string | null;
+  parentSchoolName?: string | null;
+  parentBillingAddress?: string | null;
+  parentPhone?: string | null;
+  customerBillingAddress?: string | null;
+  customerPhone?: string | null;
+  departmentName?: string | null;
+  departmentCode?: string | null;
+  branchId?: number | null;
+  branchName?: string | null;
+  branchCode?: string | null;
+  branchAddress?: string | null;
+  branchPhone?: string | null;
+  branchAccountCode?: string | null;
   lines: Array<{
     lineOrder: number;
     itemId: number | null;
@@ -530,6 +551,23 @@ function normalizeInvoice(raw: any): ApiInvoice {
     disputedAt: raw.disputedAt ?? raw.disputed_at ?? null,
     disputeReason: raw.disputeReason ?? raw.dispute_reason ?? null,
     notes: raw.notes || '',
+    customerCode: raw.customerCode ?? raw.customer_code ?? null,
+    accountRole: raw.accountRole ?? raw.account_role ?? null,
+    parentSchoolName: raw.parentSchoolName ?? raw.parent_school_name ?? null,
+    parentBillingAddress: raw.parentBillingAddress ?? raw.parent_billing_address ?? null,
+    parentPhone: raw.parentPhone ?? raw.parent_phone ?? null,
+    customerBillingAddress: raw.customerBillingAddress ?? raw.customer_billing_address ?? null,
+    customerPhone: raw.customerPhone ?? raw.customer_phone ?? null,
+    departmentName: raw.departmentName ?? raw.department_name ?? null,
+    departmentCode: raw.departmentCode ?? raw.department_code ?? null,
+    branchId: raw.branchId !== null && raw.branchId !== undefined
+      ? Number(raw.branchId)
+      : (raw.branch_id !== null && raw.branch_id !== undefined ? Number(raw.branch_id) : null),
+    branchName: raw.branchName ?? raw.branch_name ?? null,
+    branchCode: raw.branchCode ?? raw.branch_code ?? null,
+    branchAddress: raw.branchAddress ?? raw.branch_address ?? null,
+    branchPhone: raw.branchPhone ?? raw.branch_phone ?? null,
+    branchAccountCode: raw.branchAccountCode ?? raw.branch_account_code ?? null,
     lines: Array.isArray(raw.lines) ? raw.lines : [],
   };
 }
@@ -1320,6 +1358,7 @@ export const commercialApi = {
     itemType: string;
     isStockManaged?: boolean;
     description?: string | null;
+    imageUrl?: string | null;
     unitCost?: string | number;
     purchaseUnitCost?: string | number;
     costBasis?: 'purchase' | 'usage';
@@ -1472,6 +1511,7 @@ export const commercialApi = {
       incomeAccountId?: number | null;
       assetAccountId?: number | null;
       isStockManaged?: boolean;
+      imageUrl?: string | null;
     }
   ) {
     const d = await requestJson<{ item: any }>(`/api/inventory/${id}`, {

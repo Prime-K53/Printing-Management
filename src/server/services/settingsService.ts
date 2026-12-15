@@ -8,6 +8,10 @@ import {
   normalizeUnifiedDesign,
   parsePaymentTermsDays,
 } from '../../shared/settingsSchema.ts';
+import {
+  ITEM_PICTURE_DISPLAY_MODES,
+  POS_PICTURE_LAYOUTS,
+} from '../../shared/itemPicture.ts';
 
 type Queryable = {
   query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
@@ -1006,6 +1010,16 @@ export async function updateSettingsSection(
     }
     case 'salesPos': {
       const prev = beforeAll.salesPos;
+      const itemPictureDisplayMode = (ITEM_PICTURE_DISPLAY_MODES as readonly string[]).includes(
+        String(patch.itemPictureDisplayMode ?? '')
+      )
+        ? patch.itemPictureDisplayMode
+        : prev.itemPictureDisplayMode;
+      const posPictureLayout = (POS_PICTURE_LAYOUTS as readonly string[]).includes(
+        String(patch.posPictureLayout ?? '')
+      )
+        ? patch.posPictureLayout
+        : prev.posPictureLayout;
       const next = {
         defaultWalkInName: strVal(patch.defaultWalkInName, prev.defaultWalkInName, 120) || 'Walk-In Cash Customer',
         defaultReceiptCopies: Math.trunc(clampNum(patch.defaultReceiptCopies, 1, 5, prev.defaultReceiptCopies)),
@@ -1016,6 +1030,20 @@ export async function updateSettingsSection(
         requireShiftOpenForPos: boolVal(patch.requireShiftOpenForPos, prev.requireShiftOpenForPos),
         barcodeScanAutoAdd: boolVal(patch.barcodeScanAutoAdd, prev.barcodeScanAutoAdd),
         allowSplitPayments: boolVal(patch.allowSplitPayments, prev.allowSplitPayments),
+        itemPictureDisplayMode,
+        posPictureLayout,
+        showMissingPicturePlaceholder: boolVal(
+          patch.showMissingPicturePlaceholder,
+          prev.showMissingPicturePlaceholder
+        ),
+        autoOptimizeItemPictures: boolVal(
+          patch.autoOptimizeItemPictures,
+          prev.autoOptimizeItemPictures
+        ),
+        showPicturesInPosVariantPicker: boolVal(
+          patch.showPicturesInPosVariantPicker,
+          prev.showPicturesInPosVariantPicker
+        ),
       };
       await upsertSettingKey(tx, companyId, `${SECTION_SETTING_PREFIX}salesPos`, JSON.stringify(next));
       break;

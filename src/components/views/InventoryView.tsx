@@ -56,6 +56,8 @@ import {
 } from 'lucide-react';
 import { InventoryItemDrawer } from '../inventory/InventoryItemDrawer';
 import { ItemDetailsWorkspace } from '../inventory/ItemDetailsWorkspace';
+import { ItemThumbnail } from '../inventory/ItemPictureField';
+import { shouldShowItemPictures } from '../../shared/itemPicture';
 import { NewItemModal } from '../modals/NewItemModal';
 import { ExcelImportModal } from '../modals/ExcelImportModal';
 import { excelApi } from '../../services/excelApi';
@@ -278,6 +280,7 @@ export function InventoryTable<TRow extends { id: string | number }>(props: Inve
 export const InventoryView: React.FC = () => {
   const {
     companyProfile,
+    masterSettings,
     inventoryItems,
     setIsNewItemOpen,
     setIsNewInvoiceOpen,
@@ -287,6 +290,8 @@ export const InventoryView: React.FC = () => {
     triggerShortcutNotice,
     setCurrentView,
   } = useAccounting();
+  const showInventoryPictures = shouldShowItemPictures(masterSettings?.salesPos, 'inventory');
+  const showPicturePlaceholder = Boolean(masterSettings?.salesPos?.showMissingPicturePlaceholder);
   const { hasPermission, authenticated, permissions, activeCompany } = useAuth();
   const canWriteInventory = hasPermission('inventory:write');
   const canAdjustStock = hasPermission('inventory:adjust');
@@ -1349,7 +1354,21 @@ export const InventoryView: React.FC = () => {
                   setSelectedItemId(Number(item.id));
                   void openItemWorkspace(Number(item.id));
                 }}
-                title={item.name}
+                title={
+                  showInventoryPictures && (Boolean(item.imageUrl) || showPicturePlaceholder) ? (
+                    <span className="inline-flex items-center gap-2">
+                      <ItemThumbnail
+                        src={item.imageUrl}
+                        alt={item.name}
+                        showPlaceholder={showPicturePlaceholder}
+                        size="xs"
+                      />
+                      <span className="truncate">{item.name}</span>
+                    </span>
+                  ) : (
+                    item.name
+                  )
+                }
                 subtitle={
                   <span className="inline-flex flex-wrap items-center gap-1.5">
                     <RecordNumberLink
@@ -1515,20 +1534,32 @@ export const InventoryView: React.FC = () => {
                   />
                 </td>
                 <td className="px-4 py-3 font-sans">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-slate-900 dark:text-white">{item.name}</span>
-                    {item.variants && item.variants.length > 0 && (
-                      <span
-                        className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-slate-300"
-                        title={`${item.variants.length} variant${item.variants.length === 1 ? '' : 's'}`}
-                      >
-                        {item.variants.length} variants
-                      </span>
+                  <div className="flex items-start gap-2.5">
+                    {showInventoryPictures && (Boolean(item.imageUrl) || showPicturePlaceholder) && (
+                      <ItemThumbnail
+                        src={item.imageUrl}
+                        alt={item.name}
+                        showPlaceholder={showPicturePlaceholder}
+                        size="sm"
+                      />
                     )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-slate-900 dark:text-white">{item.name}</span>
+                        {item.variants && item.variants.length > 0 && (
+                          <span
+                            className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-slate-300"
+                            title={`${item.variants.length} variant${item.variants.length === 1 ? '' : 's'}`}
+                          >
+                            {item.variants.length} variants
+                          </span>
+                        )}
+                      </div>
+                      {item.type !== 'raw_material' && item.description ? (
+                        <div className="text-2xs text-slate-500">{item.description}</div>
+                      ) : null}
+                    </div>
                   </div>
-                  {item.type !== 'raw_material' && item.description ? (
-                    <div className="text-2xs text-slate-500">{item.description}</div>
-                  ) : null}
                   {(item.type === 'raw_material' || isStationeryMultiUnit) && (
                     <div className="mt-1 text-2xs font-mono text-blue-700 dark:text-blue-400 font-semibold">
                       1 {item.purchaseUnit || (item.type === 'stationery' ? 'Box' : 'Unit')} = {conv.toLocaleString()} {item.usageUnit || (item.type === 'stationery' ? 'Piece' : 'Unit')}s

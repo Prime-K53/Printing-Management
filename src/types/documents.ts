@@ -154,6 +154,14 @@ export interface DocumentPreviewModel {
     departmentName?: string;
     departmentCode?: string;
     parentSchoolName?: string;
+    parentAddress?: string;
+    parentPhone?: string;
+    branchId?: number;
+    branchName?: string;
+    branchCode?: string;
+    branchAddress?: string;
+    branchPhone?: string;
+    branchAccountCode?: string;
     taxId?: string;
     accountCode?: string;
   };
@@ -362,6 +370,14 @@ export function mapApiPreviewToModel(raw: any, fallbackCurrency = 'K'): Document
       departmentName: raw.counterparty?.departmentName,
       departmentCode: raw.counterparty?.departmentCode,
       parentSchoolName: raw.counterparty?.parentSchoolName,
+      parentAddress: raw.counterparty?.parentAddress,
+      parentPhone: raw.counterparty?.parentPhone,
+      branchId: raw.counterparty?.branchId != null ? Number(raw.counterparty.branchId) : undefined,
+      branchName: raw.counterparty?.branchName,
+      branchCode: raw.counterparty?.branchCode,
+      branchAddress: raw.counterparty?.branchAddress,
+      branchPhone: raw.counterparty?.branchPhone,
+      branchAccountCode: raw.counterparty?.branchAccountCode,
       taxId: raw.counterparty?.taxId,
       accountCode: raw.counterparty?.accountCode,
     },
@@ -436,6 +452,28 @@ export function mapLocalInvoiceToPreviewModel(params: {
       email: customer?.email,
       phone: customer?.phone,
       address: customer?.billingAddress,
+      accountRole: customer?.accountRole ?? invoice.accountRole ?? undefined,
+      departmentName:
+        invoice.departmentName ||
+        (customer?.accountRole === 'department' || customer?.accountRole === 'legacy_sub'
+          ? customer.companyName || customer.name
+          : undefined),
+      departmentCode: invoice.departmentCode || customer?.departmentCode || undefined,
+      parentSchoolName: invoice.parentSchoolName || customer?.parentSchoolName || undefined,
+      parentAddress: invoice.parentBillingAddress || customer?.parentBillingAddress || undefined,
+      parentPhone: invoice.parentPhone || customer?.parentPhone || undefined,
+      branchId: invoice.branchId ?? undefined,
+      branchName: invoice.branchName ?? undefined,
+      branchCode: invoice.branchCode ?? undefined,
+      branchAddress: invoice.branchAddress ?? undefined,
+      branchPhone: invoice.branchPhone ?? undefined,
+      branchAccountCode:
+        invoice.branchAccountCode ||
+        invoice.branchCode ||
+        invoice.departmentCode ||
+        customer?.departmentCode ||
+        undefined,
+      accountCode: invoice.customerCode || customer?.customerCode || undefined,
     },
     lines: invoice.lines.map(l => ({
       description: l.variantName ? `${l.description} (${l.variantName})` : l.description,

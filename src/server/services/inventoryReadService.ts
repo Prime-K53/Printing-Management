@@ -47,7 +47,7 @@ async function requireItem(
 ): Promise<Record<string, any>> {
   const res = await tx.query(
     `SELECT id, company_id, sku, name, item_type,
-            COALESCE(is_stock_managed, FALSE) AS is_stock_managed, description,
+            COALESCE(is_stock_managed, FALSE) AS is_stock_managed, description, image_url,
             COALESCE(purchase_unit_cost, 0)::text AS purchase_unit_cost,
             unit_cost::text  AS unit_cost,
             avg_cost::text   AS avg_cost,
@@ -633,6 +633,7 @@ export async function getInventoryItemWorkspace(
             COALESCE(i.is_stock_managed, FALSE) AS is_stock_managed,
             COALESCE(i.costing_method, 'fifo') AS costing_method,
             i.description,
+            i.image_url,
             i.unit_cost::text AS unit_cost,
             i.avg_cost::text AS avg_cost,
             i.sales_price::text AS sales_price,
@@ -1321,6 +1322,7 @@ export async function getInventoryItemWorkspace(
       categoryRole,
       costingMethod: authCost.costingMethod,
       description: raw.description || '',
+      imageUrl: raw.image_url || null,
       purchaseUnit: raw.purchase_unit || 'Unit',
       usageUnit: raw.usage_unit || 'Unit',
       conversionFactor: formatDecimal4(conversionFactor4),

@@ -12,6 +12,7 @@ import {
   ModalShell,
   SummaryRow,
 } from '../common/ui';
+import { ItemPictureField } from './ItemPictureField';
 
 /**
  * Full edit form for an inventory item — mirrors the New Catalog Item modal.
@@ -33,6 +34,7 @@ export interface EditItemModalProps {
     type: string;
     isStockManaged?: boolean;
     description?: string;
+    imageUrl?: string | null;
     reorderPoint?: number;
     cost?: number;
     purchaseUnitCost?: number;
@@ -57,11 +59,12 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const { inventoryItems, computeBomUnitCost, getRawUsageUnitCost } = useAccounting();
+  const { inventoryItems, masterSettings, computeBomUnitCost, getRawUsageUnitCost } = useAccounting();
 
   const [sku, setSku] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [reorderPoint, setReorderPoint] = useState('0');
   const [unitCost, setUnitCost] = useState('0');
   const [salesPrice, setSalesPrice] = useState('0');
@@ -96,6 +99,7 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
     setSku(item.sku);
     setName(item.name);
     setDescription(item.description ?? '');
+    setImageUrl(item.imageUrl ?? null);
     setReorderPoint(String(item.reorderPoint ?? 0));
     const conv = Number(item.conversionFactor ?? 1) || 1;
     const hasStationeryConv =
@@ -276,6 +280,7 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
         sku: sku.trim(),
         name: name.trim(),
         description: description.trim() || null,
+        imageUrl,
         isStockManaged:
           item.type === 'raw_material' || item.type === 'stationery'
             ? true
@@ -382,6 +387,14 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
                 className="app-input resize-y"
               />
             </FormField>
+
+            <ItemPictureField
+              value={imageUrl}
+              onChange={setImageUrl}
+              autoOptimize={masterSettings?.salesPos?.autoOptimizeItemPictures ?? true}
+              disabled={submitting}
+              compact
+            />
 
             <FormField label="Reorder point" hint="Alert level used by low-stock reporting">
               <input

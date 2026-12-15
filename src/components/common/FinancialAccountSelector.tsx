@@ -235,7 +235,7 @@ export function useFinancialAccounts(
     setLoading(true);
     setError(null);
     try {
-      const list = await commercialApi.listBankAccounts(false);
+      const list = await commercialApi.listBankAccounts();
       setLiveBankAccounts(Array.isArray(list) ? list : []);
     } catch (err: any) {
       setError(err?.message || 'Unable to load payment accounts');
@@ -259,7 +259,7 @@ export function useFinancialAccounts(
       setLoading(true);
       setError(null);
       try {
-        const list = await commercialApi.listBankAccounts(false);
+        const list = await commercialApi.listBankAccounts();
         if (active) setLiveBankAccounts(Array.isArray(list) ? list : []);
       } catch (err: any) {
         if (active) setError(err?.message || 'Unable to load payment accounts');

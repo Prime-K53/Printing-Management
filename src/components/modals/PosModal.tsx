@@ -16,6 +16,8 @@ import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../utils/currency';
 import { InlineAlert, ModalHeader, ModalShell } from '../common/ui';
+import { ItemThumbnail } from '../inventory/ItemPictureField';
+import { resolvePosPictureLayout, shouldShowItemPictures } from '../../shared/itemPicture';
 import {
   FinancialAccountSelector,
   classifyFinancialAccountCategory,
@@ -138,9 +140,8 @@ export const PosModal: React.FC = () => {
     total: number;
   } | null>(null);
 
-  // Payment Tender State
+  // Payment Method State
   const [tenderMode, setTenderMode] = useState<TenderMode>('cash');
-  const [depositAccountId, setDepositAccountId] = useState('');
   const [amountTendered, setAmountTendered] = useState('');
   const [paymentRef, setPaymentRef] = useState('');
   const [splitTenders, setSplitTenders] = useState<SplitTenderRow[]>([]);
@@ -200,10 +201,6 @@ export const PosModal: React.FC = () => {
           return fallback || 'cash';
         });
       }
-      // Preserve valid user selection if it still exists; never silently auto-select an arbitrary account.
-      setDepositAccountId(prev =>
-        prev && data.depositAccounts.some(a => String(a.id) === prev) ? prev : ''
-      );
     } catch (err: any) {
       setError(err?.message || 'Unable to load POS catalog');
     } finally {
@@ -215,7 +212,6 @@ export const PosModal: React.FC = () => {
     if (isPosModalOpen) {
       setCompletedOrder(null);
       setConfirmVoidId(null);
-      setDepositAccountId('');
       setSplitTenders([]);
       loadCatalog();
     }
@@ -291,6 +287,11 @@ export const PosModal: React.FC = () => {
       );
     });
   }, [catalog, catalogTab, searchQuery]);
+
+  const showPosPictures = shouldShowItemPictures(catalog?.posSettings, 'pos');
+  const posPictureLayout = resolvePosPictureLayout(catalog?.posSettings);
+  const showMissingPicturePlaceholder = Boolean(catalog?.posSettings?.showMissingPicturePlaceholder);
+  const showPicturesInVariantPicker = catalog?.posSettings?.showPicturesInPosVariantPicker !== false;
 
   const addItemToCart = (
     item: ApiPosCatalog['items'][number],
@@ -421,19 +422,13 @@ export const PosModal: React.FC = () => {
   const splitSum = splitTenders.reduce((s, t) => s + (Number(t.amount) || 0), 0);
   const splitRemaining = Math.round((totalDue - splitSum) * 100) / 100;
   const hasValidPaymentSelection =
-    tenderMode === 'on_account'
-      ? true
-      : tenderMode === 'split'
+    tenderMode === 'split'
       ? splitTenders.length > 0 &&
         splitTenders.every(t => (Number(t.amount) || 0) <= 0 || Boolean(t.depositAccountId))
-      : Boolean(depositAccountId);
+      : true;
 
   const handleCheckout = async () => {
     if (cart.length === 0) return;
-    if (tenderMode !== 'on_account' && tenderMode !== 'split' && !depositAccountId) {
-      triggerShortcutNotice('Select a Payment Method before completing the sale', 'warning');
-      return;
-    }
     if (tenderMode === 'split') {
       if (splitTenders.some(t => (Number(t.amount) || 0) > 0 && !t.depositAccountId)) {
         triggerShortcutNotice('Select a Payment Method for every split tender leg', 'warning');
@@ -497,7 +492,6 @@ export const PosModal: React.FC = () => {
         taxRate: Number(taxRate) || 0,
         isTaxExempt,
         tenderMode,
-        depositToAccountId: depositAccountId ? Number(depositAccountId) : undefined,
         amountTendered: tenderMode === 'cash' ? Number(amountTendered) || totalDue : totalDue,
         referenceNumber: paymentRef.trim() || undefined,
         tenders:
@@ -553,7 +547,6 @@ export const PosModal: React.FC = () => {
     setCart([]);
     setPromoCode('');
     setReferralCode('');
-    setDepositAccountId('');
     setSplitTenders([]);
     setAmountTendered('');
     setPaymentRef('');
@@ -1464,7 +1457,10 @@ export const PosModal: React.FC = () => {
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 gap-2.5 min-[390px]:grid-cols-2 xl:grid-cols-3">
-                        {filteredItems.map(item => (
+                        {filteredItems.map(item => {
+                          const hasCardPicture =
+                            showPosPictures && (Boolean(item.imageUrl) || showMissingPicturePlaceholder);
+                          return (
                             <button
                               key={item.id}
                               type="button"
@@ -1478,22 +1474,42 @@ export const PosModal: React.FC = () => {
                               }
                               className="surface flex min-h-[94px] flex-col justify-between p-3 text-left transition-colors hover:border-brand-500 hover:bg-brand-50/30 focus-visible:outline-2 focus-visible:outline-brand-600 dark:hover:border-brand-400 dark:hover:bg-brand-500/10"
                             >
-                              <span className="min-w-0">
-                                <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
-                                  {item.name}
-                                </span>
-                                <span className="mt-0.5 block truncate font-mono text-2xs text-slate-500 dark:text-slate-400">
-                                  {item.sku} ·{' '}
-                                  {item.availableQty !== null
-                                    ? `${item.availableQty} ${item.unitLabel} in stock`
-                                    : item.itemType.replace(/_/g, ' ')}
+                              {hasCardPicture && posPictureLayout === 'card_banner' && (
+                                <ItemThumbnail
+                                  src={item.imageUrl}
+                                  alt={item.name}
+                                  showPlaceholder={showMissingPicturePlaceholder}
+                                  size="banner"
+                                  className="mb-2"
+                                />
+                              )}
+                              <span className="flex min-w-0 items-start gap-2.5">
+                                {hasCardPicture && posPictureLayout !== 'card_banner' && (
+                                  <ItemThumbnail
+                                    src={item.imageUrl}
+                                    alt={item.name}
+                                    showPlaceholder={showMissingPicturePlaceholder}
+                                    size="md"
+                                  />
+                                )}
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
+                                    {item.name}
+                                  </span>
+                                  <span className="mt-0.5 block truncate font-mono text-2xs text-slate-500 dark:text-slate-400">
+                                    {item.sku} ·{' '}
+                                    {item.availableQty !== null
+                                      ? `${item.availableQty} ${item.unitLabel} in stock`
+                                      : item.itemType.replace(/_/g, ' ')}
+                                  </span>
                                 </span>
                               </span>
                               <span className="mt-2 block font-mono text-sm font-bold tabular-nums text-brand-700 dark:text-brand-300">
                                 {itemPriceLabel(item)}
                               </span>
                             </button>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
 
@@ -1705,10 +1721,10 @@ export const PosModal: React.FC = () => {
                 </div>
               </div>
 
-              {/* Payment Tenders */}
+              {/* Payment Method */}
               <div className="space-y-3">
                 <div className="modal-section-title">
-                  <span>Payment tender</span>
+                  <span>Payment Method</span>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   {(
@@ -1757,23 +1773,6 @@ export const PosModal: React.FC = () => {
 
                 {tenderMode !== 'split' && tenderMode !== 'on_account' && (
                   <>
-                    <div>
-                      <label className="app-label" htmlFor="pos-payment-method">
-                        Payment Method <span className="text-rose-600">*</span>
-                      </label>
-                      <FinancialAccountSelector
-                        id="pos-payment-method"
-                        ariaLabel="Payment Method"
-                        value={depositAccountId}
-                        onChange={setDepositAccountId}
-                        accounts={catalog?.depositAccounts}
-                        includeCategories={['cash', 'bank', 'mobile_money', 'clearing', 'undeposited']}
-                        includeUndeposited
-                        loading={loading && !catalog}
-                        className="app-input"
-                        required
-                      />
-                    </div>
                     {tenderMode === 'cash' ? (
                       <>
                         <div>
@@ -1994,6 +1993,26 @@ export const PosModal: React.FC = () => {
           onClose={() => setVariantPickerItem(null)}
         />
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+          {showPosPictures &&
+            showPicturesInVariantPicker &&
+            (Boolean(variantPickerItem.imageUrl) || showMissingPicturePlaceholder) && (
+              <div className="mb-1 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-white/10 dark:bg-white/[0.03]">
+                <ItemThumbnail
+                  src={variantPickerItem.imageUrl}
+                  alt={variantPickerItem.name}
+                  showPlaceholder={showMissingPicturePlaceholder}
+                  size="md"
+                />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                    {variantPickerItem.name}
+                  </div>
+                  <div className="truncate font-mono text-2xs text-slate-500 dark:text-slate-400">
+                    {variantPickerItem.sku}
+                  </div>
+                </div>
+              </div>
+            )}
           {variantPickerItem.variants.map(v => (
             <button
               key={v.id}

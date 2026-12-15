@@ -136,6 +136,11 @@ export const resolveDocumentCurrency = (
     ),
   );
 
+const extractBranchNameFromNotes = (notes: unknown): string => {
+  const match = clean(notes).match(/\[Branch:\s*([^\]]+)\]/i);
+  return match?.[1]?.trim() || '';
+};
+
 export interface ResolvedRecipientIdentity {
   name: string;
   departmentLabel: string;
@@ -145,12 +150,26 @@ export interface ResolvedRecipientIdentity {
   email: string;
   taxId: string;
   accountCode: string;
+  parentAddress: string;
+  parentPhone: string;
+  branchId: number | null;
+  branchName: string;
+  branchCode: string;
+  branchAddress: string;
+  branchPhone: string;
+  branchAccountCode: string;
+  billToName: string;
+  billToAddress: string;
+  billToPhone: string;
+  branchDepartmentName: string;
+  hasBranchOrDepartment: boolean;
 }
 
 /**
  * Resolve recipient/counterparty identity strictly from recipient fields.
  * Never copies issuer company contact fields when recipient fields are empty.
- * Preserves school parent + department account relationship.
+ * Preserves school parent + department/branch account relationship across both
+ * sub-branch (customer_branches) and departmental customer account models.
  */
 export const resolveRecipientIdentity = (
   data: Record<string, any> | null | undefined,
@@ -168,10 +187,12 @@ export const resolveRecipientIdentity = (
     cp.name,
     billTo.name,
   );
+  const accountRole = firstNonEmpty(d.accountRole, cp.accountRole).toLowerCase();
+  const isDeptRole = accountRole === 'department' || accountRole === 'legacy_sub';
   const departmentName = firstNonEmpty(
     d.departmentName,
     cp.departmentName,
-    d.branchLabel && d.branchLabel !== 'Main' ? d.branchLabel : '',
+    d.subAccountName,
   );
   const departmentCode = firstNonEmpty(d.departmentCode, cp.departmentCode);
   const parentSchoolName = firstNonEmpty(
@@ -179,16 +200,30 @@ export const resolveRecipientIdentity = (
     cp.parentSchoolName,
     d.parentCustomerName,
   );
+  const branchName = firstNonEmpty(
+    d.branchName,
+    cp.branchName,
+    d.billedBranch && d.billedBranch !== 'Main Account' && d.billedBranch !== 'Main'
+      ? d.billedBranch
+      : '',
+    d.branchLabel && d.branchLabel !== 'Main' ? d.branchLabel : '',
+    extractBranchNameFromNotes(d.notes),
+  );
+  const branchCode = firstNonEmpty(d.branchCode, cp.branchCode);
+  const rawBranchId = d.branchId ?? cp.branchId;
+  const branchId =
+    rawBranchId !== undefined &&
+    rawBranchId !== null &&
+    Number.isFinite(Number(rawBranchId)) &&
+    Number(rawBranchId) > 0
+      ? Number(rawBranchId)
+      : null;
 
-  // If this is a departmental account and a parent school exists, keep the
-  // department as the primary billed account and record the parent institution separately.
-  const name = departmentName && departmentName.toLowerCase() !== rawName.toLowerCase()
-    ? rawName
-    : rawName;
+  const name = rawName;
 
   const departmentLabel = departmentCode
     ? `${departmentName || name} (${departmentCode})`
-    : departmentName;
+    : departmentName || branchName;
   const parentSchoolLabel =
     parentSchoolName && parentSchoolName.toLowerCase() !== name.toLowerCase()
       ? parentSchoolName
@@ -230,6 +265,52 @@ export const resolveRecipientIdentity = (
     cp.accountCode,
   );
 
+  const parentAddress = firstNonEmpty(
+    d.parentAddress,
+    d.parentBillingAddress,
+    cp.parentAddress,
+    cp.parentBillingAddress,
+  );
+  const parentPhone = firstNonEmpty(d.parentPhone, cp.parentPhone);
+  const branchAddress = firstNonEmpty(d.branchAddress, cp.branchAddress);
+  const branchPhone = firstNonEmpty(d.branchPhone, cp.branchPhone);
+
+  const deptAccountName = firstNonEmpty(
+    departmentName,
+    parentSchoolName && parentSchoolName.toLowerCase() !== rawName.toLowerCase()
+      ? rawName
+      : isDeptRole
+        ? rawName
+        : '',
+  );
+  const branchDepartmentName =
+    branchName &&
+    deptAccountName &&
+    branchName.toLowerCase() !== deptAccountName.toLowerCase()
+      ? `${deptAccountName} · ${branchName}`
+      : firstNonEmpty(branchName, deptAccountName);
+
+  const hasBranchOrDepartment = Boolean(
+    branchDepartmentName &&
+      (branchName || departmentName || parentSchoolName || isDeptRole),
+  );
+
+  const billToName = firstNonEmpty(parentSchoolName, rawName);
+  const billToAddress =
+    parentSchoolName && parentAddress ? parentAddress : address;
+  const billToPhone =
+    parentSchoolName && parentPhone ? parentPhone : phone;
+
+  const branchAccountCode = hasBranchOrDepartment
+    ? firstNonEmpty(
+        d.branchAccountCode,
+        cp.branchAccountCode,
+        branchCode,
+        departmentCode,
+        accountCode,
+      )
+    : '';
+
   return {
     name,
     departmentLabel,
@@ -239,6 +320,19 @@ export const resolveRecipientIdentity = (
     email,
     taxId,
     accountCode,
+    parentAddress,
+    parentPhone,
+    branchId,
+    branchName,
+    branchCode,
+    branchAddress,
+    branchPhone,
+    branchAccountCode,
+    billToName,
+    billToAddress,
+    billToPhone,
+    branchDepartmentName,
+    hasBranchOrDepartment,
   };
 };
 

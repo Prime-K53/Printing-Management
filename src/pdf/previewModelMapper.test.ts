@@ -191,3 +191,86 @@ describe('payment receipt preview mapping', () => {
     expect((mapped?.data as any).appliedInvoices).toEqual(['INV-9', 'INV-10']);
   });
 });
+
+describe('branch and department identity passthrough', () => {
+  it('preserves branchId, branchName, branchCode, branchAccountCode, parentAddress, and parentPhone across INVOICE, RECEIPT, and POS_RECEIPT', () => {
+    const invoiceModel: DocumentPreviewModel = {
+      kind: 'invoice',
+      id: 88,
+      backendId: 88,
+      title: 'INVOICE',
+      documentNumber: 'INV-BR-088',
+      status: 'open',
+      documentDate: '2026-12-10',
+      currencyCode: 'MWK',
+      company: { name: 'Prime Printing', currency: 'K' },
+      counterparty: {
+        roleLabel: 'Bill To',
+        id: 12,
+        name: 'MANKHAMBA SECONDARY SCHOOL',
+        address: "School's registered address",
+        phone: '+265 999 100 200',
+        parentAddress: "School's registered address",
+        parentPhone: '+265 999 100 200',
+        branchId: 2,
+        branchName: 'Examination Department',
+        branchCode: 'SCH-BR-002',
+        branchAddress: 'Exam Wing Block B',
+        branchPhone: '+265 999 100 202',
+        branchAccountCode: 'SCH-BR-002',
+        accountCode: 'CUST-0012',
+      },
+      lines: [{ description: 'Mock Exam Printing', quantity: 100, rate: 500, amount: 50000 }],
+      totals: { subtotal: 50000, taxRate: 0, taxAmount: 0, total: 50000, amountPaid: 0, balanceDue: 50000 },
+    };
+
+    const mappedInv = mapPreviewModelToPrimeDoc(invoiceModel);
+    expect(mappedInv?.type).toBe('INVOICE');
+    expect((mappedInv?.data as any).branchId).toBe(2);
+    expect((mappedInv?.data as any).branchName).toBe('Examination Department');
+    expect((mappedInv?.data as any).branchCode).toBe('SCH-BR-002');
+    expect((mappedInv?.data as any).branchAddress).toBe('Exam Wing Block B');
+    expect((mappedInv?.data as any).branchPhone).toBe('+265 999 100 202');
+    expect((mappedInv?.data as any).branchAccountCode).toBe('SCH-BR-002');
+    expect((mappedInv?.data as any).parentAddress).toBe("School's registered address");
+    expect((mappedInv?.data as any).parentPhone).toBe('+265 999 100 200');
+    expect(validateDocumentData('INVOICE', mappedInv?.data)).toEqual({ valid: true });
+
+    const mappedReceipt = mapPreviewModelToPrimeDoc(
+      makeReceiptPreviewModel({
+        counterparty: {
+          roleLabel: 'Received From',
+          id: 14,
+          name: 'Science Department',
+          accountRole: 'department',
+          departmentName: 'Science Department',
+          departmentCode: 'SCI-01',
+          parentSchoolName: 'Kabwe National Secondary School',
+          parentAddress: 'Plot 9, Education Rd',
+          branchAccountCode: 'SCI-01',
+        },
+      }),
+    );
+    expect(mappedReceipt?.type).toBe('RECEIPT');
+    expect((mappedReceipt?.data as any).parentSchoolName).toBe('Kabwe National Secondary School');
+    expect((mappedReceipt?.data as any).parentAddress).toBe('Plot 9, Education Rd');
+    expect((mappedReceipt?.data as any).branchAccountCode).toBe('SCI-01');
+    expect(validateDocumentData('RECEIPT', mappedReceipt?.data)).toEqual({ valid: true });
+
+    const posModel = makePosPreviewModel();
+    posModel.counterparty = {
+      roleLabel: 'Customer',
+      id: 12,
+      name: 'MANKHAMBA SECONDARY SCHOOL',
+      branchId: 2,
+      branchName: 'Examination Department',
+      branchCode: 'SCH-BR-002',
+      branchAccountCode: 'SCH-BR-002',
+    };
+    const mappedPos = mapPreviewModelToPrimeDoc(posModel);
+    expect(mappedPos?.type).toBe('POS_RECEIPT');
+    expect((mappedPos?.data as any).branchName).toBe('Examination Department');
+    expect((mappedPos?.data as any).branchAccountCode).toBe('SCH-BR-002');
+    expect(validateDocumentData('POS_RECEIPT', mappedPos?.data)).toEqual({ valid: true });
+  });
+});

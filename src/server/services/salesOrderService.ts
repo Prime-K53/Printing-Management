@@ -814,15 +814,16 @@ export async function completeAndInvoiceSalesOrder(
       );
       const dnIns = await tx.query<{ id: number }>(
         `INSERT INTO delivery_notes (
-           company_id, delivery_number, customer_id, sales_order_id, delivery_address,
+           company_id, delivery_number, customer_id, branch_id, sales_order_id, delivery_address,
            invoice_id, dispatch_date, delivered_at, driver_name, vehicle_reg, recipient_name,
            status, notes, delivery_cost, delivered_by
-         ) VALUES ($1, $2, $3, $4, $5, NULL, $6::DATE, NULL, $7, $8, NULL, 'prepared', $9, 0, NULL)
+         ) VALUES ($1, $2, $3, $4, $5, $6, NULL, $7::DATE, NULL, $8, $9, NULL, 'prepared', $10, 0, NULL)
          RETURNING id`,
         [
           companyId,
           linkedDeliveryNumber,
           Number(so.customer_id),
+          so.branch_id !== null && so.branch_id !== undefined ? Number(so.branch_id) : null,
           salesOrderId,
           so.customer_address || null,
           invoiceDate,
@@ -1020,6 +1021,7 @@ export async function completeAndInvoiceSalesOrder(
 
   const createdInv = await createInvoiceOrSalesReceipt(tx, companyId, actor, {
     customerId: Number(so.customer_id),
+    branchId: so.branch_id !== null && so.branch_id !== undefined ? Number(so.branch_id) : null,
     invoiceDate,
     dueDate,
     currencyCode: so.currency_code || undefined,

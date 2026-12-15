@@ -113,7 +113,7 @@ export async function getPosCatalogAndOrders(tx: Transaction, companyId: number)
       ),
       tx.query<any>(
         `SELECT id, sku, name, item_type, COALESCE(is_stock_managed, FALSE) AS is_stock_managed,
-                description, unit_cost::text, avg_cost::text,
+                description, image_url, unit_cost::text, avg_cost::text,
                 sales_price::text, on_hand::text, COALESCE(reserved_qty, 0)::text AS reserved_qty,
                 usage_unit, is_taxable, income_account_id, barcode
            FROM inventory_items
@@ -319,6 +319,7 @@ export async function getPosCatalogAndOrders(tx: Transaction, companyId: number)
       name: it.name,
       itemType: it.item_type,
       description: it.description || '',
+      imageUrl: it.image_url || null,
       unitCost: Number(it.unit_cost),
       salesPrice: toMoneyNumber(parseDecimal4(it.sales_price)),
       availableQty:

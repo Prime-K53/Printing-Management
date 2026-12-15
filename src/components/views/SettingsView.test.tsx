@@ -233,4 +233,42 @@ describe('Master Settings Centre — taxonomy, ownership registry, and UX', () =
       expect(screen.getByText('Workspace Theme & Interface Preferences')).toBeInTheDocument();
     });
   });
+
+  it('lets admins configure whether item pictures show only on POS and related visual settings', async () => {
+    render(<SettingsView />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Company Legal Identity')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /08\s*Sales & POS/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Item Pictures & POS Visual Catalog')).toBeInTheDocument();
+    });
+
+    const scopeSelect = screen.getByLabelText('Where to Show Item Pictures');
+    expect(scopeSelect).toHaveValue('pos_and_inventory');
+    fireEvent.change(scopeSelect, { target: { value: 'pos_only' } });
+
+    const layoutSelect = screen.getByLabelText('POS Catalog Picture Style');
+    fireEvent.change(layoutSelect, { target: { value: 'card_banner' } });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Save Section Changes/i })).toBeEnabled();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Save Section Changes/i }));
+
+    await waitFor(() => {
+      expect(mockUpdateSection).toHaveBeenCalledWith(
+        'salesPos',
+        expect.objectContaining({
+          itemPictureDisplayMode: 'pos_only',
+          posPictureLayout: 'card_banner',
+          showMissingPicturePlaceholder: false,
+          autoOptimizeItemPictures: true,
+          showPicturesInPosVariantPicker: true,
+        })
+      );
+    });
+  });
 });

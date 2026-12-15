@@ -6,6 +6,7 @@ import { formatUnifiedDocumentNumber } from '../../shared/settingsSchema.ts';
 import { writeAuditLog } from '../audit.ts';
 import { createInvoiceOrSalesReceipt } from './salesService.ts';
 import { resolveAuthoritativeItemCost } from './costingService.ts';
+import { extractBranchNameFromNotes, resolveCustomerBranchId } from './customerService.ts';
 
 /**
  * Versioned quote documents for commercial work.
@@ -48,6 +49,7 @@ export interface QuoteLineInput {
 
 export interface CreateQuoteInput {
   customerId: number;
+  branchId?: number | null;
   title: string;
   validUntil?: string | null;
   notes?: string | null;
@@ -289,6 +291,9 @@ async function loadQuote(tx: Transaction, companyId: number, id: number, forUpda
     id: number;
     quote_number: string;
     customer_id: number;
+    branch_id: number | null;
+    branch_name: string | null;
+    branch_code: string | null;
     title: string;
     status: string;
     current_version: number;
@@ -307,6 +312,9 @@ async function loadQuote(tx: Transaction, companyId: number, id: number, forUpda
     customer_name?: string;
     customer_contact_name?: string | null;
     customer_code?: string | null;
+    account_role?: string | null;
+    department_code?: string | null;
+    parent_school_name?: string | null;
     customer_email?: string | null;
     customer_phone?: string | null;
     customer_billing_address?: string | null;
@@ -318,19 +326,23 @@ async function loadQuote(tx: Transaction, companyId: number, id: number, forUpda
     created_at?: string;
     updated_at?: string;
   }>(
-    `SELECT q.id, q.quote_number, q.customer_id, q.title, q.status, q.current_version,
+    `SELECT q.id, q.quote_number, q.customer_id, q.branch_id, cb.branch_name, cb.branch_code,
+            q.title, q.status, q.current_version,
             q.total::text AS total, q.total_cost::text AS total_cost, q.tax_rate::text AS tax_rate,
             q.valid_until::text AS valid_until, q.notes, q.decided_at::text AS decided_at,
             q.sales_order_id, q.invoice_id, i.invoice_number AS invoice_number,
             q.payment_terms, q.delivery_terms, q.internal_notes,
             c.company_name AS customer_name, c.name AS customer_contact_name,
-            c.customer_code, c.email AS customer_email, c.phone AS customer_phone,
+            c.customer_code, c.account_role, c.department_code, p.company_name AS parent_school_name,
+            c.email AS customer_email, c.phone AS customer_phone,
             c.billing_address AS customer_billing_address, c.shipping_address AS customer_shipping_address,
             c.terms_label AS customer_terms, c.credit_limit::text AS customer_credit_limit,
             c.balance::text AS customer_balance, c.currency_code AS customer_currency,
             q.created_at::text AS created_at, q.updated_at::text AS updated_at
        FROM quotes q
        JOIN customers c ON c.company_id = q.company_id AND c.id = q.customer_id
+       LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+       LEFT JOIN customer_branches cb ON cb.company_id = q.company_id AND cb.id = q.branch_id
        LEFT JOIN invoices i ON i.company_id = q.company_id AND i.id = q.invoice_id
       WHERE q.company_id = $1 AND q.id = $2
       ${forUpdate ? 'FOR UPDATE OF q' : ''}`,
@@ -358,7 +370,9 @@ async function expireOverdueQuotes(tx: Transaction, companyId: number): Promise<
 export async function listQuotes(tx: Transaction, companyId: number, includeCosts = true) {
   await expireOverdueQuotes(tx, companyId);
   const res = await tx.query(
-    `SELECT q.id, q.quote_number, q.customer_id, c.company_name AS customer_name, q.title, q.status,
+    `SELECT q.id, q.quote_number, q.customer_id, q.branch_id, cb.branch_name, cb.branch_code,
+            c.company_name AS customer_name, c.department_code, p.company_name AS parent_school_name,
+            q.title, q.status,
             q.current_version, q.total::text AS total, q.total_cost::text AS total_cost,
             q.tax_rate::text AS tax_rate, q.valid_until::text AS valid_until, q.created_at::text AS created_at,
             q.sales_order_id,
@@ -367,6 +381,8 @@ export async function listQuotes(tx: Transaction, companyId: number, includeCost
             COALESCE(v.has_deposit, false) AS has_deposit
        FROM quotes q
        JOIN customers c ON c.company_id = q.company_id AND c.id = q.customer_id
+       LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+       LEFT JOIN customer_branches cb ON cb.company_id = q.company_id AND cb.id = q.branch_id
        LEFT JOIN LATERAL (
          SELECT
            bool_or(COALESCE((l->>'fulfillmentType') = 'stock', false)) AS has_stock,
@@ -488,6 +504,17 @@ export async function createQuote(
   if (customerRes.rows.length === 0) {
     throw new AccountingError(404, 'Customer not found', 'CUSTOMER_NOT_FOUND');
   }
+  let resolvedBranchId = await resolveCustomerBranchId(tx, companyId, customerId, input.branchId);
+  if (resolvedBranchId == null) {
+    const noteBranch = extractBranchNameFromNotes(input.notes);
+    if (noteBranch) {
+      const bRes = await tx.query<{ id: number }>(
+        `SELECT id FROM customer_branches WHERE company_id = $1 AND customer_id = $2 AND LOWER(branch_name) = LOWER($3) LIMIT 1`,
+        [companyId, customerId, noteBranch]
+      );
+      if (bRes.rows.length > 0) resolvedBranchId = Number(bRes.rows[0].id);
+    }
+  }
 
   const validUntil = input.validUntil ? assertIsoDate(input.validUntil, 'validUntil') : null;
   const taxRate = input.taxRate ?? 0;
@@ -499,10 +526,10 @@ export async function createQuote(
   const quoteNumber = await nextQuoteNumber(tx, companyId);
 
   const ins = await tx.query<{ id: number }>(
-    `INSERT INTO quotes (company_id, quote_number, customer_id, title, status, current_version, total, tax_rate, valid_until, notes, total_cost)
-     VALUES ($1, $2, $3, $4, 'draft', 1, $5::NUMERIC(19,4), $6::NUMERIC(9,6), $7::DATE, $8, $9::NUMERIC(19,4))
+    `INSERT INTO quotes (company_id, quote_number, customer_id, branch_id, title, status, current_version, total, tax_rate, valid_until, notes, total_cost)
+     VALUES ($1, $2, $3, $4, $5, 'draft', 1, $6::NUMERIC(19,4), $7::NUMERIC(9,6), $8::DATE, $9, $10::NUMERIC(19,4))
      RETURNING id`,
-    [companyId, quoteNumber, customerId, title, formatDecimal4(total4), taxRate, validUntil, input.notes?.trim() || null, formatDecimal4(totalCost4)]
+    [companyId, quoteNumber, customerId, resolvedBranchId, title, formatDecimal4(total4), taxRate, validUntil, input.notes?.trim() || null, formatDecimal4(totalCost4)]
   );
   const id = Number(ins.rows[0].id);
 
@@ -763,6 +790,7 @@ export async function convertQuoteToInvoice(
   if (quote.delivery_terms) commercial.push(`Delivery terms: ${quote.delivery_terms}`);
   const result = await createInvoiceOrSalesReceipt(tx, companyId, actor, {
     customerId: Number(quote.customer_id),
+    branchId: quote.branch_id !== null ? Number(quote.branch_id) : null,
     taxRate: quote.tax_rate,
     notes: [`Converted from Quote ${quote.quote_number}`, ...commercial].join(' · '),
     lines,

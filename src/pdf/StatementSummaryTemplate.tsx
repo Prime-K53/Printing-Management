@@ -249,29 +249,66 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
             >
               Statement For
             </Text>
-            <Text style={{ fontSize: 13.5, fontWeight: 'bold', color: monoText(mode, '#0f172a'), lineHeight: 1.25 }}>
-              {data.customerName || recipient.name}
-            </Text>
-            {!!recipient.parentSchoolLabel && (
-              <Text style={{ fontSize: 9.5, color: monoText(mode, '#334155'), marginTop: 2 }}>
-                {recipient.parentSchoolLabel}
-              </Text>
-            )}
-            {!!recipient.departmentLabel &&
-              recipient.departmentLabel.toLowerCase() !== String(data.customerName || '').trim().toLowerCase() && (
-                <Text style={{ fontSize: 9.5, color: monoText(mode, '#475569'), marginTop: 1.5 }}>
-                  Account: {recipient.departmentLabel}
+            {recipient.hasBranchOrDepartment ? (
+              <View>
+                <Text style={{ fontSize: 13, fontWeight: 'bold', color: monoText(mode, '#0f172a'), lineHeight: 1.25 }}>
+                  {recipient.billToName}
                 </Text>
-              )}
-            {!!recipient.accountCode && (
-              <Text style={{ fontSize: 9, color: monoText(mode, '#64748b'), marginTop: 1.5 }}>
-                Account Code: {recipient.accountCode}
-              </Text>
-            )}
-            {!!recipient.address && (
-              <Text style={{ fontSize: 9.5, color: monoText(mode, '#475569'), marginTop: 3, lineHeight: 1.35 }}>
-                {recipient.address}
-              </Text>
+                {!!recipient.billToAddress && (
+                  <Text style={{ fontSize: 9.5, color: monoText(mode, '#475569'), marginTop: 2, lineHeight: 1.35 }}>
+                    {recipient.billToAddress}
+                  </Text>
+                )}
+                <View style={{ marginTop: 6, paddingTop: 5, borderTopWidth: 0.5, borderTopColor: monoLine(mode, '#cbd5e1') }}>
+                  <Text
+                    style={{
+                      fontSize: 7.5,
+                      fontWeight: 'bold',
+                      color: monoText(mode, '#64748b'),
+                      textTransform: 'uppercase',
+                      letterSpacing: 0.8,
+                      marginBottom: 2,
+                    }}
+                  >
+                    Department / Branch
+                  </Text>
+                  <Text style={{ fontSize: 11, fontWeight: 'bold', color: monoText(mode, '#0f172a') }}>
+                    {recipient.branchDepartmentName}
+                  </Text>
+                  {!!recipient.branchAccountCode && (
+                    <Text style={{ fontSize: 9, color: monoText(mode, '#475569'), marginTop: 1.5 }}>
+                      Branch Account: {recipient.branchAccountCode}
+                    </Text>
+                  )}
+                </View>
+              </View>
+            ) : (
+              <>
+                <Text style={{ fontSize: 13.5, fontWeight: 'bold', color: monoText(mode, '#0f172a'), lineHeight: 1.25 }}>
+                  {data.customerName || recipient.name}
+                </Text>
+                {!!recipient.parentSchoolLabel && (
+                  <Text style={{ fontSize: 9.5, color: monoText(mode, '#334155'), marginTop: 2 }}>
+                    {recipient.parentSchoolLabel}
+                  </Text>
+                )}
+                {!!recipient.departmentLabel &&
+                  recipient.departmentLabel.toLowerCase() !== String(data.customerName || '').trim().toLowerCase() && (
+                    <Text style={{ fontSize: 9.5, color: monoText(mode, '#475569'), marginTop: 1.5 }}>
+                      Account: {recipient.departmentLabel}
+                    </Text>
+                  )}
+                {!!recipient.accountCode && (
+                  <Text style={{ fontSize: 9, color: monoText(mode, '#64748b'), marginTop: 1.5 }}>
+                    Account Code: {recipient.accountCode}
+                  </Text>
+                )}
+                {!!recipient.address && (
+                  <Text style={{ fontSize: 9.5, color: monoText(mode, '#475569'), marginTop: 3, lineHeight: 1.35 }}>
+                    {recipient.address}
+                  </Text>
+                )}
+              </>
             )}
             {!!recipient.phone && (
               <Text style={{ fontSize: 9.5, color: monoText(mode, '#475569'), marginTop: 2 }}>

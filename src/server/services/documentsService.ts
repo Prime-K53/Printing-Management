@@ -12,6 +12,65 @@ import {
 } from './salesService.ts';
 import { linkExamPapersToInvoice } from './printingRecordsService.ts';
 import { linkQuickPrintJobToInvoice } from './productionService.ts';
+import { extractBranchNameFromNotes } from './customerService.ts';
+
+async function resolveFallbackBranch(
+  tx: Transaction,
+  companyId: number,
+  customerId: number | null | undefined,
+  existingBranchName: string | null | undefined,
+  existingBranchCode: string | null | undefined,
+  existingBranchAddress: string | null | undefined,
+  existingBranchPhone: string | null | undefined,
+  existingBranchId: number | null | undefined,
+  notesText?: string | null
+) {
+  if (existingBranchName) {
+    return {
+      branchId: existingBranchId ?? undefined,
+      branchName: existingBranchName,
+      branchCode: existingBranchCode ?? undefined,
+      branchAddress: existingBranchAddress ?? undefined,
+      branchPhone: existingBranchPhone ?? undefined,
+    };
+  }
+  const noteName = extractBranchNameFromNotes(notesText);
+  if (!noteName) {
+    return {
+      branchId: existingBranchId ?? undefined,
+      branchName: undefined,
+      branchCode: existingBranchCode ?? undefined,
+      branchAddress: undefined,
+      branchPhone: undefined,
+    };
+  }
+  if (customerId) {
+    const bRes = await tx.query<any>(
+      `SELECT id, branch_name, branch_code, address, phone
+         FROM customer_branches
+        WHERE company_id = $1 AND customer_id = $2 AND LOWER(branch_name) = LOWER($3)
+        LIMIT 1`,
+      [companyId, customerId, noteName]
+    );
+    if (bRes.rows.length > 0) {
+      const b = bRes.rows[0];
+      return {
+        branchId: Number(b.id),
+        branchName: b.branch_name || noteName,
+        branchCode: b.branch_code || undefined,
+        branchAddress: b.address || undefined,
+        branchPhone: b.phone || undefined,
+      };
+    }
+  }
+  return {
+    branchId: existingBranchId ?? undefined,
+    branchName: noteName,
+    branchCode: undefined,
+    branchAddress: undefined,
+    branchPhone: undefined,
+  };
+}
 
 export type UnifiedDocumentKind =
   | 'invoice'
@@ -905,12 +964,16 @@ export async function getDocumentPreviewPayload(
       department_code: string | null;
       company_name: string | null;
       parent_school_name: string | null;
+      parent_billing_address: string | null;
+      parent_phone: string | null;
     }>(
       `SELECT c.email, c.phone, c.billing_address, c.customer_code,
               c.account_role, c.department_code, c.company_name,
-              p.company_name AS parent_school_name
+              p.company_name AS parent_school_name,
+              p.billing_address AS parent_billing_address,
+              p.phone AS parent_phone
          FROM customers c
-         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = c.school_parent_customer_id
+         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
         WHERE c.company_id = $1 AND c.id = $2 LIMIT 1`,
       [companyId, inv.customerId]
     );
@@ -945,7 +1008,15 @@ export async function getDocumentPreviewPayload(
         accountRole: cust?.account_role || undefined,
         departmentName: isDept ? cust?.company_name || inv.customerName : undefined,
         departmentCode: cust?.department_code || undefined,
-        parentSchoolName: cust?.parent_school_name || undefined,
+        parentSchoolName: inv.parentSchoolName || cust?.parent_school_name || undefined,
+        parentAddress: inv.parentBillingAddress || cust?.parent_billing_address || undefined,
+        parentPhone: inv.parentPhone || cust?.parent_phone || undefined,
+        branchId: inv.branchId ?? undefined,
+        branchName: inv.branchName ?? undefined,
+        branchCode: inv.branchCode ?? undefined,
+        branchAddress: inv.branchAddress ?? undefined,
+        branchPhone: inv.branchPhone ?? undefined,
+        branchAccountCode: inv.branchAccountCode || inv.branchCode || cust?.department_code || undefined,
         accountCode: cust?.customer_code || undefined,
         email: cust?.email || '',
         phone: cust?.phone || '',
@@ -979,10 +1050,12 @@ export async function getDocumentPreviewPayload(
     const eRes = await tx.query<any>(
       `SELECT e.*, c.company_name AS customer_name, c.email, c.phone, c.billing_address,
               c.customer_code, c.account_role, c.department_code,
-              p.company_name AS parent_school_name
+              p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
+              cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone
          FROM estimates e
          JOIN customers c ON c.company_id = e.company_id AND c.id = e.customer_id
-         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = c.school_parent_customer_id
+         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+         LEFT JOIN customer_branches cb ON cb.company_id = e.company_id AND cb.id = e.branch_id
         WHERE e.company_id = $1 AND e.id = $2 LIMIT 1`,
       [companyId, id]
     );
@@ -996,6 +1069,7 @@ export async function getDocumentPreviewPayload(
     const totalCostNum = toMoneyNumber(parseDecimal4(e.total_cost || 0));
     const subtotalNum = toMoneyNumber(parseDecimal4(e.subtotal));
     const isDept = e.account_role === 'department' || e.account_role === 'legacy_sub';
+    const branch = await resolveFallbackBranch(tx, companyId, Number(e.customer_id), e.branch_name, e.branch_code, e.branch_address, e.branch_phone, e.branch_id != null ? Number(e.branch_id) : null, e.notes);
     return {
       kind: 'estimate' as const,
       id: Number(e.id),
@@ -1014,6 +1088,10 @@ export async function getDocumentPreviewPayload(
         departmentName: isDept ? e.customer_name : undefined,
         departmentCode: e.department_code || undefined,
         parentSchoolName: e.parent_school_name || undefined,
+        parentAddress: e.parent_billing_address || undefined,
+        parentPhone: e.parent_phone || undefined,
+        ...branch,
+        branchAccountCode: branch.branchCode || e.department_code || undefined,
         accountCode: e.customer_code || undefined,
         email: e.email || '',
         phone: e.phone || '',
@@ -1044,10 +1122,12 @@ export async function getDocumentPreviewPayload(
     const qRes = await tx.query<any>(
       `SELECT q.*, c.company_name AS customer_name, c.email, c.phone, c.billing_address,
               c.customer_code, c.account_role, c.department_code,
-              p.company_name AS parent_school_name
+              p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
+              cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone
          FROM quotes q
          JOIN customers c ON c.company_id = q.company_id AND c.id = q.customer_id
-         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = c.school_parent_customer_id
+         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+         LEFT JOIN customer_branches cb ON cb.company_id = q.company_id AND cb.id = q.branch_id
         WHERE q.company_id = $1 AND q.id = $2 LIMIT 1`,
       [companyId, id]
     );
@@ -1064,6 +1144,7 @@ export async function getDocumentPreviewPayload(
     const totalCostNum = toMoneyNumber(parseDecimal4(q.total_cost || 0));
     const subtotalNum = toMoneyNumber(parseDecimal4(v.subtotal || q.total));
     const isDept = q.account_role === 'department' || q.account_role === 'legacy_sub';
+    const branch = await resolveFallbackBranch(tx, companyId, Number(q.customer_id), q.branch_name, q.branch_code, q.branch_address, q.branch_phone, q.branch_id != null ? Number(q.branch_id) : null, q.notes);
     return {
       kind: 'quote' as const,
       id: Number(q.id),
@@ -1082,6 +1163,10 @@ export async function getDocumentPreviewPayload(
         departmentName: isDept ? q.customer_name : undefined,
         departmentCode: q.department_code || undefined,
         parentSchoolName: q.parent_school_name || undefined,
+        parentAddress: q.parent_billing_address || undefined,
+        parentPhone: q.parent_phone || undefined,
+        ...branch,
+        branchAccountCode: branch.branchCode || q.department_code || undefined,
         accountCode: q.customer_code || undefined,
         email: q.email || '',
         phone: q.phone || '',
@@ -1115,10 +1200,12 @@ export async function getDocumentPreviewPayload(
     const cmRes = await tx.query<any>(
       `SELECT cm.*, c.company_name AS customer_name, c.email, c.phone, c.billing_address,
               c.customer_code, c.account_role, c.department_code,
-              p.company_name AS parent_school_name
+              p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
+              cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone
          FROM credit_memos cm
          JOIN customers c ON c.company_id = cm.company_id AND c.id = cm.customer_id
-         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = c.school_parent_customer_id
+         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+         LEFT JOIN customer_branches cb ON cb.company_id = cm.company_id AND cb.id = cm.branch_id
         WHERE cm.company_id = $1 AND cm.id = $2 LIMIT 1`,
       [companyId, id]
     );
@@ -1130,6 +1217,7 @@ export async function getDocumentPreviewPayload(
       [companyId, id]
     );
     const isDept = cm.account_role === 'department' || cm.account_role === 'legacy_sub';
+    const branch = await resolveFallbackBranch(tx, companyId, Number(cm.customer_id), cm.branch_name, cm.branch_code, cm.branch_address, cm.branch_phone, cm.branch_id != null ? Number(cm.branch_id) : null, cm.memo);
     return {
       kind: 'credit_memo' as const,
       id: Number(cm.id),
@@ -1147,6 +1235,10 @@ export async function getDocumentPreviewPayload(
         departmentName: isDept ? cm.customer_name : undefined,
         departmentCode: cm.department_code || undefined,
         parentSchoolName: cm.parent_school_name || undefined,
+        parentAddress: cm.parent_billing_address || undefined,
+        parentPhone: cm.parent_phone || undefined,
+        ...branch,
+        branchAccountCode: branch.branchCode || cm.department_code || undefined,
         accountCode: cm.customer_code || undefined,
         email: cm.email || '',
         phone: cm.phone || '',
@@ -1176,10 +1268,13 @@ export async function getDocumentPreviewPayload(
       `SELECT p.*, c.company_name AS customer_name, c.email, c.phone, c.billing_address,
               c.customer_code, c.account_role, c.department_code,
               parent_c.company_name AS parent_school_name,
+              parent_c.billing_address AS parent_billing_address, parent_c.phone AS parent_phone,
+              cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone,
               a.name AS deposit_account_name
          FROM payments p
          JOIN customers c ON c.company_id = p.company_id AND c.id = p.customer_id
-         LEFT JOIN customers parent_c ON parent_c.company_id = c.company_id AND parent_c.id = c.school_parent_customer_id
+         LEFT JOIN customers parent_c ON parent_c.company_id = c.company_id AND parent_c.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+         LEFT JOIN customer_branches cb ON cb.company_id = p.company_id AND cb.id = p.branch_id
          LEFT JOIN accounts a ON a.company_id = p.company_id AND a.id = p.deposit_to_account_id
         WHERE p.company_id = $1 AND p.id = $2 LIMIT 1`,
       [companyId, id]
@@ -1187,14 +1282,33 @@ export async function getDocumentPreviewPayload(
     if (pRes.rows.length === 0) throw new AccountingError(404, 'Payment receipt not found', 'NOT_FOUND');
     const p = pRes.rows[0];
     const allocRes = await tx.query<any>(
-      `SELECT pa.amount::text, inv.invoice_number, inv.invoice_date::text
+      `SELECT pa.amount::text, inv.invoice_number, inv.invoice_date::text,
+              inv.branch_id AS inv_branch_id, icb.branch_name AS inv_branch_name,
+              icb.branch_code AS inv_branch_code, icb.address AS inv_branch_address, icb.phone AS inv_branch_phone
          FROM payment_allocations pa
          JOIN invoices inv ON inv.company_id = pa.company_id AND inv.id = pa.invoice_id
+         LEFT JOIN customer_branches icb ON icb.company_id = inv.company_id AND icb.id = inv.branch_id
         WHERE pa.company_id = $1 AND pa.payment_id = $2`,
       [companyId, id]
     );
     const totalAmt = toMoneyNumber(parseDecimal4(p.amount));
     const isDept = p.account_role === 'department' || p.account_role === 'legacy_sub';
+    const allocBranchRows = allocRes.rows.filter(a => a.inv_branch_name);
+    const allocSingleBranch =
+      !p.branch_name && allocBranchRows.length > 0 && new Set(allocBranchRows.map(a => a.inv_branch_name)).size === 1
+        ? allocBranchRows[0]
+        : null;
+    const branch = await resolveFallbackBranch(
+      tx,
+      companyId,
+      Number(p.customer_id),
+      p.branch_name || allocSingleBranch?.inv_branch_name,
+      p.branch_code || allocSingleBranch?.inv_branch_code,
+      p.branch_address || allocSingleBranch?.inv_branch_address,
+      p.branch_phone || allocSingleBranch?.inv_branch_phone,
+      p.branch_id != null ? Number(p.branch_id) : allocSingleBranch?.inv_branch_id != null ? Number(allocSingleBranch.inv_branch_id) : null,
+      p.memo
+    );
     return {
       kind: 'payment_receipt' as const,
       id: Number(p.id),
@@ -1213,6 +1327,10 @@ export async function getDocumentPreviewPayload(
         departmentName: isDept ? p.customer_name : undefined,
         departmentCode: p.department_code || undefined,
         parentSchoolName: p.parent_school_name || undefined,
+        parentAddress: p.parent_billing_address || undefined,
+        parentPhone: p.parent_phone || undefined,
+        ...branch,
+        branchAccountCode: branch.branchCode || p.department_code || undefined,
         accountCode: p.customer_code || undefined,
         email: p.email || '',
         phone: p.phone || '',
@@ -1381,10 +1499,12 @@ export async function getDocumentPreviewPayload(
     const cRes = await tx.query<any>(
       `SELECT pc.*, c.company_name AS school_name, c.email, c.phone, c.billing_address,
               c.customer_code, c.account_role, c.department_code,
-              p.company_name AS parent_school_name
+              p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
+              cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone
          FROM printing_contracts pc
          JOIN customers c ON c.company_id = pc.company_id AND c.id = pc.school_customer_id
-         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = c.school_parent_customer_id
+         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+         LEFT JOIN customer_branches cb ON cb.company_id = pc.company_id AND cb.id = pc.branch_id
         WHERE pc.company_id = $1 AND pc.id = $2 LIMIT 1`,
       [companyId, id]
     );
@@ -1402,6 +1522,7 @@ export async function getDocumentPreviewPayload(
     const remainingBal = toMoneyNumber(parseDecimal4(ctr.remaining_balance));
     const totalCost = mRes.rows.reduce((s, m) => s + toMoneyNumber(parseDecimal4(m.total_cost)), 0);
     const isDept = ctr.account_role === 'department' || ctr.account_role === 'legacy_sub';
+    const branch = await resolveFallbackBranch(tx, companyId, Number(ctr.school_customer_id), ctr.branch_name, ctr.branch_code, ctr.branch_address, ctr.branch_phone, ctr.branch_id != null ? Number(ctr.branch_id) : null, ctr.notes);
     return {
       kind: kind as UnifiedDocumentKind,
       id: Number(ctr.id),
@@ -1420,6 +1541,10 @@ export async function getDocumentPreviewPayload(
         departmentName: isDept ? ctr.school_name : undefined,
         departmentCode: ctr.department_code || undefined,
         parentSchoolName: ctr.parent_school_name || undefined,
+        parentAddress: ctr.parent_billing_address || undefined,
+        parentPhone: ctr.parent_phone || undefined,
+        ...branch,
+        branchAccountCode: branch.branchCode || ctr.department_code || undefined,
         accountCode: ctr.customer_code || undefined,
         email: ctr.email || '',
         phone: ctr.phone || '',
@@ -1473,11 +1598,13 @@ export async function getDocumentPreviewPayload(
     const bRes = await tx.query<any>(
       `SELECT eb.*, c.company_name AS school_name, c.email, c.phone, c.billing_address,
               c.customer_code, c.account_role, c.department_code,
-              p.company_name AS parent_school_name,
+              p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
+              cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone,
               inv.invoice_number
          FROM exam_assessment_batches eb
          JOIN customers c ON c.company_id = eb.company_id AND c.id = eb.school_customer_id
-         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = c.school_parent_customer_id
+         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+         LEFT JOIN customer_branches cb ON cb.company_id = eb.company_id AND cb.id = eb.branch_id
          LEFT JOIN invoices inv ON inv.company_id = eb.company_id AND inv.id = eb.invoice_id
         WHERE eb.company_id = $1 AND eb.id = $2 LIMIT 1`,
       [companyId, id]
@@ -1491,6 +1618,7 @@ export async function getDocumentPreviewPayload(
     const totalRev = toMoneyNumber(parseDecimal4(batch.class_revenue));
     const totalCost = pRes.rows.reduce((s, p) => s + toMoneyNumber(parseDecimal4(p.material_cost)), 0);
     const isDept = batch.account_role === 'department' || batch.account_role === 'legacy_sub';
+    const branch = await resolveFallbackBranch(tx, companyId, Number(batch.school_customer_id), batch.branch_name, batch.branch_code, batch.branch_address, batch.branch_phone, batch.branch_id != null ? Number(batch.branch_id) : null, null);
     return {
       kind: 'exam_batch' as const,
       id: Number(batch.id),
@@ -1508,6 +1636,10 @@ export async function getDocumentPreviewPayload(
         departmentName: isDept ? batch.school_name : undefined,
         departmentCode: batch.department_code || undefined,
         parentSchoolName: batch.parent_school_name || undefined,
+        parentAddress: batch.parent_billing_address || undefined,
+        parentPhone: batch.parent_phone || undefined,
+        ...branch,
+        branchAccountCode: branch.branchCode || batch.department_code || undefined,
         accountCode: batch.customer_code || undefined,
         email: batch.email || '',
         phone: batch.phone || '',
@@ -1561,11 +1693,13 @@ export async function getDocumentPreviewPayload(
       `SELECT pj.*, inv.invoice_number,
               c.email AS cust_email, c.phone AS cust_phone, c.billing_address AS cust_address,
               c.customer_code, c.account_role, c.department_code, c.company_name AS cust_company_name,
-              p.company_name AS parent_school_name
+              p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
+              cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone
          FROM printing_jobs pj
          LEFT JOIN invoices inv ON inv.company_id = pj.company_id AND inv.id = pj.invoice_id
          LEFT JOIN customers c ON c.company_id = pj.company_id AND c.id = pj.customer_id
-         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = c.school_parent_customer_id
+         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+         LEFT JOIN customer_branches cb ON cb.company_id = pj.company_id AND cb.id = COALESCE(pj.branch_id, inv.branch_id)
         WHERE pj.company_id = $1 AND pj.id = $2 LIMIT 1`,
       [companyId, id]
     );
@@ -1574,6 +1708,7 @@ export async function getDocumentPreviewPayload(
     const totalAmt = toMoneyNumber(parseDecimal4(pj.manual_selling_price));
     const totalCost = toMoneyNumber(parseDecimal4(pj.total_cost));
     const isDept = pj.account_role === 'department' || pj.account_role === 'legacy_sub';
+    const branch = await resolveFallbackBranch(tx, companyId, pj.customer_id ? Number(pj.customer_id) : null, pj.branch_name, pj.branch_code, pj.branch_address, pj.branch_phone, pj.branch_id != null ? Number(pj.branch_id) : null, pj.notes);
     return {
       kind: 'printing_job' as const,
       id: Number(pj.id),
@@ -1595,6 +1730,10 @@ export async function getDocumentPreviewPayload(
         departmentName: isDept ? pj.cust_company_name || pj.customer_name : undefined,
         departmentCode: pj.department_code || undefined,
         parentSchoolName: pj.parent_school_name || undefined,
+        parentAddress: pj.parent_billing_address || undefined,
+        parentPhone: pj.parent_phone || undefined,
+        ...branch,
+        branchAccountCode: branch.branchCode || pj.department_code || undefined,
         accountCode: pj.customer_code || undefined,
         email: pj.cust_email || '',
         phone: pj.cust_phone || '',
@@ -1691,9 +1830,14 @@ export async function getDocumentPreviewPayload(
 
   if (kind === 'sales_order') {
     const res = await tx.query<any>(
-      `SELECT so.*, c.company_name AS customer_name, c.email, c.phone, c.billing_address, c.customer_code
+      `SELECT so.*, c.company_name AS customer_name, c.email, c.phone, c.billing_address,
+              c.customer_code, c.account_role, c.department_code,
+              p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
+              cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone
          FROM sales_orders so
          JOIN customers c ON c.company_id = so.company_id AND c.id = so.customer_id
+         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+         LEFT JOIN customer_branches cb ON cb.company_id = so.company_id AND cb.id = so.branch_id
         WHERE so.company_id = $1 AND so.id = $2 LIMIT 1`,
       [companyId, id]
     );
@@ -1704,6 +1848,8 @@ export async function getDocumentPreviewPayload(
          FROM sales_order_lines WHERE company_id = $1 AND sales_order_id = $2 ORDER BY line_order ASC, id ASC`,
       [companyId, id]
     );
+    const isDept = so.account_role === 'department' || so.account_role === 'legacy_sub';
+    const branch = await resolveFallbackBranch(tx, companyId, Number(so.customer_id), so.branch_name, so.branch_code, so.branch_address, so.branch_phone, so.branch_id != null ? Number(so.branch_id) : null, so.notes);
     return {
       kind: 'sales_order' as const,
       id: Number(so.id),
@@ -1718,6 +1864,14 @@ export async function getDocumentPreviewPayload(
         roleLabel: 'Customer',
         id: Number(so.customer_id),
         name: so.customer_name,
+        accountRole: so.account_role || undefined,
+        departmentName: isDept ? so.customer_name : undefined,
+        departmentCode: so.department_code || undefined,
+        parentSchoolName: so.parent_school_name || undefined,
+        parentAddress: so.parent_billing_address || undefined,
+        parentPhone: so.parent_phone || undefined,
+        ...branch,
+        branchAccountCode: branch.branchCode || so.department_code || undefined,
         accountCode: so.customer_code || undefined,
         email: so.email || '',
         phone: so.phone || '',
@@ -1744,15 +1898,19 @@ export async function getDocumentPreviewPayload(
   if (kind === 'delivery_note') {
     const res = await tx.query<any>(
       `SELECT dn.*,
-              c.company_name AS customer_name, c.email, c.phone,
-              COALESCE(NULLIF(dn.delivery_address, ''), NULLIF(c.shipping_address, ''), c.billing_address) AS effective_address,
-              c.customer_code,
+              c.company_name AS customer_name, c.email, c.phone, c.billing_address,
+              COALESCE(NULLIF(dn.delivery_address, ''), NULLIF(cb.address, ''), NULLIF(c.shipping_address, ''), c.billing_address) AS effective_address,
+              c.customer_code, c.account_role, c.department_code,
+              p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
+              cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone,
               inv.invoice_number,
               so.sales_order_number
          FROM delivery_notes dn
          JOIN customers c ON c.company_id = dn.company_id AND c.id = dn.customer_id
+         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
          LEFT JOIN invoices inv ON inv.company_id = dn.company_id AND inv.id = dn.invoice_id
          LEFT JOIN sales_orders so ON so.company_id = dn.company_id AND so.id = dn.sales_order_id
+         LEFT JOIN customer_branches cb ON cb.company_id = dn.company_id AND cb.id = COALESCE(dn.branch_id, inv.branch_id, so.branch_id)
         WHERE dn.company_id = $1 AND dn.id = $2 LIMIT 1`,
       [companyId, id]
     );
@@ -1775,6 +1933,8 @@ export async function getDocumentPreviewPayload(
       ),
     ]);
     const p = proofRes.rows[0] || null;
+    const isDept = dn.account_role === 'department' || dn.account_role === 'legacy_sub';
+    const branch = await resolveFallbackBranch(tx, companyId, Number(dn.customer_id), dn.branch_name, dn.branch_code, dn.branch_address, dn.branch_phone, dn.branch_id != null ? Number(dn.branch_id) : null, dn.notes);
     return {
       kind: 'delivery_note' as const,
       id: Number(dn.id),
@@ -1788,6 +1948,14 @@ export async function getDocumentPreviewPayload(
         roleLabel: 'Deliver To',
         id: Number(dn.customer_id),
         name: dn.customer_name,
+        accountRole: dn.account_role || undefined,
+        departmentName: isDept ? dn.customer_name : undefined,
+        departmentCode: dn.department_code || undefined,
+        parentSchoolName: dn.parent_school_name || undefined,
+        parentAddress: dn.parent_billing_address || undefined,
+        parentPhone: dn.parent_phone || undefined,
+        ...branch,
+        branchAccountCode: branch.branchCode || dn.department_code || undefined,
         accountCode: dn.customer_code || undefined,
         email: dn.email || '',
         phone: dn.phone || '',
@@ -1843,9 +2011,15 @@ export async function getDocumentPreviewPayload(
 
   if (kind === 'pos_receipt') {
     const res = await tx.query<any>(
-      `SELECT p.*, COALESCE(c.company_name, 'Walk-in POS Customer') AS customer_name, c.customer_code
+      `SELECT p.*, COALESCE(c.company_name, 'Walk-in POS Customer') AS customer_name,
+              c.customer_code, c.account_role, c.department_code, c.billing_address, c.phone, c.email,
+              pc.company_name AS parent_school_name, pc.billing_address AS parent_billing_address, pc.phone AS parent_phone,
+              inv.branch_id, cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone
          FROM pos_orders p
          LEFT JOIN customers c ON c.company_id = p.company_id AND c.id = p.customer_id
+         LEFT JOIN customers pc ON pc.company_id = c.company_id AND pc.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+         LEFT JOIN invoices inv ON inv.company_id = p.company_id AND inv.id = p.invoice_id
+         LEFT JOIN customer_branches cb ON cb.company_id = inv.company_id AND cb.id = inv.branch_id
         WHERE p.company_id = $1 AND p.id = $2 LIMIT 1`,
       [companyId, id]
     );
@@ -1856,6 +2030,8 @@ export async function getDocumentPreviewPayload(
          FROM invoice_lines WHERE company_id = $1 AND invoice_id = $2 ORDER BY line_order ASC, id ASC`,
       [companyId, Number(p.invoice_id)]
     );
+    const isDept = p.account_role === 'department' || p.account_role === 'legacy_sub';
+    const branch = await resolveFallbackBranch(tx, companyId, p.customer_id ? Number(p.customer_id) : null, p.branch_name, p.branch_code, p.branch_address, p.branch_phone, p.branch_id != null ? Number(p.branch_id) : null, p.notes);
     return {
       kind: 'pos_receipt' as const,
       id: Number(p.id),
@@ -1867,8 +2043,20 @@ export async function getDocumentPreviewPayload(
       company: companyMeta,
       counterparty: {
         roleLabel: 'Customer',
+        id: p.customer_id ? Number(p.customer_id) : undefined,
         name: p.customer_name,
+        accountRole: p.account_role || undefined,
+        departmentName: isDept ? p.customer_name : undefined,
+        departmentCode: p.department_code || undefined,
+        parentSchoolName: p.parent_school_name || undefined,
+        parentAddress: p.parent_billing_address || undefined,
+        parentPhone: p.parent_phone || undefined,
+        ...branch,
+        branchAccountCode: branch.branchCode || p.department_code || undefined,
         accountCode: p.customer_code || undefined,
+        email: p.email || '',
+        phone: p.phone || '',
+        address: p.billing_address || '',
       },
       lines: lines.rows.map(l => ({
         description: l.description,
@@ -2239,14 +2427,22 @@ export async function getDocumentPreviewPayload(
 
   if (kind === 'work_order' || kind === 'bom') {
     const res = await tx.query<any>(
-      `SELECT wo.*, c.company_name AS customer_name, c.customer_code
+      `SELECT wo.*, c.company_name AS customer_name, c.customer_code, c.account_role, c.department_code,
+              c.billing_address, c.phone, c.email,
+              p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
+              so.branch_id, cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone
          FROM work_orders wo
          LEFT JOIN customers c ON c.company_id = wo.company_id AND c.id = wo.customer_id
+         LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+         LEFT JOIN sales_orders so ON so.company_id = wo.company_id AND so.id = wo.sales_order_id
+         LEFT JOIN customer_branches cb ON cb.company_id = so.company_id AND cb.id = so.branch_id
         WHERE wo.company_id = $1 AND wo.id = $2 LIMIT 1`,
       [companyId, id]
     );
     if (res.rows.length === 0) throw new AccountingError(404, 'Work order not found', 'NOT_FOUND');
     const wo = res.rows[0];
+    const isDept = wo.account_role === 'department' || wo.account_role === 'legacy_sub';
+    const branch = await resolveFallbackBranch(tx, companyId, wo.customer_id ? Number(wo.customer_id) : null, wo.branch_name, wo.branch_code, wo.branch_address, wo.branch_phone, wo.branch_id != null ? Number(wo.branch_id) : null, wo.notes);
     return {
       kind: kind as UnifiedDocumentKind,
       id: Number(wo.id),
@@ -2259,8 +2455,20 @@ export async function getDocumentPreviewPayload(
       company: companyMeta,
       counterparty: {
         roleLabel: 'Customer',
+        id: wo.customer_id ? Number(wo.customer_id) : undefined,
         name: wo.customer_name || `Customer #${wo.customer_id}`,
+        accountRole: wo.account_role || undefined,
+        departmentName: isDept ? wo.customer_name : undefined,
+        departmentCode: wo.department_code || undefined,
+        parentSchoolName: wo.parent_school_name || undefined,
+        parentAddress: wo.parent_billing_address || undefined,
+        parentPhone: wo.parent_phone || undefined,
+        ...branch,
+        branchAccountCode: branch.branchCode || wo.department_code || undefined,
         accountCode: wo.customer_code || undefined,
+        email: wo.email || '',
+        phone: wo.phone || '',
+        address: wo.billing_address || '',
       },
       lines: [
         {

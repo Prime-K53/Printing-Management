@@ -151,6 +151,26 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
 
   const customerDisplayName =
     inv.customerName || customer.companyName || customer.contactName || customer.name || 'Customer';
+  const parentSchoolDisplayName = customer.schoolParentName || null;
+  const branchDepartmentName =
+    inv.branchName ||
+    (parentSchoolDisplayName &&
+    parentSchoolDisplayName.toLowerCase() !== customerDisplayName.toLowerCase()
+      ? customerDisplayName
+      : customer.accountRole === 'department' || customer.accountRole === 'legacy_sub'
+        ? customerDisplayName
+        : null);
+  const billToDisplayName = parentSchoolDisplayName || customerDisplayName;
+  const billToRegisteredAddress =
+    parentSchoolDisplayName && customer.parentBillingAddress
+      ? customer.parentBillingAddress
+      : customer.billingAddress;
+  const branchAccountCode =
+    inv.branchCode ||
+    customer.departmentCode ||
+    (branchDepartmentName ? customer.customerCode : null) ||
+    null;
+  const hasBranchOrDepartment = Boolean(branchDepartmentName);
 
   const totalAmount = toNum(totals.total ?? inv.total);
   const subtotalAmount = toNum(totals.subtotal ?? inv.subtotal);
@@ -390,10 +410,10 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
               onClick={handleGoToCustomer}
               className="font-semibold text-brand-700 hover:underline dark:text-brand-300"
             >
-              {customerDisplayName}
+              {billToDisplayName}
             </button>
-            {customer.departmentCode ? ` · Dept ${customer.departmentCode}` : ''}
-            {customer.schoolParentName ? ` (${customer.schoolParentName})` : ''}
+            {branchDepartmentName ? ` · ${branchDepartmentName}` : ''}
+            {branchAccountCode ? ` (${branchAccountCode})` : ''}
             {` · Created by ${inv.createdByUsername || inv.createdBy || 'System'}`}
             {inv.updatedAt ? ` · Updated ${shortDate(inv.updatedAt)}` : ''}
           </p>
@@ -612,11 +632,11 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
 
             <div className="mt-4 flex items-center gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-xs font-bold text-white shadow-xs">
-                {initialsFor(customerDisplayName)}
+                {initialsFor(billToDisplayName)}
               </div>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
-                  {customerDisplayName}
+                  {billToDisplayName}
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs text-slate-500 dark:text-slate-400">
                   {customer.customerCode && <span className="font-mono">{customer.customerCode}</span>}
@@ -628,6 +648,42 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                 </div>
               </div>
             </div>
+
+            {hasBranchOrDepartment && (
+              <div className="mt-3.5 grid gap-2.5 rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 text-xs dark:border-white/[0.08] dark:bg-white/[0.03] sm:grid-cols-2">
+                <div>
+                  <div className="text-2xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Bill To
+                  </div>
+                  <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                    {billToDisplayName}
+                  </div>
+                  {billToRegisteredAddress && (
+                    <div className="mt-0.5 text-2xs text-slate-600 dark:text-slate-300">
+                      {billToRegisteredAddress}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <div className="text-2xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Department
+                  </div>
+                  <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                    {branchDepartmentName}
+                  </div>
+                  {branchAccountCode && (
+                    <div className="mt-0.5 font-mono text-2xs text-slate-600 dark:text-slate-300">
+                      Branch Account: {branchAccountCode}
+                    </div>
+                  )}
+                  {inv.branchAddress && inv.branchAddress !== billToRegisteredAddress && (
+                    <div className="mt-0.5 text-2xs text-slate-500 dark:text-slate-400">
+                      {inv.branchAddress}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             <dl className="mt-4 grid grid-cols-2 gap-x-3 gap-y-2.5 text-xs">
               <div>
@@ -648,33 +704,18 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
               </div>
               <div className="col-span-2 flex items-center gap-2 text-slate-600 dark:text-slate-300">
                 <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                <span className="font-mono">{customer.phone || 'No phone on file'}</span>
+                <span className="font-mono">{inv.branchPhone || customer.phone || 'No phone on file'}</span>
               </div>
             </dl>
-
-            {(customer.schoolParentCustomerId || customer.departmentCode) && (
-              <div className="mt-3 rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-2xs text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-slate-300">
-                {customer.schoolParentCustomerId && (
-                  <div>
-                    <span className="font-semibold">Parent Account:</span> {customer.schoolParentName || `#${customer.schoolParentCustomerId}`}
-                  </div>
-                )}
-                {customer.departmentCode && (
-                  <div>
-                    <span className="font-semibold">Department:</span> <span className="font-mono">{customer.departmentCode}</span>
-                  </div>
-                )}
-              </div>
-            )}
 
             <div className="mt-4 space-y-2">
               <div className="rounded-lg border border-slate-200/80 bg-slate-50/60 p-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
                 <div className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <MapPin className="h-3 w-3" />
-                  Billing Address
+                  {parentSchoolDisplayName ? 'Registered Parent Address' : 'Billing Address'}
                 </div>
                 <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                  {customer.billingAddress || 'No billing address recorded.'}
+                  {billToRegisteredAddress || 'No billing address recorded.'}
                 </p>
               </div>
               {customer.shippingAddress && (

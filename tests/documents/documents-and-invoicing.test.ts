@@ -505,6 +505,82 @@ async function main() {
 
       return `Generated & GL-verified 4 workflow invoices + idempotent replay; Trial Balance balanced (${tb.json.totalDebit})`;
     });
+
+    // 6. Branch Billing, Invoices List Split Fields, Document Preview & Print Layout
+    await runTest('Branch Billing & Documents', 'Create school branch with code, bill branch, and verify preview + print 2-column header', async () => {
+      const custRes = await adminClient.request('POST', '/api/customers', {
+        body: {
+          customerType: 'school',
+          name: 'MANKHAMBA SECONDARY SCHOOL',
+          companyName: 'MANKHAMBA SECONDARY SCHOOL',
+          billingAddress: "School's registered address",
+          phone: '+265 999 100 200',
+          terms: 'Net 30',
+        },
+      });
+      assert.equal(custRes.status, 201, custRes.text);
+      const schoolCustomerId = Number(custRes.json.customer.id);
+
+      const br1 = await adminClient.request('POST', `/api/customers/${schoolCustomerId}/branches`, {
+        body: { branchName: 'Main Bursar Office' },
+      });
+      assert.equal(br1.status, 201, br1.text);
+      assert.match(String(br1.json.branch.branchCode || ''), /^SCH-BR-\d{3}$/);
+
+      const br2 = await adminClient.request('POST', `/api/customers/${schoolCustomerId}/branches`, {
+        body: {
+          branchName: 'Examination Department',
+          branchCode: 'SCH-BR-002',
+          address: 'Exam Wing Block B',
+        },
+      });
+      assert.equal(br2.status, 201, br2.text);
+      assert.equal(br2.json.branch.branchCode, 'SCH-BR-002');
+      const examBranchId = Number(br2.json.branch.id);
+
+      const invRes = await adminClient.request('POST', '/api/invoices', {
+        body: {
+          customerId: schoolCustomerId,
+          branchId: examBranchId,
+          invoiceDate: '2026-12-12',
+          dueDate: '2027-01-11',
+          terms: 'Net 30',
+          lines: [{ description: 'Term 1 Mock Papers', quantity: 20, rate: 250, unitCost: 100, taxable: false }],
+        },
+      });
+      assert.equal(invRes.status, 201, invRes.text);
+      const branchInvId = Number(invRes.json.invoice.id);
+
+      const listRes = await adminClient.request('GET', '/api/invoices');
+      assert.equal(listRes.status, 200);
+      const invRow = (listRes.json.invoices as any[]).find(i => Number(i.id) === branchInvId);
+      assert.ok(invRow, 'Expected branch invoice in GET /api/invoices');
+      assert.equal(Number(invRow.branchId), examBranchId);
+      assert.equal(invRow.branchName, 'Examination Department');
+      assert.equal(invRow.branchCode, 'SCH-BR-002');
+      assert.equal(invRow.branchAccountCode, 'SCH-BR-002');
+      assert.equal(invRow.customerBillingAddress, "School's registered address");
+
+      const prevRes = await adminClient.request('GET', `/api/documents/preview/invoice/${branchInvId}`);
+      assert.equal(prevRes.status, 200, prevRes.text);
+      const cp = prevRes.json.preview.counterparty;
+      assert.equal(cp.name, 'MANKHAMBA SECONDARY SCHOOL');
+      assert.equal(cp.address, "School's registered address");
+      assert.equal(cp.branchName, 'Examination Department');
+      assert.equal(cp.branchCode, 'SCH-BR-002');
+      assert.equal(cp.branchAccountCode, 'SCH-BR-002');
+
+      const printRes = await adminClient.request('GET', `/api/documents/invoice/${branchInvId}/print`);
+      assert.equal(printRes.status, 200);
+      assert.ok(printRes.text.includes('BILL TO'), 'Expected BILL TO label in print HTML');
+      assert.ok(printRes.text.includes('MANKHAMBA SECONDARY SCHOOL'), 'Expected parent school in print HTML');
+      assert.ok(printRes.text.includes('School&#39;s registered address'), 'Expected escaped parent registered address in print HTML');
+      assert.ok(printRes.text.includes('DEPARTMENT / BRANCH'), 'Expected DEPARTMENT / BRANCH label in print HTML');
+      assert.ok(printRes.text.includes('Examination Department'), 'Expected branch name in print HTML');
+      assert.ok(printRes.text.includes('Branch Account: SCH-BR-002'), 'Expected Branch Account code in print HTML');
+
+      return `Branch ${br2.json.branch.branchCode} billed on invoice #${branchInvId} and verified in list, preview, and print`;
+    });
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     await db.close();

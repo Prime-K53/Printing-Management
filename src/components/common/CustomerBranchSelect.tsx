@@ -143,14 +143,21 @@ export const CustomerBranchSelect: React.FC<CustomerBranchSelectProps> = ({
         {branches.map(branch => (
           <option key={branch.id} value={String(branch.id)}>
             {branch.branchName}
-            {branch.isBillingDefault ? ' (Billing default)' : ''}
-            {branch.address ? ` — ${branch.address}` : ''}
+            {branch.branchCode ? ` (${branch.branchCode})` : ''}
+            {branch.isBillingDefault ? ' — Billing default' : ''}
+            {branch.address ? ` · ${branch.address}` : ''}
           </option>
         ))}
       </select>
-      {selected && (selected.address || selected.phone) && (
+      {selected && (selected.branchCode || selected.address || selected.phone) && (
         <p className="mt-1 truncate text-2xs text-slate-500 dark:text-slate-400">
-          {[selected.address, selected.phone].filter(Boolean).join(' · ')}
+          {[
+            selected.branchCode ? `Branch Account: ${selected.branchCode}` : null,
+            selected.address,
+            selected.phone,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </p>
       )}
     </div>

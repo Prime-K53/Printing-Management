@@ -9,6 +9,7 @@ import {
   mapApiPreviewToModel,
   mapLocalInvoiceToPreviewModel,
 } from '../../types/documents';
+import { resolveRecipientIdentity } from '../../pdf/documentIdentity';
 import { formatCurrency } from '../../utils/currency';
 import {
   Printer,
@@ -54,6 +55,44 @@ function buildPrintableHtmlDocument(
     )
     .join('');
 
+  const recipient = resolveRecipientIdentity(doc as any);
+  const showBranchColumns = !isVendorDoc && recipient.hasBranchOrDepartment;
+  const distinctBranchAddress =
+    recipient.branchAddress &&
+    recipient.branchAddress.toLowerCase() !== recipient.billToAddress.toLowerCase()
+      ? recipient.branchAddress
+      : '';
+  const distinctBranchPhone =
+    recipient.branchPhone && recipient.branchPhone !== recipient.billToPhone
+      ? recipient.branchPhone
+      : '';
+  const counterpartyBlockHtml = showBranchColumns
+    ? `<div style="display:flex;justify-content:space-between;gap:24px;margin-bottom:16px;">
+    <div style="flex:1;">
+      <div style="font-size:10px;text-transform:uppercase;color:#64748b;font-weight:bold;letter-spacing:0.6px;">BILL TO</div>
+      <div style="font-size:14px;font-weight:bold;margin-top:2px;">${escapeHtml(recipient.billToName)}</div>
+      ${recipient.billToAddress ? `<div style="color:#475569;margin-top:2px;">${escapeHtml(recipient.billToAddress)}</div>` : ''}
+      ${recipient.billToPhone ? `<div style="color:#475569;margin-top:2px;">${escapeHtml(recipient.billToPhone)}</div>` : ''}
+    </div>
+    <div style="flex:1;">
+      <div style="font-size:10px;text-transform:uppercase;color:#64748b;font-weight:bold;letter-spacing:0.6px;">DEPARTMENT / BRANCH</div>
+      <div style="font-size:14px;font-weight:bold;margin-top:2px;">${escapeHtml(recipient.branchDepartmentName)}</div>
+      ${recipient.branchAccountCode ? `<div style="color:#475569;margin-top:2px;">Branch Account: ${escapeHtml(recipient.branchAccountCode)}</div>` : ''}
+      ${distinctBranchAddress ? `<div style="color:#475569;margin-top:2px;">${escapeHtml(distinctBranchAddress)}</div>` : ''}
+      ${distinctBranchPhone ? `<div style="color:#475569;margin-top:2px;">${escapeHtml(distinctBranchPhone)}</div>` : ''}
+    </div>
+  </div>`
+    : `<div style="margin-bottom:16px;">
+    <div style="font-size:10px;text-transform:uppercase;color:#64748b;font-weight:bold;">${escapeHtml(doc.counterparty.roleLabel)}</div>
+    ${isVendorDoc && doc.counterparty.parentSchoolName && doc.counterparty.parentSchoolName.toLowerCase() !== doc.counterparty.name.toLowerCase() ? `<div style="font-size:11px;color:#475569;font-weight:600;margin-top:2px;">Institution: ${escapeHtml(doc.counterparty.parentSchoolName)}</div>` : ''}
+    <div style="font-size:14px;font-weight:bold;margin-top:2px;">${escapeHtml(doc.counterparty.name)}</div>
+    ${isVendorDoc && doc.counterparty.departmentName ? `<div style="font-size:11px;color:#1e3a8a;font-weight:600;">Department / Account: ${escapeHtml(doc.counterparty.departmentName)}${doc.counterparty.departmentCode ? ` (${escapeHtml(doc.counterparty.departmentCode)})` : ''}</div>` : ''}
+    ${isVendorDoc && doc.counterparty.accountCode ? `<div style="font-size:11px;color:#475569;font-family:monospace;">Account #: ${escapeHtml(doc.counterparty.accountCode)}</div>` : ''}
+    ${doc.counterparty.address ? `<div style="color:#475569;">${escapeHtml(doc.counterparty.address)}</div>` : ''}
+    ${isVendorDoc ? (doc.counterparty.email || doc.counterparty.phone ? `<div style="color:#475569;">${escapeHtml(doc.counterparty.email || '')} ${escapeHtml(doc.counterparty.phone || '')}</div>` : '') : (doc.counterparty.phone ? `<div style="color:#475569;">${escapeHtml(doc.counterparty.phone)}</div>` : '')}
+    ${isVendorDoc && doc.counterparty.taxId ? `<div style="font-size:11px;color:#475569;font-family:monospace;">Tax ID / TPIN: ${escapeHtml(doc.counterparty.taxId)}</div>` : ''}
+  </div>`;
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -86,16 +125,7 @@ function buildPrintableHtmlDocument(
       <div style="color:#475569;text-transform:uppercase;">Status: ${escapeHtml(doc.status)}</div>
     </div>
   </div>
-  <div style="margin-bottom:16px;">
-    <div style="font-size:10px;text-transform:uppercase;color:#64748b;font-weight:bold;">${escapeHtml(doc.counterparty.roleLabel)}</div>
-    ${isVendorDoc && doc.counterparty.parentSchoolName && doc.counterparty.parentSchoolName.toLowerCase() !== doc.counterparty.name.toLowerCase() ? `<div style="font-size:11px;color:#475569;font-weight:600;margin-top:2px;">Institution: ${escapeHtml(doc.counterparty.parentSchoolName)}</div>` : ''}
-    <div style="font-size:14px;font-weight:bold;margin-top:2px;">${escapeHtml(doc.counterparty.name)}</div>
-    ${isVendorDoc && doc.counterparty.departmentName ? `<div style="font-size:11px;color:#1e3a8a;font-weight:600;">Department / Account: ${escapeHtml(doc.counterparty.departmentName)}${doc.counterparty.departmentCode ? ` (${escapeHtml(doc.counterparty.departmentCode)})` : ''}</div>` : ''}
-    ${isVendorDoc && doc.counterparty.accountCode ? `<div style="font-size:11px;color:#475569;font-family:monospace;">Account #: ${escapeHtml(doc.counterparty.accountCode)}</div>` : ''}
-    ${doc.counterparty.address ? `<div style="color:#475569;">${escapeHtml(doc.counterparty.address)}</div>` : ''}
-    ${isVendorDoc ? (doc.counterparty.email || doc.counterparty.phone ? `<div style="color:#475569;">${escapeHtml(doc.counterparty.email || '')} ${escapeHtml(doc.counterparty.phone || '')}</div>` : '') : (doc.counterparty.phone ? `<div style="color:#475569;">${escapeHtml(doc.counterparty.phone)}</div>` : '')}
-    ${isVendorDoc && doc.counterparty.taxId ? `<div style="font-size:11px;color:#475569;font-family:monospace;">Tax ID / TPIN: ${escapeHtml(doc.counterparty.taxId)}</div>` : ''}
-  </div>
+  ${counterpartyBlockHtml}
   <table>
     <thead>
       <tr>
@@ -274,6 +304,8 @@ export const DocumentPreviewModal: React.FC = () => {
 
   const currency = normalizeDocCurrencyLabel(previewDocument.company.currency || companyProfile.currency || 'K');
   const isVendorDoc = previewDocument.kind === 'bill' || previewDocument.kind === 'purchase_order';
+  const recipientIdentity = resolveRecipientIdentity(previewDocument as any);
+  const showBranchColumns = !isVendorDoc && recipientIdentity.hasBranchOrDepartment;
   const companyDisplayName =
     activeCompany?.name || previewDocument.company.name || companyProfile.name;
 
@@ -790,75 +822,138 @@ export const DocumentPreviewModal: React.FC = () => {
           </div>
 
           {/* Counterparty & Terms Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            <div>
-              <div className="text-2xs font-bold uppercase tracking-wider text-slate-400">
-                {previewDocument.counterparty.roleLabel}
+          {showBranchColumns ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                <div>
+                  <div className="text-2xs font-bold uppercase tracking-wider text-slate-400">
+                    BILL TO
+                  </div>
+                  <div className="font-bold text-body text-slate-900 mt-0.5">
+                    {recipientIdentity.billToName}
+                  </div>
+                  {recipientIdentity.billToAddress && (
+                    <div className="text-slate-600 mt-0.5">{recipientIdentity.billToAddress}</div>
+                  )}
+                  {recipientIdentity.billToPhone && (
+                    <div className="text-slate-500 mt-0.5">{recipientIdentity.billToPhone}</div>
+                  )}
+                </div>
+                <div>
+                  <div className="text-2xs font-bold uppercase tracking-wider text-slate-400">
+                    DEPARTMENT / BRANCH
+                  </div>
+                  <div className="font-bold text-body text-slate-900 mt-0.5">
+                    {recipientIdentity.branchDepartmentName}
+                  </div>
+                  {recipientIdentity.branchAccountCode && (
+                    <div className="text-slate-600 mt-0.5">
+                      Branch Account: {recipientIdentity.branchAccountCode}
+                    </div>
+                  )}
+                  {recipientIdentity.branchAddress &&
+                    recipientIdentity.branchAddress.toLowerCase() !==
+                      recipientIdentity.billToAddress.toLowerCase() && (
+                      <div className="text-slate-500 mt-0.5">
+                        {recipientIdentity.branchAddress}
+                      </div>
+                    )}
+                  {recipientIdentity.branchPhone &&
+                    recipientIdentity.branchPhone !== recipientIdentity.billToPhone && (
+                      <div className="text-slate-500 mt-0.5">{recipientIdentity.branchPhone}</div>
+                    )}
+                </div>
               </div>
-              {isVendorDoc &&
-                previewDocument.counterparty.parentSchoolName &&
-                previewDocument.counterparty.parentSchoolName.toLowerCase() !==
-                  previewDocument.counterparty.name.toLowerCase() && (
-                  <div className="text-2xs font-semibold text-slate-600 mt-0.5">
-                    Institution: {previewDocument.counterparty.parentSchoolName}
+              <div className="flex flex-wrap items-center gap-6 pt-2 border-t border-slate-100">
+                {previewDocument.terms && (
+                  <div>
+                    <span className="text-2xs font-bold uppercase tracking-wider text-slate-400 mr-2">
+                      Terms:
+                    </span>
+                    <span className="font-semibold text-slate-800">{previewDocument.terms}</span>
                   </div>
                 )}
-              <div className="font-bold text-body text-slate-900 mt-0.5">
-                {previewDocument.counterparty.name}
-              </div>
-              {isVendorDoc && previewDocument.counterparty.departmentName && (
-                <div className="text-2xs font-semibold text-brand-800 mt-0.5">
-                  Department / Account: {previewDocument.counterparty.departmentName}
-                  {previewDocument.counterparty.departmentCode
-                    ? ` (${previewDocument.counterparty.departmentCode})`
-                    : ''}
-                </div>
-              )}
-              {isVendorDoc && previewDocument.counterparty.accountCode && (
-                <div className="text-2xs font-mono text-slate-500 mt-0.5">
-                  Account #: {previewDocument.counterparty.accountCode}
-                </div>
-              )}
-              {previewDocument.counterparty.address && (
-                <div className="text-slate-600 mt-0.5">{previewDocument.counterparty.address}</div>
-              )}
-              {(isVendorDoc
-                ? Boolean(previewDocument.counterparty.email || previewDocument.counterparty.phone)
-                : Boolean(previewDocument.counterparty.phone)) && (
-                <div className="text-slate-500 mt-0.5">
-                  {isVendorDoc ? previewDocument.counterparty.email : ''}
-                  {isVendorDoc && previewDocument.counterparty.email && previewDocument.counterparty.phone
-                    ? ' · '
-                    : ''}
-                  {previewDocument.counterparty.phone}
-                </div>
-              )}
-              {isVendorDoc && previewDocument.counterparty.taxId && (
-                <div className="text-2xs font-mono text-slate-500 mt-0.5">
-                  Tax ID / TPIN: {previewDocument.counterparty.taxId}
-                </div>
-              )}
-            </div>
-
-            <div className="sm:text-right space-y-1">
-              {previewDocument.terms && (
                 <div>
                   <span className="text-2xs font-bold uppercase tracking-wider text-slate-400 mr-2">
-                    Terms:
+                    Currency:
                   </span>
-                  <span className="font-semibold text-slate-800">{previewDocument.terms}</span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    {normalizeDocCurrencyLabel(previewDocument.currencyCode)}
+                  </span>
                 </div>
-              )}
-              <div>
-                <span className="text-2xs font-bold uppercase tracking-wider text-slate-400 mr-2">
-                  Currency:
-                </span>
-                <span className="font-mono font-semibold text-slate-800">
-                  {normalizeDocCurrencyLabel(previewDocument.currencyCode)}
-                </span>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+              <div>
+                <div className="text-2xs font-bold uppercase tracking-wider text-slate-400">
+                  {previewDocument.counterparty.roleLabel}
+                </div>
+                {isVendorDoc &&
+                  previewDocument.counterparty.parentSchoolName &&
+                  previewDocument.counterparty.parentSchoolName.toLowerCase() !==
+                    previewDocument.counterparty.name.toLowerCase() && (
+                    <div className="text-2xs font-semibold text-slate-600 mt-0.5">
+                      Institution: {previewDocument.counterparty.parentSchoolName}
+                    </div>
+                  )}
+                <div className="font-bold text-body text-slate-900 mt-0.5">
+                  {previewDocument.counterparty.name}
+                </div>
+                {isVendorDoc && previewDocument.counterparty.departmentName && (
+                  <div className="text-2xs font-semibold text-brand-800 mt-0.5">
+                    Department / Account: {previewDocument.counterparty.departmentName}
+                    {previewDocument.counterparty.departmentCode
+                      ? ` (${previewDocument.counterparty.departmentCode})`
+                      : ''}
+                  </div>
+                )}
+                {isVendorDoc && previewDocument.counterparty.accountCode && (
+                  <div className="text-2xs font-mono text-slate-500 mt-0.5">
+                    Account #: {previewDocument.counterparty.accountCode}
+                  </div>
+                )}
+                {previewDocument.counterparty.address && (
+                  <div className="text-slate-600 mt-0.5">{previewDocument.counterparty.address}</div>
+                )}
+                {(isVendorDoc
+                  ? Boolean(previewDocument.counterparty.email || previewDocument.counterparty.phone)
+                  : Boolean(previewDocument.counterparty.phone)) && (
+                  <div className="text-slate-500 mt-0.5">
+                    {isVendorDoc ? previewDocument.counterparty.email : ''}
+                    {isVendorDoc && previewDocument.counterparty.email && previewDocument.counterparty.phone
+                      ? ' · '
+                      : ''}
+                    {previewDocument.counterparty.phone}
+                  </div>
+                )}
+                {isVendorDoc && previewDocument.counterparty.taxId && (
+                  <div className="text-2xs font-mono text-slate-500 mt-0.5">
+                    Tax ID / TPIN: {previewDocument.counterparty.taxId}
+                  </div>
+                )}
+              </div>
+
+              <div className="sm:text-right space-y-1">
+                {previewDocument.terms && (
+                  <div>
+                    <span className="text-2xs font-bold uppercase tracking-wider text-slate-400 mr-2">
+                      Terms:
+                    </span>
+                    <span className="font-semibold text-slate-800">{previewDocument.terms}</span>
+                  </div>
+                )}
+                <div>
+                  <span className="text-2xs font-bold uppercase tracking-wider text-slate-400 mr-2">
+                    Currency:
+                  </span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    {normalizeDocCurrencyLabel(previewDocument.currencyCode)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Attachment / Stored File Viewer */}
           {previewDocument.kind === 'attachment' && previewDocument.fileMeta && (

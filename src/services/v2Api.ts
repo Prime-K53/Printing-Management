@@ -1211,6 +1211,7 @@ export interface CustomerBranch {
   id: number;
   companyId: number;
   customerId: number;
+  branchCode?: string | null;
   branchName: string;
   address: string | null;
   phone: string | null;

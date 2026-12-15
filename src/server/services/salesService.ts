@@ -1,6 +1,7 @@
 import { Transaction } from '@electric-sql/pglite';
 import { writeAuditLog } from '../audit.ts';
 import { queueMessage } from './communicationsService.ts';
+import { extractBranchNameFromNotes, resolveCustomerBranchId } from './customerService.ts';
 import {
   AccountingError,
   ActorContext,
@@ -88,6 +89,12 @@ export async function listCustomers(tx: Transaction, companyId: number, includeI
   const res = await tx.query<{
     id: number;
     parent_customer_id: number | null;
+    school_parent_customer_id: number | null;
+    account_role: string | null;
+    department_code: string | null;
+    parent_school_name: string | null;
+    parent_billing_address: string | null;
+    parent_phone: string | null;
     customer_type: string;
     name: string;
     company_name: string;
@@ -109,7 +116,9 @@ export async function listCustomers(tx: Transaction, companyId: number, includeI
     tax_exemption_valid: boolean;
     tax_exemption_expiry: string | null;
   }>(
-    `SELECT c.id, c.parent_customer_id, c.customer_type, c.name, c.company_name, c.email, c.phone,
+    `SELECT c.id, c.parent_customer_id, c.school_parent_customer_id, c.account_role, c.department_code,
+            p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
+            c.customer_type, c.name, c.company_name, c.email, c.phone,
             c.billing_address, c.shipping_address, c.payment_term_id, c.terms_label,
             c.credit_limit::text, c.balance::text, c.is_tax_exempt, c.notes, c.is_active,
             c.customer_code, c.customer_status, c.currency_code, c.opening_balance_invoice_id,
@@ -125,6 +134,7 @@ export async function listCustomers(tx: Transaction, companyId: number, includeI
                  AND rp.is_active = TRUE AND rp.expires_at >= CURRENT_DATE
             ) AS tax_exemption_expiry
        FROM customers c
+       LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
       WHERE c.company_id = $1 ${includeInactive ? '' : 'AND c.is_active = TRUE'}
       ORDER BY LOWER(c.company_name) ASC, c.id ASC`,
     [companyId]
@@ -132,6 +142,12 @@ export async function listCustomers(tx: Transaction, companyId: number, includeI
   return res.rows.map(r => ({
     id: Number(r.id),
     parentCustomerId: r.parent_customer_id !== null ? Number(r.parent_customer_id) : null,
+    schoolParentCustomerId: r.school_parent_customer_id !== null ? Number(r.school_parent_customer_id) : null,
+    accountRole: r.account_role || 'standalone',
+    departmentCode: r.department_code || null,
+    parentSchoolName: r.parent_school_name || null,
+    parentBillingAddress: r.parent_billing_address || null,
+    parentPhone: r.parent_phone || null,
     customerType: r.customer_type,
     name: r.name,
     companyName: r.company_name,
@@ -866,6 +882,7 @@ export interface InvoiceLineInput {
 
 export interface CreateInvoiceInput {
   customerId: number;
+  branchId?: number | null;
   invoiceNumber?: string | null;
   invoiceDate?: string | null;
   dueDate?: string | null;
@@ -1259,8 +1276,13 @@ export async function listInvoices(
   }
 
   const res = await tx.query<any>(
-    `SELECT i.id, i.company_id, i.invoice_number, i.customer_id, c.company_name AS customer_name,
-            c.name AS customer_contact, i.invoice_date::text, i.due_date::text,
+    `SELECT i.id, i.company_id, i.invoice_number, i.customer_id, i.branch_id,
+            c.company_name AS customer_name, c.name AS customer_contact,
+            c.customer_code, c.account_role, c.department_code,
+            c.billing_address AS customer_billing_address, c.phone AS customer_phone,
+            p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
+            cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone,
+            i.invoice_date::text, i.due_date::text,
             i.terms_label, i.po_number, i.status, i.is_sales_receipt, i.is_tax_exempt,
             i.currency_code, i.exchange_rate::text, i.foreign_total::text, i.foreign_balance_due::text,
             i.subtotal::text, i.tax_rate::text, i.tax_amount::text, i.total::text,
@@ -1273,6 +1295,8 @@ export async function listInvoices(
             i.created_at::text
        FROM invoices i
        JOIN customers c ON c.company_id = i.company_id AND c.id = i.customer_id
+       LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+       LEFT JOIN customer_branches cb ON cb.company_id = i.company_id AND cb.id = i.branch_id
       WHERE ${conds.join(' AND ')}
       ORDER BY i.invoice_date DESC, i.id DESC`,
     params
@@ -1280,6 +1304,31 @@ export async function listInvoices(
 
   if (res.rows.length === 0) return [];
   const ids = res.rows.map(r => Number(r.id));
+
+  // Fallback branch lookup when historical rows carry [Branch: Name] in notes without branch_id
+  const missingBranchCustIds = Array.from(
+    new Set(
+      res.rows
+        .filter(r => r.branch_id == null && extractBranchNameFromNotes(r.notes))
+        .map(r => Number(r.customer_id))
+    )
+  );
+  const fallbackBranchesByCustAndName = new Map<string, any>();
+  if (missingBranchCustIds.length > 0) {
+    const fbRes = await tx.query<any>(
+      `SELECT id, customer_id, branch_name, branch_code, address, phone
+         FROM customer_branches
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])`,
+      [companyId, missingBranchCustIds]
+    );
+    for (const b of fbRes.rows) {
+      fallbackBranchesByCustAndName.set(
+        `${Number(b.customer_id)}:${String(b.branch_name || '').trim().toLowerCase()}`,
+        b
+      );
+    }
+  }
+
   const linesRes = await tx.query<any>(
     `SELECT id, invoice_id, line_order, item_id, variant_id, variant_name, description,
             quantity::text, rate::text, amount::text, unit_cost::text, total_cost::text, taxable, class_id
@@ -1310,56 +1359,87 @@ export async function listInvoices(
     linesByInv.set(invId, list);
   }
 
-  return res.rows.map(r => ({
-    id: Number(r.id),
-    company_id: Number(r.company_id),
-    invoice_number: r.invoice_number,
-    invoiceNumber: r.invoice_number,
-    customer_id: Number(r.customer_id),
-    customerId: Number(r.customer_id),
-    customer_name: r.customer_name,
-    customerName: r.customer_name,
-    invoice_date: r.invoice_date,
-    date: r.invoice_date,
-    due_date: r.due_date,
-    dueDate: r.due_date,
-    terms: r.terms_label,
-    poNumber: r.po_number,
-    status: r.status,
-    isSalesReceipt: Boolean(r.is_sales_receipt),
-    isTaxExempt: Boolean(r.is_tax_exempt),
-    currencyCode: r.currency_code,
-    exchangeRate: Number(r.exchange_rate),
-    foreignTotal: toMoneyNumber(parseDecimal4(r.foreign_total)),
-    foreignBalanceDue: toMoneyNumber(parseDecimal4(r.foreign_balance_due)),
-    subtotal: r.subtotal,
-    subtotalNum: toMoneyNumber(parseDecimal4(r.subtotal)),
-    tax_amount: r.tax_amount,
-    taxRate: Number(r.tax_rate),
-    taxAmountNum: toMoneyNumber(parseDecimal4(r.tax_amount)),
-    total: r.total,
-    totalNum: toMoneyNumber(parseDecimal4(r.total)),
-    total_cost: r.total_cost,
-    totalCostNum: toMoneyNumber(parseDecimal4(r.total_cost)),
-    gross_profit: r.gross_profit,
-    grossProfitNum: toMoneyNumber(parseDecimal4(r.gross_profit)),
-    amountPaid: toMoneyNumber(parseDecimal4(r.amount_paid)),
-    amountPaidNum: toMoneyNumber(parseDecimal4(r.amount_paid)),
-    balance_due: r.balance_due,
-    balanceDue: toMoneyNumber(parseDecimal4(r.balance_due)),
-    balanceDueNum: toMoneyNumber(parseDecimal4(r.balance_due)),
-    depositAppliedAmount: toMoneyNumber(parseDecimal4(r.deposit_applied_amount)),
-    writeOffAmount: toMoneyNumber(parseDecimal4(r.write_off_amount)),
-    writeOffReason: r.write_off_reason || null,
-    writeOffJournalId: r.write_off_journal_id !== null ? Number(r.write_off_journal_id) : null,
-    disputedAt: r.disputed_at || null,
-    disputeReason: r.dispute_reason || null,
-    journalTxnId: r.journal_txn_id !== null ? Number(r.journal_txn_id) : null,
-    depositToAccountId: r.deposit_to_account_id !== null ? Number(r.deposit_to_account_id) : null,
-    sourceEstimateId: r.source_estimate_id !== null ? Number(r.source_estimate_id) : null,
-    notes: r.notes || '',
-    lines: linesByInv.get(Number(r.id)) ?? [],
-  }));
+  return res.rows.map(r => {
+    const noteBranchName = r.branch_name ? null : extractBranchNameFromNotes(r.notes);
+    const fbBranch =
+      !r.branch_name && noteBranchName
+        ? fallbackBranchesByCustAndName.get(`${Number(r.customer_id)}:${noteBranchName.toLowerCase()}`)
+        : null;
+    const branchId = r.branch_id !== null ? Number(r.branch_id) : fbBranch ? Number(fbBranch.id) : null;
+    const branchName = r.branch_name || fbBranch?.branch_name || noteBranchName || null;
+    const branchCode = r.branch_code || fbBranch?.branch_code || null;
+    const branchAddress = r.branch_address || fbBranch?.address || null;
+    const branchPhone = r.branch_phone || fbBranch?.phone || null;
+    const isDept = r.account_role === 'department' || r.account_role === 'legacy_sub';
+    const departmentName = isDept ? r.customer_name : null;
+    const departmentCode = r.department_code || null;
+
+    return {
+      id: Number(r.id),
+      company_id: Number(r.company_id),
+      invoice_number: r.invoice_number,
+      invoiceNumber: r.invoice_number,
+      customer_id: Number(r.customer_id),
+      customerId: Number(r.customer_id),
+      customer_name: r.customer_name,
+      customerName: r.customer_name,
+      customerCode: r.customer_code || null,
+      accountRole: r.account_role || null,
+      parentSchoolName: r.parent_school_name || null,
+      parentBillingAddress: r.parent_billing_address || null,
+      parentPhone: r.parent_phone || null,
+      customerBillingAddress: r.customer_billing_address || null,
+      customerPhone: r.customer_phone || null,
+      departmentName,
+      departmentCode,
+      branchId,
+      branchName,
+      branchCode,
+      branchAddress,
+      branchPhone,
+      branchAccountCode: branchCode || departmentCode || (isDept ? r.customer_code : null) || null,
+      invoice_date: r.invoice_date,
+      date: r.invoice_date,
+      due_date: r.due_date,
+      dueDate: r.due_date,
+      terms: r.terms_label,
+      poNumber: r.po_number,
+      status: r.status,
+      isSalesReceipt: Boolean(r.is_sales_receipt),
+      isTaxExempt: Boolean(r.is_tax_exempt),
+      currencyCode: r.currency_code,
+      exchangeRate: Number(r.exchange_rate),
+      foreignTotal: toMoneyNumber(parseDecimal4(r.foreign_total)),
+      foreignBalanceDue: toMoneyNumber(parseDecimal4(r.foreign_balance_due)),
+      subtotal: r.subtotal,
+      subtotalNum: toMoneyNumber(parseDecimal4(r.subtotal)),
+      tax_amount: r.tax_amount,
+      taxRate: Number(r.tax_rate),
+      taxAmountNum: toMoneyNumber(parseDecimal4(r.tax_amount)),
+      total: r.total,
+      totalNum: toMoneyNumber(parseDecimal4(r.total)),
+      total_cost: r.total_cost,
+      totalCostNum: toMoneyNumber(parseDecimal4(r.total_cost)),
+      gross_profit: r.gross_profit,
+      grossProfitNum: toMoneyNumber(parseDecimal4(r.gross_profit)),
+      amountPaid: toMoneyNumber(parseDecimal4(r.amount_paid)),
+      amountPaidNum: toMoneyNumber(parseDecimal4(r.amount_paid)),
+      balance_due: r.balance_due,
+      balanceDue: toMoneyNumber(parseDecimal4(r.balance_due)),
+      balanceDueNum: toMoneyNumber(parseDecimal4(r.balance_due)),
+      depositAppliedAmount: toMoneyNumber(parseDecimal4(r.deposit_applied_amount)),
+      writeOffAmount: toMoneyNumber(parseDecimal4(r.write_off_amount)),
+      writeOffReason: r.write_off_reason || null,
+      writeOffJournalId: r.write_off_journal_id !== null ? Number(r.write_off_journal_id) : null,
+      disputedAt: r.disputed_at || null,
+      disputeReason: r.dispute_reason || null,
+      journalTxnId: r.journal_txn_id !== null ? Number(r.journal_txn_id) : null,
+      depositToAccountId: r.deposit_to_account_id !== null ? Number(r.deposit_to_account_id) : null,
+      sourceEstimateId: r.source_estimate_id !== null ? Number(r.source_estimate_id) : null,
+      notes: r.notes || '',
+      lines: linesByInv.get(Number(r.id)) ?? [],
+    };
+  });
 }
 
 export async function createInvoiceOrSalesReceipt(
@@ -1400,6 +1480,18 @@ export async function createInvoiceOrSalesReceipt(
     throw new AccountingError(404, 'Customer not found in active company', 'CUSTOMER_NOT_FOUND');
   }
   const customer = custRes.rows[0];
+
+  let resolvedBranchId = await resolveCustomerBranchId(tx, companyId, customerId, input.branchId);
+  if (resolvedBranchId == null) {
+    const noteBranch = extractBranchNameFromNotes(input.notes);
+    if (noteBranch) {
+      const bRes = await tx.query<{ id: number }>(
+        `SELECT id FROM customer_branches WHERE company_id = $1 AND customer_id = $2 AND LOWER(branch_name) = LOWER($3) LIMIT 1`,
+        [companyId, customerId, noteBranch]
+      );
+      if (bRes.rows.length > 0) resolvedBranchId = Number(bRes.rows[0].id);
+    }
+  }
 
   // Customer lifecycle check: only active customers may transact (P2/G-05)
   if (customer.customer_status === 'blocked') {
@@ -1641,20 +1733,21 @@ export async function createInvoiceOrSalesReceipt(
   // Insert invoice header first so movements can reference invoice.id
   const hdrIns = await tx.query<{ id: number }>(
     `INSERT INTO invoices (
-       company_id, invoice_number, customer_id, invoice_date, due_date, terms_label, po_number,
+       company_id, invoice_number, customer_id, branch_id, invoice_date, due_date, terms_label, po_number,
        status, is_sales_receipt, is_tax_exempt, subtotal, tax_rate, tax_amount, total, total_cost,
        amount_paid, balance_due, source_estimate_id, notes,
        currency_code, exchange_rate, foreign_total, foreign_balance_due, deposit_to_account_id, tax_code_id
      ) VALUES (
-       $1, $2, $3, $4::DATE, $5::DATE, $6, $7,
-       $8, $9, $10, $11::NUMERIC(19,4), $12::NUMERIC(9,6), $13::NUMERIC(19,4), $14::NUMERIC(19,4), 0.0000,
-       $15::NUMERIC(19,4), $16::NUMERIC(19,4), $17, $18,
-       $19, $20::NUMERIC(19,6), $21::NUMERIC(19,4), $22::NUMERIC(19,4), $23, $24
+       $1, $2, $3, $4, $5::DATE, $6::DATE, $7, $8,
+       $9, $10, $11, $12::NUMERIC(19,4), $13::NUMERIC(9,6), $14::NUMERIC(19,4), $15::NUMERIC(19,4), 0.0000,
+       $16::NUMERIC(19,4), $17::NUMERIC(19,4), $18, $19,
+       $20, $21::NUMERIC(19,6), $22::NUMERIC(19,4), $23::NUMERIC(19,4), $24, $25
      ) RETURNING id`,
     [
       companyId,
       invoiceNumber,
       customerId,
+      resolvedBranchId,
       invoiceDate,
       dueDate,
       input.terms?.trim() || customer.terms_label || 'Net 30',
@@ -2085,13 +2178,18 @@ export async function voidInvoice(
 
 export async function listPayments(tx: Transaction, companyId: number, customerId?: number) {
   const res = await tx.query<any>(
-    `SELECT p.id, p.payment_number, p.customer_id, c.company_name AS customer_name,
+    `SELECT p.id, p.payment_number, p.customer_id, p.branch_id,
+            c.company_name AS customer_name, c.customer_code, c.account_role, c.department_code,
+            pc.company_name AS parent_school_name,
+            cb.branch_name, cb.branch_code,
             p.payment_date::text, p.amount::text, p.payment_method, p.reference_number,
             p.deposit_to_account_id, a.name AS deposit_account_name,
             p.discount_override, p.discount_override_note, p.is_voided,
             p.journal_txn_id, p.memo, p.currency_code, p.exchange_rate::text, p.foreign_amount::text
        FROM payments p
        JOIN customers c ON c.company_id = p.company_id AND c.id = p.customer_id
+       LEFT JOIN customers pc ON pc.company_id = c.company_id AND pc.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+       LEFT JOIN customer_branches cb ON cb.company_id = p.company_id AND cb.id = p.branch_id
        JOIN accounts a ON a.company_id = p.company_id AND a.id = p.deposit_to_account_id
       WHERE p.company_id = $1 ${customerId ? 'AND p.customer_id = $2' : ''}
       ORDER BY p.payment_date DESC, p.id DESC`,
@@ -2101,7 +2199,7 @@ export async function listPayments(tx: Transaction, companyId: number, customerI
   if (res.rows.length === 0) return [];
   const pmtIds = res.rows.map(r => Number(r.id));
   const allocRes = await tx.query<any>(
-    `SELECT pa.payment_id, pa.invoice_id, i.invoice_number, pa.amount::text, pa.from_remainder
+    `SELECT pa.payment_id, pa.invoice_id, i.invoice_number, i.branch_id AS invoice_branch_id, pa.amount::text, pa.from_remainder
        FROM payment_allocations pa
        JOIN invoices i ON i.company_id = pa.company_id AND i.id = pa.invoice_id
       WHERE pa.company_id = $1 AND pa.payment_id = ANY($2::BIGINT[])`,
@@ -2114,6 +2212,7 @@ export async function listPayments(tx: Transaction, companyId: number, customerI
     list.push({
       invoiceId: Number(a.invoice_id),
       invoiceNumber: a.invoice_number,
+      branchId: a.invoice_branch_id !== null ? Number(a.invoice_branch_id) : null,
       amount: toMoneyNumber(parseDecimal4(a.amount)),
       fromRemainder: Boolean(a.from_remainder),
     });
@@ -2125,6 +2224,13 @@ export async function listPayments(tx: Transaction, companyId: number, customerI
     paymentNumber: r.payment_number,
     customerId: Number(r.customer_id),
     customerName: r.customer_name,
+    customerCode: r.customer_code || null,
+    accountRole: r.account_role || null,
+    parentSchoolName: r.parent_school_name || null,
+    departmentCode: r.department_code || null,
+    branchId: r.branch_id !== null ? Number(r.branch_id) : null,
+    branchName: r.branch_name || null,
+    branchCode: r.branch_code || null,
     paymentDate: r.payment_date,
     amount: toMoneyNumber(parseDecimal4(r.amount)),
     amountExact: r.amount,
@@ -2149,6 +2255,7 @@ export async function recordCustomerPayment(
   actor: ActorContext,
   input: {
     customerId: number;
+    branchId?: number | null;
     paymentDate?: string;
     amount: string | number;
     paymentMethod: string;
@@ -2182,6 +2289,7 @@ export async function recordCustomerPayment(
   );
   if (custRes.rows.length === 0) throw new AccountingError(404, 'Customer not found', 'CUSTOMER_NOT_FOUND');
   const customer = custRes.rows[0];
+  let resolvedBranchId = await resolveCustomerBranchId(tx, companyId, customerId, input.branchId);
 
   const paymentDate = input.paymentDate ? assertIsoDate(input.paymentDate, 'paymentDate') : todayIsoDate();
   const validMethods = ['Check', 'Credit Card', 'Cash', 'ACH / Wire', 'Mobile Money', 'Wallet', 'Bank Transfer'];
@@ -2230,6 +2338,7 @@ export async function recordCustomerPayment(
   }> = [];
 
   const seenAlloc = new Set<number>();
+  const allocBranchIds = new Set<number>();
   for (const alloc of rawAllocs) {
     const invId = Number(alloc.invoiceId);
     if (seenAlloc.has(invId)) {
@@ -2242,6 +2351,7 @@ export async function recordCustomerPayment(
     const invRes = await tx.query<{
       id: number;
       customer_id: number;
+      branch_id: number | null;
       invoice_number: string;
       status: string;
       is_sales_receipt: boolean;
@@ -2252,7 +2362,7 @@ export async function recordCustomerPayment(
       exchange_rate: string;
       foreign_balance_due: string;
     }>(
-      `SELECT id, customer_id, invoice_number, status, is_sales_receipt, total::text,
+      `SELECT id, customer_id, branch_id, invoice_number, status, is_sales_receipt, total::text,
               amount_paid::text, balance_due::text, currency_code, exchange_rate::text, foreign_balance_due::text
          FROM invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
       [companyId, invId]
@@ -2265,6 +2375,7 @@ export async function recordCustomerPayment(
     if (inv.status === 'voided' || inv.is_sales_receipt) {
       throw new AccountingError(409, `Invoice ${inv.invoice_number} cannot receive payments`);
     }
+    if (inv.branch_id !== null) allocBranchIds.add(Number(inv.branch_id));
 
     const invBal4 = parseDecimal4(inv.balance_due);
     const invRate6 = parseDecimal6(inv.exchange_rate);
@@ -2309,6 +2420,20 @@ export async function recordCustomerPayment(
     });
   }
 
+  if (resolvedBranchId == null && allocBranchIds.size === 1) {
+    resolvedBranchId = Array.from(allocBranchIds)[0];
+  }
+  if (resolvedBranchId == null) {
+    const memoBranch = extractBranchNameFromNotes(input.memo);
+    if (memoBranch) {
+      const bRes = await tx.query<{ id: number }>(
+        `SELECT id FROM customer_branches WHERE company_id = $1 AND customer_id = $2 AND LOWER(branch_name) = LOWER($3) LIMIT 1`,
+        [companyId, customerId, memoBranch]
+      );
+      if (bRes.rows.length > 0) resolvedBranchId = Number(bRes.rows[0].id);
+    }
+  }
+
   if (totalAllocatedForeignOrBase4 > foreignAmt4) {
     throw new AccountingError(400, 'Total invoice allocations cannot exceed payment amount', 'ALLOCATION_EXCEEDS_PAYMENT');
   }
@@ -2323,17 +2448,18 @@ export async function recordCustomerPayment(
 
   const pmtIns = await tx.query<{ id: number }>(
     `INSERT INTO payments (
-       company_id, payment_number, customer_id, payment_date, amount, payment_method,
+       company_id, payment_number, customer_id, branch_id, payment_date, amount, payment_method,
        reference_number, deposit_to_account_id, discount_override, discount_override_note,
        memo, currency_code, exchange_rate, foreign_amount
      ) VALUES (
-       $1, $2, $3, $4::DATE, $5::NUMERIC(19,4), $6,
-       $7, $8, $9, $10, $11, $12, $13::NUMERIC(19,6), $14::NUMERIC(19,4)
+       $1, $2, $3, $4, $5::DATE, $6::NUMERIC(19,4), $7,
+       $8, $9, $10, $11, $12, $13, $14::NUMERIC(19,6), $15::NUMERIC(19,4)
      ) RETURNING id`,
     [
       companyId,
       paymentNumber,
       customerId,
+      resolvedBranchId,
       paymentDate,
       formatDecimal4(cashReceivedBase4),
       method,
@@ -2841,6 +2967,7 @@ export async function createCreditMemo(
   actor: ActorContext,
   input: {
     customerId: number;
+    branchId?: number | null;
     creditDate?: string;
     taxRate?: string | number;
     memo?: string | null;
@@ -2884,6 +3011,17 @@ export async function createCreditMemo(
   );
   if (custRes.rows.length === 0) throw new AccountingError(404, 'Customer not found');
   const customer = custRes.rows[0];
+  let resolvedBranchId = await resolveCustomerBranchId(tx, companyId, customerId, input.branchId);
+  if (resolvedBranchId == null) {
+    const memoBranch = extractBranchNameFromNotes(input.memo);
+    if (memoBranch) {
+      const bRes = await tx.query<{ id: number }>(
+        `SELECT id FROM customer_branches WHERE company_id = $1 AND customer_id = $2 AND LOWER(branch_name) = LOWER($3) LIMIT 1`,
+        [companyId, customerId, memoBranch]
+      );
+      if (bRes.rows.length > 0) resolvedBranchId = Number(bRes.rows[0].id);
+    }
+  }
 
   const creditDate = input.creditDate ? assertIsoDate(input.creditDate, 'creditDate') : todayIsoDate();
   if (!Array.isArray(input.lines) || input.lines.length === 0) {
@@ -2924,14 +3062,15 @@ export async function createCreditMemo(
 
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO credit_memos (
-       company_id, credit_number, customer_id, credit_date, status,
+       company_id, credit_number, customer_id, branch_id, credit_date, status,
        subtotal, tax_rate, tax_amount, total, remaining_credit, memo
-     ) VALUES ($1, $2, $3, $4::DATE, 'open', $5::NUMERIC(19,4), $6::NUMERIC(9,6), $7::NUMERIC(19,4), $8::NUMERIC(19,4), $8::NUMERIC(19,4), $9)
+     ) VALUES ($1, $2, $3, $4, $5::DATE, 'open', $6::NUMERIC(19,4), $7::NUMERIC(9,6), $8::NUMERIC(19,4), $9::NUMERIC(19,4), $9::NUMERIC(19,4), $10)
      RETURNING id`,
     [
       companyId,
       creditNumber,
       customerId,
+      resolvedBranchId,
       creditDate,
       formatDecimal4(subtotal4),
       formatDecimal6(taxRate6),
@@ -3505,12 +3644,22 @@ export async function listEstimates(tx: Transaction, companyId: number, includeC
     total: string;
     total_cost: string;
     notes: string | null;
+    branch_id: number | null;
+    branch_name: string | null;
+    branch_code: string | null;
+    parent_school_name: string | null;
+    department_code: string | null;
   }>(
-    `SELECT e.id, e.estimate_number, e.customer_id, c.company_name AS customer_name,
+    `SELECT e.id, e.estimate_number, e.customer_id, e.branch_id,
+            c.company_name AS customer_name, c.department_code,
+            p.company_name AS parent_school_name,
+            cb.branch_name, cb.branch_code,
             e.estimate_date::text, e.expiry_date::text, e.status, e.subtotal::text,
             e.tax_rate::text, e.tax_amount::text, e.total::text, e.total_cost::text, e.notes
        FROM estimates e
        JOIN customers c ON c.company_id = e.company_id AND c.id = e.customer_id
+       LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+       LEFT JOIN customer_branches cb ON cb.company_id = e.company_id AND cb.id = e.branch_id
       WHERE e.company_id = $1
       ORDER BY e.id DESC`,
     [companyId]
@@ -3554,6 +3703,11 @@ export async function listEstimates(tx: Transaction, companyId: number, includeC
       estimateNumber: row.estimate_number,
       customerId: Number(row.customer_id),
       customerName: row.customer_name,
+      parentSchoolName: row.parent_school_name || null,
+      departmentCode: row.department_code || null,
+      branchId: row.branch_id !== null ? Number(row.branch_id) : null,
+      branchName: row.branch_name || extractBranchNameFromNotes(row.notes) || null,
+      branchCode: row.branch_code || null,
       estimateDate: row.estimate_date,
       expiryDate: row.expiry_date,
       status: row.status,
@@ -3584,6 +3738,7 @@ export async function createEstimate(
   actor: ActorContext,
   input: {
     customerId: number;
+    branchId?: number | null;
     estimateDate?: string;
     expiryDate?: string;
     taxRate?: string | number;
@@ -3597,6 +3752,17 @@ export async function createEstimate(
     [companyId, customerId]
   );
   if (cust.rows.length === 0) throw new AccountingError(404, 'Customer not found');
+  let resolvedBranchId = await resolveCustomerBranchId(tx, companyId, customerId, input.branchId);
+  if (resolvedBranchId == null) {
+    const noteBranch = extractBranchNameFromNotes(input.notes);
+    if (noteBranch) {
+      const bRes = await tx.query<{ id: number }>(
+        `SELECT id FROM customer_branches WHERE company_id = $1 AND customer_id = $2 AND LOWER(branch_name) = LOWER($3) LIMIT 1`,
+        [companyId, customerId, noteBranch]
+      );
+      if (bRes.rows.length > 0) resolvedBranchId = Number(bRes.rows[0].id);
+    }
+  }
 
   const estimateDate = input.estimateDate ? assertIsoDate(input.estimateDate, 'estimateDate') : todayIsoDate();
   let quoteValidityDays = 30;
@@ -3651,16 +3817,17 @@ export async function createEstimate(
 
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO estimates (
-       company_id, estimate_number, customer_id, estimate_date, expiry_date,
+       company_id, estimate_number, customer_id, branch_id, estimate_date, expiry_date,
        status, subtotal, tax_rate, tax_amount, total, total_cost, notes
      ) VALUES (
-       $1, $2, $3, $4::DATE, $5::DATE, 'pending',
-       $6::NUMERIC(19,4), $7::NUMERIC(9,6), $8::NUMERIC(19,4), $9::NUMERIC(19,4), $10::NUMERIC(19,4), $11
+       $1, $2, $3, $4, $5::DATE, $6::DATE, 'pending',
+       $7::NUMERIC(19,4), $8::NUMERIC(9,6), $9::NUMERIC(19,4), $10::NUMERIC(19,4), $11::NUMERIC(19,4), $12
      ) RETURNING id`,
     [
       companyId,
       estNum,
       customerId,
+      resolvedBranchId,
       estimateDate,
       expiryDate,
       formatDecimal4(subtotal4),
@@ -3809,11 +3976,12 @@ export async function convertEstimateToInvoice(
     id: number;
     estimate_number: string;
     customer_id: number;
+    branch_id: number | null;
     status: string;
     tax_rate: string;
     notes: string | null;
   }>(
-    `SELECT id, estimate_number, customer_id, status, tax_rate::text, notes
+    `SELECT id, estimate_number, customer_id, branch_id, status, tax_rate::text, notes
        FROM estimates WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, estimateId]
   );
@@ -3842,6 +4010,7 @@ export async function convertEstimateToInvoice(
 
   return createInvoiceOrSalesReceipt(tx, companyId, actor, {
     customerId: Number(est.customer_id),
+    branchId: est.branch_id !== null ? Number(est.branch_id) : null,
     taxRate: est.tax_rate,
     sourceEstimateId: estimateId,
     notes: est.notes || `Converted from Estimate ${est.estimate_number}`,
@@ -3876,14 +4045,14 @@ export async function convertEstimateToSalesOrder(
   // Support both legacy estimates table and canonical quotes table.
   let sourceTable: 'estimates' | 'quotes' = 'estimates';
   let estRes = await tx.query<any>(
-    `SELECT id, estimate_number, customer_id, status, estimate_date::text, expiry_date::text,
+    `SELECT id, estimate_number, customer_id, branch_id, status, estimate_date::text, expiry_date::text,
             subtotal::text, tax_rate::text, tax_amount::text, total::text, notes, sales_order_id
        FROM estimates WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, estimateId]
   );
   if (estRes.rows.length === 0) {
     estRes = await tx.query<any>(
-      `SELECT id, quote_number AS estimate_number, customer_id, status, created_at::date::text AS estimate_date,
+      `SELECT id, quote_number AS estimate_number, customer_id, branch_id, status, created_at::date::text AS estimate_date,
               valid_until::text AS expiry_date, '0'::text AS subtotal, tax_rate::text, '0'::text AS tax_amount, total::text, notes, sales_order_id,
               current_version
          FROM quotes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
@@ -4029,12 +4198,12 @@ export async function convertEstimateToSalesOrder(
   const orderDate = todayIsoDate();
   const soIns = await tx.query<any>(
     `INSERT INTO sales_orders (
-       company_id, sales_order_number, customer_id, estimate_id, order_date, due_date, status,
+       company_id, sales_order_number, customer_id, branch_id, estimate_id, order_date, due_date, status,
        currency_code, exchange_rate, subtotal, tax_rate, tax_amount, total, notes, created_by
-     ) VALUES ($1,$2,$3,$4,$5::DATE,$6::DATE,'draft',$7,$8,$9::NUMERIC(19,4),$10::NUMERIC(9,6),$11::NUMERIC(19,4),$12::NUMERIC(19,4),$13,$14)
+     ) VALUES ($1,$2,$3,$4,$5,$6::DATE,$7::DATE,'draft',$8,$9,$10::NUMERIC(19,4),$11::NUMERIC(9,6),$12::NUMERIC(19,4),$13::NUMERIC(19,4),$14,$15)
      RETURNING *`,
     [
-      companyId, salesOrderNumber, Number(est.customer_id), estimateId, orderDate, est.expiry_date || null,
+      companyId, salesOrderNumber, Number(est.customer_id), est.branch_id !== null ? Number(est.branch_id) : null, estimateId, orderDate, est.expiry_date || null,
       'MWK', 1, est.subtotal || 0, est.tax_rate || 0, est.tax_amount || 0, est.total || 0,
       est.notes || `Converted from Estimate ${est.estimate_number}`, actor.userId
     ]
@@ -5569,7 +5738,7 @@ export async function createInvoiceFromFulfillment(
   let candidateLines: any[] = [];
   if (input.deliveryNoteId) {
     const dnRes = await tx.query<any>(
-      `SELECT dnl.sales_order_line_id, dnl.work_order_id, dnl.quantity_dispatched::text, dn.customer_id
+      `SELECT dnl.sales_order_line_id, dnl.work_order_id, dnl.quantity_dispatched::text, dn.customer_id, dn.branch_id
          FROM delivery_note_lines dnl
          JOIN delivery_notes dn ON dn.company_id = dnl.company_id AND dn.id = dnl.delivery_note_id
         WHERE dnl.company_id = $1 AND dnl.delivery_note_id = $2`,
@@ -5580,6 +5749,9 @@ export async function createInvoiceFromFulfillment(
       throw new AccountingError(409, 'Delivery note customer does not match requested customer', 'CUSTOMER_MISMATCH');
     }
     input.customerId = Number(dnRes.rows[0].customer_id);
+    if (dnRes.rows[0].branch_id != null) {
+      (input as any).__dnBranchId = Number(dnRes.rows[0].branch_id);
+    }
     candidateLines = dnRes.rows.filter((r: any) => r.sales_order_line_id != null).map((r: any) => ({
       salesOrderLineId: Number(r.sales_order_line_id),
       workOrderId: r.work_order_id == null ? null : Number(r.work_order_id),
@@ -5599,7 +5771,7 @@ export async function createInvoiceFromFulfillment(
   const solIds = Array.from(bySol.keys());
 
   const solRes = await tx.query<any>(
-    `SELECT sol.*, so.customer_id, so.sales_order_number
+    `SELECT sol.*, so.customer_id, so.branch_id AS so_branch_id, so.sales_order_number
        FROM sales_order_lines sol
        JOIN sales_orders so ON so.company_id = sol.company_id AND so.id = sol.sales_order_id
       WHERE sol.company_id = $1 AND sol.id = ANY($2::BIGINT[])
@@ -5609,9 +5781,13 @@ export async function createInvoiceFromFulfillment(
   if (solRes.rows.length !== solIds.length) throw new AccountingError(404, 'One or more sales order lines not found', 'SO_LINE_NOT_FOUND');
 
   const customerId = Number(input.customerId || solRes.rows[0].customer_id);
+  const soBranchIds = new Set<number>();
   for (const r of solRes.rows) {
     if (Number(r.customer_id) !== customerId) throw new AccountingError(409, 'Consolidated invoicing requires lines from the same customer', 'CUSTOMER_MISMATCH');
+    if (r.so_branch_id != null) soBranchIds.add(Number(r.so_branch_id));
   }
+  const inheritedBranchId =
+    (input as any).__dnBranchId ?? (soBranchIds.size === 1 ? Array.from(soBranchIds)[0] : null);
 
   const invoiceLines: InvoiceLineInput[] = [];
   for (const sol of solRes.rows) {
@@ -5651,6 +5827,7 @@ export async function createInvoiceFromFulfillment(
 
   const inv = await createInvoiceOrSalesReceipt(tx, companyId, actor, {
     customerId,
+    branchId: inheritedBranchId,
     invoiceDate: input.invoiceDate || todayIsoDate(),
     dueDate: input.dueDate || undefined,
     notes: input.notes || 'Invoice created from fulfillment',

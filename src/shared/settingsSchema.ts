@@ -1,3 +1,5 @@
+import type { ItemPictureDisplayMode, PosPictureLayout } from './itemPicture';
+
 /**
  * Authoritative Master Settings & Configuration Centre Taxonomy & Schema.
  *
@@ -158,8 +160,8 @@ export const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
         number: 8,
         title: 'Sales & POS',
         categoryId: '03_sales_customer',
-        summary: 'POS counter defaults, receipt printing, WhatsApp receipt behaviour, barcode scanning, and shift controls.',
-        keywords: ['pos', 'checkout', 'receipt', 'barcode', 'split', 'shift', 'walk-in'],
+        summary: 'POS counter defaults, item picture visibility, receipt printing, WhatsApp receipt behaviour, barcode scanning, and shift controls.',
+        keywords: ['pos', 'checkout', 'receipt', 'barcode', 'split', 'shift', 'walk-in', 'picture', 'pictures', 'image', 'photo', 'thumbnail'],
       },
       {
         id: 'customers_suppliers',
@@ -199,7 +201,7 @@ export const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
         title: 'Inventory',
         categoryId: '04_inventory_production',
         summary: 'Valuation method, stock thresholds, units of measure, negative stock guards, and consumable policies.',
-        keywords: ['stock', 'valuation', 'uom', 'unit', 'reorder', 'consumable', 'adjustment'],
+        keywords: ['stock', 'valuation', 'uom', 'unit', 'reorder', 'consumable', 'adjustment', 'picture', 'image', 'photo'],
       },
       {
         id: 'locations_warehouses',
@@ -539,6 +541,11 @@ export interface SalesPosSettings {
   requireShiftOpenForPos: boolean;
   barcodeScanAutoAdd: boolean;
   allowSplitPayments: boolean;
+  itemPictureDisplayMode: ItemPictureDisplayMode;
+  posPictureLayout: PosPictureLayout;
+  showMissingPicturePlaceholder: boolean;
+  autoOptimizeItemPictures: boolean;
+  showPicturesInPosVariantPicker: boolean;
 }
 
 export interface CustomersSuppliersSettings {
@@ -901,6 +908,11 @@ export const DEFAULT_MASTER_SETTINGS: Omit<MasterSettingsBundle, 'organization' 
     requireShiftOpenForPos: false,
     barcodeScanAutoAdd: true,
     allowSplitPayments: true,
+    itemPictureDisplayMode: 'pos_and_inventory',
+    posPictureLayout: 'thumbnail',
+    showMissingPicturePlaceholder: false,
+    autoOptimizeItemPictures: true,
+    showPicturesInPosVariantPicker: true,
   },
   customersSuppliers: {
     defaultCustomerCreditLimit: 0,

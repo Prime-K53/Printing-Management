@@ -826,12 +826,16 @@ export async function createDeliveryNote(
       : custRes.rows[0].delivery_address ?? null;
 
   const invoiceId = input.invoiceId != null ? Number(input.invoiceId) : null;
+  let inheritedBranchId: number | null =
+    input.branchId != null && Number.isInteger(Number(input.branchId)) && Number(input.branchId) > 0
+      ? Number(input.branchId)
+      : null;
   if (invoiceId != null) {
     if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
       throw new AccountingError(400, 'invoiceId must be a positive integer', 'INVALID_INVOICE');
     }
-    const invRes = await tx.query<{ id: number; customer_id: number; status: string }>(
-      `SELECT id, customer_id, status FROM invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    const invRes = await tx.query<{ id: number; customer_id: number; branch_id: number | null; status: string }>(
+      `SELECT id, customer_id, branch_id, status FROM invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
       [companyId, invoiceId]
     );
     if (invRes.rows.length === 0) {
@@ -843,6 +847,9 @@ export async function createDeliveryNote(
     }
     if (Number(inv.customer_id) !== customerId) {
       throw new AccountingError(409, 'Delivery note customer must match invoice customer', 'CUSTOMER_MISMATCH');
+    }
+    if (inheritedBranchId == null && inv.branch_id != null) {
+      inheritedBranchId = Number(inv.branch_id);
     }
   }
 
@@ -928,6 +935,16 @@ export async function createDeliveryNote(
     }
   }
 
+  if (inheritedBranchId == null && resolvedSalesOrderId != null) {
+    const soBranchRes = await tx.query<{ branch_id: number | null }>(
+      `SELECT branch_id FROM sales_orders WHERE company_id = $1 AND id = $2 LIMIT 1`,
+      [companyId, resolvedSalesOrderId]
+    );
+    if (soBranchRes.rows[0]?.branch_id != null) {
+      inheritedBranchId = Number(soBranchRes.rows[0].branch_id);
+    }
+  }
+
   const resolvedFleet = await resolveDriverAndVehicle(tx, companyId, {
     assignedDriverId: input.assignedDriverId,
     driverName: input.driverName,
@@ -939,15 +956,16 @@ export async function createDeliveryNote(
 
   const res = await tx.query<any>(
     `INSERT INTO delivery_notes (
-       company_id, delivery_number, customer_id, sales_order_id, invoice_id, delivery_address,
+       company_id, delivery_number, customer_id, branch_id, sales_order_id, invoice_id, delivery_address,
        dispatch_date, assigned_driver_id, driver_name, assigned_vehicle_id, vehicle_reg,
        recipient_name, notes, delivery_cost, delivered_by, status
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, $12, $13, NULL, 'prepared')
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULL, $13, $14, NULL, 'prepared')
      RETURNING *`,
     [
       companyId,
       deliveryNumber,
       customerId,
+      inheritedBranchId,
       resolvedSalesOrderId,
       invoiceId,
       deliveryAddress,
@@ -1051,10 +1069,11 @@ export async function createDeliveryNoteFromInvoice(
   if (idem.hit) return { ...idem.response.deliveryNote, idempotentReplay: true };
 
   const invRes = await tx.query<any>(
-    `SELECT i.id, i.invoice_number, i.customer_id, i.status, i.is_sales_receipt,
-            COALESCE(NULLIF(c.shipping_address, ''), c.billing_address) AS customer_address
+    `SELECT i.id, i.invoice_number, i.customer_id, i.branch_id, i.status, i.is_sales_receipt,
+            COALESCE(NULLIF(cb.address, ''), NULLIF(c.shipping_address, ''), c.billing_address) AS customer_address
        FROM invoices i
        JOIN customers c ON c.company_id = i.company_id AND c.id = i.customer_id
+       LEFT JOIN customer_branches cb ON cb.company_id = i.company_id AND cb.id = i.branch_id
       WHERE i.company_id = $1 AND i.id = $2
       FOR UPDATE OF i`,
     [companyId, invoiceId]
@@ -1119,15 +1138,16 @@ export async function createDeliveryNoteFromInvoice(
 
   const dnIns = await tx.query<any>(
     `INSERT INTO delivery_notes (
-       company_id, delivery_number, customer_id, sales_order_id, invoice_id, delivery_address,
+       company_id, delivery_number, customer_id, branch_id, sales_order_id, invoice_id, delivery_address,
        dispatch_date, assigned_driver_id, driver_name, assigned_vehicle_id, vehicle_reg,
        recipient_name, notes, delivery_cost, delivered_by, status
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULL,$12,$13,NULL,'prepared')
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULL,$13,$14,NULL,'prepared')
      RETURNING *`,
     [
       companyId,
       deliveryNumber,
       customerId,
+      inv.branch_id !== null && inv.branch_id !== undefined ? Number(inv.branch_id) : null,
       salesOrderId,
       invoiceId,
       deliveryAddress,

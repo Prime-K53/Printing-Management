@@ -60,6 +60,8 @@ import {
   type Tone,
 } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import { shouldShowItemPictures } from '../../shared/itemPicture';
+import { ItemThumbnail } from './ItemPictureField';
 
 export interface ItemDetailsWorkspaceProps {
   workspace: any | null;
@@ -123,7 +125,9 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
   onCreateQuote,
   onOpenProduction,
 }) => {
-  const { companyProfile, setCurrentView } = useAccounting();
+  const { companyProfile, masterSettings, setCurrentView } = useAccounting();
+  const showInventoryPictures = shouldShowItemPictures(masterSettings?.salesPos, 'inventory');
+  const showPicturePlaceholder = Boolean(masterSettings?.salesPos?.showMissingPicturePlaceholder);
   const { width } = useResponsiveHeader();
   const isMobileLayout = width < 768;
   const currencyCode = companyProfile.currency || 'ZMW';
@@ -586,15 +590,24 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
         </div>
 
         <div className="flex flex-col gap-4 min-[900px]:flex-row min-[900px]:items-start min-[900px]:justify-between">
-          <div className="min-w-0 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-xl font-bold tracking-tight text-slate-900 dark:text-white min-[600px]:text-2xl">
-                {item.name}
-              </h1>
-              <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700 dark:border-white/[0.1] dark:bg-white/[0.06] dark:text-slate-200">
-                {item.sku}
-              </span>
-            </div>
+          <div className="flex min-w-0 items-start gap-3.5">
+            {showInventoryPictures && (Boolean(item.imageUrl) || showPicturePlaceholder) && (
+              <ItemThumbnail
+                src={item.imageUrl}
+                alt={item.name}
+                showPlaceholder={showPicturePlaceholder}
+                size="lg"
+              />
+            )}
+            <div className="min-w-0 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate text-xl font-bold tracking-tight text-slate-900 dark:text-white min-[600px]:text-2xl">
+                  {item.name}
+                </h1>
+                <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700 dark:border-white/[0.1] dark:bg-white/[0.06] dark:text-slate-200">
+                  {item.sku}
+                </span>
+              </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge tone={mapCapabilityTone(capabilities.badgeTone)}>
@@ -618,6 +631,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                 : ` · Unit: ${item.usageUnit}`}
               {capabilities.tracksInventory && item.location ? ` · Location: ${item.location}` : ''}
             </p>
+            </div>
           </div>
 
           {/* Contextual, permission-gated action bar */}

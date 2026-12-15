@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
-import { InvoicesTable } from './InvoicesView';
+import { InvoicesTable, resolveInvoicePartyDisplay, HEAD_OFFICE_DEPARTMENT_LABEL } from './InvoicesView';
 import type { ApiInvoice } from '../../services/commercialApi';
 
 const inv = (over: Partial<ApiInvoice> = {}): ApiInvoice => ({
@@ -100,5 +100,126 @@ describe('InvoicesTable', () => {
     const row2 = container.querySelector('tr[data-record-id="invoice-2"]');
     expect(row1?.getAttribute('data-highlighted')).toBeNull();
     expect(row2?.getAttribute('data-highlighted')).toBe('true');
+  });
+
+  it('separates parent school/customer and department/branch for Model A, Model B, and [Branch:] notes', () => {
+    const modelA = resolveInvoicePartyDisplay(
+      inv({
+        customerName: 'MANKHAMBA SECONDARY SCHOOL',
+        branchId: 2,
+        branchName: 'Examination Department',
+        branchCode: 'SCH-BR-002',
+      }),
+    );
+    expect(modelA).toEqual({
+      parentCustomer: 'MANKHAMBA SECONDARY SCHOOL',
+      departmentBranch: 'Examination Department',
+      branchAccountCode: 'SCH-BR-002',
+    });
+
+    const modelB = resolveInvoicePartyDisplay(
+      inv({
+        customerId: 9,
+        customerName: 'Science Department',
+        accountRole: 'department',
+        parentSchoolName: 'Kabwe National Secondary School',
+        departmentName: 'Science Department',
+        departmentCode: 'SCI-01',
+      }),
+    );
+    expect(modelB).toEqual({
+      parentCustomer: 'Kabwe National Secondary School',
+      departmentBranch: 'Science Department',
+      branchAccountCode: 'SCI-01',
+    });
+
+    const noteFallback = resolveInvoicePartyDisplay(
+      inv({
+        customerName: 'Dedza Secondary School',
+        notes: 'Mock papers [Branch: Bursar Office]',
+      }),
+    );
+    expect(noteFallback).toEqual({
+      parentCustomer: 'Dedza Secondary School',
+      departmentBranch: 'Bursar Office',
+      branchAccountCode: null,
+    });
+
+    const plain = resolveInvoicePartyDisplay(
+      inv({
+        customerName: 'Plain Walk-In Customer',
+        customerCode: 'CUST-99',
+      }),
+    );
+    expect(plain).toEqual({
+      parentCustomer: 'Plain Walk-In Customer',
+      departmentBranch: HEAD_OFFICE_DEPARTMENT_LABEL,
+      branchAccountCode: null,
+    });
+
+    const headOffice = resolveInvoicePartyDisplay(
+      inv({
+        customerName: 'Kabwe National Secondary School',
+        accountRole: 'parent_school',
+        customerCode: 'SCH-001',
+      }),
+    );
+    expect(headOffice).toEqual({
+      parentCustomer: 'Kabwe National Secondary School',
+      departmentBranch: HEAD_OFFICE_DEPARTMENT_LABEL,
+      branchAccountCode: null,
+    });
+  });
+
+  it('renders parent school and department/branch in separate columns when configured', () => {
+    const rows = [
+      inv({
+        id: 10,
+        invoiceNumber: 'INV-BR-10',
+        customerName: 'MANKHAMBA SECONDARY SCHOOL',
+        branchId: 2,
+        branchName: 'Examination Department',
+        branchCode: 'SCH-BR-002',
+      }),
+    ];
+    render(
+      <InvoicesTable
+        {...props({
+          rows,
+          colSpan: 3,
+          renderHeader: () => (
+            <>
+              <th>DOC #</th>
+              <th>CUSTOMER</th>
+              <th>DEPARTMENT</th>
+            </>
+          ),
+          renderCells: (r) => {
+            const party = resolveInvoicePartyDisplay(r);
+            return (
+              <>
+                <td>{r.invoiceNumber}</td>
+                <td>{party.parentCustomer}</td>
+                <td>
+                  {party.departmentBranch ? (
+                    <>
+                      <span>{party.departmentBranch}</span>
+                      {party.branchAccountCode && <span>{party.branchAccountCode}</span>}
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+              </>
+            );
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText('CUSTOMER')).toBeInTheDocument();
+    expect(screen.getByText('DEPARTMENT')).toBeInTheDocument();
+    expect(screen.getByText('MANKHAMBA SECONDARY SCHOOL')).toBeInTheDocument();
+    expect(screen.getByText('Examination Department')).toBeInTheDocument();
+    expect(screen.getByText('SCH-BR-002')).toBeInTheDocument();
   });
 });

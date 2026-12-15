@@ -34,6 +34,7 @@ import {
 } from '../../shared/costingMath.ts';
 import { formatDecimal4 } from '../lib/decimal.ts';
 import { isStockManagedItem } from '../../shared/itemCapabilities.ts';
+import { normalizeItemImageUrl } from '../../shared/itemPicture.ts';
 import {
   applyLandedCostAdjustment,
   createLotOnReceipt,
@@ -149,7 +150,7 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
       const r = await tx.query(
         `WITH item_base AS (
            SELECT i.id, i.company_id, i.sku, i.name, i.item_type,
-                  COALESCE(i.is_stock_managed, FALSE) AS is_stock_managed, i.description,
+                  COALESCE(i.is_stock_managed, FALSE) AS is_stock_managed, i.description, i.image_url,
                   COALESCE(i.purchase_unit_cost, 0)::text AS purchase_unit_cost,
                   i.unit_cost::text, i.avg_cost::text, i.sales_price::text,
                   i.on_hand::text, COALESCE(i.reserved_qty, 0)::text AS reserved_qty,
@@ -266,7 +267,7 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
              FROM inventory_items i
             WHERE i.is_active = TRUE
          )
-         SELECT id, company_id, sku, name, item_type, is_stock_managed, description,
+         SELECT id, company_id, sku, name, item_type, is_stock_managed, description, image_url,
                 purchase_unit_cost, unit_cost, avg_cost, sales_price,
                 on_hand, reserved_qty, reorder_point, purchase_unit, usage_unit,
                 conversion_factor, costing_method, paper_spec_id,
@@ -412,16 +413,25 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
             ? 'standard_cost'
             : 'weighted_average';
 
+        let imageUrl: string | null = null;
+        if (b.imageUrl !== undefined || b.image_url !== undefined) {
+          try {
+            imageUrl = normalizeItemImageUrl(b.imageUrl !== undefined ? b.imageUrl : b.image_url);
+          } catch (imgErr: any) {
+            throw new AccountingError(400, imgErr?.message || 'Invalid item picture', 'INVALID_ITEM_IMAGE');
+          }
+        }
+
         const ins = await tx.query<any>(
           `INSERT INTO inventory_items (
-             company_id, sku, name, item_type, description, purchase_unit_cost, unit_cost, avg_cost, sales_price,
+             company_id, sku, name, item_type, description, image_url, purchase_unit_cost, unit_cost, avg_cost, sales_price,
              on_hand, reorder_point, purchase_unit, usage_unit, conversion_factor, costing_method, paper_spec_id,
              is_stock_managed, asset_account_id, cogs_account_id, income_account_id
            ) VALUES (
-             $1, $2, $3, $4, $5, $6::NUMERIC(19,6), $7::NUMERIC(19,6), $8::NUMERIC(19,6), $9::NUMERIC(19,4),
+             $1, $2, $3, $4, $5, $21, $6::NUMERIC(19,6), $7::NUMERIC(19,6), $8::NUMERIC(19,6), $9::NUMERIC(19,4),
              $10::NUMERIC(19,6), $11::NUMERIC(19,6), $12, $13, $14::NUMERIC(19,6), $15, $16,
              $20, $17, $18, $19
-           ) RETURNING id, company_id, sku, name, item_type, purchase_unit_cost::text, unit_cost::text, avg_cost::text, sales_price::text, on_hand::text, purchase_unit, usage_unit, conversion_factor::text, costing_method, paper_spec_id`,
+           ) RETURNING id, company_id, sku, name, item_type, image_url, purchase_unit_cost::text, unit_cost::text, avg_cost::text, sales_price::text, on_hand::text, purchase_unit, usage_unit, conversion_factor::text, costing_method, paper_spec_id`,
           [
             auth.companyId,
             sku,
@@ -443,6 +453,7 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
             cogsAcct,
             incomeAcct,
             isStockManaged,
+            imageUrl,
           ]
         );
         const created = ins.rows[0];
@@ -484,7 +495,7 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
            await replaceItemVariants(tx, auth.companyId, toActor(req), Number(created.id), b.variants);
          }
          const refreshed = await tx.query<any>(
-           `SELECT id, company_id, sku, name, item_type, purchase_unit_cost::text, unit_cost::text, avg_cost::text, sales_price::text, on_hand::text, purchase_unit, usage_unit, conversion_factor::text, costing_method, paper_spec_id
+           `SELECT id, company_id, sku, name, item_type, image_url, purchase_unit_cost::text, unit_cost::text, avg_cost::text, sales_price::text, on_hand::text, purchase_unit, usage_unit, conversion_factor::text, costing_method, paper_spec_id
               FROM inventory_items WHERE company_id = $1 AND id = $2`,
            [auth.companyId, Number(created.id)]
          );

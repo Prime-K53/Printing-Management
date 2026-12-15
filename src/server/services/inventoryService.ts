@@ -26,6 +26,7 @@ import {
   type ApprovalRequestRow,
 } from './approvalService.ts';
 import { allocateFifoForIssue, createLotOnReceipt } from './fifoLotService.ts';
+import { normalizeItemImageUrl } from '../../shared/itemPicture.ts';
 
 /**
  * Server-side inventory master data and perpetual-inventory adjustments.
@@ -497,6 +498,7 @@ export interface UpdateInventoryItemInput {
   incomeAccountId?: number | null;
   assetAccountId?: number | null;
   isStockManaged?: boolean;
+  imageUrl?: string | null;
 }
 
 export async function updateInventoryItem(
@@ -512,7 +514,7 @@ export async function updateInventoryItem(
   }
 
   const current = await tx.query<Record<string, any>>(
-    `SELECT id, sku, name, description,
+    `SELECT id, sku, name, description, image_url,
             COALESCE(purchase_unit_cost, 0)::text AS purchase_unit_cost,
             unit_cost::text, avg_cost::text, sales_price::text,
             on_hand::text, reorder_point::text, purchase_unit, usage_unit,
@@ -699,9 +701,19 @@ export async function updateInventoryItem(
       ? Boolean(item.is_stock_managed ?? ['raw_material', 'stationery'].includes(item.item_type))
       : Boolean(input.isStockManaged);
 
+  let nextImageUrl: string | null = item.image_url ?? null;
+  if (input.imageUrl !== undefined) {
+    try {
+      nextImageUrl = normalizeItemImageUrl(input.imageUrl);
+    } catch (imgErr: any) {
+      throw new AccountingError(400, imgErr?.message || 'Invalid item picture', 'INVALID_ITEM_IMAGE');
+    }
+  }
+
   const updated = await tx.query<Record<string, any>>(
     `UPDATE inventory_items
         SET is_stock_managed = $18,
+            image_url = $19,
             sku = $11,
             name = $3,
             description = $4,
@@ -719,7 +731,7 @@ export async function updateInventoryItem(
             asset_account_id = $15,
             updated_at = NOW()
       WHERE company_id = $1 AND id = $2
-      RETURNING id, sku, name, description, purchase_unit_cost::text, unit_cost::text, avg_cost::text, sales_price::text,
+      RETURNING id, sku, name, description, image_url, purchase_unit_cost::text, unit_cost::text, avg_cost::text, sales_price::text,
                 on_hand::text, reorder_point::text, purchase_unit, usage_unit, conversion_factor::text, barcode,
                 cogs_account_id, income_account_id, asset_account_id`,
     [
@@ -741,6 +753,7 @@ export async function updateInventoryItem(
       purchaseUnitCost,
       avgCost,
       isStockManaged,
+      nextImageUrl,
     ]
   );
 
@@ -783,7 +796,7 @@ export async function updateInventoryItem(
     action: 'INVENTORY_ITEM_UPDATED',
     tableName: 'inventory_items',
     recordId: id,
-    oldValues: { sku: item.sku, name: item.name },
+    oldValues: { sku: item.sku, name: item.name, hasImage: Boolean(item.image_url) },
     newValues: {
       sku,
       name,
@@ -793,11 +806,12 @@ export async function updateInventoryItem(
       avgCost,
       salesPrice,
       conversionFactor,
+      hasImage: Boolean(nextImageUrl),
     },
   });
 
   const finalRes = await tx.query<Record<string, any>>(
-    `SELECT id, sku, name, item_type, description, purchase_unit_cost::text, unit_cost::text, avg_cost::text,
+    `SELECT id, sku, name, item_type, description, image_url, purchase_unit_cost::text, unit_cost::text, avg_cost::text,
             sales_price::text, on_hand::text, reorder_point::text, purchase_unit, usage_unit,
             conversion_factor::text, costing_method, barcode, cogs_account_id, income_account_id, asset_account_id
        FROM inventory_items WHERE company_id = $1 AND id = $2`,

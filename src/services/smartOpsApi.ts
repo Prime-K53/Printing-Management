@@ -372,6 +372,11 @@ export interface ApiPosCatalog {
     barcodeScanAutoAdd: boolean;
     allowSplitPayments: boolean;
     allowCreditSalesInPos?: boolean;
+    itemPictureDisplayMode?: 'pos_only' | 'pos_and_inventory' | 'inventory_only' | 'hidden';
+    posPictureLayout?: 'thumbnail' | 'card_banner';
+    showMissingPicturePlaceholder?: boolean;
+    autoOptimizeItemPictures?: boolean;
+    showPicturesInPosVariantPicker?: boolean;
   };
   acceptedMethods?: {
     cash: boolean;
@@ -402,6 +407,7 @@ export interface ApiPosCatalog {
     name: string;
     itemType: 'stationery' | 'printed_product' | 'printing_service';
     description: string;
+    imageUrl?: string | null;
     unitCost: number;
     salesPrice: number;
     availableQty: number | null;

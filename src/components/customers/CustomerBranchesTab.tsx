@@ -18,6 +18,7 @@ interface CustomerBranchesTabProps {
 }
 
 const BLANK: Partial<CustomerBranch> = {
+  branchCode: '',
   branchName: '',
   address: '',
   phone: '',
@@ -174,6 +175,11 @@ export const CustomerBranchesTab: React.FC<CustomerBranchesTabProps> = ({ custom
                       <span className="text-sm font-semibold text-slate-900 dark:text-white">
                         {branch.branchName}
                       </span>
+                      {branch.branchCode && (
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-2xs font-medium text-slate-600 dark:bg-white/[0.06] dark:text-slate-300">
+                          {branch.branchCode}
+                        </span>
+                      )}
                       {!branch.isActive && <StatusBadge tone="neutral">Inactive</StatusBadge>}
                       {branch.isBillingDefault && (
                         <StatusBadge tone="info">
@@ -253,14 +259,25 @@ export const CustomerBranchesTab: React.FC<CustomerBranchesTabProps> = ({ custom
             onClose={() => setShowForm(false)}
           />
           <div className="space-y-4 overflow-y-auto p-5">
-            <FormField label="Branch name" required>
-              <input
-                value={form.branchName || ''}
-                onChange={e => setForm({ ...form, branchName: e.target.value })}
-                className="app-input"
-                placeholder="e.g. Blantyre depot"
-              />
-            </FormField>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField label="Branch name" required>
+                <input
+                  value={form.branchName || ''}
+                  onChange={e => setForm({ ...form, branchName: e.target.value })}
+                  className="app-input"
+                  placeholder="e.g. Examination Department"
+                />
+              </FormField>
+              <FormField label="Branch account code" hint="Leave blank to auto-assign">
+                <input
+                  value={form.branchCode || ''}
+                  onChange={e => setForm({ ...form, branchCode: e.target.value.toUpperCase() })}
+                  className="app-input app-input-mono uppercase"
+                  placeholder="e.g. SCH-BR-001"
+                  maxLength={32}
+                />
+              </FormField>
+            </div>
             <FormField label="Address">
               <textarea
                 value={form.address || ''}

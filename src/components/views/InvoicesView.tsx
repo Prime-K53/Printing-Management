@@ -224,22 +224,95 @@ function buildPaymentSections(
   return sections;
 }
 
+export interface InvoicePartyDisplay {
+  parentCustomer: string;
+  departmentBranch: string | null;
+  branchAccountCode: string | null;
+}
+
+/** Shown in the Department column when billed directly to the main (head-office) account. */
+export const HEAD_OFFICE_DEPARTMENT_LABEL = 'Head Office';
+
+function extractBranchTagFromNotes(notes?: string | null): string | null {
+  if (!notes) return null;
+  const match = String(notes).match(/\[Branch:\s*([^\]]+)\]/i);
+  const name = match?.[1]?.trim();
+  return name ? name : null;
+}
+
+export function resolveInvoicePartyDisplay(
+  inv: ApiInvoice,
+  customers?: ApiCustomer[]
+): InvoicePartyDisplay {
+  const cust = customers?.find((c) => Number(c.id) === Number(inv.customerId));
+  const parentFromRow = inv.parentSchoolName || cust?.parentSchoolName || null;
+  const parentCustomer = (parentFromRow || inv.customerName || '—').trim();
+
+  const noteBranch = extractBranchTagFromNotes(inv.notes);
+  const isDeptRole =
+    inv.accountRole === 'department' ||
+    inv.accountRole === 'legacy_sub' ||
+    cust?.accountRole === 'department' ||
+    cust?.accountRole === 'legacy_sub';
+
+  const deptFromAccount =
+    inv.departmentName ||
+    (parentFromRow && parentFromRow.toLowerCase() !== (inv.customerName || '').toLowerCase()
+      ? inv.customerName
+      : isDeptRole
+        ? cust?.companyName || cust?.name || inv.customerName
+        : null);
+
+  const branchFromRow = inv.branchName || noteBranch || null;
+
+  const resolvedDepartmentBranch =
+    branchFromRow && deptFromAccount && branchFromRow.toLowerCase() !== deptFromAccount.toLowerCase()
+      ? `${deptFromAccount} · ${branchFromRow}`
+      : branchFromRow || deptFromAccount || null;
+
+  // No department/branch resolved and not a department sub-account: billed to the head office.
+  const departmentBranch =
+    resolvedDepartmentBranch || (isDeptRole ? null : HEAD_OFFICE_DEPARTMENT_LABEL);
+
+  const branchAccountCode =
+    inv.branchCode ||
+    inv.branchAccountCode ||
+    inv.departmentCode ||
+    cust?.departmentCode ||
+    (resolvedDepartmentBranch ? inv.customerCode || cust?.customerCode || null : null) ||
+    null;
+
+  return {
+    parentCustomer,
+    departmentBranch: departmentBranch ? departmentBranch.trim() : null,
+    branchAccountCode: branchAccountCode ? String(branchAccountCode).trim() : null,
+  };
+}
+
 function buildInvoiceSections(
   inv: ApiInvoice,
   currency: string,
   payments: PaymentLike[],
-  onOpenPayment?: (p: PaymentLike) => void
+  onOpenPayment?: (p: PaymentLike) => void,
+  customers?: ApiCustomer[]
 ): DetailSection[] {
   const linked = payments.filter(
     (p) => !p.isVoided && (p.allocations || []).some((a) => a.invoiceNumber === inv.invoiceNumber)
   );
+  const party = resolveInvoicePartyDisplay(inv, customers);
   const sections: DetailSection[] = [
     {
       key: 'doc',
       title: 'Document',
       fields: [
         { label: 'Document #', value: inv.invoiceNumber, mono: true },
-        { label: 'Customer', value: inv.customerName },
+        { label: 'Customer', value: party.parentCustomer },
+        ...(party.departmentBranch
+          ? [{ label: 'Department', value: party.departmentBranch }]
+          : []),
+        ...(party.branchAccountCode
+          ? [{ label: 'Branch Account', value: party.branchAccountCode, mono: true }]
+          : []),
         { label: 'Invoice date', value: inv.invoiceDate, mono: true },
         { label: 'Due date', value: inv.dueDate, mono: true },
         { label: 'Type', value: inv.isSalesReceipt ? 'Sales Receipt' : 'Invoice' },
@@ -857,6 +930,7 @@ interface InvoicesTableProps {
   highlightedId?: number | null;
   toolbar?: React.ReactNode;
   footer?: React.ReactNode;
+  resolveParty?: (inv: ApiInvoice) => InvoicePartyDisplay;
   notify: (message: string, tone?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
@@ -873,6 +947,7 @@ function InvoicesTableInner({
   highlightedId = null,
   toolbar,
   footer,
+  resolveParty,
   notify,
 }: InvoicesTableProps) {
   const { width } = useResponsiveHeader();
@@ -887,16 +962,21 @@ function InvoicesTableInner({
   const exportSelected = () => {
     downloadSafeCsv(
       'invoices-selection.csv',
-      ['Document', 'Customer', 'Date', 'Due', 'Total', 'Balance Due', 'Status'],
-      selectedRows.map((r) => [
-        r.invoiceNumber,
-        r.customerName,
-        r.invoiceDate,
-        r.dueDate,
-        r.total,
-        r.balanceDue,
-        r.status,
-      ])
+      ['Document', 'Customer', 'Department', 'Branch Account', 'Date', 'Due', 'Total', 'Balance Due', 'Status'],
+      selectedRows.map((r) => {
+        const party = resolveParty ? resolveParty(r) : resolveInvoicePartyDisplay(r);
+        return [
+          r.invoiceNumber,
+          party.parentCustomer,
+          party.departmentBranch || '',
+          party.branchAccountCode || '',
+          r.invoiceDate,
+          r.dueDate,
+          r.total,
+          r.balanceDue,
+          r.status,
+        ];
+      })
     );
     notify(`Exported ${selectedRows.length} document(s)`);
   };
@@ -1094,7 +1174,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   const [recurringSearch, setRecurringSearch] = useState('');
   const [recurringSort, setRecurringSort] = useState<'nextdue_asc' | 'nextdue_desc' | 'customer_asc' | 'generated_desc'>('nextdue_asc');
   const [estimateSort, setEstimateSort] = useState<'date_desc' | 'date_asc' | 'total_desc' | 'total_asc' | 'number_asc'>('date_desc');
-  const [sortField, setSortField] = useState<'invoiceNumber' | 'date' | 'dueDate' | 'total' | 'balanceDue'>('date');
+  const [sortField, setSortField] = useState<'invoiceNumber' | 'date' | 'total' | 'balanceDue'>('date');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
   const [loading, setLoading] = useState(true);
@@ -1359,7 +1439,6 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
         if (sortField === 'total') return (a.total - b.total) * mult;
         if (sortField === 'balanceDue') return (a.balanceDue - b.balanceDue) * mult;
         if (sortField === 'invoiceNumber') return a.invoiceNumber.localeCompare(b.invoiceNumber) * mult;
-        if (sortField === 'dueDate') return a.dueDate.localeCompare(b.dueDate) * mult;
         return a.invoiceDate.localeCompare(b.invoiceDate) * mult;
       }),
     [sortDir, sortField]
@@ -1537,11 +1616,15 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
           return false;
         }
       }
-      const q = searchQuery.toLowerCase();
+      const q = searchQuery.trim().toLowerCase();
+      const party = resolveInvoicePartyDisplay(inv, customers);
       const matches =
         !q ||
         inv.invoiceNumber.toLowerCase().includes(q) ||
         inv.customerName.toLowerCase().includes(q) ||
+        party.parentCustomer.toLowerCase().includes(q) ||
+        (party.departmentBranch || '').toLowerCase().includes(q) ||
+        (party.branchAccountCode || '').toLowerCase().includes(q) ||
         inv.notes.toLowerCase().includes(q);
       if (!matches) return false;
       if (invoiceFilter === 'open') return inv.status !== 'voided' && !inv.isSalesReceipt && inv.balanceDue > 0;
@@ -1555,7 +1638,6 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
       if (sortField === 'total') return (a.total - b.total) * mult;
       if (sortField === 'balanceDue') return (a.balanceDue - b.balanceDue) * mult;
       if (sortField === 'invoiceNumber') return a.invoiceNumber.localeCompare(b.invoiceNumber) * mult;
-      if (sortField === 'dueDate') return a.dueDate.localeCompare(b.dueDate) * mult;
       return a.invoiceDate.localeCompare(b.invoiceDate) * mult;
     });
 
@@ -1889,13 +1971,13 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     }
     if (inv.status === 'partial') {
       return (
-        <StatusBadge tone="warning" icon={<Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />}>
+        <StatusBadge tone="purple" icon={<Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />}>
           Partial
         </StatusBadge>
       );
     }
     return (
-      <StatusBadge tone="info" icon={<Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />}>
+      <StatusBadge tone="warning" icon={<Clock className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />}>
         Open
       </StatusBadge>
     );
@@ -2060,6 +2142,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
             const cust = customers.find(
               (c) => String(c.id) === String(inv.customerId)
             ) as any;
+            const party = resolveInvoicePartyDisplay(inv, customers);
             const pdfData = {
               type: inv.isSalesReceipt ? 'SALES_RECEIPT' : 'INVOICE',
               number: inv.invoiceNumber,
@@ -2068,14 +2151,24 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
               paymentTerms: inv.terms,
               clientName: inv.customerName,
               customerName: inv.customerName,
+              customerCode: inv.customerCode || cust?.customerCode || undefined,
               departmentName:
-                cust?.accountRole === 'department' || cust?.accountRole === 'legacy_sub'
+                inv.departmentName ||
+                (cust?.accountRole === 'department' || cust?.accountRole === 'legacy_sub'
                   ? cust?.companyName || cust?.name
-                  : undefined,
-              departmentCode: cust?.departmentCode || undefined,
-              parentSchoolName: cust?.parentSchoolName || undefined,
-              address: cust?.billingAddress || cust?.address || '',
-              phone: cust?.phone || '',
+                  : undefined),
+              departmentCode: inv.departmentCode || cust?.departmentCode || undefined,
+              parentSchoolName: inv.parentSchoolName || cust?.parentSchoolName || undefined,
+              parentAddress: inv.parentBillingAddress || cust?.parentBillingAddress || undefined,
+              parentPhone: inv.parentPhone || cust?.parentPhone || undefined,
+              branchId: inv.branchId ?? undefined,
+              branchName: inv.branchName || (party.departmentBranch && party.departmentBranch !== HEAD_OFFICE_DEPARTMENT_LABEL && !inv.parentSchoolName ? party.departmentBranch : undefined),
+              branchCode: inv.branchCode || inv.branchAccountCode || undefined,
+              branchAddress: inv.branchAddress || undefined,
+              branchPhone: inv.branchPhone || undefined,
+              branchAccountCode: party.branchAccountCode || undefined,
+              address: inv.customerBillingAddress || cust?.billingAddress || cust?.address || '',
+              phone: inv.customerPhone || cust?.phone || '',
               email: cust?.email || '',
               currency: inv.currencyCode,
               items: inv.lines.map((line: any) => ({
@@ -2370,6 +2463,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
             }));
             const created = await commercialApi.createInvoice({
               customerId: inv.customerId,
+              ...(inv.branchId ? { branchId: inv.branchId } : {}),
               invoiceDate: new Date().toISOString().slice(0, 10),
               isSalesReceipt: inv.isSalesReceipt,
               taxRate: String(inv.taxRate),
@@ -2818,10 +2912,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
             <div>
               <InvoicesTable
                 rows={pagedInvoices}
-                colSpan={9}
+                colSpan={10}
                 emptyMessage="No invoices or sales receipts match the current filter."
                 selectedId={selectedInvoiceId}
                 highlightedId={highlightedInvoiceId}
+                resolveParty={(inv) => resolveInvoicePartyDisplay(inv, customers)}
                 toolbar={
                   <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
                     {toolbarRow}
@@ -2845,14 +2940,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                       </button>
                     </th>
                     <th className="px-4 py-3">CUSTOMER</th>
+                    <th className="px-4 py-3">DEPARTMENT</th>
                     <th className="px-4 py-3">
                       <button type="button" onClick={() => toggleSort('date')} className="inline-flex items-center gap-1">
                         <span>DATE</span> <ArrowUpDown className="w-3 h-3" />
-                      </button>
-                    </th>
-                    <th className="hidden min-[900px]:table-cell px-4 py-3">
-                      <button type="button" onClick={() => toggleSort('dueDate')} className="inline-flex items-center gap-1">
-                        <span>DUE DATE</span> <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
                     <th className="px-4 py-3 text-right">
@@ -2868,8 +2959,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                   </>
                 )}
                 renderMobileCard={(inv, selectionState) => {
-                  const margin = inv.subtotal > 0 ? (inv.grossProfit / inv.subtotal) * 100 : 0;
                   const isHighlighted = highlightedInvoiceId === inv.id;
+                  const party = resolveInvoicePartyDisplay(inv, customers);
                   return (
                     <MobileRecordCard
                       key={inv.id}
@@ -2903,7 +2994,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                           )}
                         </span>
                       }
-                      subtitle={inv.customerName}
+                      subtitle={party.parentCustomer}
                       badge={getStatusBadge(inv)}
                       amount={
                         <span className="text-brand-600 dark:text-brand-400">
@@ -2912,15 +3003,23 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                       }
                       amountLabel="Balance Due"
                       fields={[
+                        ...(party.departmentBranch
+                          ? [
+                              {
+                                label: 'Department',
+                                value: party.departmentBranch,
+                              },
+                            ]
+                          : []),
                         { label: 'Total', value: formatCurrency(inv.total, currency), mono: true },
-                        { label: 'Date / Due', value: `${inv.invoiceDate} · ${inv.dueDate || '—'}`, mono: true },
+                        { label: 'Date', value: inv.invoiceDate, mono: true },
                         { label: 'Cost', value: formatCurrency(inv.totalCost, currency), mono: true },
                         {
                           label: 'Gross Profit',
                           mono: true,
                           value: (
                             <span className={inv.grossProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
-                              {formatCurrency(inv.grossProfit, currency)} ({margin.toFixed(1)}%)
+                              {formatCurrency(inv.grossProfit, currency)}
                             </span>
                           ),
                         },
@@ -2931,7 +3030,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 }}
                 renderCells={(inv) => {
                   const cellPad = tableDensity === 'compact' ? 'px-4 py-2' : 'px-4 py-3';
-                  const margin = inv.subtotal > 0 ? (inv.grossProfit / inv.subtotal) * 100 : 0;
+                  const party = resolveInvoicePartyDisplay(inv, customers);
                   return (
                     <>
                       <td className={`${cellPad} whitespace-nowrap`}>
@@ -2951,10 +3050,18 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                         )}
                       </td>
                       <td className={`${cellPad} font-sans font-semibold text-slate-900 dark:text-white`}>
-                        {inv.customerName}
+                        {party.parentCustomer}
+                      </td>
+                      <td className={`${cellPad} font-sans`}>
+                        {party.departmentBranch ? (
+                          <div className="font-medium text-slate-800 dark:text-slate-200">
+                            {party.departmentBranch}
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 dark:text-slate-500">—</span>
+                        )}
                       </td>
                       <td className={`${cellPad} text-slate-500 whitespace-nowrap`}>{inv.invoiceDate}</td>
-                      <td className={`${cellPad} hidden min-[900px]:table-cell text-slate-500 whitespace-nowrap`}>{inv.dueDate}</td>
                       <td className={`${cellPad} text-right font-bold text-slate-900 dark:text-white tabular-nums`}>
                         {formatCurrency(inv.total, currency)}
                       </td>
@@ -2965,7 +3072,6 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                         <span className={inv.grossProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
                           {formatCurrency(inv.grossProfit, currency)}
                         </span>
-                        <div className="text-2xs font-normal text-slate-400">{margin.toFixed(1)}%</div>
                       </td>
                       <td className={`${cellPad} text-right font-bold text-brand-600 dark:text-brand-400 tabular-nums`}>
                         {formatCurrency(inv.balanceDue, currency)}
@@ -4095,7 +4201,15 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
         title={detailInvoice ? `${detailInvoice.isSalesReceipt ? 'Sales Receipt' : 'Invoice'} ${detailInvoice.invoiceNumber}` : 'Invoice'}
         number={detailInvoice?.invoiceNumber}
         typeLabel={detailInvoice?.isSalesReceipt ? 'Sales Receipt' : 'Invoice'}
-        subtitle={detailInvoice ? `${detailInvoice.customerName || 'Customer'} · Due ${detailInvoice.dueDate || '—'}` : undefined}
+        subtitle={
+          detailInvoice
+            ? (() => {
+                const party = resolveInvoicePartyDisplay(detailInvoice, customers);
+                const deptPart = party.departmentBranch ? ` · ${party.departmentBranch}` : '';
+                return `${party.parentCustomer}${deptPart} · Due ${detailInvoice.dueDate || '—'}`;
+              })()
+            : undefined
+        }
         onOpenFull={detailInvoice ? () => { const id = detailInvoice.id; setDetailInvoice(null); void openWorkspace(id); } : undefined}
         onPrint={detailInvoice ? () => void handleOpenPreview(detailInvoice.isSalesReceipt ? 'sales_receipt' : 'invoice', detailInvoice.id) : undefined}
         sendPayload={
@@ -4134,10 +4248,16 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
         }
         sections={
           detailInvoice
-            ? buildInvoiceSections(detailInvoice, currency, payments, (p) => {
-                setDetailInvoice(null);
-                openInvoiceRecord({ paymentId: p.id, paymentNumber: p.paymentNumber, tab: 'payments', mode: 'highlight' });
-              })
+            ? buildInvoiceSections(
+                detailInvoice,
+                currency,
+                payments,
+                (p) => {
+                  setDetailInvoice(null);
+                  openInvoiceRecord({ paymentId: p.id, paymentNumber: p.paymentNumber, tab: 'payments', mode: 'highlight' });
+                },
+                customers
+              )
             : []
         }
         actions={detailInvoice ? renderInvoiceActions(detailInvoice) : null}

@@ -19,7 +19,7 @@ export const InventoryAndProductionPanels: React.FC<SettingsPanelProps> = ({
   onSaveSection,
   onRefresh,
 }) => {
-  const { triggerShortcutNotice, companyProfile } = useAccounting();
+  const { triggerShortcutNotice, companyProfile, openSettingsDestination } = useAccounting();
   const s = payload.settings;
   const currency = companyProfile.currency || 'K';
 
@@ -185,6 +185,33 @@ export const InventoryAndProductionPanels: React.FC<SettingsPanelProps> = ({
           onReset={() => setInvForm(s.inventory)}
           onSave={() => void onSaveSection('inventory', invForm)}
         />
+
+        <SectionCard
+          title="Item Pictures & Catalog Visibility"
+          subtitle="Control whether item pictures display only on POS, in both POS & Inventory, or stay hidden."
+          actions={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => openSettingsDestination('sales_pos')}
+            >
+              Configure Picture Settings
+            </Button>
+          }
+        >
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+            <span>Current display scope:</span>
+            <StatusBadge tone="neutral">
+              {s.salesPos?.itemPictureDisplayMode === 'pos_only'
+                ? 'POS Only'
+                : s.salesPos?.itemPictureDisplayMode === 'inventory_only'
+                ? 'Inventory Only'
+                : s.salesPos?.itemPictureDisplayMode === 'hidden'
+                ? 'Hidden'
+                : 'Both POS & Inventory'}
+            </StatusBadge>
+          </div>
+        </SectionCard>
 
         <SectionCard
           title="Units of Measure & Conversion Factors"

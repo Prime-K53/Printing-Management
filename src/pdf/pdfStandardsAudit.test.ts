@@ -79,9 +79,36 @@ describe('PDF Standards Audit — Identity, Validation, Security & Templates', (
     expect(recipient.name).toBe('Science Department');
     expect(recipient.departmentLabel).toBe('Science Department (SCI-01)');
     expect(recipient.parentSchoolLabel).toBe('Kabwe National Secondary School');
+    expect(recipient.billToName).toBe('Kabwe National Secondary School');
+    expect(recipient.branchDepartmentName).toBe('Science Department');
+    expect(recipient.branchAccountCode).toBe('SCI-01');
+    expect(recipient.hasBranchOrDepartment).toBe(true);
     expect(recipient.address).toBe('');
     expect(recipient.phone).toBe('');
     expect(recipient.email).toBe('');
+
+    const branchRecipient = resolveRecipientIdentity({
+      clientName: 'MANKHAMBA SECONDARY SCHOOL',
+      address: "School's registered address",
+      branchId: 2,
+      branchName: 'Examination Department',
+      branchCode: 'SCH-BR-002',
+    });
+    expect(branchRecipient.hasBranchOrDepartment).toBe(true);
+    expect(branchRecipient.billToName).toBe('MANKHAMBA SECONDARY SCHOOL');
+    expect(branchRecipient.billToAddress).toBe("School's registered address");
+    expect(branchRecipient.branchDepartmentName).toBe('Examination Department');
+    expect(branchRecipient.branchAccountCode).toBe('SCH-BR-002');
+
+    const plainRecipient = resolveRecipientIdentity({
+      clientName: 'Chibombo Printers Ltd',
+      address: 'Plot 10, Main St',
+      customerCode: 'CUST-010',
+    });
+    expect(plainRecipient.hasBranchOrDepartment).toBe(false);
+    expect(plainRecipient.billToName).toBe('Chibombo Printers Ltd');
+    expect(plainRecipient.branchDepartmentName).toBe('');
+    expect(plainRecipient.branchAccountCode).toBe('');
   });
 
   it('preserves historical document currency over global default currency and uses K for MWK', () => {
@@ -299,6 +326,63 @@ describe('PDF Standards Audit — Identity, Validation, Security & Templates', (
           data: { ...sampleDoc, type: docType, supplierName: 'Zambia Paper Co' } as any,
           configOverride: { ...CUSTOM_COMPANY, invoiceTemplates: { engine: 'modern' } },
         })
+      );
+      expect(buf.byteLength).toBeGreaterThan(2000);
+      expect(buf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    }
+
+    const branchDoc: any = await attachDocumentSecurity(
+      {
+        type: 'INVOICE',
+        number: 'INV-BR-002',
+        date: '2026-12-12',
+        dueDate: '2027-01-11',
+        status: 'sent',
+        clientName: 'MANKHAMBA SECONDARY SCHOOL',
+        address: "School's registered address",
+        branchId: 2,
+        branchName: 'Examination Department',
+        branchCode: 'SCH-BR-002',
+        branchAccountCode: 'SCH-BR-002',
+        currency: 'MWK',
+        items: [{ desc: 'Term 1 Mock Papers', qty: 200, price: 250, total: 50000 }],
+        subtotal: 50000,
+        taxAmount: 0,
+        totalAmount: 50000,
+        amountPaid: 0,
+        balanceDue: 50000,
+        verificationToken: 'tok_branch_check',
+      },
+      CUSTOM_COMPANY.companyName,
+    );
+    for (const tpl of templates) {
+      const buf = await renderPdfToBuffer(
+        React.createElement(PrimeDocument, {
+          type: 'INVOICE',
+          data: branchDoc,
+          configOverride: { ...CUSTOM_COMPANY, invoiceTemplates: { engine: tpl } },
+        }),
+      );
+      expect(buf.byteLength).toBeGreaterThan(2000);
+      expect(buf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    }
+
+    for (const extraType of ['RECEIPT', 'PRINTING_CONTRACT', 'POS_RECEIPT'] as const) {
+      const buf = await renderPdfToBuffer(
+        React.createElement(PrimeDocument, {
+          type: extraType,
+          data: {
+            ...branchDoc,
+            type: extraType,
+            receiptNumber: 'RCT-BR-002',
+            cashierName: 'Amina',
+            paymentMethod: 'Bank Transfer',
+            contractNumber: 'CTR-BR-002',
+            contractTitle: 'Annual Exam Retainer',
+            assessments: [{ assessmentNumber: 1, title: 'Term 1', scheduledDate: '2026-12-12', agreedAmount: 50000, status: 'pending' }],
+          } as any,
+          configOverride: CUSTOM_COMPANY,
+        }),
       );
       expect(buf.byteLength).toBeGreaterThan(2000);
       expect(buf.subarray(0, 5).toString('ascii')).toBe('%PDF-');

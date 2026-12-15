@@ -244,7 +244,9 @@ export const StatementTemplate: React.FC<{ data: StatementData; configOverride?:
         <View style={styles.customerSection}>
           <View style={{ maxWidth: '55%' }}>
             <Text style={styles.sectionTitle}>STATEMENT FOR:</Text>
-            <Text style={{ fontSize: 11, fontWeight: 'bold' }}>{customerName}</Text>
+            <Text style={{ fontSize: 11, fontWeight: 'bold' }}>
+              {parentSchoolLabel || customerName}
+            </Text>
             {data.customer.address ? <Text>{data.customer.address}</Text> : null}
             {data.customer.cityStateZip ? <Text>{data.customer.cityStateZip}</Text> : null}
             {data.customer.phone ? <Text>Tel: {data.customer.phone}</Text> : null}
@@ -256,7 +258,7 @@ export const StatementTemplate: React.FC<{ data: StatementData; configOverride?:
             </Text>
             <Text style={{ marginTop: 4 }}>Currency: {currency}</Text>
             <Text style={{ marginTop: 4 }}>
-              Account: {departmentDisplay || 'Main Account'}
+              {departmentDisplay ? `Department / Branch: ${departmentDisplay}` : 'Account: Main Account'}
             </Text>
             {data.scopeAmbiguous ? (
               <Text style={{ marginTop: 3, fontSize: 7.5, color: '#64748b' }}>

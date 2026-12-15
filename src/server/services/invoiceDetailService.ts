@@ -113,6 +113,7 @@ export interface InvoiceWorkspaceCustomer {
   accountRole: string;
   schoolParentCustomerId: number | null;
   schoolParentName: string | null;
+  parentBillingAddress: string | null;
   departmentCode: string | null;
 }
 
@@ -122,6 +123,11 @@ export interface InvoiceWorkspaceInvoice {
   customerId: number;
   customerName: string;
   customerCode: string;
+  branchId: number | null;
+  branchName: string | null;
+  branchCode: string | null;
+  branchAddress: string | null;
+  branchPhone: string | null;
   invoiceDate: string;
   dueDate: string;
   terms: string | null;
@@ -205,7 +211,8 @@ export async function getInvoiceWorkspace(
   const includeDelivery = Boolean(opts.includeDelivery);
 
   const headerRes = await tx.query<any>(
-    `SELECT i.id, i.company_id, i.invoice_number, i.customer_id, i.invoice_date::text, i.due_date::text,
+    `SELECT i.id, i.company_id, i.invoice_number, i.customer_id, i.branch_id,
+            i.invoice_date::text, i.due_date::text,
             i.terms_label, i.po_number, i.status, i.is_sales_receipt,
             i.currency_code, i.exchange_rate::text, i.foreign_balance_due::text,
             i.subtotal::text, i.tax_rate::text, i.tax_amount::text, i.total::text,
@@ -218,8 +225,9 @@ export async function getInvoiceWorkspace(
             c.customer_code, c.company_name, c.name AS contact_name, c.email, c.phone,
             c.billing_address, c.shipping_address, c.terms_label AS customer_terms, c.currency_code AS customer_currency,
             c.credit_limit::text AS credit_limit, c.balance::text AS customer_balance,
-            c.account_role, c.school_parent_customer_id, c.department_code,
-            p.company_name AS parent_account_name,
+            c.account_role, COALESCE(c.school_parent_customer_id, c.parent_customer_id) AS school_parent_customer_id, c.department_code,
+            p.company_name AS parent_account_name, p.billing_address AS parent_billing_address,
+            cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone,
             jt.created_by AS created_by_id, ju.username AS created_by_username,
             (i.balance_due > 0 AND i.due_date < CURRENT_DATE) AS is_overdue,
             GREATEST(CURRENT_DATE - i.due_date, 0)::int AS days_overdue,
@@ -241,7 +249,8 @@ export async function getInvoiceWorkspace(
             END AS credit_status
        FROM invoices i
        JOIN customers c ON c.company_id = i.company_id AND c.id = i.customer_id
-       LEFT JOIN customers p ON p.company_id = i.company_id AND p.id = c.school_parent_customer_id
+       LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+       LEFT JOIN customer_branches cb ON cb.company_id = i.company_id AND cb.id = i.branch_id
        LEFT JOIN journal_transactions jt ON jt.company_id = i.company_id AND jt.id = i.journal_txn_id
        LEFT JOIN users ju ON ju.id = jt.created_by
       WHERE i.company_id = $1 AND i.id = $2`,
@@ -400,6 +409,11 @@ export async function getInvoiceWorkspace(
     customerId: Number(r.customer_id),
     customerName: r.company_name || r.contact_name || '',
     customerCode: r.customer_code,
+    branchId: r.branch_id !== null && r.branch_id !== undefined ? Number(r.branch_id) : null,
+    branchName: r.branch_name || null,
+    branchCode: r.branch_code || null,
+    branchAddress: r.branch_address || null,
+    branchPhone: r.branch_phone || null,
     invoiceDate: r.invoice_date,
     dueDate: r.due_date,
     terms: r.terms_label,
@@ -455,6 +469,7 @@ export async function getInvoiceWorkspace(
     accountRole: r.account_role,
     schoolParentCustomerId: r.school_parent_customer_id !== null ? Number(r.school_parent_customer_id) : null,
     schoolParentName: r.parent_account_name,
+    parentBillingAddress: r.parent_billing_address || null,
     departmentCode: r.department_code,
   };
 

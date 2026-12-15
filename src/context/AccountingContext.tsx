@@ -198,6 +198,17 @@ function mapApiInvoiceToInvoice(inv: ApiInvoice & Record<string, any>): Invoice 
     balanceDue: Number(inv.balanceDueNum ?? inv.balanceDue ?? 0),
     backendInvoiceId: inv.id != null ? Number(inv.id) : undefined,
     notes: inv.notes,
+    branchId: inv.branchId ?? null,
+    branchName: inv.branchName ?? null,
+    branchCode: inv.branchCode ?? null,
+    branchAddress: inv.branchAddress ?? null,
+    branchPhone: inv.branchPhone ?? null,
+    branchAccountCode: inv.branchAccountCode ?? null,
+    parentSchoolName: inv.parentSchoolName ?? null,
+    parentBillingAddress: inv.parentBillingAddress ?? null,
+    departmentName: inv.departmentName ?? null,
+    departmentCode: inv.departmentCode ?? null,
+    accountRole: inv.accountRole ?? null,
   };
 }
 
@@ -1419,6 +1430,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           type: migratedType,
           isStockManaged,
           description: row.description || '',
+          imageUrl: row.image_url || null,
           cost: isRaw ? usageUnitCost : effectiveUnitCost,
           salesPrice: Number(row.sales_price ?? 0),
           onHand,
@@ -1474,6 +1486,13 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     terms: (r.terms as Customer['terms']) || 'Net 30',
     balance: Number(r.balance ?? 0),
     customerType: r.customerType,
+    customerCode: r.customerCode ?? undefined,
+    accountRole: r.accountRole ?? undefined,
+    schoolParentCustomerId: r.schoolParentCustomerId ?? null,
+    departmentCode: r.departmentCode ?? null,
+    parentSchoolName: r.parentSchoolName ?? null,
+    parentBillingAddress: r.parentBillingAddress ?? null,
+    parentPhone: r.parentPhone ?? null,
   });
 
   const mapApiContract = (b: any): PrintingContract => ({
@@ -2208,6 +2227,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         ? itemData.usageUnit || (itemData.type === 'raw_material' ? 'Sheet' : 'Unit')
         : undefined,
       conversionFactor: supportsUnitConversion ? rawConv : undefined,
+      imageUrl: itemData.imageUrl ?? null,
       bomLines: supportsBom ? itemData.bomLines || [] : undefined,
       variants: cleanedVariants,
     };

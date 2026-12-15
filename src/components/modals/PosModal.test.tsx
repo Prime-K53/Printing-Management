@@ -188,4 +188,83 @@ describe('PosModal', () => {
     const lastCall = (smartOpsApi.previewPos as any).mock.calls.at(-1)[0];
     expect(lastCall.lines[0].variantId).toBe(302);
   });
+
+  it('uses unified Payment Method tiles without duplicate dropdown and preserves Split mode', async () => {
+    (smartOpsApi.getPosCatalog as any).mockResolvedValue({
+      ...catalogFixture,
+      depositAccounts: [
+        { id: 10, code: '1050', name: 'Cash Drawer', accountType: 'OtherCurrentAsset' },
+        { id: 11, code: '1031', name: 'Airtel Money', accountType: 'Bank', bankKind: 'mobile_money', detailType: 'mobile_money' },
+      ],
+    });
+    render(<PosModal />);
+
+    expect(await screen.findByText('Payment Method')).toBeInTheDocument();
+    expect(screen.queryByText('Payment tender')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Payment Method')).not.toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Add A4 Ream Counter Pack to ticket/i }));
+    await waitFor(() => expect(smartOpsApi.previewPos).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    expect(screen.getByText(/Split Payment Methods/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Payment Method leg 1')).toBeInTheDocument();
+    expect(screen.getByLabelText('Payment Method leg 2')).toBeInTheDocument();
+    expect(screen.getByLabelText('Split amount leg 1')).toHaveValue(145);
+    expect(screen.getByLabelText('Split amount leg 2')).toHaveValue(145);
+    expect(screen.getByRole('button', { name: /\+ Add Tender Leg/i })).toBeInTheDocument();
+  });
+
+  it('respects itemPictureDisplayMode and variant picker picture settings on POS', async () => {
+    const sampleImg =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+    // 1. POS only -> pictures appear on POS catalog card & variant picker
+    (smartOpsApi.getPosCatalog as any).mockResolvedValue({
+      ...catalogFixture,
+      posSettings: {
+        ...catalogFixture.posSettings,
+        itemPictureDisplayMode: 'pos_only',
+        posPictureLayout: 'card_banner',
+        showPicturesInPosVariantPicker: true,
+      },
+      items: [
+        {
+          ...catalogFixture.items[0],
+          imageUrl: sampleImg,
+          variants: [
+            { id: 301, variantName: 'Pack of 5', sku: 'ST-A4-5', unitCost: 200, salesPrice: 900, onHand: 20 },
+          ],
+        },
+      ],
+    });
+    const { unmount } = render(<PosModal />);
+    const cardImg = await screen.findByAltText('A4 Ream Counter Pack');
+    expect(cardImg).toHaveAttribute('src', sampleImg);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select variant for A4 Ream Counter Pack' }));
+    await waitFor(() => {
+      expect(screen.getAllByAltText('A4 Ream Counter Pack')).toHaveLength(2);
+    });
+    unmount();
+
+    // 2. Inventory only -> pictures are hidden on POS
+    (smartOpsApi.getPosCatalog as any).mockResolvedValue({
+      ...catalogFixture,
+      posSettings: {
+        ...catalogFixture.posSettings,
+        itemPictureDisplayMode: 'inventory_only',
+        showMissingPicturePlaceholder: true,
+      },
+      items: [
+        {
+          ...catalogFixture.items[0],
+          imageUrl: sampleImg,
+        },
+      ],
+    });
+    render(<PosModal />);
+    await screen.findByRole('button', { name: /Add A4 Ream Counter Pack to ticket/i });
+    expect(screen.queryByAltText('A4 Ream Counter Pack')).not.toBeInTheDocument();
+  });
 });

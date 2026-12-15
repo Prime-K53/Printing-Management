@@ -6,6 +6,7 @@ import { BomComponent, InventoryItem, ItemType, ItemVariant } from '../../types/
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { Info, Layers, Loader2, Package, Plus, Save, Tags, Trash2 } from 'lucide-react';
 import { ModalHeader, ModalShell } from '../common/ui';
+import { ItemPictureField } from '../inventory/ItemPictureField';
 
 export interface NewItemModalProps {
   /** When set, the modal edits this item instead of creating a new one. */
@@ -21,6 +22,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
     inventoryItems,
     accounts,
     companyProfile,
+    masterSettings,
     getRawUsageUnitCost,
     computeBomUnitCost,
     triggerShortcutNotice,
@@ -41,6 +43,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
   const [sku, setSku] = useState('');
   const [type, setType] = useState<ItemType>('printed_product');
   const [description, setDescription] = useState('');
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [cost, setCost] = useState<number>(45.0);
   const [salesPrice, setSalesPrice] = useState<number>(100.0);
   const [onHand, setOnHand] = useState<number>(25);
@@ -74,6 +77,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
     if (!open || isEdit) return;
     let cancelled = false;
     setSku('');
+    setImageUrl(null);
     Promise.resolve(commercialApi.getNextNumber?.('sku', { itemType: type }))
       .then(n => {
         if (cancelled) return;
@@ -110,6 +114,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
     setSku(editItem.sku);
     setName(editItem.name);
     setDescription(editItem.description || '');
+    setImageUrl(editItem.imageUrl ?? null);
     const conv = Number(editItem.conversionFactor ?? 1) || 1;
     const isRawEdit = editItem.type === 'raw_material';
     const isStationeryEdit = editItem.type === 'stationery';
@@ -405,6 +410,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
           sku: sku.trim(),
           name: name.trim(),
           description: description.trim() || null,
+          imageUrl,
           isStockManaged: isStocked,
           reorderPoint: isStocked ? reorderPoint : 0,
           unitCost: type === 'stationery' && costBasis === 'usage' ? effectiveRetailOrUsageCost : undefined,
@@ -458,6 +464,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
         itemType: type,
         isStockManaged: isStocked,
         description,
+        imageUrl,
         unitCost:
           type === 'raw_material'
             ? undefined
@@ -491,6 +498,7 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
       setName('');
       setSku('');
       setDescription('');
+      setImageUrl(null);
       setVariants([]);
       setExpandedVariantIdx(null);
       setIsNewItemOpen(false);
@@ -624,6 +632,13 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
               />
             </div>
           </div>
+
+          <ItemPictureField
+            value={imageUrl}
+            onChange={setImageUrl}
+            autoOptimize={masterSettings?.salesPos?.autoOptimizeItemPictures ?? true}
+            disabled={submitting}
+          />
 
           {/* Unit Conversion Builder (Raw Materials & Stationery Bulk->Retail) */}
           {supportsUnitConversion && (

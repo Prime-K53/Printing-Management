@@ -918,12 +918,30 @@ const CleanInvoiceTemplate = ({
     ? formatPhone(resolvedRecipientPhoneRaw)
     : "";
   const resolvedRecipientEmail = recipientIdentity.email;
-  const recipientSectionLabel =
-    type === "PO" || type === "BILL"
-      ? "Vendor / Supplier"
-      : type === "CREDIT_MEMO"
-        ? "Credit To"
-        : "Bill To";
+  const isVendorDoc = type === "PO" || type === "BILL";
+  const showBranchColumns = !isVendorDoc && recipientIdentity.hasBranchOrDepartment;
+  const distinctBranchAddress =
+    recipientIdentity.branchAddress &&
+    recipientIdentity.branchAddress.toLowerCase() !==
+      recipientIdentity.billToAddress.toLowerCase()
+      ? recipientIdentity.branchAddress
+      : "";
+  const distinctBranchPhoneRaw =
+    recipientIdentity.branchPhone &&
+    recipientIdentity.branchPhone !== recipientIdentity.billToPhone
+      ? recipientIdentity.branchPhone
+      : "";
+  const distinctBranchPhone = distinctBranchPhoneRaw
+    ? formatPhone(distinctBranchPhoneRaw)
+    : "";
+  const resolvedBillToPhone = recipientIdentity.billToPhone
+    ? formatPhone(recipientIdentity.billToPhone)
+    : "";
+  const recipientSectionLabel = isVendorDoc
+    ? "Vendor / Supplier"
+    : type === "CREDIT_MEMO"
+      ? "Credit To"
+      : "Bill To";
 
   // Financials (preserve explicit zeros and persisted taxAmount/balanceDue)
   const items = (dataAny.items || []) as Array<Record<string, unknown>>;
@@ -1225,136 +1243,319 @@ const CleanInvoiceTemplate = ({
         </View>
 
         {/* Company and Client Info */}
-        <View style={{ flexDirection: "row", marginBottom: 30, gap: 30 }}>
-          <View style={{ flex: 1 }}>
-            <Text
+        {showBranchColumns ? (
+          <View style={{ marginBottom: 24 }}>
+            <View style={{ flexDirection: "row", marginBottom: 16, gap: 30 }}>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 8 * fontScale,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#94a3b8"),
+                    textTransform: "uppercase",
+                    marginBottom: 6,
+                    letterSpacing: 1,
+                  }}
+                >
+                  BILL TO
+                </Text>
+                {!!recipientIdentity.billToName && (
+                  <Text
+                    style={{
+                      fontSize: 11 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#1e293b"),
+                      marginBottom: 4,
+                    }}
+                  >
+                    {recipientIdentity.billToName}
+                  </Text>
+                )}
+                {!!recipientIdentity.billToAddress && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      marginBottom: 3,
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    {recipientIdentity.billToAddress}
+                  </Text>
+                )}
+                {!!resolvedBillToPhone && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#475569"),
+                    }}
+                  >
+                    {resolvedBillToPhone}
+                  </Text>
+                )}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 8 * fontScale,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#94a3b8"),
+                    textTransform: "uppercase",
+                    marginBottom: 6,
+                    letterSpacing: 1,
+                  }}
+                >
+                  DEPARTMENT / BRANCH
+                </Text>
+                {!!recipientIdentity.branchDepartmentName && (
+                  <Text
+                    style={{
+                      fontSize: 11 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#1e293b"),
+                      marginBottom: 4,
+                    }}
+                  >
+                    {recipientIdentity.branchDepartmentName}
+                  </Text>
+                )}
+                {!!recipientIdentity.branchAccountCode && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      marginBottom: 3,
+                    }}
+                  >
+                    Branch Account: {recipientIdentity.branchAccountCode}
+                  </Text>
+                )}
+                {!!distinctBranchAddress && (
+                  <Text
+                    style={{
+                      fontSize: 9.5 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      marginBottom: 2,
+                      lineHeight: 1.35,
+                    }}
+                  >
+                    {distinctBranchAddress}
+                  </Text>
+                )}
+                {!!distinctBranchPhone && (
+                  <Text
+                    style={{
+                      fontSize: 9.5 * fontScale,
+                      color: monoText(mode, "#475569"),
+                    }}
+                  >
+                    {distinctBranchPhone}
+                  </Text>
+                )}
+              </View>
+            </View>
+            <View
               style={{
-                fontSize: 8 * fontScale,
-                fontWeight: "bold",
-                color: monoText(mode, "#94a3b8"),
-                textTransform: "uppercase",
-                marginBottom: 6,
-                letterSpacing: 1,
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+                paddingTop: 10,
+                borderTopWidth: 0.5,
+                borderTopColor: monoLine(mode, "#e2e8f0"),
               }}
             >
-              {recipientSectionLabel}
-            </Text>
-            {!!resolvedRecipientName && (
-              <Text
-                style={{
-                  fontSize: 11 * fontScale,
-                  fontWeight: "bold",
-                  color: monoText(mode, "#1e293b"),
-                  marginBottom: 4,
-                }}
-              >
-                {resolvedRecipientName}
-              </Text>
-            )}
-            {(type === "PO" || type === "BILL") && !!recipientIdentity.departmentLabel && (
-              <Text
-                style={{
-                  fontSize: 9.5 * fontScale,
-                  fontWeight: "bold",
-                  color: monoText(mode, "#334155"),
-                  marginBottom: 2,
-                }}
-              >
-                Department: {recipientIdentity.departmentLabel}
-              </Text>
-            )}
-            {(type === "PO" || type === "BILL") && !!recipientIdentity.parentSchoolLabel && (
-              <Text
-                style={{
-                  fontSize: 9.5 * fontScale,
-                  color: monoText(mode, "#475569"),
-                  marginBottom: 2,
-                }}
-              >
-                Institution: {recipientIdentity.parentSchoolLabel}
-              </Text>
-            )}
-            {(type === "PO" || type === "BILL") && !!recipientIdentity.accountCode && (
-              <Text
-                style={{
-                  fontSize: 9 * fontScale,
-                  color: monoText(mode, "#64748b"),
-                  marginBottom: 2,
-                }}
-              >
-                Account #: {recipientIdentity.accountCode}
-              </Text>
-            )}
-            {!!resolvedRecipientAddress && (
-              <Text
-                style={{
-                  fontSize: 10 * fontScale,
-                  color: monoText(mode, "#334155"),
-                  marginBottom: 3,
-                  lineHeight: 1.4,
-                }}
-              >
-                {resolvedRecipientAddress}
-              </Text>
-            )}
-            {!!resolvedRecipientPhone && (
-              <Text
-                style={{
-                  fontSize: 10 * fontScale,
-                  color: monoText(mode, "#334155"),
-                }}
-              >
-                {resolvedRecipientPhone}
-              </Text>
-            )}
-            {(type === "PO" || type === "BILL") && !!resolvedRecipientEmail && (
-              <Text
-                style={{
-                  fontSize: 9.5 * fontScale,
-                  color: monoText(mode, "#475569"),
-                  marginTop: 2,
-                }}
-              >
-                {resolvedRecipientEmail}
-              </Text>
-            )}
-            {(type === "PO" || type === "BILL") && !!recipientIdentity.taxId && (
-              <Text
-                style={{
-                  fontSize: 9 * fontScale,
-                  color: monoText(mode, "#64748b"),
-                  marginTop: 2,
-                }}
-              >
-                Tax ID: {recipientIdentity.taxId}
-              </Text>
-            )}
+              <View style={{ flexDirection: "row", gap: 24 }}>
+                <View>
+                  <Text
+                    style={{
+                      fontSize: 8 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#94a3b8"),
+                      textTransform: "uppercase",
+                      marginBottom: 2,
+                      letterSpacing: 1,
+                    }}
+                  >
+                    Date
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#1e293b"),
+                      fontWeight: "bold",
+                    }}
+                  >
+                    {invoiceDate}
+                  </Text>
+                </View>
+                {Boolean(templateSettings.showDueDate) && !!dueDate && (
+                  <View>
+                    <Text
+                      style={{
+                        fontSize: 8 * fontScale,
+                        fontWeight: "bold",
+                        color: monoText(mode, "#94a3b8"),
+                        textTransform: "uppercase",
+                        marginBottom: 2,
+                        letterSpacing: 1,
+                      }}
+                    >
+                      Due Date
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 10 * fontScale,
+                        color: monoText(mode, "#1e293b"),
+                        fontWeight: "bold",
+                      }}
+                    >
+                      {dueDate}
+                    </Text>
+                  </View>
+                )}
+              </View>
+              {!!dataAny.status && (
+                <View
+                  style={{
+                    paddingVertical: 6,
+                    paddingHorizontal: 10,
+                    borderRadius: 4,
+                    borderWidth: 1,
+                    borderColor: monoLine(
+                      mode,
+                      getStatusTone(String(dataAny.status), mode).border,
+                    ),
+                    backgroundColor: monoFill(
+                      mode,
+                      getStatusTone(String(dataAny.status), mode).border + "15",
+                    ),
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 11 * fontScale,
+                      color: monoText(
+                        mode,
+                        getStatusTone(String(dataAny.status), mode).text,
+                      ),
+                      fontWeight: "bold",
+                      textTransform: "uppercase",
+                      letterSpacing: 1,
+                    }}
+                  >
+                    {String(dataAny.status).toUpperCase()}
+                  </Text>
+                </View>
+              )}
+            </View>
           </View>
-          <View style={{ flex: 1, alignItems: "flex-start" }}>
-            <View style={{ marginBottom: 12 }}>
+        ) : (
+          <View style={{ flexDirection: "row", marginBottom: 30, gap: 30 }}>
+            <View style={{ flex: 1 }}>
               <Text
                 style={{
                   fontSize: 8 * fontScale,
                   fontWeight: "bold",
                   color: monoText(mode, "#94a3b8"),
                   textTransform: "uppercase",
-                  marginBottom: 3,
+                  marginBottom: 6,
                   letterSpacing: 1,
                 }}
               >
-                Date
+                {recipientSectionLabel}
               </Text>
-              <Text
-                style={{
-                  fontSize: 10 * fontScale,
-                  color: monoText(mode, "#1e293b"),
-                  fontWeight: "bold",
-                }}
-              >
-                {invoiceDate}
-              </Text>
+              {!!resolvedRecipientName && (
+                <Text
+                  style={{
+                    fontSize: 11 * fontScale,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#1e293b"),
+                    marginBottom: 4,
+                  }}
+                >
+                  {resolvedRecipientName}
+                </Text>
+              )}
+              {isVendorDoc && !!recipientIdentity.departmentLabel && (
+                <Text
+                  style={{
+                    fontSize: 9.5 * fontScale,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#334155"),
+                    marginBottom: 2,
+                  }}
+                >
+                  Department: {recipientIdentity.departmentLabel}
+                </Text>
+              )}
+              {isVendorDoc && !!recipientIdentity.parentSchoolLabel && (
+                <Text
+                  style={{
+                    fontSize: 9.5 * fontScale,
+                    color: monoText(mode, "#475569"),
+                    marginBottom: 2,
+                  }}
+                >
+                  Institution: {recipientIdentity.parentSchoolLabel}
+                </Text>
+              )}
+              {isVendorDoc && !!recipientIdentity.accountCode && (
+                <Text
+                  style={{
+                    fontSize: 9 * fontScale,
+                    color: monoText(mode, "#64748b"),
+                    marginBottom: 2,
+                  }}
+                >
+                  Account #: {recipientIdentity.accountCode}
+                </Text>
+              )}
+              {!!resolvedRecipientAddress && (
+                <Text
+                  style={{
+                    fontSize: 10 * fontScale,
+                    color: monoText(mode, "#334155"),
+                    marginBottom: 3,
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {resolvedRecipientAddress}
+                </Text>
+              )}
+              {!!resolvedRecipientPhone && (
+                <Text
+                  style={{
+                    fontSize: 10 * fontScale,
+                    color: monoText(mode, "#334155"),
+                  }}
+                >
+                  {resolvedRecipientPhone}
+                </Text>
+              )}
+              {isVendorDoc && !!resolvedRecipientEmail && (
+                <Text
+                  style={{
+                    fontSize: 9.5 * fontScale,
+                    color: monoText(mode, "#475569"),
+                    marginTop: 2,
+                  }}
+                >
+                  {resolvedRecipientEmail}
+                </Text>
+              )}
+              {isVendorDoc && !!recipientIdentity.taxId && (
+                <Text
+                  style={{
+                    fontSize: 9 * fontScale,
+                    color: monoText(mode, "#64748b"),
+                    marginTop: 2,
+                  }}
+                >
+                  Tax ID: {recipientIdentity.taxId}
+                </Text>
+              )}
             </View>
-            {Boolean(templateSettings.showDueDate) && !!dueDate && (
+            <View style={{ flex: 1, alignItems: "flex-start" }}>
               <View style={{ marginBottom: 12 }}>
                 <Text
                   style={{
@@ -1366,7 +1567,7 @@ const CleanInvoiceTemplate = ({
                     letterSpacing: 1,
                   }}
                 >
-                  Due Date
+                  Date
                 </Text>
                 <Text
                   style={{
@@ -1375,49 +1576,74 @@ const CleanInvoiceTemplate = ({
                     fontWeight: "bold",
                   }}
                 >
-                  {dueDate}
+                  {invoiceDate}
                 </Text>
               </View>
-            )}
-          </View>
-          <View
-            style={{ flex: 1, alignItems: "center", justifyContent: "center" }}
-          >
-            {!!dataAny.status && (
-              <View
-                style={{
-                  paddingVertical: 8,
-                  paddingHorizontal: 12,
-                  borderRadius: 4,
-                  borderWidth: 1,
-                  borderColor: monoLine(
-                    mode,
-                    getStatusTone(String(dataAny.status), mode).border,
-                  ),
-                  backgroundColor: monoFill(
-                    mode,
-                    getStatusTone(String(dataAny.status), mode).border + "15",
-                  ),
-                }}
-              >
-                <Text
+              {Boolean(templateSettings.showDueDate) && !!dueDate && (
+                <View style={{ marginBottom: 12 }}>
+                  <Text
+                    style={{
+                      fontSize: 8 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#94a3b8"),
+                      textTransform: "uppercase",
+                      marginBottom: 3,
+                      letterSpacing: 1,
+                    }}
+                  >
+                    Due Date
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#1e293b"),
+                      fontWeight: "bold",
+                    }}
+                  >
+                    {dueDate}
+                  </Text>
+                </View>
+              )}
+            </View>
+            <View
+              style={{ flex: 1, alignItems: "center", justifyContent: "center" }}
+            >
+              {!!dataAny.status && (
+                <View
                   style={{
-                    fontSize: 12 * fontScale,
-                    color: monoText(
+                    paddingVertical: 8,
+                    paddingHorizontal: 12,
+                    borderRadius: 4,
+                    borderWidth: 1,
+                    borderColor: monoLine(
                       mode,
-                      getStatusTone(String(dataAny.status), mode).text,
+                      getStatusTone(String(dataAny.status), mode).border,
                     ),
-                    fontWeight: "bold",
-                    textTransform: "uppercase",
-                    letterSpacing: 1,
+                    backgroundColor: monoFill(
+                      mode,
+                      getStatusTone(String(dataAny.status), mode).border + "15",
+                    ),
                   }}
                 >
-                  {String(dataAny.status).toUpperCase()}
-                </Text>
-              </View>
-            )}
+                  <Text
+                    style={{
+                      fontSize: 12 * fontScale,
+                      color: monoText(
+                        mode,
+                        getStatusTone(String(dataAny.status), mode).text,
+                      ),
+                      fontWeight: "bold",
+                      textTransform: "uppercase",
+                      letterSpacing: 1,
+                    }}
+                  >
+                    {String(dataAny.status).toUpperCase()}
+                  </Text>
+                </View>
+              )}
+            </View>
           </View>
-        </View>
+        )}
 
         {/* Table representation */}
         <View style={{ marginBottom: 20 }}>
@@ -2102,12 +2328,30 @@ const ModernInvoiceTemplate = ({
     ? formatPhone(resolvedRecipientPhoneRaw)
     : "";
   const resolvedRecipientEmail = recipientIdentity.email;
-  const recipientSectionLabel =
-    type === "PO" || type === "BILL"
-      ? "VENDOR / SUPPLIER"
-      : type === "CREDIT_MEMO"
-        ? "CREDIT TO"
-        : "BILL TO";
+  const isVendorDoc = type === "PO" || type === "BILL";
+  const showBranchColumns = !isVendorDoc && recipientIdentity.hasBranchOrDepartment;
+  const distinctBranchAddress =
+    recipientIdentity.branchAddress &&
+    recipientIdentity.branchAddress.toLowerCase() !==
+      recipientIdentity.billToAddress.toLowerCase()
+      ? recipientIdentity.branchAddress
+      : "";
+  const distinctBranchPhoneRaw =
+    recipientIdentity.branchPhone &&
+    recipientIdentity.branchPhone !== recipientIdentity.billToPhone
+      ? recipientIdentity.branchPhone
+      : "";
+  const distinctBranchPhone = distinctBranchPhoneRaw
+    ? formatPhone(distinctBranchPhoneRaw)
+    : "";
+  const resolvedBillToPhone = recipientIdentity.billToPhone
+    ? formatPhone(recipientIdentity.billToPhone)
+    : "";
+  const recipientSectionLabel = isVendorDoc
+    ? "VENDOR / SUPPLIER"
+    : type === "CREDIT_MEMO"
+      ? "CREDIT TO"
+      : "BILL TO";
 
   // Financials
   const items = (dataAny.items || []) as Array<Record<string, unknown>>;
@@ -2397,230 +2641,466 @@ const ModernInvoiceTemplate = ({
           </Text>
         </View>
 
-        {/* Columns: Payment Info vs Bill To */}
-        <View
-          style={{
-            flexDirection: "row",
-            justifyContent: "space-between",
-            marginBottom: 30,
-          }}
-        >
-          <View style={{ flex: 1, paddingRight: 20 }}>
+        {/* Columns: Company Info vs Bill To (or Company Info + 2-column Bill To / Department & Branch) */}
+        {showBranchColumns ? (
+          <View style={{ marginBottom: 24 }}>
             <View
               style={{
-                backgroundColor: monoFill(mode, accentColor),
-                paddingVertical: 6,
-                paddingHorizontal: 12,
-                alignSelf: "flex-start",
-                marginBottom: 12,
-                minWidth: 150,
+                flexDirection: "row",
+                justifyContent: "space-between",
+                marginBottom: 18,
               }}
             >
-              <Text
-                style={{
-                  color: monoText(mode, "#ffffff"),
-                  fontSize: 10 * fontScale,
-                  fontWeight: "bold",
-                  textTransform: "uppercase",
-                  letterSpacing: 1,
-                }}
-              >
-                COMPANY INFO
-              </Text>
-            </View>
-            <Text
-              style={{
-                fontSize: 11 * fontScale,
-                fontWeight: "bold",
-                color: monoText(mode, "#111111"),
-                marginBottom: 3,
-              }}
-            >
-              {companyName}
-            </Text>
-            {!!legalName && (
-              <Text
-                style={{
-                  fontSize: 9.5 * fontScale,
-                  color: monoText(mode, "#475569"),
-                  marginBottom: 2,
-                }}
-              >
-                {legalName}
-              </Text>
-            )}
-            {!!companyAddress && (
-              <Text
-                style={{
-                  fontSize: 10 * fontScale,
-                  color: monoText(mode, "#444444"),
-                  marginBottom: 3,
-                }}
-              >
-                {companyAddress}
-              </Text>
-            )}
-            {!!companyPhone && (
-              <Text
-                style={{
-                  fontSize: 11 * fontScale,
-                  color: monoText(mode, "#333333"),
-                  marginBottom: 3,
-                }}
-              >
-                {companyPhone}
-              </Text>
-            )}
-            {!!companyEmail && (
-              <Text
-                style={{
-                  fontSize: 11 * fontScale,
-                  color: monoText(mode, "#333333"),
-                  marginBottom: 3,
-                }}
-              >
-                {companyEmail}
-              </Text>
-            )}
-            {!!companyTaxId && (
-              <Text
-                style={{
-                  fontSize: 9.5 * fontScale,
-                  color: monoText(mode, "#475569"),
-                  marginBottom: 3,
-                }}
-              >
-                Tax ID / TPIN: {companyTaxId}
-              </Text>
-            )}
-            {!!dataAny.status && (
-              <Text
-                style={{
-                  fontSize: 9.5 * fontScale,
-                  fontWeight: "bold",
-                  color: monoText(mode, accentColor),
-                  marginTop: 4,
-                  textTransform: "uppercase",
-                }}
-              >
-                Status: {String(dataAny.status).toUpperCase()}
-              </Text>
-            )}
-          </View>
-
-          <View style={{ flex: 1 }}>
-            <View
-              style={{
-                backgroundColor: monoFill(mode, accentColor),
-                paddingVertical: 6,
-                paddingHorizontal: 12,
-                alignSelf: "flex-end",
-                marginBottom: 12,
-                minWidth: 150,
-              }}
-            >
-              <Text
-                style={{
-                  color: monoText(mode, "#ffffff"),
-                  fontSize: 10 * fontScale,
-                  fontWeight: "bold",
-                  textAlign: "right",
-                  textTransform: "uppercase",
-                  letterSpacing: 1,
-                }}
-              >
-                {recipientSectionLabel}
-              </Text>
-            </View>
-            <View style={{ alignItems: "flex-end" }}>
-              {!!resolvedRecipientName && (
+              <View style={{ flex: 1, paddingRight: 20 }}>
+                <View
+                  style={{
+                    backgroundColor: monoFill(mode, accentColor),
+                    paddingVertical: 6,
+                    paddingHorizontal: 12,
+                    alignSelf: "flex-start",
+                    marginBottom: 10,
+                    minWidth: 150,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: monoText(mode, "#ffffff"),
+                      fontSize: 10 * fontScale,
+                      fontWeight: "bold",
+                      textTransform: "uppercase",
+                      letterSpacing: 1,
+                    }}
+                  >
+                    COMPANY INFO
+                  </Text>
+                </View>
                 <Text
                   style={{
-                    fontSize: 12 * fontScale,
+                    fontSize: 11 * fontScale,
                     fontWeight: "bold",
                     color: monoText(mode, "#111111"),
+                    marginBottom: 3,
+                  }}
+                >
+                  {companyName}
+                </Text>
+                {!!legalName && (
+                  <Text
+                    style={{
+                      fontSize: 9.5 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      marginBottom: 2,
+                    }}
+                  >
+                    {legalName}
+                  </Text>
+                )}
+                {!!companyAddress && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#444444"),
+                      marginBottom: 3,
+                    }}
+                  >
+                    {companyAddress}
+                  </Text>
+                )}
+                {!!companyPhone && (
+                  <Text
+                    style={{
+                      fontSize: 11 * fontScale,
+                      color: monoText(mode, "#333333"),
+                      marginBottom: 3,
+                    }}
+                  >
+                    {companyPhone}
+                  </Text>
+                )}
+                {!!companyEmail && (
+                  <Text
+                    style={{
+                      fontSize: 11 * fontScale,
+                      color: monoText(mode, "#333333"),
+                      marginBottom: 3,
+                    }}
+                  >
+                    {companyEmail}
+                  </Text>
+                )}
+                {!!companyTaxId && (
+                  <Text
+                    style={{
+                      fontSize: 9.5 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      marginBottom: 3,
+                    }}
+                  >
+                    Tax ID / TPIN: {companyTaxId}
+                  </Text>
+                )}
+              </View>
+              <View style={{ flex: 1, alignItems: "flex-end", justifyContent: "flex-start" }}>
+                {!!dataAny.status && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, accentColor),
+                      marginTop: 6,
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    Status: {String(dataAny.status).toUpperCase()}
+                  </Text>
+                )}
+              </View>
+            </View>
+
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                gap: 24,
+                paddingTop: 12,
+                borderTopWidth: 1,
+                borderTopColor: monoLine(mode, "#e2e8f0"),
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 8.5 * fontScale,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#64748b"),
+                    textTransform: "uppercase",
+                    letterSpacing: 0.8,
                     marginBottom: 4,
                   }}
                 >
-                  {resolvedRecipientName}
+                  BILL TO
+                </Text>
+                {!!recipientIdentity.billToName && (
+                  <Text
+                    style={{
+                      fontSize: 12 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#111111"),
+                      marginBottom: 3,
+                    }}
+                  >
+                    {recipientIdentity.billToName}
+                  </Text>
+                )}
+                {!!recipientIdentity.billToAddress && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    {recipientIdentity.billToAddress}
+                  </Text>
+                )}
+                {!!resolvedBillToPhone && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      marginTop: 2,
+                    }}
+                  >
+                    {resolvedBillToPhone}
+                  </Text>
+                )}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 8.5 * fontScale,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#64748b"),
+                    textTransform: "uppercase",
+                    letterSpacing: 0.8,
+                    marginBottom: 4,
+                  }}
+                >
+                  DEPARTMENT / BRANCH
+                </Text>
+                {!!recipientIdentity.branchDepartmentName && (
+                  <Text
+                    style={{
+                      fontSize: 12 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#111111"),
+                      marginBottom: 3,
+                    }}
+                  >
+                    {recipientIdentity.branchDepartmentName}
+                  </Text>
+                )}
+                {!!recipientIdentity.branchAccountCode && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      marginBottom: 2,
+                    }}
+                  >
+                    Branch Account: {recipientIdentity.branchAccountCode}
+                  </Text>
+                )}
+                {!!distinctBranchAddress && (
+                  <Text
+                    style={{
+                      fontSize: 9.5 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      lineHeight: 1.35,
+                    }}
+                  >
+                    {distinctBranchAddress}
+                  </Text>
+                )}
+                {!!distinctBranchPhone && (
+                  <Text
+                    style={{
+                      fontSize: 9.5 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      marginTop: 2,
+                    }}
+                  >
+                    {distinctBranchPhone}
+                  </Text>
+                )}
+              </View>
+            </View>
+          </View>
+        ) : (
+          <View
+            style={{
+              flexDirection: "row",
+              justifyContent: "space-between",
+              marginBottom: 30,
+            }}
+          >
+            <View style={{ flex: 1, paddingRight: 20 }}>
+              <View
+                style={{
+                  backgroundColor: monoFill(mode, accentColor),
+                  paddingVertical: 6,
+                  paddingHorizontal: 12,
+                  alignSelf: "flex-start",
+                  marginBottom: 12,
+                  minWidth: 150,
+                }}
+              >
+                <Text
+                  style={{
+                    color: monoText(mode, "#ffffff"),
+                    fontSize: 10 * fontScale,
+                    fontWeight: "bold",
+                    textTransform: "uppercase",
+                    letterSpacing: 1,
+                  }}
+                >
+                  COMPANY INFO
+                </Text>
+              </View>
+              <Text
+                style={{
+                  fontSize: 11 * fontScale,
+                  fontWeight: "bold",
+                  color: monoText(mode, "#111111"),
+                  marginBottom: 3,
+                }}
+              >
+                {companyName}
+              </Text>
+              {!!legalName && (
+                <Text
+                  style={{
+                    fontSize: 9.5 * fontScale,
+                    color: monoText(mode, "#475569"),
+                    marginBottom: 2,
+                  }}
+                >
+                  {legalName}
                 </Text>
               )}
-              {(type === "PO" || type === "BILL") && !!recipientIdentity.departmentLabel && (
+              {!!companyAddress && (
+                <Text
+                  style={{
+                    fontSize: 10 * fontScale,
+                    color: monoText(mode, "#444444"),
+                    marginBottom: 3,
+                  }}
+                >
+                  {companyAddress}
+                </Text>
+              )}
+              {!!companyPhone && (
+                <Text
+                  style={{
+                    fontSize: 11 * fontScale,
+                    color: monoText(mode, "#333333"),
+                    marginBottom: 3,
+                  }}
+                >
+                  {companyPhone}
+                </Text>
+              )}
+              {!!companyEmail && (
+                <Text
+                  style={{
+                    fontSize: 11 * fontScale,
+                    color: monoText(mode, "#333333"),
+                    marginBottom: 3,
+                  }}
+                >
+                  {companyEmail}
+                </Text>
+              )}
+              {!!companyTaxId && (
+                <Text
+                  style={{
+                    fontSize: 9.5 * fontScale,
+                    color: monoText(mode, "#475569"),
+                    marginBottom: 3,
+                  }}
+                >
+                  Tax ID / TPIN: {companyTaxId}
+                </Text>
+              )}
+              {!!dataAny.status && (
                 <Text
                   style={{
                     fontSize: 9.5 * fontScale,
                     fontWeight: "bold",
-                    color: monoText(mode, "#334155"),
-                    textAlign: "right",
-                    marginBottom: 2,
+                    color: monoText(mode, accentColor),
+                    marginTop: 4,
+                    textTransform: "uppercase",
                   }}
                 >
-                  Department: {recipientIdentity.departmentLabel}
-                </Text>
-              )}
-              {(type === "PO" || type === "BILL") && !!recipientIdentity.parentSchoolLabel && (
-                <Text
-                  style={{
-                    fontSize: 9.5 * fontScale,
-                    color: monoText(mode, "#475569"),
-                    textAlign: "right",
-                    marginBottom: 2,
-                  }}
-                >
-                  Institution: {recipientIdentity.parentSchoolLabel}
-                </Text>
-              )}
-              {!!resolvedRecipientAddress && (
-                <Text
-                  style={{
-                    fontSize: 10 * fontScale,
-                    color: monoText(mode, "#333333"),
-                    textAlign: "right",
-                    lineHeight: 1.4,
-                  }}
-                >
-                  {resolvedRecipientAddress}
-                </Text>
-              )}
-              {!!resolvedRecipientPhone && (
-                <Text
-                  style={{
-                    fontSize: 10 * fontScale,
-                    color: monoText(mode, "#333333"),
-                    textAlign: "right",
-                    marginTop: 2,
-                  }}
-                >
-                  {resolvedRecipientPhone}
-                </Text>
-              )}
-              {(type === "PO" || type === "BILL") && !!resolvedRecipientEmail && (
-                <Text
-                  style={{
-                    fontSize: 9.5 * fontScale,
-                    color: monoText(mode, "#475569"),
-                    textAlign: "right",
-                    marginTop: 2,
-                  }}
-                >
-                  {resolvedRecipientEmail}
-                </Text>
-              )}
-              {(type === "PO" || type === "BILL") && !!recipientIdentity.taxId && (
-                <Text
-                  style={{
-                    fontSize: 9 * fontScale,
-                    color: monoText(mode, "#64748b"),
-                    textAlign: "right",
-                    marginTop: 2,
-                  }}
-                >
-                  Tax ID: {recipientIdentity.taxId}
+                  Status: {String(dataAny.status).toUpperCase()}
                 </Text>
               )}
             </View>
+
+            <View style={{ flex: 1 }}>
+              <View
+                style={{
+                  backgroundColor: monoFill(mode, accentColor),
+                  paddingVertical: 6,
+                  paddingHorizontal: 12,
+                  alignSelf: "flex-end",
+                  marginBottom: 12,
+                  minWidth: 150,
+                }}
+              >
+                <Text
+                  style={{
+                    color: monoText(mode, "#ffffff"),
+                    fontSize: 10 * fontScale,
+                    fontWeight: "bold",
+                    textAlign: "right",
+                    textTransform: "uppercase",
+                    letterSpacing: 1,
+                  }}
+                >
+                  {recipientSectionLabel}
+                </Text>
+              </View>
+              <View style={{ alignItems: "flex-end" }}>
+                {!!resolvedRecipientName && (
+                  <Text
+                    style={{
+                      fontSize: 12 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#111111"),
+                      marginBottom: 4,
+                    }}
+                  >
+                    {resolvedRecipientName}
+                  </Text>
+                )}
+                {isVendorDoc && !!recipientIdentity.departmentLabel && (
+                  <Text
+                    style={{
+                      fontSize: 9.5 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#334155"),
+                      textAlign: "right",
+                      marginBottom: 2,
+                    }}
+                  >
+                    Department: {recipientIdentity.departmentLabel}
+                  </Text>
+                )}
+                {isVendorDoc && !!recipientIdentity.parentSchoolLabel && (
+                  <Text
+                    style={{
+                      fontSize: 9.5 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      textAlign: "right",
+                      marginBottom: 2,
+                    }}
+                  >
+                    Institution: {recipientIdentity.parentSchoolLabel}
+                  </Text>
+                )}
+                {!!resolvedRecipientAddress && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#333333"),
+                      textAlign: "right",
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    {resolvedRecipientAddress}
+                  </Text>
+                )}
+                {!!resolvedRecipientPhone && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#333333"),
+                      textAlign: "right",
+                      marginTop: 2,
+                    }}
+                  >
+                    {resolvedRecipientPhone}
+                  </Text>
+                )}
+                {isVendorDoc && !!resolvedRecipientEmail && (
+                  <Text
+                    style={{
+                      fontSize: 9.5 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      textAlign: "right",
+                      marginTop: 2,
+                    }}
+                  >
+                    {resolvedRecipientEmail}
+                  </Text>
+                )}
+                {isVendorDoc && !!recipientIdentity.taxId && (
+                  <Text
+                    style={{
+                      fontSize: 9 * fontScale,
+                      color: monoText(mode, "#64748b"),
+                      textAlign: "right",
+                      marginTop: 2,
+                    }}
+                  >
+                    Tax ID: {recipientIdentity.taxId}
+                  </Text>
+                )}
+              </View>
+            </View>
           </View>
-        </View>
+        )}
 
         {/* Table representation */}
         <View style={{ marginBottom: 15 }}>
@@ -3218,12 +3698,30 @@ const ProfessionalInvoiceTemplate = ({
     ? formatPhone(resolvedRecipientPhoneRaw)
     : "";
   const resolvedRecipientEmail = recipientIdentity.email;
-  const recipientSectionLabel =
-    type === "PO" || type === "BILL"
-      ? "Vendor / Supplier"
-      : type === "CREDIT_MEMO"
-        ? "Credit To"
-        : "Client";
+  const isVendorDoc = type === "PO" || type === "BILL";
+  const showBranchColumns = !isVendorDoc && recipientIdentity.hasBranchOrDepartment;
+  const distinctBranchAddress =
+    recipientIdentity.branchAddress &&
+    recipientIdentity.branchAddress.toLowerCase() !==
+      recipientIdentity.billToAddress.toLowerCase()
+      ? recipientIdentity.branchAddress
+      : "";
+  const distinctBranchPhoneRaw =
+    recipientIdentity.branchPhone &&
+    recipientIdentity.branchPhone !== recipientIdentity.billToPhone
+      ? recipientIdentity.branchPhone
+      : "";
+  const distinctBranchPhone = distinctBranchPhoneRaw
+    ? formatPhone(distinctBranchPhoneRaw)
+    : "";
+  const resolvedBillToPhone = recipientIdentity.billToPhone
+    ? formatPhone(recipientIdentity.billToPhone)
+    : "";
+  const recipientSectionLabel = isVendorDoc
+    ? "Vendor / Supplier"
+    : type === "CREDIT_MEMO"
+      ? "Credit To"
+      : "Client";
 
   // Financials
   const items = (dataAny.items || []) as Array<Record<string, unknown>>;
@@ -3496,132 +3994,284 @@ const ProfessionalInvoiceTemplate = ({
         </View>
 
         {/* Main Row / Client Info */}
-        <View
-          style={{
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "flex-start",
-            marginBottom: 25,
-          }}
-        >
-          <View>
-            <Text
+        {showBranchColumns ? (
+          <View style={{ marginBottom: 22 }}>
+            <View
               style={{
-                fontSize: 9 * fontScale,
-                color: monoText(mode, "#999999"),
-                letterSpacing: 1.2,
-                textTransform: "uppercase",
-                marginBottom: 4,
+                flexDirection: "row",
+                justifyContent: "flex-end",
+                alignItems: "center",
+                marginBottom: 14,
               }}
             >
-              {recipientSectionLabel}
-            </Text>
-            {!!resolvedRecipientName && (
-              <Text
-                style={{
-                  fontSize: 14 * fontScale,
-                  fontWeight: "bold",
-                  color: monoText(mode, "#111111"),
-                  marginBottom: 2,
-                }}
-              >
-                {resolvedRecipientName}
-              </Text>
-            )}
-            {(type === "PO" || type === "BILL") && !!recipientIdentity.departmentLabel && (
-              <Text
-                style={{
-                  fontSize: 9.5 * fontScale,
-                  fontWeight: "bold",
-                  color: monoText(mode, "#333333"),
-                  marginBottom: 2,
-                }}
-              >
-                Department: {recipientIdentity.departmentLabel}
-              </Text>
-            )}
-            {(type === "PO" || type === "BILL") && !!recipientIdentity.parentSchoolLabel && (
-              <Text
-                style={{
-                  fontSize: 9.5 * fontScale,
-                  color: monoText(mode, "#555555"),
-                  marginBottom: 2,
-                }}
-              >
-                Institution: {recipientIdentity.parentSchoolLabel}
-              </Text>
-            )}
-            {!!resolvedRecipientAddress && (
-              <Text
-                style={{
-                  fontSize: 10 * fontScale,
-                  color: monoText(mode, "#444444"),
-                  lineHeight: 1.4,
-                }}
-              >
-                {resolvedRecipientAddress}
-              </Text>
-            )}
-            {!!resolvedRecipientPhone && (
-              <Text
-                style={{
-                  fontSize: 9.5 * fontScale,
-                  color: monoText(mode, "#555555"),
-                  marginTop: 2,
-                }}
-              >
-                {resolvedRecipientPhone}
-              </Text>
-            )}
-            {(type === "PO" || type === "BILL") && !!resolvedRecipientEmail && (
-              <Text
-                style={{
-                  fontSize: 9.5 * fontScale,
-                  color: monoText(mode, "#555555"),
-                  marginTop: 2,
-                }}
-              >
-                {resolvedRecipientEmail}
-              </Text>
-            )}
-            {(type === "PO" || type === "BILL") && !!recipientIdentity.taxId && (
+              <View style={{ alignItems: "flex-end" }}>
+                <Text
+                  style={{
+                    fontSize: 26 * fontScale,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#cccccc"),
+                    letterSpacing: 2,
+                  }}
+                >
+                  {docTitle}
+                </Text>
+                {!!dataAny.status && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, accentColor),
+                      marginTop: 4,
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    {String(dataAny.status).toUpperCase()}
+                  </Text>
+                )}
+              </View>
+            </View>
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                gap: 28,
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 8.5 * fontScale,
+                    color: monoText(mode, "#999999"),
+                    letterSpacing: 1.2,
+                    textTransform: "uppercase",
+                    marginBottom: 4,
+                  }}
+                >
+                  BILL TO
+                </Text>
+                {!!recipientIdentity.billToName && (
+                  <Text
+                    style={{
+                      fontSize: 13 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#111111"),
+                      marginBottom: 2,
+                    }}
+                  >
+                    {recipientIdentity.billToName}
+                  </Text>
+                )}
+                {!!recipientIdentity.billToAddress && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    {recipientIdentity.billToAddress}
+                  </Text>
+                )}
+                {!!resolvedBillToPhone && (
+                  <Text
+                    style={{
+                      fontSize: 9.5 * fontScale,
+                      color: monoText(mode, "#555555"),
+                      marginTop: 2,
+                    }}
+                  >
+                    {resolvedBillToPhone}
+                  </Text>
+                )}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 8.5 * fontScale,
+                    color: monoText(mode, "#999999"),
+                    letterSpacing: 1.2,
+                    textTransform: "uppercase",
+                    marginBottom: 4,
+                  }}
+                >
+                  DEPARTMENT / BRANCH
+                </Text>
+                {!!recipientIdentity.branchDepartmentName && (
+                  <Text
+                    style={{
+                      fontSize: 13 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#111111"),
+                      marginBottom: 2,
+                    }}
+                  >
+                    {recipientIdentity.branchDepartmentName}
+                  </Text>
+                )}
+                {!!recipientIdentity.branchAccountCode && (
+                  <Text
+                    style={{
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      marginBottom: 2,
+                    }}
+                  >
+                    Branch Account: {recipientIdentity.branchAccountCode}
+                  </Text>
+                )}
+                {!!distinctBranchAddress && (
+                  <Text
+                    style={{
+                      fontSize: 9.5 * fontScale,
+                      color: monoText(mode, "#475569"),
+                      lineHeight: 1.35,
+                    }}
+                  >
+                    {distinctBranchAddress}
+                  </Text>
+                )}
+                {!!distinctBranchPhone && (
+                  <Text
+                    style={{
+                      fontSize: 9.5 * fontScale,
+                      color: monoText(mode, "#555555"),
+                      marginTop: 2,
+                    }}
+                  >
+                    {distinctBranchPhone}
+                  </Text>
+                )}
+              </View>
+            </View>
+          </View>
+        ) : (
+          <View
+            style={{
+              flexDirection: "row",
+              justifyContent: "space-between",
+              alignItems: "flex-start",
+              marginBottom: 25,
+            }}
+          >
+            <View>
               <Text
                 style={{
                   fontSize: 9 * fontScale,
-                  color: monoText(mode, "#666666"),
-                  marginTop: 2,
+                  color: monoText(mode, "#999999"),
+                  letterSpacing: 1.2,
+                  textTransform: "uppercase",
+                  marginBottom: 4,
                 }}
               >
-                Tax ID: {recipientIdentity.taxId}
+                {recipientSectionLabel}
               </Text>
-            )}
-          </View>
-          <View style={{ alignItems: "flex-end" }}>
-            <Text
-              style={{
-                fontSize: 28 * fontScale,
-                fontWeight: "bold",
-                color: monoText(mode, "#cccccc"),
-                letterSpacing: 2,
-              }}
-            >
-              {docTitle}
-            </Text>
-            {!!dataAny.status && (
+              {!!resolvedRecipientName && (
+                <Text
+                  style={{
+                    fontSize: 14 * fontScale,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#111111"),
+                    marginBottom: 2,
+                  }}
+                >
+                  {resolvedRecipientName}
+                </Text>
+              )}
+              {isVendorDoc && !!recipientIdentity.departmentLabel && (
+                <Text
+                  style={{
+                    fontSize: 9.5 * fontScale,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#333333"),
+                    marginBottom: 2,
+                  }}
+                >
+                  Department: {recipientIdentity.departmentLabel}
+                </Text>
+              )}
+              {isVendorDoc && !!recipientIdentity.parentSchoolLabel && (
+                <Text
+                  style={{
+                    fontSize: 9.5 * fontScale,
+                    color: monoText(mode, "#555555"),
+                    marginBottom: 2,
+                  }}
+                >
+                  Institution: {recipientIdentity.parentSchoolLabel}
+                </Text>
+              )}
+              {!!resolvedRecipientAddress && (
+                <Text
+                  style={{
+                    fontSize: 10 * fontScale,
+                    color: monoText(mode, "#444444"),
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {resolvedRecipientAddress}
+                </Text>
+              )}
+              {!!resolvedRecipientPhone && (
+                <Text
+                  style={{
+                    fontSize: 9.5 * fontScale,
+                    color: monoText(mode, "#555555"),
+                    marginTop: 2,
+                  }}
+                >
+                  {resolvedRecipientPhone}
+                </Text>
+              )}
+              {isVendorDoc && !!resolvedRecipientEmail && (
+                <Text
+                  style={{
+                    fontSize: 9.5 * fontScale,
+                    color: monoText(mode, "#555555"),
+                    marginTop: 2,
+                  }}
+                >
+                  {resolvedRecipientEmail}
+                </Text>
+              )}
+              {isVendorDoc && !!recipientIdentity.taxId && (
+                <Text
+                  style={{
+                    fontSize: 9 * fontScale,
+                    color: monoText(mode, "#666666"),
+                    marginTop: 2,
+                  }}
+                >
+                  Tax ID: {recipientIdentity.taxId}
+                </Text>
+              )}
+            </View>
+            <View style={{ alignItems: "flex-end" }}>
               <Text
                 style={{
-                  fontSize: 10 * fontScale,
+                  fontSize: 28 * fontScale,
                   fontWeight: "bold",
-                  color: monoText(mode, accentColor),
-                  marginTop: 4,
-                  textTransform: "uppercase",
+                  color: monoText(mode, "#cccccc"),
+                  letterSpacing: 2,
                 }}
               >
-                {String(dataAny.status).toUpperCase()}
+                {docTitle}
               </Text>
-            )}
+              {!!dataAny.status && (
+                <Text
+                  style={{
+                    fontSize: 10 * fontScale,
+                    fontWeight: "bold",
+                    color: monoText(mode, accentColor),
+                    marginTop: 4,
+                    textTransform: "uppercase",
+                  }}
+                >
+                  {String(dataAny.status).toUpperCase()}
+                </Text>
+              )}
+            </View>
           </View>
-        </View>
+        )}
 
         {/* Due Row */}
         <View
@@ -4445,41 +5095,102 @@ export const PrimeDocument = ({
 
           <View style={[s.billingSection, { marginTop: 10 }]}>
             <View style={{ flex: 1 }}>
-              <Text
-                style={{
-                  fontWeight: "bold",
-                  marginBottom: 5,
-                  fontSize: 10,
-                  textTransform: "uppercase",
-                  color: monoText(mode, "#64748b"),
-                }}
-              >
-                Customer
-              </Text>
-              <Text style={{ fontSize: 12, fontWeight: "bold" }}>
-                {String(d.customerName)}
-              </Text>
-              {!!resolvedRecipientAddress && (
-                <Text
-                  style={{
-                    fontSize: 10,
-                    color: monoText(mode, "#475569"),
-                    marginTop: 4,
-                  }}
-                >
-                  {resolvedRecipientAddress}
-                </Text>
-              )}
-              {!!resolvedRecipientPhone && (
-                <Text
-                  style={{
-                    fontSize: 10,
-                    color: monoText(mode, "#475569"),
-                    marginTop: 2,
-                  }}
-                >
-                  {resolvedRecipientPhone}
-                </Text>
+              {classicRecipientIdentity.hasBranchOrDepartment ? (
+                <View style={{ flexDirection: "row", gap: 16 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{
+                        fontWeight: "bold",
+                        marginBottom: 4,
+                        fontSize: 9,
+                        textTransform: "uppercase",
+                        color: monoText(mode, "#64748b"),
+                      }}
+                    >
+                      BILL TO
+                    </Text>
+                    <Text style={{ fontSize: 11, fontWeight: "bold" }}>
+                      {classicRecipientIdentity.billToName}
+                    </Text>
+                    {!!classicRecipientIdentity.billToAddress && (
+                      <Text
+                        style={{
+                          fontSize: 9.5,
+                          color: monoText(mode, "#475569"),
+                          marginTop: 2,
+                        }}
+                      >
+                        {classicRecipientIdentity.billToAddress}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{
+                        fontWeight: "bold",
+                        marginBottom: 4,
+                        fontSize: 9,
+                        textTransform: "uppercase",
+                        color: monoText(mode, "#64748b"),
+                      }}
+                    >
+                      DEPARTMENT / BRANCH
+                    </Text>
+                    <Text style={{ fontSize: 11, fontWeight: "bold" }}>
+                      {classicRecipientIdentity.branchDepartmentName}
+                    </Text>
+                    {!!classicRecipientIdentity.branchAccountCode && (
+                      <Text
+                        style={{
+                          fontSize: 9.5,
+                          color: monoText(mode, "#475569"),
+                          marginTop: 2,
+                        }}
+                      >
+                        Branch Account: {classicRecipientIdentity.branchAccountCode}
+                      </Text>
+                    )}
+                  </View>
+                </View>
+              ) : (
+                <>
+                  <Text
+                    style={{
+                      fontWeight: "bold",
+                      marginBottom: 5,
+                      fontSize: 10,
+                      textTransform: "uppercase",
+                      color: monoText(mode, "#64748b"),
+                    }}
+                  >
+                    Customer
+                  </Text>
+                  <Text style={{ fontSize: 12, fontWeight: "bold" }}>
+                    {String(d.customerName)}
+                  </Text>
+                  {!!resolvedRecipientAddress && (
+                    <Text
+                      style={{
+                        fontSize: 10,
+                        color: monoText(mode, "#475569"),
+                        marginTop: 4,
+                      }}
+                    >
+                      {resolvedRecipientAddress}
+                    </Text>
+                  )}
+                  {!!resolvedRecipientPhone && (
+                    <Text
+                      style={{
+                        fontSize: 10,
+                        color: monoText(mode, "#475569"),
+                        marginTop: 2,
+                      }}
+                    >
+                      {resolvedRecipientPhone}
+                    </Text>
+                  )}
+                </>
               )}
             </View>
             <View style={{ flex: 1 }}>
@@ -4927,16 +5638,91 @@ export const PrimeDocument = ({
             </View>
           )}
 
-          {/* Addressee row: the customer name spans the full content width so it can
-              always print on ONE row (see the sizing note above). It sits
-              directly under the title because it is who the receipt is for;
-              the two-column grid below carries the payment facts. */}
-          <View style={{ marginBottom: 8 }}>
-            {receiptCustomerNameRow()}
-            {resolvedRecipientPhone
-              ? receiptMetaRow("Contact No", resolvedRecipientPhone)
-              : null}
-          </View>
+          {/* Addressee row: when linked to a branch/department, display side-by-side
+              BILL TO (parent) and DEPARTMENT / BRANCH; otherwise keep full-width
+              single-row customer name. */}
+          {classicRecipientIdentity.hasBranchOrDepartment ? (
+            <View style={{ marginBottom: 8 }}>
+              <View style={{ flexDirection: "row", gap: RECEIPT_META_GAP, marginBottom: 4 }}>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{
+                      fontSize: 8.5 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#64748b"),
+                      textTransform: "uppercase",
+                      marginBottom: 2,
+                    }}
+                  >
+                    BILL TO
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: receiptBodyFontSize,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#111111"),
+                    }}
+                  >
+                    {classicRecipientIdentity.billToName}
+                  </Text>
+                  {!!classicRecipientIdentity.billToAddress && (
+                    <Text
+                      style={{
+                        fontSize: 9.5 * fontScale,
+                        color: monoText(mode, "#475569"),
+                        marginTop: 2,
+                      }}
+                    >
+                      {classicRecipientIdentity.billToAddress}
+                    </Text>
+                  )}
+                </View>
+                <View style={{ flex: 1, paddingLeft: receiptMetaRightIndent }}>
+                  <Text
+                    style={{
+                      fontSize: 8.5 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#64748b"),
+                      textTransform: "uppercase",
+                      marginBottom: 2,
+                    }}
+                  >
+                    DEPARTMENT / BRANCH
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: receiptBodyFontSize,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#111111"),
+                    }}
+                  >
+                    {classicRecipientIdentity.branchDepartmentName}
+                  </Text>
+                  {!!classicRecipientIdentity.branchAccountCode && (
+                    <Text
+                      style={{
+                        fontSize: 9.5 * fontScale,
+                        color: monoText(mode, "#475569"),
+                        marginTop: 2,
+                      }}
+                    >
+                      Branch Account: {classicRecipientIdentity.branchAccountCode}
+                    </Text>
+                  )}
+                </View>
+              </View>
+              {resolvedRecipientPhone
+                ? receiptMetaRow("Contact No", resolvedRecipientPhone)
+                : null}
+            </View>
+          ) : (
+            <View style={{ marginBottom: 8 }}>
+              {receiptCustomerNameRow()}
+              {resolvedRecipientPhone
+                ? receiptMetaRow("Contact No", resolvedRecipientPhone)
+                : null}
+            </View>
+          )}
 
           {/* Formal two-column metadata block: Receipt No / Reference /
               Currency at left; Date / Payment Method / Account / Status at
@@ -5954,29 +6740,94 @@ export const PrimeDocument = ({
                 backgroundColor: softFill,
               }}
             >
-              <Text
-                style={{
-                  fontSize: 7.2,
-                  fontWeight: "bold",
-                  letterSpacing: 1,
-                  textTransform: "uppercase",
-                  color: muted,
-                }}
-              >
-                Client
-              </Text>
-              <Text
-                style={{
-                  fontSize: 11,
-                  fontWeight: "bold",
-                  color: ink,
-                  marginTop: 4,
-                }}
-              >
-                {resolveCustomerNameForDocument(pc.customerName, pc.schoolName) || clientSchool || "Customer"}
-              </Text>
-              {partyLine("Address", clientLocation)}
-              {partyLine("Phone", pc.customerPhone || String((pc as any).phone || "").trim())}
+              {classicRecipientIdentity.hasBranchOrDepartment ? (
+                <>
+                  <Text
+                    style={{
+                      fontSize: 7.2,
+                      fontWeight: "bold",
+                      letterSpacing: 1,
+                      textTransform: "uppercase",
+                      color: muted,
+                    }}
+                  >
+                    BILL TO
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 10.5,
+                      fontWeight: "bold",
+                      color: ink,
+                      marginTop: 3,
+                    }}
+                  >
+                    {classicRecipientIdentity.billToName}
+                  </Text>
+                  {partyLine("Address", classicRecipientIdentity.billToAddress || clientLocation)}
+                  <View
+                    style={{
+                      marginTop: 6,
+                      paddingTop: 5,
+                      borderTopWidth: 0.5,
+                      borderTopColor: hairline,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 7.2,
+                        fontWeight: "bold",
+                        letterSpacing: 1,
+                        textTransform: "uppercase",
+                        color: muted,
+                      }}
+                    >
+                      DEPARTMENT / BRANCH
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 10,
+                        fontWeight: "bold",
+                        color: ink,
+                        marginTop: 2,
+                      }}
+                    >
+                      {classicRecipientIdentity.branchDepartmentName}
+                    </Text>
+                    {!!classicRecipientIdentity.branchAccountCode && (
+                      <Text style={{ fontSize: 8.5, color: muted, marginTop: 1 }}>
+                        Branch Account: {classicRecipientIdentity.branchAccountCode}
+                      </Text>
+                    )}
+                  </View>
+                  {partyLine("Phone", pc.customerPhone || String((pc as any).phone || "").trim())}
+                </>
+              ) : (
+                <>
+                  <Text
+                    style={{
+                      fontSize: 7.2,
+                      fontWeight: "bold",
+                      letterSpacing: 1,
+                      textTransform: "uppercase",
+                      color: muted,
+                    }}
+                  >
+                    Client
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: "bold",
+                      color: ink,
+                      marginTop: 4,
+                    }}
+                  >
+                    {resolveCustomerNameForDocument(pc.customerName, pc.schoolName) || clientSchool || "Customer"}
+                  </Text>
+                  {partyLine("Address", clientLocation)}
+                  {partyLine("Phone", pc.customerPhone || String((pc as any).phone || "").trim())}
+                </>
+              )}
             </View>
           </View>
 
@@ -6815,37 +7666,110 @@ export const PrimeDocument = ({
             }}
           />
 
-          {/* Addressee: who the schedule is issued to. The name takes the full
-              content width and prints on ONE row (school names run past 60
-              characters) — shrink-to-fit plus a hard one-line clamp, exactly
-              as the receipt guarantees it. The contract's own party
-              descriptors follow on a dimmed line beneath. */}
-          <View style={{ marginBottom: 6 }}>
-            <Text
+          {/* Addressee: side-by-side BILL TO & DEPARTMENT / BRANCH when linked to a branch/department */}
+          {classicRecipientIdentity.hasBranchOrDepartment ? (
+            <View
               style={{
-                fontSize: preambleFontSize,
-                color: monoText(mode, "#111111"),
-                maxLines: 1,
-                textOverflow: "ellipsis",
+                flexDirection: "row",
+                gap: RECEIPT_META_GAP,
+                marginBottom: 6,
               }}
             >
-              <Text style={{ fontWeight: "bold" }}>{customerNameLabel}</Text>
-              <Text style={{ fontSize: customerNameFontSize }}>
-                {customerNameText}
-              </Text>
-            </Text>
-            {!!customerSubline && (
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 8.5 * fontScale,
+                    fontWeight: "bold",
+                    color: inkTone("#64748b"),
+                    textTransform: "uppercase",
+                    marginBottom: 2,
+                  }}
+                >
+                  BILL TO
+                </Text>
+                <Text
+                  style={{
+                    fontSize: preambleFontSize,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#111111"),
+                  }}
+                >
+                  {classicRecipientIdentity.billToName}
+                </Text>
+                {!!classicRecipientIdentity.billToAddress && (
+                  <Text
+                    style={{
+                      fontSize: 9 * fontScale,
+                      color: inkTone("#64748b"),
+                      marginTop: 2,
+                    }}
+                  >
+                    {classicRecipientIdentity.billToAddress}
+                  </Text>
+                )}
+              </View>
+              <View style={{ flex: 1, paddingLeft: preambleMetaRightIndent }}>
+                <Text
+                  style={{
+                    fontSize: 8.5 * fontScale,
+                    fontWeight: "bold",
+                    color: inkTone("#64748b"),
+                    textTransform: "uppercase",
+                    marginBottom: 2,
+                  }}
+                >
+                  DEPARTMENT / BRANCH
+                </Text>
+                <Text
+                  style={{
+                    fontSize: preambleFontSize,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#111111"),
+                  }}
+                >
+                  {classicRecipientIdentity.branchDepartmentName}
+                </Text>
+                {!!classicRecipientIdentity.branchAccountCode && (
+                  <Text
+                    style={{
+                      fontSize: 9 * fontScale,
+                      color: inkTone("#64748b"),
+                      marginTop: 2,
+                    }}
+                  >
+                    Branch Account: {classicRecipientIdentity.branchAccountCode}
+                  </Text>
+                )}
+              </View>
+            </View>
+          ) : (
+            <View style={{ marginBottom: 6 }}>
               <Text
                 style={{
-                  fontSize: 9 * fontScale,
-                  color: inkTone("#64748b"),
-                  marginTop: 3,
+                  fontSize: preambleFontSize,
+                  color: monoText(mode, "#111111"),
+                  maxLines: 1,
+                  textOverflow: "ellipsis",
                 }}
               >
-                {customerSubline}
+                <Text style={{ fontWeight: "bold" }}>{customerNameLabel}</Text>
+                <Text style={{ fontSize: customerNameFontSize }}>
+                  {customerNameText}
+                </Text>
               </Text>
-            )}
-          </View>
+              {!!customerSubline && (
+                <Text
+                  style={{
+                    fontSize: 9 * fontScale,
+                    color: inkTone("#64748b"),
+                    marginTop: 3,
+                  }}
+                >
+                  {customerSubline}
+                </Text>
+              )}
+            </View>
+          )}
 
           {/* Formal two-column metadata block — the contract's own facts at
               left, its window and state at right (right column indented two
@@ -7785,33 +8709,107 @@ export const PrimeDocument = ({
             }}
           />
 
-          {/* Addressee row: the customer name spans the full content width so
-              it can always print on ONE row. It sits directly under the title
-              because it is who the receipt is for; the two-column grid below
-              carries the completion facts. */}
-          <View style={{ marginBottom: 6 }}>
-            <Text
+          {/* Addressee row: side-by-side BILL TO & DEPARTMENT / BRANCH when linked to a branch/department */}
+          {classicRecipientIdentity.hasBranchOrDepartment ? (
+            <View
               style={{
-                fontSize: crBodyFontSize,
-                color: crInk("#111111"),
-                marginBottom: 3,
-                maxLines: 1,
-                textOverflow: "ellipsis",
+                flexDirection: "row",
+                gap: RECEIPT_META_GAP,
+                marginBottom: 6,
               }}
             >
-              <Text style={{ fontWeight: "bold" }}>{crCustomerNameLabel}</Text>
-              <Text style={{ fontSize: crCustomerFontSize }}>
-                {crCustomerName}
-              </Text>
-            </Text>
-            {crShowSubline && (
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 8.5 * fontScale,
+                    fontWeight: "bold",
+                    color: crInk("#64748b"),
+                    textTransform: "uppercase",
+                    marginBottom: 2,
+                  }}
+                >
+                  BILL TO
+                </Text>
+                <Text
+                  style={{
+                    fontSize: crBodyFontSize,
+                    fontWeight: "bold",
+                    color: crInk("#111111"),
+                  }}
+                >
+                  {classicRecipientIdentity.billToName}
+                </Text>
+                {!!classicRecipientIdentity.billToAddress && (
+                  <Text
+                    style={{
+                      fontSize: 9 * fontScale,
+                      color: crInk("#64748b"),
+                      marginTop: 2,
+                    }}
+                  >
+                    {classicRecipientIdentity.billToAddress}
+                  </Text>
+                )}
+              </View>
+              <View style={{ flex: 1, paddingLeft: crMetaRightIndent }}>
+                <Text
+                  style={{
+                    fontSize: 8.5 * fontScale,
+                    fontWeight: "bold",
+                    color: crInk("#64748b"),
+                    textTransform: "uppercase",
+                    marginBottom: 2,
+                  }}
+                >
+                  DEPARTMENT / BRANCH
+                </Text>
+                <Text
+                  style={{
+                    fontSize: crBodyFontSize,
+                    fontWeight: "bold",
+                    color: crInk("#111111"),
+                  }}
+                >
+                  {classicRecipientIdentity.branchDepartmentName}
+                </Text>
+                {!!classicRecipientIdentity.branchAccountCode && (
+                  <Text
+                    style={{
+                      fontSize: 9 * fontScale,
+                      color: crInk("#64748b"),
+                      marginTop: 2,
+                    }}
+                  >
+                    Branch Account: {classicRecipientIdentity.branchAccountCode}
+                  </Text>
+                )}
+              </View>
+            </View>
+          ) : (
+            <View style={{ marginBottom: 6 }}>
               <Text
-                style={{ fontSize: 9 * fontScale, color: crInk("#64748b") }}
+                style={{
+                  fontSize: crBodyFontSize,
+                  color: crInk("#111111"),
+                  marginBottom: 3,
+                  maxLines: 1,
+                  textOverflow: "ellipsis",
+                }}
               >
-                {crCustomerSubline}
+                <Text style={{ fontWeight: "bold" }}>{crCustomerNameLabel}</Text>
+                <Text style={{ fontSize: crCustomerFontSize }}>
+                  {crCustomerName}
+                </Text>
               </Text>
-            )}
-          </View>
+              {crShowSubline && (
+                <Text
+                  style={{ fontSize: 9 * fontScale, color: crInk("#64748b") }}
+                >
+                  {crCustomerSubline}
+                </Text>
+              )}
+            </View>
+          )}
 
           {/* Formal two-column metadata block: the receipt's own facts at left;
               the issue date, academic year, assessment sequence and contract
@@ -9023,9 +10021,43 @@ export const PrimeDocument = ({
                     Customer:
                   </Text>
                   <Text style={{ fontSize: baseFontSize, color: "#000" }}>
-                    {r.customerName}
+                    {classicRecipientIdentity.hasBranchOrDepartment
+                      ? classicRecipientIdentity.billToName
+                      : r.customerName}
                   </Text>
                 </View>
+              )}
+              {classicRecipientIdentity.hasBranchOrDepartment && (
+                <>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <Text style={{ fontSize: baseFontSize, color: "#000" }}>
+                      Dept / Branch:
+                    </Text>
+                    <Text style={{ fontSize: baseFontSize, color: "#000" }}>
+                      {classicRecipientIdentity.branchDepartmentName}
+                    </Text>
+                  </View>
+                  {!!classicRecipientIdentity.branchAccountCode && (
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        justifyContent: "space-between",
+                      }}
+                    >
+                      <Text style={{ fontSize: baseFontSize, color: "#000" }}>
+                        Branch Acct:
+                      </Text>
+                      <Text style={{ fontSize: baseFontSize, color: "#000" }}>
+                        {classicRecipientIdentity.branchAccountCode}
+                      </Text>
+                    </View>
+                  )}
+                </>
               )}
               {!!((r as any).customerAddress || (r as any).address) && (
                 <View
@@ -9700,53 +10732,132 @@ export const PrimeDocument = ({
               { alignItems: "flex-start", justifyContent: "space-between" },
             ]}
           >
-            <View style={{ flex: 1, flexDirection: "row" }}>
-              <Text style={{ width: 80, fontWeight: "bold" }}>
-                {recipientLabel}
-              </Text>
-              <View style={s.recipientInfoText}>
-                {!!resolvedRecipientName && (
-                  <Text style={s.recipientName}>
-                    {resolvedRecipientName}
+            {type !== "PO" &&
+            type !== "BILL" &&
+            classicRecipientIdentity.hasBranchOrDepartment ? (
+              <View style={{ flex: 1, flexDirection: "row", gap: 20 }}>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{
+                      fontSize: 8.5 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#64748b"),
+                      textTransform: "uppercase",
+                      marginBottom: 3,
+                      letterSpacing: 0.8,
+                    }}
+                  >
+                    BILL TO
                   </Text>
-                )}
-                {(type === "PO" || type === "BILL") && !!classicRecipientIdentity.departmentLabel && (
-                  <Text style={s.recipientDetail}>
-                    Department: {classicRecipientIdentity.departmentLabel}
+                  {!!classicRecipientIdentity.billToName && (
+                    <Text style={s.recipientName}>
+                      {classicRecipientIdentity.billToName}
+                    </Text>
+                  )}
+                  {!!classicRecipientIdentity.billToAddress && (
+                    <Text style={s.recipientDetail}>
+                      {classicRecipientIdentity.billToAddress}
+                    </Text>
+                  )}
+                  {!!classicRecipientIdentity.billToPhone && (
+                    <Text style={s.recipientPhone}>
+                      {formatPhone(classicRecipientIdentity.billToPhone)}
+                    </Text>
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{
+                      fontSize: 8.5 * fontScale,
+                      fontWeight: "bold",
+                      color: monoText(mode, "#64748b"),
+                      textTransform: "uppercase",
+                      marginBottom: 3,
+                      letterSpacing: 0.8,
+                    }}
+                  >
+                    DEPARTMENT / BRANCH
                   </Text>
-                )}
-                {(type === "PO" || type === "BILL") && !!classicRecipientIdentity.parentSchoolLabel && (
-                  <Text style={s.recipientDetail}>
-                    Institution: {classicRecipientIdentity.parentSchoolLabel}
-                  </Text>
-                )}
-                {(type === "PO" || type === "BILL") && !!classicRecipientIdentity.accountCode && (
-                  <Text style={s.recipientDetail}>
-                    Account #: {classicRecipientIdentity.accountCode}
-                  </Text>
-                )}
-                {!!resolvedRecipientAddress && (
-                  <Text style={s.recipientDetail}>
-                    {resolvedRecipientAddress}
-                  </Text>
-                )}
-                {!!resolvedRecipientPhone && (
-                  <Text style={s.recipientPhone}>
-                    {resolvedRecipientPhone}
-                  </Text>
-                )}
-                {(type === "PO" || type === "BILL") && !!classicRecipientIdentity.email && (
-                  <Text style={s.recipientDetail}>
-                    {classicRecipientIdentity.email}
-                  </Text>
-                )}
-                {(type === "PO" || type === "BILL") && !!classicRecipientIdentity.taxId && (
-                  <Text style={s.recipientDetail}>
-                    Tax ID: {classicRecipientIdentity.taxId}
-                  </Text>
-                )}
+                  {!!classicRecipientIdentity.branchDepartmentName && (
+                    <Text style={s.recipientName}>
+                      {classicRecipientIdentity.branchDepartmentName}
+                    </Text>
+                  )}
+                  {!!classicRecipientIdentity.branchAccountCode && (
+                    <Text style={s.recipientDetail}>
+                      Branch Account: {classicRecipientIdentity.branchAccountCode}
+                    </Text>
+                  )}
+                  {!!classicRecipientIdentity.branchAddress &&
+                    classicRecipientIdentity.branchAddress.toLowerCase() !==
+                      classicRecipientIdentity.billToAddress.toLowerCase() && (
+                      <Text style={s.recipientDetail}>
+                        {classicRecipientIdentity.branchAddress}
+                      </Text>
+                    )}
+                  {!!classicRecipientIdentity.branchPhone &&
+                    classicRecipientIdentity.branchPhone !==
+                      classicRecipientIdentity.billToPhone && (
+                      <Text style={s.recipientPhone}>
+                        {formatPhone(classicRecipientIdentity.branchPhone)}
+                      </Text>
+                    )}
+                </View>
               </View>
-            </View>
+            ) : (
+              <View style={{ flex: 1, flexDirection: "row" }}>
+                <Text style={{ width: 80, fontWeight: "bold" }}>
+                  {recipientLabel}
+                </Text>
+                <View style={s.recipientInfoText}>
+                  {!!resolvedRecipientName && (
+                    <Text style={s.recipientName}>
+                      {resolvedRecipientName}
+                    </Text>
+                  )}
+                  {(type === "PO" || type === "BILL") &&
+                    !!classicRecipientIdentity.departmentLabel && (
+                      <Text style={s.recipientDetail}>
+                        Department: {classicRecipientIdentity.departmentLabel}
+                      </Text>
+                    )}
+                  {(type === "PO" || type === "BILL") &&
+                    !!classicRecipientIdentity.parentSchoolLabel && (
+                      <Text style={s.recipientDetail}>
+                        Institution: {classicRecipientIdentity.parentSchoolLabel}
+                      </Text>
+                    )}
+                  {(type === "PO" || type === "BILL") &&
+                    !!classicRecipientIdentity.accountCode && (
+                      <Text style={s.recipientDetail}>
+                        Account #: {classicRecipientIdentity.accountCode}
+                      </Text>
+                    )}
+                  {!!resolvedRecipientAddress && (
+                    <Text style={s.recipientDetail}>
+                      {resolvedRecipientAddress}
+                    </Text>
+                  )}
+                  {!!resolvedRecipientPhone && (
+                    <Text style={s.recipientPhone}>
+                      {resolvedRecipientPhone}
+                    </Text>
+                  )}
+                  {(type === "PO" || type === "BILL") &&
+                    !!classicRecipientIdentity.email && (
+                      <Text style={s.recipientDetail}>
+                        {classicRecipientIdentity.email}
+                      </Text>
+                    )}
+                  {(type === "PO" || type === "BILL") &&
+                    !!classicRecipientIdentity.taxId && (
+                      <Text style={s.recipientDetail}>
+                        Tax ID: {classicRecipientIdentity.taxId}
+                      </Text>
+                    )}
+                </View>
+              </View>
+            )}
 
             {/* Conversion Details Box */}
             {/* Conversion / Acceptance Details Box */}

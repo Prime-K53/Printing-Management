@@ -136,6 +136,81 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
           </div>
         </SectionCard>
 
+        <SectionCard
+          title="Item Pictures & POS Visual Catalog"
+          subtitle="Choose whether item pictures appear only on POS, in both POS and Inventory, or stay hidden."
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FieldRow
+              label="Where to Show Item Pictures"
+              hint="Switch between showing pictures only on POS counter cards or across Inventory too."
+            >
+              <select
+                aria-label="Where to Show Item Pictures"
+                className="app-input w-full"
+                value={posForm.itemPictureDisplayMode ?? 'pos_and_inventory'}
+                disabled={!canEdit}
+                onChange={e =>
+                  setPosForm({
+                    ...posForm,
+                    itemPictureDisplayMode: e.target.value as any,
+                  })
+                }
+              >
+                <option value="pos_only">POS Only (hide in Inventory)</option>
+                <option value="pos_and_inventory">Both POS &amp; Inventory</option>
+                <option value="inventory_only">Inventory Only (hide in POS)</option>
+                <option value="hidden">Hide Pictures Everywhere</option>
+              </select>
+            </FieldRow>
+
+            <FieldRow
+              label="POS Catalog Picture Style"
+              hint="Choose compact thumbnails beside names or visual top banners on POS tiles."
+            >
+              <select
+                aria-label="POS Catalog Picture Style"
+                className="app-input w-full"
+                value={posForm.posPictureLayout ?? 'thumbnail'}
+                disabled={!canEdit}
+                onChange={e =>
+                  setPosForm({
+                    ...posForm,
+                    posPictureLayout: e.target.value as any,
+                  })
+                }
+              >
+                <option value="thumbnail">Compact Thumbnail (next to title)</option>
+                <option value="card_banner">Visual Card Header (top image banner)</option>
+              </select>
+            </FieldRow>
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            <ToggleRow
+              label="Show Missing Picture Placeholder"
+              description="Show a subtle fallback icon frame for items without an uploaded picture."
+              checked={Boolean(posForm.showMissingPicturePlaceholder)}
+              disabled={!canEdit}
+              onChange={v => setPosForm({ ...posForm, showMissingPicturePlaceholder: v })}
+            />
+            <ToggleRow
+              label="Auto-Optimize Uploaded Pictures"
+              description="Automatically resize oversized product photos before saving for fast POS loading."
+              checked={posForm.autoOptimizeItemPictures !== false}
+              disabled={!canEdit}
+              onChange={v => setPosForm({ ...posForm, autoOptimizeItemPictures: v })}
+            />
+            <ToggleRow
+              label="Show Pictures in POS Variant Picker"
+              description="Display the item picture inside the variant selection popup on POS."
+              checked={posForm.showPicturesInPosVariantPicker !== false}
+              disabled={!canEdit}
+              onChange={v => setPosForm({ ...posForm, showPicturesInPosVariantPicker: v })}
+            />
+          </div>
+        </SectionCard>
+
         <SectionSaveBar
           canEdit={canEdit}
           dirty={dirty}

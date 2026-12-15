@@ -42,6 +42,13 @@ export interface Customer {
   balance: number;
   notes?: string;
   customerType?: 'school' | 'corporate' | 'individual';
+  customerCode?: string;
+  accountRole?: string;
+  schoolParentCustomerId?: string | number | null;
+  departmentCode?: string | null;
+  parentSchoolName?: string | null;
+  parentBillingAddress?: string | null;
+  parentPhone?: string | null;
 }
 
 export interface Vendor {
@@ -97,6 +104,7 @@ export interface InventoryItem {
   sku: string;
   type: ItemType;
   description: string;
+  imageUrl?: string | null;
   cost: number; // Canonical inventory/usage unit cost for raw_material & stationery; authoritative BOM roll-up cost for BOM-backed items.
   salesPrice: number; // Manually entered selling price (0 for raw_material)
   onHand: number; // Tracked in canonical usage/inventory unit for raw_material & stationery; 0 for printed_product & printing_service
@@ -371,6 +379,19 @@ export interface Invoice {
   balanceDue: number;
   backendInvoiceId?: number;
   notes?: string;
+  branchId?: number | null;
+  branchName?: string | null;
+  branchCode?: string | null;
+  branchAddress?: string | null;
+  branchPhone?: string | null;
+  branchAccountCode?: string | null;
+  parentSchoolName?: string | null;
+  parentBillingAddress?: string | null;
+  parentPhone?: string | null;
+  departmentName?: string | null;
+  departmentCode?: string | null;
+  customerCode?: string | null;
+  accountRole?: string | null;
 }
 
 export interface Estimate {

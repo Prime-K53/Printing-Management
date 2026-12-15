@@ -23,6 +23,9 @@ import { SendDocumentModal } from '../modals/SendDocumentModal';
 import { printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
 import { MobileRecordCard, ModalShell } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import { useAccounting } from '../../context/AccountingContext';
+import { shouldShowItemPictures } from '../../shared/itemPicture';
+import { ItemThumbnail } from './ItemPictureField';
 
 /**
  * Centered detail modal for a single inventory item.
@@ -236,8 +239,12 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
     load();
   }, [open, tab, itemId, load]);
 
+  const { masterSettings } = useAccounting();
+
   if (!open) return null;
 
+  const showInventoryPictures = shouldShowItemPictures(masterSettings?.salesPos, 'inventory');
+  const showPicturePlaceholder = Boolean(masterSettings?.salesPos?.showMissingPicturePlaceholder);
   const symbol = getCurrencySymbol();
   const item = detail?.item ?? {};
   const isStocked = Boolean(item.is_stocked);
@@ -255,6 +262,14 @@ export const InventoryItemDrawer: React.FC<InventoryItemDrawerProps> = ({
           >
             <ArrowLeft className="h-3.5 w-3.5" /> Inventory
           </button>
+          {showInventoryPictures && (Boolean(item.image_url) || showPicturePlaceholder) && (
+            <ItemThumbnail
+              src={item.image_url}
+              alt={item.name || name || 'Inventory item'}
+              showPlaceholder={showPicturePlaceholder}
+              size="md"
+            />
+          )}
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 id="item-drawer-title" className="truncate text-[16px] font-semibold text-slate-900 dark:text-white">

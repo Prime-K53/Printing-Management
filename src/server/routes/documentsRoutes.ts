@@ -18,6 +18,7 @@ import {
 import { renderContractToRenderModel } from '../services/contractRenderService.ts';
 import * as documentQrService from '../services/documentQrService.ts';
 import { resolveDocumentRegistryEntry } from '../../shared/documentRegistry.ts';
+import { resolveRecipientIdentity } from '../../pdf/documentIdentity.ts';
 
 function toActor(req: Request): ActorContext {
   const auth = req.auth!;
@@ -168,6 +169,17 @@ export function createDocumentsRouter(db: ServerDatabase): Router {
         const rawCur = String(company.currency || preview.currencyCode || 'K').trim();
         const cur = rawCur.toUpperCase() === 'MWK' ? 'K' : rawCur;
         const isVendorDoc = ['bill', 'purchase_order', 'supplier_payment', 'goods_receipt'].includes(kind);
+        const recipient = resolveRecipientIdentity(preview);
+        const showBranchColumns = !isVendorDoc && recipient.hasBranchOrDepartment;
+        const distinctBranchAddress =
+          recipient.branchAddress &&
+          recipient.branchAddress.toLowerCase() !== recipient.billToAddress.toLowerCase()
+            ? recipient.branchAddress
+            : '';
+        const distinctBranchPhone =
+          recipient.branchPhone && recipient.branchPhone !== recipient.billToPhone
+            ? recipient.branchPhone
+            : '';
         const esc = (v: unknown) =>
           String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
         const money = (v: unknown) =>
@@ -342,7 +354,28 @@ export function createDocumentsRouter(db: ServerDatabase): Router {
     ${preview.journalEntryNumber ? `<div class="legal">GL Ref: ${esc(preview.journalEntryNumber)}</div>` : ''}
   </div>
 </div>
-<div class="grid">
+${
+  showBranchColumns
+    ? `<div class="grid" style="margin-bottom:8px">
+  <div style="flex:1">
+    <div class="cp-label">BILL TO</div>
+    <div style="font-size:13px;font-weight:bold;margin-top:2px">${esc(recipient.billToName)}</div>
+    ${recipient.billToAddress ? `<div class="legal">${esc(recipient.billToAddress)}</div>` : ''}
+    ${recipient.billToPhone ? `<div class="legal">${esc(recipient.billToPhone)}</div>` : ''}
+  </div>
+  <div style="flex:1">
+    <div class="cp-label">DEPARTMENT / BRANCH</div>
+    <div style="font-size:13px;font-weight:bold;margin-top:2px">${esc(recipient.branchDepartmentName)}</div>
+    ${recipient.branchAccountCode ? `<div class="legal">Branch Account: ${esc(recipient.branchAccountCode)}</div>` : ''}
+    ${distinctBranchAddress ? `<div class="legal">${esc(distinctBranchAddress)}</div>` : ''}
+    ${distinctBranchPhone ? `<div class="legal">${esc(distinctBranchPhone)}</div>` : ''}
+  </div>
+</div>
+<div style="display:flex;gap:18px;margin-bottom:14px;padding-top:6px;border-top:1px solid #f1f5f9">
+  ${preview.terms ? `<div class="legal"><strong>Terms:</strong> ${esc(preview.terms)}</div>` : ''}
+  ${kind !== 'delivery_note' ? `<div class="legal"><strong>Currency:</strong> ${esc(String(preview.currencyCode || cur).trim().toUpperCase() === 'MWK' ? 'K' : (preview.currencyCode || cur))}</div>` : ''}
+</div>`
+    : `<div class="grid">
   <div>
     <div class="cp-label">${esc(counterparty.roleLabel || 'Recipient')}</div>
     ${isVendorDoc && counterparty.parentSchoolName && counterparty.parentSchoolName.toLowerCase() !== String(counterparty.name || '').toLowerCase() ? `<div class="legal"><strong>Institution:</strong> ${esc(counterparty.parentSchoolName)}</div>` : ''}
@@ -357,7 +390,8 @@ export function createDocumentsRouter(db: ServerDatabase): Router {
     ${preview.terms ? `<div class="legal"><strong>Terms:</strong> ${esc(preview.terms)}</div>` : ''}
     ${kind !== 'delivery_note' ? `<div class="legal"><strong>Currency:</strong> ${esc(String(preview.currencyCode || cur).trim().toUpperCase() === 'MWK' ? 'K' : (preview.currencyCode || cur))}</div>` : ''}
   </div>
-</div>
+</div>`
+}
 ${linesHtml}
 ${kind !== 'delivery_note' ? totalsHtml : ''}
 ${deliveryPodHtml}
