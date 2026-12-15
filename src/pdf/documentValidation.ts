@@ -69,7 +69,10 @@ const checkArray = (
   type: string,
   label: string,
 ): string | null => {
-  const arr = data[field];
+  // Raw API/local shapes carry document lines under `lines`; the PDF
+  // renderer keys off `items`. Accept either array here — the render
+  // pipeline normalizes `lines` into `items` before rendering.
+  const arr = data[field] ?? (field === 'items' ? data.lines : undefined);
   if (!Array.isArray(arr)) {
     return `${type} is missing required array: ${label}`;
   }

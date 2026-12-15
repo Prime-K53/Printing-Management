@@ -14,6 +14,9 @@ import {
 } from '../../transaction-interaction';
 import type { TransactionRef } from '../../transaction-interaction';
 import { openQuotationPreview, downloadQuotationPdf } from './quotationDocument';
+import { documentsApi } from '../../services/documentsApi';
+import { mapApiPreviewToModel } from '../../types/documents';
+import { mapPreviewModelToPrimeDoc } from '../../pdf/previewModelMapper';
 import { SendDocumentModal } from '../modals/SendDocumentModal';
 import {
   LineEditor,
@@ -261,7 +264,18 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
           : `Quotation ${q.quote_number} converted to invoice ${(res.invoice as any)?.invoiceNumber || ''}`
       );
       if (res?.invoice?.id) {
-        openPrimePreview('INVOICE', { ...(res.invoice as any), documentType: 'INVOICE' }, `Invoice ${(res.invoice as any)?.invoiceNumber || ''}`);
+        // Preview through the backend document model: the convert response
+        // is the raw ApiInvoice shape (lines, invoiceDate), which the PDF
+        // validator/renderer reject (they require mapped `items`).
+        try {
+          const raw = await documentsApi.getDocumentPreview('invoice', Number(res.invoice.id));
+          const mapped = mapPreviewModelToPrimeDoc(mapApiPreviewToModel(raw, currency));
+          if (mapped) {
+            openPrimePreview(mapped.type, mapped.data, `Invoice ${(res.invoice as any)?.invoiceNumber || ''}`);
+          }
+        } catch {
+          triggerShortcutNotice('Invoice created, but its preview could not be loaded. Open it from Invoices to preview or print.', 'error');
+        }
       }
     });
 

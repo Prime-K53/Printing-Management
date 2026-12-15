@@ -304,7 +304,8 @@ export const formatVerificationCode = (
 };
 
 /**
- * Compact hex fingerprint preview (e.g. "7F3A 91C2 … 42BD") for the security footer.
+ * Compact hex fingerprint preview (e.g. "7F3A 91C2" — first two groups only)
+ * for the security footer.
  */
 export const formatFingerprintSummary = (
   documentHash: string | null | undefined,
@@ -312,8 +313,8 @@ export const formatFingerprintSummary = (
   const raw = String(documentHash || '').trim().replace(/^0x/i, '');
   if (!raw) return '';
   const cleanHex = raw.replace(/[^0-9a-fA-F]/g, '').toUpperCase();
-  if (cleanHex.length >= 12) {
-    return `${cleanHex.slice(0, 4)} ${cleanHex.slice(4, 8)} … ${cleanHex.slice(-4)}`;
+  if (cleanHex.length >= 8) {
+    return `${cleanHex.slice(0, 4)} ${cleanHex.slice(4, 8)}`;
   }
   const fallback = formatDocumentFingerprint(raw, 'verified');
   return fallback && fallback !== 'Verified' ? fallback : '';
@@ -339,11 +340,13 @@ export const formatSealedTimestamp = (value?: string | null): string => {
   }
   const parsed = new Date(raw);
   if (Number.isNaN(parsed.getTime())) return raw;
-  const day = String(parsed.getUTCDate()).padStart(2, '0');
-  const month = SHORT_MONTHS[parsed.getUTCMonth()];
-  const year = parsed.getUTCFullYear();
-  const hours = String(parsed.getUTCHours()).padStart(2, '0');
-  const mins = String(parsed.getUTCMinutes()).padStart(2, '0');
+  // Format in the viewer's local timezone: UTC getters printed the UTC
+  // clock (e.g. 09:42 for an 11:42 CAT seal) while the date stayed correct.
+  const day = String(parsed.getDate()).padStart(2, '0');
+  const month = SHORT_MONTHS[parsed.getMonth()];
+  const year = parsed.getFullYear();
+  const hours = String(parsed.getHours()).padStart(2, '0');
+  const mins = String(parsed.getMinutes()).padStart(2, '0');
   return `${day} ${month} ${year} ${hours}:${mins}`;
 };
 

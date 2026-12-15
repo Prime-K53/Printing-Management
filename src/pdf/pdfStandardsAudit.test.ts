@@ -105,6 +105,18 @@ describe('PDF Standards Audit — Identity, Validation, Security & Templates', (
       }).valid
     ).toBe(true);
 
+    // Raw API/local shapes carry `lines` instead of `items` — accepted here
+    // and normalized to `items` by the render pipeline.
+    expect(
+      validateDocumentData('INVOICE', {
+        number: 'INV-1002',
+        date: '2026-11-20',
+        clientName: 'Acme Secondary School',
+        lines: [{ description: 'Term 2 Examination Printing', quantity: 500, rate: 500, amount: 250000 }],
+        totalAmount: 5000,
+      }).valid
+    ).toBe(true);
+
     expect(
       validateDocumentData('BILL', {
         number: 'BILL-2001',

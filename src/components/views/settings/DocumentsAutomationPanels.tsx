@@ -95,6 +95,14 @@ export const DocumentsAutomationPanels: React.FC<SettingsPanelProps> = ({
               amount: 250000,
             },
           ],
+          items: [
+            {
+              desc: 'Term 2 Examination Printing (A4 Duplex, Stapled)',
+              qty: 500,
+              price: 500,
+              total: 250000,
+            },
+          ],
           notes: pdfForm.defaultFooterText || s.paymentDetails.defaultPaymentInstructions,
         },
         'Template Preview Invoice'

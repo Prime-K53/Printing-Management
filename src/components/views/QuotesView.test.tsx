@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => {
       updateCommercial: vi.fn(),
     },
     commercialApi: { listInventory: vi.fn() },
+    documentsApi: { getDocumentPreview: vi.fn() },
     requestJson: vi.fn(),
     appDialogConfirm: vi.fn(),
     openQuotationPreview: vi.fn(),
@@ -69,6 +70,10 @@ vi.mock('../../context/AuthContext', () => ({
 
 vi.mock('../../services/quoteApi', () => ({
   quoteApi: mocks.quoteApi,
+}));
+
+vi.mock('../../services/documentsApi', () => ({
+  documentsApi: mocks.documentsApi,
 }));
 
 vi.mock('../../services/commercialApi', async (importOriginal) => {
@@ -285,6 +290,22 @@ beforeEach(() => {
   mocks.quoteApi.resend.mockResolvedValue(makeDetail('sent'));
   mocks.quoteApi.convertToSalesOrder.mockResolvedValue({
     salesOrder: { id: 21, salesOrderNumber: 'SO-0021' },
+  });
+  // Backend preview payload for the converted invoice (INV-0009). The
+  // workspace must map this through the preview model — spreading the raw
+  // convert response (ApiInvoice `lines`) fails PDF validation.
+  mocks.documentsApi.getDocumentPreview.mockResolvedValue({
+    kind: 'invoice',
+    id: 9,
+    documentNumber: 'INV-0009',
+    title: 'INVOICE',
+    status: 'sent',
+    documentDate: '2026-12-14',
+    currencyCode: 'K',
+    company: { name: 'Prime Printing Press', currency: 'K' },
+    counterparty: { roleLabel: 'Bill To', name: 'Acme Print Co' },
+    lines: [{ description: 'A4 book block', quantity: 10, rate: 100, amount: 1000 }],
+    totals: { subtotal: 1000, taxAmount: 160, total: 1160 },
   });
   mocks.commercialApi.listInventory.mockResolvedValue([]);
   mocks.requestJson.mockImplementation(async () => ({ logs: mocks.state.auditLogs }));
@@ -556,7 +577,14 @@ describe('convert to invoice', () => {
     expect(mocks.appDialogConfirm).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'Convert to invoice' })
     );
-    await waitFor(() => expect(mocks.openPrimePreview).toHaveBeenCalledWith('INVOICE', expect.anything(), expect.stringContaining('INV-0009')));
+    expect(mocks.documentsApi.getDocumentPreview).toHaveBeenCalledWith('invoice', 9);
+    await waitFor(() => expect(mocks.openPrimePreview).toHaveBeenCalledWith(
+      'INVOICE',
+      expect.objectContaining({
+        items: expect.arrayContaining([expect.objectContaining({ desc: 'A4 book block', qty: 10, price: 100 })]),
+      }),
+      expect.stringContaining('INV-0009')
+    ));
     expect(mocks.triggerShortcutNotice).toHaveBeenCalled();
   });
 

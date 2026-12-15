@@ -339,10 +339,16 @@ describe('Account Statement PDF — Short, Long, Mono & Security Verification', 
     expect(sealedTexts).toContain('Digitally verified');
     expect(sealedTexts).toContain('DN-1001');
     expect(sealedTexts).toContain(longCompany);
-    expect(sealedTexts).toContain('7F3A 91C2 … 42BD');
-    expect(sealedTexts).toContain('14 Dec 2026 09:42');
-    expect(sealedTexts.join('')).toContain('. Valid without a signature.');
-    expect(sealedTexts).toContain('verify.primeprinting.mw');
+    expect(sealedTexts).toContain('Fingerprint 7F3A 91C2');
+    // Sealed timestamp renders in local time (not UTC): compute expectations
+    // from local getters so the assertion holds in any viewer timezone.
+    const sealedInstant = new Date('2026-12-14T09:42:00Z');
+    const sealedMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const expectedSealed = `Sealed ${String(sealedInstant.getDate()).padStart(2, '0')} ${sealedMonths[sealedInstant.getMonth()]} ${sealedInstant.getFullYear()} ${String(sealedInstant.getHours()).padStart(2, '0')}:${String(sealedInstant.getMinutes()).padStart(2, '0')}`;
+    expect(sealedTexts).toContain(expectedSealed);
+    expect(sealedTexts).toContain('Valid without a signature.');
+    expect(sealedTexts).toContain('Scan the QR Code');
+    expect(sealedTexts).not.toContain('verify.primeprinting.mw');
     expect(sealedTexts.some((t) => /^[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}$/.test(t))).toBe(true);
     expect(hasSvgVectorQr(sealedTree)).toBe(true);
 
@@ -387,6 +393,8 @@ describe('Account Statement PDF — Short, Long, Mono & Security Verification', 
     };
 
     expect(findFontSizeForText(sealedTree, longCompany)).toBeGreaterThanOrEqual(8.2);
+    // Sealed meta segments render in the normal font, 1pt larger than metaSize.
+    expect(findFontSizeForText(sealedTree, 'Fingerprint 7F3A 91C2')).toBeCloseTo(8.6);
     expect(findFontSizeForText(sealedTree, 'Digitally verified')).toBeGreaterThanOrEqual(7.8);
     expect(findFontSizeForText(unsealedTree, 'Not sealed yet')).toBeGreaterThanOrEqual(7.8);
   });

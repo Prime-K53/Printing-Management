@@ -103,7 +103,7 @@ function resolveVerifyDisplayUrl(
  * Compact horizontal security footer with two explicit states:
  * - Sealed (`!unverifiableDraft`): dashed top rule, emerald "Digitally verified"
  *   shield pill, bold ref + issuer name, fingerprint preview + sealed timestamp
- *   + "Valid without a signature.", dashed vertical rule, verification URL over
+ *   + "Valid without a signature.", dashed vertical rule, "Scan the QR Code" over
  *   dark forest-green verification code badge (XXXX-XXXX-XXXX), and crisp QR.
  * - Not sealed yet (`unverifiableDraft`): dashed top rule, amber "Not sealed yet"
  *   shield pill, bold ref + issuer name, "No fingerprint recorded. Seal before
@@ -143,12 +143,18 @@ export const VerificationFooterBox = ({
   const rawQrText = !isUnsealed ? String(qrPayload || verificationUrl || '').trim() : '';
   const vectorQr = rawQrText ? buildVectorQr(rawQrText) : null;
   const qrSource = !isUnsealed ? resolvePdfQrCodeSource(String(qrDataUrl || '').trim()) : '';
-  const verifyDisplay = resolveVerifyDisplayUrl(verificationUrl, qrPayload, companyWebsite);
+  // Sealed documents point at the QR code itself — the raw verify URL is
+  // never printed (it leaks dev origins such as localhost:3000). Unsealed
+  // drafts have no QR yet, so they keep showing the verification address.
+  const verifyDisplay = isUnsealed
+    ? resolveVerifyDisplayUrl(verificationUrl, qrPayload, companyWebsite)
+    : 'Scan the QR Code';
 
   const fs = Math.min(1.06, Math.max(0.92, fontScale));
   const pillSize = Number((8.2 * fs).toFixed(2));
   const refSize = Number((8.6 * fs).toFixed(2));
   const metaSize = Number((7.6 * fs).toFixed(2));
+  const metaSizeLarge = metaSize + 1; // sealed meta row renders 1pt larger
   const urlSize = Number((7.5 * fs).toFixed(2));
   const codeSize = Number((8.0 * fs).toFixed(2));
 
@@ -281,29 +287,49 @@ export const VerificationFooterBox = ({
               No fingerprint recorded. Seal before printing.
             </Text>
           ) : (
-            <Text
-              style={{
-                fontSize: metaSize,
-                color: monoText(mode, '#5b6b63'),
-                lineHeight: 1.25,
-                maxLines: 1,
-                textOverflow: 'ellipsis',
-              }}
-            >
-              {'Fingerprint '}
-              <Text style={{ fontFamily: 'Courier', color: monoText(mode, '#1e293b') }}>
-                {fingerprintDisplay}
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Text
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: metaSizeLarge,
+                  color: monoText(mode, '#5b6b63'),
+                  lineHeight: 1.25,
+                  maxLines: 1,
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {`Fingerprint ${fingerprintDisplay}`}
               </Text>
-              {sealedDisplay ? (
-                <>
-                  {'  Sealed '}
-                  <Text style={{ fontFamily: 'Courier', color: monoText(mode, '#1e293b') }}>
-                    {sealedDisplay}
-                  </Text>
-                </>
-              ) : null}
-              {'. Valid without a signature.'}
-            </Text>
+              <Text
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: metaSizeLarge,
+                  color: monoText(mode, '#5b6b63'),
+                  lineHeight: 1.25,
+                  maxLines: 1,
+                  textOverflow: 'ellipsis',
+                  textAlign: 'center',
+                }}
+              >
+                {sealedDisplay ? `Sealed ${sealedDisplay}` : ''}
+              </Text>
+              <Text
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: metaSizeLarge,
+                  color: monoText(mode, '#5b6b63'),
+                  lineHeight: 1.25,
+                  maxLines: 1,
+                  textOverflow: 'ellipsis',
+                  textAlign: 'right',
+                }}
+              >
+                Valid without a signature.
+              </Text>
+            </View>
           )}
         </View>
       </View>

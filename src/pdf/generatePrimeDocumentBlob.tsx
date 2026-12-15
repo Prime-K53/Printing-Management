@@ -59,6 +59,22 @@ const verifyHeader = async (blob: Blob): Promise<void> => {
   }
 };
 
+// PrimeDocument renders `items` (desc/qty/price/total). Raw API/local
+// shapes carry `lines` (description/quantity/rate/amount) instead — map
+// them across so previews built from those shapes render their rows
+// instead of failing validation or printing blank.
+const withPrimeItems = (data: Record<string, any>): Record<string, any> => {
+  if (Array.isArray(data?.items) || !Array.isArray(data?.lines)) return data;
+  const items = data.lines.map((l: any) => ({
+    ...l,
+    desc: l?.desc ?? l?.description ?? l?.name ?? '',
+    qty: l?.qty ?? l?.quantity ?? 0,
+    price: l?.price ?? l?.rate ?? 0,
+    total: l?.total ?? l?.amount ?? 0,
+  }));
+  return { ...data, items };
+};
+
 export const prepareDocumentForPdf = async (
   type: DocType,
   data: PrimeDocData,
@@ -73,13 +89,13 @@ export const prepareDocumentForPdf = async (
     }
   }
 
-  const raw = (data || {}) as Record<string, any>;
+  const raw = withPrimeItems((data || {}) as Record<string, any>);
   if (
     typeof raw.securityQrCodeDataUrl === 'string' &&
     raw.securityQrCodeDataUrl.startsWith('data:image/png;base64,') &&
     (raw.verificationToken || options?.allowOfflinePreview)
   ) {
-    return data;
+    return raw as PrimeDocData;
   }
 
   const payload = raw?.type ? raw : { ...raw, type };
