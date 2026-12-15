@@ -201,6 +201,7 @@ export const BankReconciliationView: React.FC = () => {
               }}
               accounts={bankAccounts}
               includeCreditCard
+              showBalance
               currency={currency}
               className="app-input w-full min-[600px]:!w-auto text-xs font-semibold"
             />

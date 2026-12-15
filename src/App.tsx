@@ -1,11 +1,16 @@
-import React, { Suspense, useCallback, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AuthPortal } from './components/auth/AuthPortal';
 import { AppDialogHost } from './design-system';
 import { InstallAppPrompt } from './pwa/InstallAppPrompt';
-import { AppSplashScreen } from './components/layout/AppSplashScreen';
+import {
+  APP_SPLASH_HOLD_MS,
+  APP_SPLASH_WORKSPACE_MIN_HOLD_MS,
+  AppSplashScreen,
+} from './components/layout/AppSplashScreen';
+import { WORKSPACE_READY_EVENT } from './services/workspaceEvents';
 import {
   canAttemptReload,
   isDynamicImportError,
@@ -105,35 +110,119 @@ const ShellLoadingSpinner: React.FC<{ message: string }> = ({ message }) => (
   </div>
 );
 
+/**
+ * Failsafe for the splash gate: if the workspace-ready signal never arrives
+ * (e.g. the initial view is replaced by its error boundary before its load
+ * settles, or is permission-denied), exit the splash anyway so the workspace
+ * — including its own error/denied states — is never trapped behind the
+ * branded overlay. Skip / Escape remain available throughout.
+ */
+const WORKSPACE_READY_FAILSAFE_MS = 15_000;
+
+/**
+ * Behind-splash fallback for the lazy shell chunk. Normally invisible (the
+ * opaque splash overlay covers the screen until the dashboard is ready);
+ * it only shows if the user explicitly skips the splash mid-load, so it is a
+ * neutral skeleton with no spinner text.
+ */
+const WorkspaceLoadingFallback: React.FC = () => (
+  <div className="p-6 sm:p-8" role="status" aria-busy="true" aria-label="Loading workspace">
+    <div className="skeleton h-9 w-72 max-w-full" />
+    <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="skeleton h-36 rounded-2xl" />
+      <div className="skeleton h-36 rounded-2xl" />
+      <div className="skeleton h-36 rounded-2xl" />
+    </div>
+    <div className="skeleton mt-4 h-56 w-full rounded-2xl" />
+  </div>
+);
+
+/**
+ * Splash gate + workspace switch, inside `AuthProvider` so dismissal can be
+ * driven by real load state instead of a fixed timer:
+ *
+ * - Boot: the splash shows while the session is being verified, then through
+ *   the usual branded minimum hold before revealing the sign-in screen.
+ * - Returning session: the same splash instance continues into the workspace
+ *   phase and stays up until the dashboard's initial load completes
+ *   (`WORKSPACE_READY_EVENT` from DashboardView / the shell entry route).
+ * - Fresh sign-in: once the login screen has been shown, signing in re-arms
+ *   the splash over the mounting workspace; it exits when the dashboard
+ *   load completes — replacing the old bare "Loading ERP workspace..."
+ *   spinner that sat between sign-in and the dashboard.
+ */
 const AuthenticatedWorkspace: React.FC = () => {
-  const { loading, authenticated } = useAuth();
-
-  if (loading) {
-    return <ShellLoadingSpinner message="Verifying session and company access..." />;
-  }
-
-  if (!authenticated) {
-    return <AuthPortal />;
-  }
-
-  return (
-    <Suspense fallback={<ShellLoadingSpinner message="Loading ERP workspace..." />}>
-      <AuthenticatedShell />
-    </Suspense>
-  );
-};
-
-export default function App() {
+  const { loading: authLoading, authenticated } = useAuth();
   const prefersReducedMotion = useReducedMotion();
+  const [dashboardReady, setDashboardReady] = useState(false);
+  const [splashVisible, setSplashVisible] = useState(true);
   const [revealed, setRevealed] = useState(false);
+  const wasAuthenticatedRef = useRef(false);
+  const hasSeenUnauthenticatedRef = useRef(false);
+
+  // The initially shown workspace view signals when its load has settled.
+  useEffect(() => {
+    const onWorkspaceReady = () => setDashboardReady(true);
+    window.addEventListener(WORKSPACE_READY_EVENT, onWorkspaceReady);
+    return () => window.removeEventListener(WORKSPACE_READY_EVENT, onWorkspaceReady);
+  }, []);
+
+  // Per-session splash lifecycle. `hasSeenUnauthenticated` distinguishes an
+  // interactive sign-in (the login screen was shown: re-arm the splash for
+  // the workspace load) from a returning session resolving straight to
+  // authenticated (the boot splash simply continues — and stays gone if the
+  // user skipped it while the session was verifying).
+  useEffect(() => {
+    if (!authLoading && !authenticated) {
+      hasSeenUnauthenticatedRef.current = true;
+    }
+    if (authenticated && !wasAuthenticatedRef.current) {
+      wasAuthenticatedRef.current = true;
+      setDashboardReady(false);
+      if (hasSeenUnauthenticatedRef.current) {
+        setSplashVisible(true);
+        setRevealed(false);
+      }
+    } else if (!authenticated && wasAuthenticatedRef.current) {
+      wasAuthenticatedRef.current = false;
+      setDashboardReady(false);
+      setSplashVisible(false);
+    }
+  }, [authLoading, authenticated]);
+
+  // Failsafe: never trap the workspace behind the splash.
+  useEffect(() => {
+    if (!authenticated || dashboardReady) return;
+    const timer = window.setTimeout(
+      () => setDashboardReady(true),
+      WORKSPACE_READY_FAILSAFE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [authenticated, dashboardReady]);
 
   const handleRevealStart = useCallback(() => {
     setRevealed(true);
   }, []);
 
+  const handleSplashComplete = useCallback(() => {
+    setSplashVisible(false);
+  }, []);
+
+  const splashReady = !authLoading && (!authenticated || dashboardReady);
+  const splashMinimumHoldMs = authenticated
+    ? APP_SPLASH_WORKSPACE_MIN_HOLD_MS
+    : APP_SPLASH_HOLD_MS;
+
   return (
-    <AppErrorBoundary>
-      <AppSplashScreen onRevealStart={handleRevealStart} />
+    <>
+      {splashVisible && (
+        <AppSplashScreen
+          ready={splashReady}
+          minimumHoldMs={splashMinimumHoldMs}
+          onRevealStart={handleRevealStart}
+          onComplete={handleSplashComplete}
+        />
+      )}
       <motion.div
         initial={
           prefersReducedMotion ? { opacity: 1 } : { opacity: 0.94, scale: 0.988 }
@@ -146,10 +235,26 @@ export default function App() {
         transition={{ duration: 0.52, ease: [0.16, 1, 0.3, 1] }}
         className="min-h-screen"
       >
-        <AuthProvider>
-          <AuthenticatedWorkspace />
-        </AuthProvider>
+        {authLoading ? (
+          <ShellLoadingSpinner message="Verifying session and company access..." />
+        ) : !authenticated ? (
+          <AuthPortal />
+        ) : (
+          <Suspense fallback={<WorkspaceLoadingFallback />}>
+            <AuthenticatedShell />
+          </Suspense>
+        )}
       </motion.div>
+    </>
+  );
+};
+
+export default function App() {
+  return (
+    <AppErrorBoundary>
+      <AuthProvider>
+        <AuthenticatedWorkspace />
+      </AuthProvider>
       <InstallAppPrompt />
       <AppDialogHost />
     </AppErrorBoundary>

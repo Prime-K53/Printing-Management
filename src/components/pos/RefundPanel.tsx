@@ -62,16 +62,9 @@ export const RefundPanel: React.FC = () => {
       setRefunds(refundList.refunds || []);
       const depAccts = catalog.depositAccounts || [];
       setDepositAccounts(depAccts);
-      if (depAccts.length > 0) {
-        setRefundAccountId(prev => {
-          if (prev && depAccts.some(a => String(a.id) === prev)) return prev;
-          const preferred =
-            depAccts.find(a => a.code === '1000' || a.bankKind === 'cash' || a.detailType === 'cash') ||
-            depAccts.find(a => a.code === '1010') ||
-            depAccts[0];
-          return preferred ? String(preferred.id) : '';
-        });
-      }
+      setRefundAccountId(prev =>
+        prev && depAccts.some(a => String(a.id) === prev) ? prev : ''
+      );
     } catch (err: any) {
       setError(err?.message || 'Failed to load POS refund data');
     } finally {
@@ -85,6 +78,7 @@ export const RefundPanel: React.FC = () => {
 
   const canSubmit =
     !!selectedOrder &&
+    !!refundAccountId &&
     Number(amount) > 0 &&
     Number(amount) <= refundable &&
     !busy;
@@ -173,7 +167,9 @@ export const RefundPanel: React.FC = () => {
 
         <div className="grid gap-3 min-[600px]:grid-cols-2">
           <label className="block text-xs">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">Refund from account</span>
+            <span className="font-semibold text-slate-700 dark:text-slate-300">
+              Payment Method <span className="text-rose-600">*</span>
+            </span>
             <FinancialAccountSelector
               accounts={depositAccounts}
               value={refundAccountId}
@@ -181,8 +177,10 @@ export const RefundPanel: React.FC = () => {
               includeCreditCard
               includeUndeposited
               showBalance={false}
+              loading={loading && depositAccounts.length === 0}
               className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
-              ariaLabel="Refund from account"
+              ariaLabel="Payment Method"
+              required
             />
           </label>
 

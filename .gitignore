@@ -31,3 +31,4 @@ firebase-adminsdk*.json
 .vite/
 .turbo/
 *.tsbuildinfo
+__pycache__/

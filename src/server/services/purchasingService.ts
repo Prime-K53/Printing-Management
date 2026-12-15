@@ -30,6 +30,7 @@ import {
 import { refreshAffectedBomParentsForMaterial } from './costingService.ts';
 import { isStockManagedCategory, reverseReceiptLotsForSource } from './fifoLotService.ts';
 import { createSupplierBillFromPo, recordGoodsReceipt } from './procurementService.ts';
+import { deriveLegacyPaymentMethodLabel, resolveEligibleFinancialAccount } from './bankingService.ts';
 
 // ============================================================================
 // VENDORS / SUPPLIERS
@@ -1672,17 +1673,17 @@ export async function recordBillPayment(
   }
 
   const paymentDate = input.paymentDate ? assertIsoDate(input.paymentDate, 'paymentDate') : todayIsoDate();
-  const bankAccountId = input.bankAccountId ? Number(input.bankAccountId) : ctx.bank1010;
-  const acctRes = await tx.query<{ id: number; account_type: string }>(
-    `SELECT id, account_type FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = TRUE`,
-    [companyId, bankAccountId]
-  );
-  if (
-    acctRes.rows.length === 0 ||
-    !['Bank', 'OtherCurrentAsset', 'CreditCard'].includes(acctRes.rows[0].account_type)
-  ) {
-    throw new AccountingError(400, 'Payment account must be an active Bank, Cash/Asset, or Credit Card account');
-  }
+  const requestedBankId =
+    input.bankAccountId !== undefined && input.bankAccountId !== null
+      ? input.bankAccountId
+      : ctx.bank1010;
+  const resolvedBank = await resolveEligibleFinancialAccount(tx, companyId, requestedBankId, {
+    allowUndeposited: false,
+    allowCreditCard: true,
+    fieldLabel: 'Bill payment account',
+    errorCode: 'INVALID_BANK_ACCOUNT',
+  });
+  const bankAccountId = resolvedBank.id;
   const fx = await resolveExchangeRate6(
     tx,
     companyId,
@@ -1794,7 +1795,13 @@ export async function recordBillPayment(
   );
   const rawCheck = input.checkNumber?.trim() || null;
   const rawRef = input.referenceNumber?.trim() || null;
-  const paymentMethod = normalizeBillPaymentMethod(input.paymentMethod, Boolean(rawCheck || input.printLater));
+  const paymentMethod = normalizeBillPaymentMethod(
+    input.paymentMethod ||
+      deriveLegacyPaymentMethodLabel(resolvedBank.category, undefined, {
+        isCheck: Boolean(rawCheck || input.printLater),
+      }),
+    Boolean(rawCheck || input.printLater)
+  );
   let checkNumber = rawCheck || (paymentMethod === 'Check' ? rawRef : null);
   if (!checkNumber && (input.printLater || (paymentMethod === 'Check' && !rawRef)) && baRes.rows.length > 0 && paymentMethod === 'Check' && input.printLater) {
     checkNumber = String(baRes.rows[0].next_check_number);
@@ -3180,10 +3187,13 @@ export async function executeBatchPaymentRun(
     throw new AccountingError(400, 'billIds is required', 'MISSING_BILL_IDS');
   }
   const paymentDate = input.paymentDate ? assertIsoDate(input.paymentDate, 'paymentDate') : todayIsoDate();
-  const bankAccountId = Number(input.bankAccountId);
-  if (!Number.isInteger(bankAccountId) || bankAccountId <= 0) {
-    throw new AccountingError(400, 'Valid bankAccountId is required', 'INVALID_BANK_ACCOUNT');
-  }
+  const resolvedBatchBank = await resolveEligibleFinancialAccount(tx, companyId, input.bankAccountId, {
+    allowUndeposited: false,
+    allowCreditCard: true,
+    fieldLabel: 'Batch payment account',
+    errorCode: 'INVALID_BANK_ACCOUNT',
+  });
+  const bankAccountId = resolvedBatchBank.id;
 
   const billIds = Array.from(new Set(input.billIds.map(Number))).filter(n => Number.isInteger(n) && n > 0);
   const billsRes = await tx.query<any>(

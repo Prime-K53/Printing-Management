@@ -2,19 +2,38 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { commercialApi, ApiInvoice, ApiCustomer } from '../../services/commercialApi';
-import { accountingApi, ApiAccount, emitAccountingUpdated } from '../../services/accountingApi';
-import { CheckCircle2, Save, Receipt, CreditCard, Landmark, X, Banknote, Smartphone } from 'lucide-react';
+import { emitAccountingUpdated } from '../../services/accountingApi';
+import { CheckCircle2, Save, X, Banknote } from 'lucide-react';
 import { ModalHeader, ModalShell, InlineAlert } from '../common/ui';
-import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
+import {
+  FinancialAccountSelector,
+  formatFinancialAccountOptionLabel,
+  useFinancialAccounts,
+  type FinancialCategoryKey,
+} from '../common/FinancialAccountSelector';
+
+function deriveLegacyPaymentMethod(
+  category?: FinancialCategoryKey | null
+): 'Cash' | 'Mobile Money' | 'Credit Card' | 'Bank Transfer' {
+  if (category === 'cash' || category === 'undeposited') return 'Cash';
+  if (category === 'mobile_money') return 'Mobile Money';
+  if (category === 'credit_card') return 'Credit Card';
+  return 'Bank Transfer';
+}
 
 export const ReceivePaymentModal: React.FC = () => {
   const { isReceivePaymentOpen, setIsReceivePaymentOpen, companyProfile, triggerShortcutNotice, showTransactionSuccess, printingContracts } = useAccounting();
   const baseCurrency = companyProfile.currency || 'K';
+  const {
+    accounts: financialAccounts,
+    loading: financialAccountsLoading,
+    error: financialAccountsError,
+    reload: reloadFinancialAccounts,
+  } = useFinancialAccounts(undefined, { includeUndepositedFallback: true });
 
   const [customers, setCustomers] = useState<ApiCustomer[]>([]);
   const [invoices, setInvoices] = useState<ApiInvoice[]>([]);
-  const [bankAccounts, setBankAccounts] = useState<ApiAccount[]>([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,11 +55,11 @@ export const ReceivePaymentModal: React.FC = () => {
   const [walletAction, setWalletAction] = useState<'refund' | 'apply_invoice' | 'allocate_contract' | null>(null);
   const [walletActionAmount, setWalletActionAmount] = useState<string>('');
   const [walletActionTargetId, setWalletActionTargetId] = useState<string>('');
+  const [refundAccountId, setRefundAccountId] = useState<string>('');
   const [walletActionError, setWalletActionError] = useState<string | null>(null);
   const [allocations, setAllocations] = useState<Record<string, { checked: boolean; amount: number }>>({});
   const [amountPaid, setAmountPaid] = useState<number>(0);
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
-  const [paymentMethod, setPaymentMethod] = useState<'Check' | 'Credit Card' | 'Cash' | 'ACH / Wire' | 'Mobile Money'>('Cash');
   const [referenceNumber, setReferenceNumber] = useState('');
   const [depositToAccountId, setDepositToAccountId] = useState<string>('');
   const [memo, setMemo] = useState('');
@@ -56,32 +75,24 @@ export const ReceivePaymentModal: React.FC = () => {
     setWalletAmount(0);
     setWalletAction(null);
     setWalletActionError(null);
+    setDepositToAccountId('');
+    setRefundAccountId('');
+    setReferenceNumber('');
+    setMemo('');
     setAmountPaid(0);
     setAllocations({});
+    reloadFinancialAccounts();
     Promise.all([
       commercialApi.listCustomers().catch(() => [] as ApiCustomer[]),
       commercialApi.listInvoices().catch(() => [] as ApiInvoice[]),
-      accountingApi.listAccounts(true).catch(() => [] as ApiAccount[]),
       commercialApi.listWallets().catch(() => [] as any[]),
-    ]).then(([custs, invs, accts, wals]) => {
+    ]).then(([custs, invs, wals]) => {
       setCustomers(custs);
       setInvoices(invs.filter(i => i.status !== 'voided' && !i.isSalesReceipt && (i.balanceDue || 0) > 0));
       setWallets(wals || []);
-      const banks = accts.filter(a => a.account_type === 'Bank' || a.account_type === 'OtherCurrentAsset');
-      setBankAccounts(banks);
-      if (banks.length) {
-        const preferred =
-          (companyProfile.defaultBankAccountId
-            ? banks.find(a => String(a.id) === String(companyProfile.defaultBankAccountId))
-            : null) ||
-          banks.find(a => a.code === '1000') ||
-          banks.find(a => a.code === '1010') ||
-          banks[0];
-        setDepositToAccountId(String(preferred.id));
-      }
       setLoading(false);
     }).catch(err => { setError(err?.message || 'Failed to load data'); setLoading(false); });
-  }, [isReceivePaymentOpen]);
+  }, [isReceivePaymentOpen, reloadFinancialAccounts]);
 
   const openInvoices = invoices;
   const customerInvoices = useMemo(
@@ -189,8 +200,22 @@ export const ReceivePaymentModal: React.FC = () => {
     return () => { cancelled = true; };
   }, [mode, walletId]);
 
+  const selectedFinancialAccount = useMemo(
+    () => financialAccounts.find(a => a.id === depositToAccountId) || null,
+    [financialAccounts, depositToAccountId]
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!depositToAccountId) {
+      setError('Select a Payment Method.');
+      return;
+    }
+    const derivedMethod = deriveLegacyPaymentMethod(selectedFinancialAccount?.category);
+    const paymentMethodLabel = selectedFinancialAccount
+      ? formatFinancialAccountOptionLabel(selectedFinancialAccount)
+      : derivedMethod;
+
     if (mode === 'wallet') {
       if (!selectedCustomerId || !walletId || walletAmount <= 0) return;
       setSubmitting(true);
@@ -219,6 +244,7 @@ export const ReceivePaymentModal: React.FC = () => {
           details: [
             { label: 'Customer', value: selectedCustomer?.companyName || '—', emphasis: true },
             ...(selectedBranch ? [{ label: 'Branch', value: selectedBranch.branchName }] : []),
+            { label: 'Payment Method', value: paymentMethodLabel },
             { label: 'Date', value: date, mono: true },
             ...(referenceNumber ? [{ label: 'Reference', value: referenceNumber, mono: true }] : []),
             ...(memo ? [{ label: 'Memo', value: memo }] : []),
@@ -243,8 +269,8 @@ export const ReceivePaymentModal: React.FC = () => {
         customerId: Number(selectedCustomerId),
         ...(selectedBranch ? { branchId: selectedBranch.id, branchName: selectedBranch.branchName } : {}),
         paymentDate: date,
-        paymentMethod,
-        depositToAccountId: depositToAccountId ? Number(depositToAccountId) : undefined,
+        paymentMethod: derivedMethod,
+        depositToAccountId: Number(depositToAccountId),
         referenceNumber: referenceNumber || undefined,
         currencyCode: displayCurrency,
         exchangeRate: customerInvoices[0]?.exchangeRate || 1,
@@ -270,7 +296,7 @@ export const ReceivePaymentModal: React.FC = () => {
           { label: 'Customer', value: selectedCustomer?.companyName || '—', emphasis: true },
           ...(selectedBranch ? [{ label: 'Branch', value: selectedBranch.branchName }] : []),
           { label: 'Payment Date', value: date, mono: true },
-          { label: 'Payment Method', value: paymentMethod },
+          { label: 'Payment Method', value: paymentMethodLabel },
           { label: 'Invoices Covered', value: `${lines.length} invoice${lines.length === 1 ? '' : 's'}` },
           ...(referenceNumber ? [{ label: 'Reference', value: referenceNumber, mono: true }] : []),
         ],
@@ -300,7 +326,7 @@ export const ReceivePaymentModal: React.FC = () => {
   const close = () => setIsReceivePaymentOpen(false);
   const canSubmit = mode === 'wallet'
     ? !!selectedCustomerId && !!walletId && walletAmount > 0 && !!depositToAccountId
-    : !!selectedCustomerId && totalAllocated > 0 && checkedCount > 0;
+    : !!selectedCustomerId && totalAllocated > 0 && checkedCount > 0 && !!depositToAccountId;
 
   const toWallet = Math.max(0, Number((amountPaid - totalAllocated).toFixed(2)));
 
@@ -410,15 +436,20 @@ export const ReceivePaymentModal: React.FC = () => {
                   <input type="date" value={date} onChange={e => setDate(e.target.value)} className="app-input" required />
                 </div>
                 <div>
-                  <label htmlFor="receive-payment-account" className="app-label">Deposit / Refund Account (Cash, Bank, Mobile Money) <span className="text-rose-600">*</span></label>
+                  <label htmlFor="receive-payment-method" className="app-label">
+                    Payment Method <span className="text-rose-600">*</span>
+                  </label>
                   <FinancialAccountSelector
-                    id="receive-payment-account"
-                    ariaLabel="Deposit to account"
-                    accounts={bankAccounts}
+                    id="receive-payment-method"
+                    ariaLabel="Payment Method"
                     value={depositToAccountId}
                     onChange={setDepositToAccountId}
+                    accounts={financialAccounts}
+                    loading={financialAccountsLoading}
+                    error={financialAccountsError}
+                    onRetry={reloadFinancialAccounts}
                     includeUndeposited
-                    className="app-input"
+                    filterCurrencyCode={mode === 'wallet' ? baseCurrency : displayCurrency}
                     required
                   />
                 </div>
@@ -426,24 +457,13 @@ export const ReceivePaymentModal: React.FC = () => {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="app-label">Method</label>
-                  <select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value as typeof paymentMethod)} className="app-input">
-                    <option value="Cash">Cash</option>
-                    <option value="Check">Check</option>
-                    <option value="ACH / Wire">ACH / Wire</option>
-                    <option value="Credit Card">Credit card</option>
-                    <option value="Mobile Money">Mobile money</option>
-                  </select>
-                </div>
-                <div>
                   <label className="app-label">Reference</label>
                   <input type="text" value={referenceNumber} onChange={e => setReferenceNumber(e.target.value)} placeholder="e.g. CHK-9921" className="app-input" />
                 </div>
-              </div>
-
-              <div>
-                <label className="app-label">Memo</label>
-                <input type="text" value={memo} onChange={e => setMemo(e.target.value)} placeholder="Optional note for this receipt" className="app-input" />
+                <div>
+                  <label className="app-label">Memo</label>
+                  <input type="text" value={memo} onChange={e => setMemo(e.target.value)} placeholder="Optional note for this receipt" className="app-input" />
+                </div>
               </div>
 
             </div>
@@ -487,7 +507,7 @@ export const ReceivePaymentModal: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            disabled={walletBusy || !depositToAccountId}
+                            disabled={walletBusy}
                             onClick={() => {
                               setWalletActionError(null);
                               if (walletAction === 'refund') {
@@ -496,6 +516,7 @@ export const ReceivePaymentModal: React.FC = () => {
                               }
                               setWalletAction('refund');
                               setWalletActionTargetId('');
+                              setRefundAccountId(depositToAccountId || '');
                               setWalletActionAmount(String(Number(customerWallet?.balance ?? 0) || ''));
                             }}
                             className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors ${
@@ -504,7 +525,7 @@ export const ReceivePaymentModal: React.FC = () => {
                                 : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-white/10 dark:text-slate-300 dark:hover:bg-white/5'
                             }`}
                           >
-                            Refund to bank
+                            Refund to account
                           </button>
                           <button
                             type="button"
@@ -642,6 +663,31 @@ export const ReceivePaymentModal: React.FC = () => {
                               </div>
                             )}
 
+                            {walletAction === 'refund' && (
+                              <div>
+                                <label
+                                  htmlFor="wallet-refund-payment-method"
+                                  className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300"
+                                >
+                                  Payment Method <span className="text-rose-600">*</span>
+                                </label>
+                                <FinancialAccountSelector
+                                  id="wallet-refund-payment-method"
+                                  ariaLabel="Refund Payment Method"
+                                  value={refundAccountId}
+                                  onChange={setRefundAccountId}
+                                  accounts={financialAccounts}
+                                  loading={financialAccountsLoading}
+                                  error={financialAccountsError}
+                                  onRetry={reloadFinancialAccounts}
+                                  includeUndeposited
+                                  filterCurrencyCode={baseCurrency}
+                                  required
+                                  className="app-input text-xs"
+                                />
+                              </div>
+                            )}
+
                             <div>
                               <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
                                 Amount ({baseCurrency})
@@ -674,6 +720,7 @@ export const ReceivePaymentModal: React.FC = () => {
                                 type="button"
                                 disabled={
                                   walletBusy ||
+                                  (walletAction === 'refund' && !refundAccountId) ||
                                   (walletAction === 'apply_invoice' && customerInvoices.length === 0) ||
                                   (walletAction === 'allocate_contract' && customerContracts.length === 0)
                                 }
@@ -693,14 +740,14 @@ export const ReceivePaymentModal: React.FC = () => {
                                   setWalletBusy(true);
                                   try {
                                     if (walletAction === 'refund') {
-                                      if (!depositToAccountId) {
-                                        setWalletActionError('Select a bank account first.');
+                                      if (!refundAccountId) {
+                                        setWalletActionError('Select a Payment Method first.');
                                         return;
                                       }
                                       await commercialApi.refundWallet(walletId, {
                                         customerId: Number(selectedCustomerId),
                                         amount: String(amt),
-                                        bankAccountId: Number(depositToAccountId),
+                                        bankAccountId: Number(refundAccountId),
                                         idempotencyKey: `wallet-refund-${walletId}-${Date.now()}`,
                                       });
                                       emitAccountingUpdated();

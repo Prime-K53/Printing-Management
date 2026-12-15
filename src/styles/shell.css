@@ -102,10 +102,9 @@
   min-width: 0;
 }
 
-/* ---- Mobile top bar (<600px): monogram tile + stacked identity left,
-   44px tile icon buttons (search / notifications) right, on the canvas.
-   The app-topbar-mobile-* markup previously had no styles at all. ---- */
-@media (max-width: 599px) {
+/* ---- Mobile & Tablet top bar (<1200px): monogram tile + stacked identity left,
+   44px tile icon buttons (search / notifications) right, on the canvas. ---- */
+@media (max-width: 1199px) {
   .app-topbar.app-topbar-mobile {
     background: var(--color-canvas);
     border-bottom: 0;
@@ -121,8 +120,11 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+    width: 100%;
+    max-width: var(--page-max-width, 1520px);
+    margin: 0 auto;
     min-width: 0;
-    padding: calc(12px + var(--safe-top)) max(16px, var(--safe-right)) 8px max(16px, var(--safe-left));
+    padding: calc(12px + var(--safe-top)) max(18px, var(--safe-right)) 8px max(18px, var(--safe-left));
   }
 
   .app-topbar-mobile-left {
@@ -149,6 +151,15 @@
     font-size: 17px;
     letter-spacing: 0.02em;
     cursor: pointer;
+    transition: transform 140ms ease, box-shadow 140ms ease;
+  }
+
+  .app-topbar .hdr-mobile-monogram:hover {
+    box-shadow: var(--shadow-card);
+  }
+
+  .app-topbar .hdr-mobile-monogram:active {
+    transform: scale(0.96);
   }
 
   .app-topbar-mobile-identity {
@@ -244,6 +255,31 @@
     border: 2px solid var(--color-canvas);
     font-size: 11px;
     line-height: 16px;
+  }
+}
+
+@media (min-width: 600px) and (max-width: 1199px) {
+  .app-topbar-mobile-row {
+    gap: 14px;
+    padding: calc(14px + var(--safe-top)) max(20px, var(--safe-right)) 10px max(20px, var(--safe-left));
+  }
+
+  .app-topbar-mobile-left {
+    gap: 12px;
+  }
+
+  .app-topbar-mobile .hdr-company-name {
+    font-size: 17px;
+  }
+
+  .app-topbar-mobile-right {
+    gap: 12px;
+  }
+}
+
+@media (max-width: 599px) {
+  .app-topbar-mobile-row {
+    padding: calc(12px + var(--safe-top)) max(16px, var(--safe-right)) 8px max(16px, var(--safe-left));
   }
 }
 
@@ -2403,6 +2439,21 @@
   .nav-hub-toggle {
     min-height: 40px;
   }
+
+  /* Healthy statusbar steps aside for MobileBottomNav on phones & tablets (<1200px);
+     errors & stale warnings stay visible */
+  .statusbar:not([data-freshness='unavailable']):not([data-freshness='stale']) {
+    display: none;
+  }
+
+  .statusbar[data-freshness='unavailable'],
+  .statusbar[data-freshness='stale'] {
+    height: auto;
+    min-height: 32px;
+    padding: 6px 10px;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
 }
 
 @media (max-width: 767px) {
@@ -2452,20 +2503,6 @@
   .hdr-company-name {
     max-width: 140px;
     font-size: 13px;
-  }
-
-  /* Healthy statusbar steps aside for MobileBottomNav; errors & stale warnings stay visible */
-  .statusbar:not([data-freshness='unavailable']):not([data-freshness='stale']) {
-    display: none;
-  }
-
-  .statusbar[data-freshness='unavailable'],
-  .statusbar[data-freshness='stale'] {
-    height: auto;
-    min-height: 32px;
-    padding: 6px 10px;
-    flex-wrap: wrap;
-    gap: 6px 10px;
   }
 }
 
@@ -3444,7 +3481,7 @@
   }
 }
 
-/* ---- Dedicated Mobile Bottom Navigation & Fullscreen Directory (<600px) --- */
+/* ---- Dedicated Mobile & Tablet Bottom Navigation & Fullscreen Directory (<1200px) --- */
 .mobile-bottom-nav {
   position: relative;
   z-index: 42;
@@ -3467,11 +3504,10 @@
   box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.36);
 }
 
-/* Desktop/tablet (>=600px) must never show the phone bottom bar. This rule
+/* Desktop (>=1200px) must never show the mobile/tablet bottom bar. This rule
    lives in the same unlayered sheet as the display:flex above, so it wins
-   over Tailwind's layered `min-[600px]:hidden` utility (which it outranked
-   and leaked the bar onto desktop widths). */
-@media (min-width: 600px) {
+   over Tailwind's layered `min-[1200px]:hidden` utility. */
+@media (min-width: 1200px) {
   .mobile-bottom-nav {
     display: none;
   }
@@ -3518,6 +3554,68 @@
 
 .mobile-bottom-nav-item.is-active .mobile-bottom-nav-icon-wrap {
   background: var(--brand-tint);
+}
+
+.mobile-bottom-nav-fab-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 64px;
+}
+
+.mobile-bottom-nav-fab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 50px;
+  height: 50px;
+  margin-top: -18px;
+  border: 3px solid var(--surface);
+  border-radius: 999px;
+  background: linear-gradient(145deg, var(--color-gold-300, #eec27a), var(--color-gold-500, #d99a3f));
+  color: var(--color-brand-950, #062f2b);
+  box-shadow: 0 8px 20px -6px rgba(217, 154, 63, 0.65), 0 2px 6px rgba(8, 46, 42, 0.16);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.mobile-bottom-nav-fab:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px -6px rgba(217, 154, 63, 0.78), 0 3px 8px rgba(8, 46, 42, 0.2);
+}
+
+.mobile-bottom-nav-fab:active,
+.mobile-bottom-nav-fab[aria-expanded='true'] {
+  transform: scale(0.95);
+}
+
+.dark .mobile-bottom-nav-fab {
+  border-color: var(--color-surface);
+  color: #062f2b;
+  box-shadow: 0 10px 24px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(240, 179, 92, 0.35);
+}
+
+@media (min-width: 600px) and (max-width: 1199px) {
+  .mobile-bottom-nav {
+    justify-content: center;
+    gap: 12px;
+    padding: 5px max(24px, var(--safe-right)) calc(5px + var(--safe-bottom)) max(24px, var(--safe-left));
+  }
+
+  .mobile-bottom-nav-item {
+    max-width: 132px;
+    padding: 4px 8px;
+  }
+
+  .mobile-bottom-nav-fab-slot {
+    flex: 0 0 76px;
+  }
+
+  .mobile-bottom-nav-label {
+    font-size: 11px;
+  }
 }
 
 .mobile-bottom-nav-icon-wrap {
@@ -3892,6 +3990,88 @@
   font-size: 13px;
   color: var(--text-3);
   text-align: center;
+}
+
+.mobile-nav-account-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.mobile-nav-account-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 359px) {
+  .mobile-nav-account-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 600px) and (max-width: 1199px) {
+  .mobile-nav-overlay-header {
+    padding: 14px 24px;
+  }
+
+  .mobile-nav-search-bar {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 24px;
+  }
+
+  .mobile-nav-search-input-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .mobile-nav-utility-row {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+
+  .mobile-nav-command-btn {
+    flex: 0 0 auto;
+  }
+
+  .mobile-nav-overlay-body {
+    width: 100%;
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 20px 24px 36px;
+    gap: 20px;
+  }
+
+  .mobile-nav-quick-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .mobile-nav-account-actions {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1199px) {
+  .mobile-nav-hub-list,
+  .mobile-nav-result-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 10px;
+  }
+}
+
+@media (min-width: 900px) and (max-width: 1199px) {
+  .mobile-nav-quick-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 @media print {

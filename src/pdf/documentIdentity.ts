@@ -287,6 +287,66 @@ export const formatDocumentFingerprint = (
     : checksum;
 };
 
+/**
+ * 12-character public verification code grouped 4-4-4 (e.g. "K7M2-Q9XA-4TRB"),
+ * derived from the same checksum used on the public verification certificate.
+ */
+export const formatVerificationCode = (
+  documentHash: string | null | undefined,
+  integrityStatus: string | null | undefined = 'verified',
+): string => {
+  const raw = String(documentHash || '').trim();
+  if (!raw) return '';
+  const checksum = formatIntegrityChecksum(raw, integrityStatus);
+  return /^[A-Z2-7]{12}$/.test(checksum)
+    ? `${checksum.slice(0, 4)}-${checksum.slice(4, 8)}-${checksum.slice(8, 12)}`
+    : '';
+};
+
+/**
+ * Compact hex fingerprint preview (e.g. "7F3A 91C2 … 42BD") for the security footer.
+ */
+export const formatFingerprintSummary = (
+  documentHash: string | null | undefined,
+): string => {
+  const raw = String(documentHash || '').trim().replace(/^0x/i, '');
+  if (!raw) return '';
+  const cleanHex = raw.replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+  if (cleanHex.length >= 12) {
+    return `${cleanHex.slice(0, 4)} ${cleanHex.slice(4, 8)} … ${cleanHex.slice(-4)}`;
+  }
+  const fallback = formatDocumentFingerprint(raw, 'verified');
+  return fallback && fallback !== 'Verified' ? fallback : '';
+};
+
+const SHORT_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+/**
+ * Format an ISO timestamp or date string for the security footer
+ * (e.g. "14 Dec 2026 09:42", or "14 Dec 2026" when date-only).
+ */
+export const formatSealedTimestamp = (value?: string | null): string => {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const [y, m, d] = raw.split('-').map(Number);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${String(d).padStart(2, '0')} ${SHORT_MONTHS[m - 1]} ${y}`;
+    }
+  }
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return raw;
+  const day = String(parsed.getUTCDate()).padStart(2, '0');
+  const month = SHORT_MONTHS[parsed.getUTCMonth()];
+  const year = parsed.getUTCFullYear();
+  const hours = String(parsed.getUTCHours()).padStart(2, '0');
+  const mins = String(parsed.getUTCMinutes()).padStart(2, '0');
+  return `${day} ${month} ${year} ${hours}:${mins}`;
+};
+
 export const toFiniteMoney = (value: unknown, fallback = 0): number => {
   if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
   if (typeof value === 'string') {

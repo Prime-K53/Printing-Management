@@ -215,7 +215,7 @@ export const HomeWorkflowView: React.FC = () => {
   const currency = companyProfile.currency || 'K';
   const [showFlowMap, setShowFlowMap] = useState(false);
   const [showMobileChart, setShowMobileChart] = useState(false);
-  const { isPhone } = useResponsiveHeader();
+  const { isNarrow } = useResponsiveHeader();
 
   const todayKey = new Date().toISOString().slice(0, 10);
   const unpaidInvoices = invoices.filter(i => i.balanceDue > 0);
@@ -464,7 +464,7 @@ export const HomeWorkflowView: React.FC = () => {
 
       {/* Sales overview (8) + Operational Launchpad (4) */}
       <div className="dashboard-grid dashboard-grid-analytics">
-        {isPhone ? (
+        {isNarrow ? (
           <section className="surface dashboard-panel" aria-label="Sales overview chart toggle">
             <button
               type="button"

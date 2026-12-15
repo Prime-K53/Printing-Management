@@ -802,6 +802,11 @@ const SecurityFooter = ({
       companyWebsite={companyWebsite}
       documentNumber={docRef || undefined}
       documentHash={String(data?.documentHash || "").trim()}
+      sealedAt={
+        String(
+          data?.sealedAt || data?.createdAtIso || data?.createdAt || data?.date || "",
+        ).trim() || undefined
+      }
       qrDataUrl={qrCodeDataUrl}
       qrPayload={qrPayload}
       verificationUrl={verificationUrl}

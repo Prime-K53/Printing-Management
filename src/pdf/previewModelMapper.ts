@@ -202,6 +202,8 @@ export function mapPreviewModelToPrimeDoc(doc: DocumentPreviewModel): {
     documentType: type,
     company: doc.company,
     verificationToken: (doc as any).verificationToken,
+    documentHash: (doc as any).documentHash,
+    sealedAt: (doc as any).sealedAt || (doc as any).createdAt,
   };
 
   if (type === 'PRINTING_CONTRACT' && doc.contractMeta) {

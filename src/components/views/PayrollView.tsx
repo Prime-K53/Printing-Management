@@ -8,7 +8,10 @@ import { calculatePayrollItem } from '../../services/taxCalculation';
 import { formatCurrency } from '../../utils/currency';
 import { printVerifiedBackendDocument, printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
 import { FinancialDataNotice } from '../common/FinancialDataNotice';
-import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
+import {
+  FinancialAccountSelector,
+  useFinancialAccounts,
+} from '../common/FinancialAccountSelector';
 import { financialFigureSourceFromDomains, resolveFinancialFigureState } from '../common/financialDataState';
 import { AdvancedActionsMenu } from '../actions/AdvancedActionsMenu';
 import { resolveActions } from '../../actions/evaluateActions';
@@ -81,19 +84,18 @@ export const PayrollView: React.FC = () => {
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
 
+  const {
+    accounts: financialAccounts,
+    loading: financialAccountsLoading,
+    error: financialAccountsError,
+    reload: reloadFinancialAccounts,
+  } = useFinancialAccounts(undefined, { includeUndepositedFallback: false });
+
   // Payroll Wizard State
   const [payPeriodStart, setPayPeriodStart] = useState('2026-10-26');
   const [payPeriodEnd, setPayPeriodEnd] = useState('2026-11-08');
   const [payDate, setPayDate] = useState(new Date().toISOString().split('T')[0]);
-  const [bankAccountId, setBankAccountId] = useState(
-    (companyProfile.defaultBankAccountId && accounts.some(a => a.id === companyProfile.defaultBankAccountId)
-      ? companyProfile.defaultBankAccountId
-      : '') ||
-      accounts.find(a => a.code === '1010')?.id ||
-      accounts.find(a => a.code === '1020')?.id ||
-      accounts.find(a => a.type === 'Bank')?.id ||
-      ''
-  );
+  const [bankAccountId, setBankAccountId] = useState('');
 
   // Hours inputs for each employee in the wizard
   const [hoursState, setHoursState] = useState<Record<string, { regular: number; overtime: number }>>(() => {
@@ -323,9 +325,16 @@ export const PayrollView: React.FC = () => {
               </p>
             </div>
             <div className="min-[600px]:text-right">
-              <span className="text-2xs uppercase font-semibold tracking-wider text-slate-500 dark:text-slate-400">Disbursement Account:</span>
+              <span className="text-2xs uppercase font-semibold tracking-wider text-slate-500 dark:text-slate-400">Payment Method Balance:</span>
               <div className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
-                {formatCurrency(accounts.find(a => a.id === bankAccountId)?.balance || 0, currency)} Available
+                {bankAccountId
+                  ? `${formatCurrency(
+                      financialAccounts.find(a => a.id === bankAccountId)?.balance ??
+                        accounts.find(a => a.id === bankAccountId)?.balance ??
+                        0,
+                      currency
+                    )} Available`
+                  : 'Select payment method'}
               </div>
             </div>
           </div>
@@ -360,15 +369,21 @@ export const PayrollView: React.FC = () => {
               />
             </div>
             <div>
-              <label className="app-label">Disbursement Account</label>
+              <label htmlFor="payroll-payment-method" className="app-label">
+                Payment Method <span className="text-rose-600">*</span>
+              </label>
               <FinancialAccountSelector
+                id="payroll-payment-method"
                 value={bankAccountId ?? ''}
                 onChange={val => setBankAccountId(val)}
-                includeCreditCard
+                includeCategories={['cash', 'bank', 'mobile_money']}
+                loading={financialAccountsLoading}
+                error={financialAccountsError}
+                onRetry={reloadFinancialAccounts}
                 currency={currency}
-                placeholder="Select financial account…"
                 className="app-input"
-                ariaLabel="Disbursement Account"
+                ariaLabel="Payment Method"
+                required
               />
             </div>
           </div>
@@ -589,6 +604,7 @@ export const PayrollView: React.FC = () => {
               <Button
                 variant="emerald"
                 onClick={handleExecutePayroll}
+                disabled={!bankAccountId}
                 loading={running}
                 loadingLabel="Posting to server…"
                 icon={<CheckCircle2 className="w-3.5 h-3.5" />}

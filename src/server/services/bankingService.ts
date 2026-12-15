@@ -36,6 +36,149 @@ export function deriveFinancialAccountCategory(
   return 'bank';
 }
 
+export type EligibleFinancialCategory = FinancialAccountCategory | 'undeposited';
+
+export interface ResolvedFinancialAccount {
+  id: number;
+  code: string;
+  name: string;
+  accountType: string;
+  category: EligibleFinancialCategory;
+  institutionName: string | null;
+  accountMask: string | null;
+}
+
+export async function resolveEligibleFinancialAccount(
+  tx: Transaction,
+  companyId: number,
+  accountId: unknown,
+  options: {
+    allowUndeposited?: boolean;
+    allowCreditCard?: boolean;
+    allowedCategories?: EligibleFinancialCategory[];
+    fieldLabel?: string;
+    errorCode?: string;
+  } = {}
+): Promise<ResolvedFinancialAccount> {
+  const id = Number(accountId);
+  const label = options.fieldLabel || 'Payment account';
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new AccountingError(
+      400,
+      `${label} is required`,
+      options.errorCode || 'INVALID_PAYMENT_ACCOUNT'
+    );
+  }
+
+  const res = await tx.query<{
+    id: number;
+    code: string | null;
+    name: string;
+    account_type: string;
+    detail_type: string | null;
+    bank_kind: string | null;
+    account_is_active: boolean;
+    bank_account_id: number | null;
+    bank_is_active: boolean | null;
+    institution_name: string | null;
+    account_mask: string | null;
+  }>(
+    `SELECT a.id, a.code, a.name, a.account_type, a.detail_type, a.bank_kind,
+            a.is_active AS account_is_active,
+            ba.id AS bank_account_id, ba.is_active AS bank_is_active,
+            ba.institution_name, ba.account_mask
+       FROM accounts a
+       LEFT JOIN bank_accounts ba ON ba.company_id = a.company_id AND ba.gl_account_id = a.id
+      WHERE a.company_id = $1 AND a.id = $2
+      LIMIT 1`,
+    [companyId, id]
+  );
+
+  if (res.rows.length === 0) {
+    throw new AccountingError(
+      400,
+      `${label} not found in active company`,
+      options.errorCode || 'INVALID_PAYMENT_ACCOUNT'
+    );
+  }
+
+  const row = res.rows[0];
+  if (!row.account_is_active || (row.bank_account_id !== null && row.bank_is_active === false)) {
+    throw new AccountingError(
+      400,
+      `${label} (${row.name}) is inactive and cannot be used for transactions`,
+      'INACTIVE_PAYMENT_ACCOUNT'
+    );
+  }
+
+  let category: EligibleFinancialCategory | null = null;
+  if (row.account_type === 'OtherCurrentAsset') {
+    const code = String(row.code || '').trim();
+    const lowerName = row.name.toLowerCase();
+    const isUndeposited =
+      code === '1050' || lowerName.includes('undeposited') || lowerName.includes('cash drawer');
+    if (isUndeposited) {
+      category = 'undeposited';
+    }
+  } else if (row.account_type === 'Bank' || row.account_type === 'CreditCard') {
+    category = deriveFinancialAccountCategory(row.account_type, row.bank_kind, row.detail_type);
+  }
+
+  if (!category) {
+    throw new AccountingError(
+      400,
+      `${label} must be a valid financial account`,
+      options.errorCode || 'INELIGIBLE_PAYMENT_ACCOUNT'
+    );
+  }
+
+  if (category === 'undeposited' && !options.allowUndeposited && !options.allowedCategories?.includes('undeposited')) {
+    throw new AccountingError(
+      400,
+      `${label} cannot use Undeposited Funds for this transaction`,
+      options.errorCode || 'INELIGIBLE_PAYMENT_ACCOUNT'
+    );
+  }
+  if (category === 'credit_card' && options.allowCreditCard === false && !options.allowedCategories?.includes('credit_card')) {
+    throw new AccountingError(
+      400,
+      `${label} cannot use a Credit Card account for this transaction`,
+      options.errorCode || 'INELIGIBLE_PAYMENT_ACCOUNT'
+    );
+  }
+  if (options.allowedCategories && !options.allowedCategories.includes(category)) {
+    throw new AccountingError(
+      400,
+      `${label} is not eligible for this transaction`,
+      options.errorCode || 'INELIGIBLE_PAYMENT_ACCOUNT'
+    );
+  }
+
+  return {
+    id: Number(row.id),
+    code: row.code || '',
+    name: row.name,
+    accountType: row.account_type,
+    category,
+    institutionName: row.institution_name,
+    accountMask: row.account_mask,
+  };
+}
+
+export function deriveLegacyPaymentMethodLabel(
+  category: EligibleFinancialCategory,
+  fallbackMethod?: string | null,
+  options: { isCheck?: boolean } = {}
+): string {
+  if (options.isCheck) return 'Check';
+  if (category === 'cash' || category === 'undeposited') return 'Cash';
+  if (category === 'mobile_money') return 'Mobile Money';
+  if (category === 'credit_card') return 'Credit Card';
+  const cleaned = String(fallbackMethod || '').trim();
+  if (cleaned === 'Check' || cleaned === 'ACH / Wire' || cleaned === 'Bank Transfer') return cleaned;
+  return 'Bank Transfer';
+}
+
 // ============================================================================
 // BANK & CASH ACCOUNTS
 // ============================================================================
@@ -559,11 +702,19 @@ export async function getAccountStatement(
       [companyId, glAccountId, startDate]
     ),
     tx.query<any>(
-      `SELECT bt.id, bt.txn_date::text, bt.payee, bt.txn_type, bt.ref_number, bt.memo,
+      `SELECT bt.id, bt.txn_date::text,
+              CASE
+                WHEN bt.customer_id IS NOT NULL AND c.id IS NOT NULL
+                  AND (bt.txn_type IN ('Sales Receipt', 'Payment', 'POS Sale') OR bt.category = 'POS Refund')
+                  THEN c.company_name
+                ELSE bt.payee
+              END AS payee,
+              bt.txn_type, bt.ref_number, bt.memo,
               bt.amount::text, bt.is_cleared, bt.reconciliation_id, bt.journal_txn_id,
               bt.category, bt.offset_account_id, oa.name AS offset_account_name,
               bt.transfer_pair_txn_id
          FROM bank_transactions bt
+         LEFT JOIN customers c ON c.company_id = bt.company_id AND c.id = bt.customer_id
          LEFT JOIN accounts oa ON oa.company_id = bt.company_id AND oa.id = bt.offset_account_id
         WHERE bt.company_id = $1
           AND bt.account_id = $2
@@ -712,7 +863,14 @@ export async function listBankTransactions(
 
   const res = await tx.query<any>(
     `SELECT bt.id, bt.account_id, a.name AS account_name, bt.bank_account_id,
-            bt.txn_date::text, bt.payee, bt.txn_type, bt.ref_number, bt.memo,
+            bt.txn_date::text,
+            CASE
+              WHEN bt.customer_id IS NOT NULL AND c.id IS NOT NULL
+                AND (bt.txn_type IN ('Sales Receipt', 'Payment', 'POS Sale') OR bt.category = 'POS Refund')
+                THEN c.company_name
+              ELSE bt.payee
+            END AS payee,
+            bt.txn_type, bt.ref_number, bt.memo,
             bt.amount::text, bt.is_cleared, bt.status, bt.reconciliation_id,
             bt.journal_txn_id, bt.external_fitid, bt.category, bt.offset_account_id,
             oa.name AS offset_account_name, bt.transfer_pair_txn_id, bt.matched_rule_id,
@@ -720,6 +878,7 @@ export async function listBankTransactions(
             cd.check_number AS cd_check_number, cd.print_later, cd.printed_at::text
        FROM bank_transactions bt
        JOIN accounts a ON a.company_id = bt.company_id AND a.id = bt.account_id
+       LEFT JOIN customers c ON c.company_id = bt.company_id AND c.id = bt.customer_id
        LEFT JOIN accounts oa ON oa.company_id = bt.company_id AND oa.id = bt.offset_account_id
        LEFT JOIN bank_check_details cd ON cd.company_id = bt.company_id AND cd.bank_txn_id = bt.id
       WHERE ${conds.join(' AND ')}
@@ -760,6 +919,8 @@ export async function listBankTransactions(
       offsetAccountName: r.offset_account_name || '',
       transferPairTxnId: r.transfer_pair_txn_id !== null ? Number(r.transfer_pair_txn_id) : null,
       matchedRuleId: r.matched_rule_id !== null ? Number(r.matched_rule_id) : null,
+      customerId: r.customer_id !== null && r.customer_id !== undefined ? Number(r.customer_id) : null,
+      vendorId: r.vendor_id !== null && r.vendor_id !== undefined ? Number(r.vendor_id) : null,
       checkNumber: r.cd_check_number || '',
       printLater: Boolean(r.print_later),
       printedAt: r.printed_at || null,
@@ -807,16 +968,16 @@ export async function recordCheckOrExpense(
   if (idem.hit) return { transaction: idem.response.transaction, idempotentReplay: true };
 
   const ctx = await resolveCommercialContext(tx, companyId, actor);
-  const bankGlAccountId = input.bankGlAccountId ? Number(input.bankGlAccountId) : ctx.bank1010;
-  const acctRes = await tx.query<{ id: number; name: string; account_type: string }>(
-    `SELECT id, name, account_type FROM accounts WHERE company_id = $1 AND id = $2 LIMIT 1`,
-    [companyId, bankGlAccountId]
-  );
-  if (acctRes.rows.length === 0) throw new AccountingError(404, 'Bank/CreditCard account not found');
-  const bankAcct = acctRes.rows[0];
-  if (bankAcct.account_type !== 'Bank' && bankAcct.account_type !== 'CreditCard') {
-    throw new AccountingError(400, 'Payment source account must be of type Bank or CreditCard');
-  }
+  const requestedBankId =
+    input.bankGlAccountId !== undefined && input.bankGlAccountId !== null
+      ? input.bankGlAccountId
+      : ctx.bank1010;
+  const resolvedBank = await resolveEligibleFinancialAccount(tx, companyId, requestedBankId, {
+    allowUndeposited: false,
+    allowCreditCard: true,
+    fieldLabel: 'Payment source account',
+  });
+  const bankGlAccountId = resolvedBank.id;
 
   const txnDate = input.txnDate ? assertIsoDate(input.txnDate, 'txnDate') : todayIsoDate();
   const payee = String(input.payee || '').trim();
@@ -827,7 +988,7 @@ export async function recordCheckOrExpense(
 
   const txnType =
     input.txnType ||
-    (bankAcct.account_type === 'CreditCard' ? 'Credit Card Charge' : 'Check');
+    (resolvedBank.accountType === 'CreditCard' ? 'Credit Card Charge' : 'Check');
 
   let total4 = 0n;
   const jeLines: JournalLineInput[] = [];
@@ -1027,14 +1188,16 @@ export async function recordDeposit(
   if (idem.hit) return { transaction: idem.response.transaction, idempotentReplay: true };
 
   const ctx = await resolveCommercialContext(tx, companyId, actor);
-  const bankGlAccountId = input.bankGlAccountId ? Number(input.bankGlAccountId) : ctx.bank1010;
-  const bankChk = await tx.query<{ id: number; account_type: string }>(
-    `SELECT id, account_type FROM accounts WHERE company_id = $1 AND id = $2 LIMIT 1`,
-    [companyId, bankGlAccountId]
-  );
-  if (bankChk.rows.length === 0 || bankChk.rows[0].account_type !== 'Bank') {
-    throw new AccountingError(400, 'Deposit target must be an active Bank GL account');
-  }
+  const requestedBankId =
+    input.bankGlAccountId !== undefined && input.bankGlAccountId !== null
+      ? input.bankGlAccountId
+      : ctx.bank1010;
+  const resolvedBank = await resolveEligibleFinancialAccount(tx, companyId, requestedBankId, {
+    allowUndeposited: false,
+    allowCreditCard: true,
+    fieldLabel: 'Deposit target account',
+  });
+  const bankGlAccountId = resolvedBank.id;
 
   const paymentIds = Array.isArray(input.paymentIds) ? [...new Set(input.paymentIds.map(Number).filter(n => n > 0))] : [];
   const salesReceiptIds = Array.isArray(input.salesReceiptIds)
@@ -1327,27 +1490,19 @@ export async function recordTransfer(
   );
   if (idem.hit) return { ...idem.response, idempotentReplay: true };
 
-  const fromId = Number(input.fromAccountId);
-  const toId = Number(input.toAccountId);
-  if (!Number.isInteger(fromId) || fromId <= 0 || !Number.isInteger(toId) || toId <= 0) {
-    throw new AccountingError(400, 'Valid source and destination account IDs are required');
-  }
+  const fromAcct = await resolveEligibleFinancialAccount(tx, companyId, input.fromAccountId, {
+    allowUndeposited: true,
+    allowCreditCard: true,
+    fieldLabel: 'Transfer source account',
+  });
+  const toAcct = await resolveEligibleFinancialAccount(tx, companyId, input.toAccountId, {
+    allowUndeposited: true,
+    allowCreditCard: true,
+    fieldLabel: 'Transfer destination account',
+  });
+  const fromId = fromAcct.id;
+  const toId = toAcct.id;
   if (fromId === toId) throw new AccountingError(400, 'Transfer source and destination accounts must differ');
-
-  const accts = await tx.query<{ id: number; name: string; account_type: string; is_active: boolean }>(
-    `SELECT id, name, account_type, is_active FROM accounts WHERE company_id = $1 AND id IN ($2, $3)`,
-    [companyId, fromId, toId]
-  );
-  const fromAcct = accts.rows.find(a => Number(a.id) === fromId);
-  const toAcct = accts.rows.find(a => Number(a.id) === toId);
-  if (!fromAcct || !toAcct) throw new AccountingError(404, 'Transfer account not found');
-  if (!fromAcct.is_active || !toAcct.is_active) {
-    throw new AccountingError(400, 'Both transfer accounts must be active');
-  }
-  const validTypes = new Set(['Bank', 'CreditCard', 'OtherCurrentAsset']);
-  if (!validTypes.has(fromAcct.account_type) || !validTypes.has(toAcct.account_type)) {
-    throw new AccountingError(400, 'Transfers are supported between Cash, Bank, Mobile Money, and CreditCard accounts');
-  }
 
   const amt4 = parseDecimal4(input.amount);
   if (amt4 <= 0n) throw new AccountingError(400, 'Transfer amount must be positive');
@@ -2273,13 +2428,21 @@ export async function previewReconciliation(
     amount: string;
     is_cleared: boolean;
   }>(
-    `SELECT id, txn_date::text, payee, txn_type, ref_number, amount::text, is_cleared
-       FROM bank_transactions
-      WHERE company_id = $1 AND account_id = $2
-        AND status = 'posted'
-        AND reconciliation_id IS NULL
-        AND txn_date <= $3::DATE
-      ORDER BY txn_date ASC, id ASC`,
+    `SELECT bt.id, bt.txn_date::text,
+            CASE
+              WHEN bt.customer_id IS NOT NULL AND c.id IS NOT NULL
+                AND (bt.txn_type IN ('Sales Receipt', 'Payment', 'POS Sale') OR bt.category = 'POS Refund')
+                THEN c.company_name
+              ELSE bt.payee
+            END AS payee,
+            bt.txn_type, bt.ref_number, bt.amount::text, bt.is_cleared
+       FROM bank_transactions bt
+       LEFT JOIN customers c ON c.company_id = bt.company_id AND c.id = bt.customer_id
+      WHERE bt.company_id = $1 AND bt.account_id = $2
+        AND bt.status = 'posted'
+        AND bt.reconciliation_id IS NULL
+        AND bt.txn_date <= $3::DATE
+      ORDER BY bt.txn_date ASC, bt.id ASC`,
     [companyId, accountId, stmtDate]
   );
 

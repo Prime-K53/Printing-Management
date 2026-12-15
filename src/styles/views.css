@@ -14,6 +14,12 @@
   padding: var(--page-pad-y, 20px) var(--page-pad-x, 24px) calc(var(--page-pad-y, 20px) + 12px);
 }
 
+@media (max-width: 1199px) {
+  .page-shell {
+    padding-bottom: calc(var(--page-pad-y, 16px) + 22px);
+  }
+}
+
 .kpi-strip {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -908,9 +914,8 @@
 .chart-legend-swatch.is-cost {
   width: 16px;
   height: 3px;
-  border-radius: 0;
-  /* Dashed expenses line swatch: series identity is never colour-only. */
-  background-image: repeating-linear-gradient(90deg, var(--color-danger) 0 5px, transparent 5px 8px);
+  border-radius: 999px;
+  background: var(--color-danger);
 }
 
 .chart-totals {
@@ -1141,6 +1146,16 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px;
+}
+
+@media (min-width: 600px) {
+  .record-card-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 10px;
+    padding: 12px;
+  }
 }
 
 .record-card {

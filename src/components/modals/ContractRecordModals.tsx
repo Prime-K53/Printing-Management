@@ -326,7 +326,7 @@ export const CompleteAssessmentModal: React.FC<{
         </div>
 
         <div className="text-2xs text-ink-3">
-          Accounting automatically debits #2250 Unearned Contract Revenue and credits #4010 Printing Sales Revenue.
+          Automatically recognises printing sales revenue from unearned contract balance.
         </div>
 
         <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-3 dark:border-white/10">

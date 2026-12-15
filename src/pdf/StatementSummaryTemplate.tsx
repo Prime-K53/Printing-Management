@@ -632,6 +632,15 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
             companyWebsite={String(config?.website || config?.companyWebsite || dataAny?.companyWebsite || '')}
             documentNumber={statementNumber || undefined}
             documentHash={String(dataAny?.documentHash || '')}
+            sealedAt={
+              String(
+                dataAny?.sealedAt ||
+                  dataAny?.createdAtIso ||
+                  dataAny?.createdAt ||
+                  dataAny?.date ||
+                  ''
+              ).trim() || undefined
+            }
             qrDataUrl={String(dataAny?.securityQrCodeDataUrl || '')}
             qrPayload={String(dataAny?.securityQrPayload || dataAny?.verificationUrl || '')}
             verificationUrl={String(dataAny?.verificationUrl || dataAny?.securityQrPayload || '')}

@@ -16,6 +16,7 @@ import {
   resolveCommercialContext,
   resolveUnifiedNumberingConfig,
 } from './commercialHelpers.ts';
+import { resolveEligibleFinancialAccount } from './bankingService.ts';
 
 export interface WalletTransactionRecord {
   id: number;
@@ -465,15 +466,13 @@ export async function recordWalletDeposit(
   const txnDate = input.txnDate ? assertIsoDate(input.txnDate, 'txnDate') : await companyToday(tx, companyId);
   const ctx = await resolveCommercialContext(tx, companyId, actor);
 
-  const bank = await tx.query<{ id: number; account_type: string }>(
-    `SELECT id, account_type FROM accounts
-      WHERE company_id = $1 AND id = $2 AND is_active = TRUE LIMIT 1`,
-    [companyId, Number(input.bankAccountId)]
-  );
-  if (bank.rows.length === 0 || !['Bank', 'OtherCurrentAsset'].includes(bank.rows[0].account_type)) {
-    throw new AccountingError(400, 'Deposit bank/cash account is invalid', 'INVALID_BANK_ACCOUNT');
-  }
-  const bankAccountId = Number(bank.rows[0].id);
+  const resolvedBank = await resolveEligibleFinancialAccount(tx, companyId, input.bankAccountId, {
+    allowUndeposited: true,
+    allowCreditCard: false,
+    fieldLabel: 'Wallet deposit account',
+    errorCode: 'INVALID_BANK_ACCOUNT',
+  });
+  const bankAccountId = resolvedBank.id;
 
   const wallet = await getOrCreateWallet(tx, companyId, Number(input.customerId), input.currencyCode);
   const locked = await lockWallet(tx, companyId, wallet.walletId);
@@ -1239,15 +1238,13 @@ export async function refundWallet(
   const txnDate = input.txnDate ? assertIsoDate(input.txnDate, 'txnDate') : await companyToday(tx, companyId);
   const ctx = await resolveCommercialContext(tx, companyId, actor);
 
-  const bank = await tx.query<{ id: number; account_type: string }>(
-    `SELECT id, account_type FROM accounts
-      WHERE company_id = $1 AND id = $2 AND is_active = TRUE LIMIT 1`,
-    [companyId, Number(input.bankAccountId)]
-  );
-  if (bank.rows.length === 0 || !['Bank', 'OtherCurrentAsset'].includes(bank.rows[0].account_type)) {
-    throw new AccountingError(400, 'Refund bank/cash account is invalid', 'INVALID_BANK_ACCOUNT');
-  }
-  const bankAccountId = Number(bank.rows[0].id);
+  const resolvedBank = await resolveEligibleFinancialAccount(tx, companyId, input.bankAccountId, {
+    allowUndeposited: true,
+    allowCreditCard: false,
+    fieldLabel: 'Wallet refund account',
+    errorCode: 'INVALID_BANK_ACCOUNT',
+  });
+  const bankAccountId = resolvedBank.id;
 
   const wallet = input.walletId
     ? { walletId: Number(input.walletId) }

@@ -174,7 +174,7 @@ export const MobileQuickCreateSheet: React.FC<MobileQuickCreateSheetProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#062f2b]/45 backdrop-blur-[2px] min-[600px]:hidden"
+      className="fixed inset-0 z-50 flex items-end min-[600px]:items-center justify-center bg-[#062f2b]/45 min-[600px]:p-6 backdrop-blur-[2px] min-[1200px]:hidden"
       onClick={onClose}
     >
       <section
@@ -182,9 +182,9 @@ export const MobileQuickCreateSheet: React.FC<MobileQuickCreateSheetProps> = ({
         aria-modal="true"
         aria-labelledby="mobile-quick-create-title"
         onClick={e => e.stopPropagation()}
-        className="w-full max-w-lg rounded-t-3xl border-t border-[var(--border)] bg-[var(--surface)] px-4 pt-2.5 pb-[calc(18px+env(safe-area-inset-bottom,0px))] shadow-pop animate-modal-enter"
+        className="w-full max-w-lg min-[600px]:max-w-2xl rounded-t-3xl min-[600px]:rounded-3xl border-t min-[600px]:border border-[var(--border)] bg-[var(--surface)] px-4 min-[600px]:px-6 pt-2.5 min-[600px]:pt-5 pb-[calc(18px+env(safe-area-inset-bottom,0px))] min-[600px]:pb-6 shadow-pop animate-modal-enter"
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)]" aria-hidden="true" />
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-strong)] min-[600px]:hidden" aria-hidden="true" />
 
         <div className="mb-3.5 flex items-center justify-between gap-3">
           <div>
@@ -208,7 +208,7 @@ export const MobileQuickCreateSheet: React.FC<MobileQuickCreateSheetProps> = ({
           </button>
         </div>
 
-        <div className="grid max-h-[60dvh] grid-cols-2 gap-2.5 overflow-y-auto pb-1">
+        <div className="grid max-h-[60dvh] min-[600px]:max-h-[70dvh] grid-cols-2 min-[600px]:grid-cols-3 gap-2.5 overflow-y-auto pb-1">
           {actions.map(action => {
             const Icon = action.icon;
             return (

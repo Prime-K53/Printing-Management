@@ -1140,6 +1140,8 @@ export interface QrGenerationResult {
   version?: number;
   reused?: boolean;
   qrDataUrl: string;
+  createdAt?: string | null;
+  sealedAt?: string | null;
 }
 
 export interface EnsureQrPayload {

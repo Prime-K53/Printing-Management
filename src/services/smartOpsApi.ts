@@ -437,6 +437,7 @@ export interface ApiPosCatalog {
     accountType: string;
     detailType?: string;
     bankKind?: string | null;
+    accountCategory?: 'cash' | 'bank' | 'mobile_money' | 'credit_card' | 'undeposited' | string | null;
     institutionName?: string | null;
     accountMask?: string | null;
     balance: number;

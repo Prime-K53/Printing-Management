@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
+import { WORKSPACE_READY_EVENT } from '../../services/workspaceEvents';
 import { ApiBankTransaction, commercialApi } from '../../services/commercialApi';
 import { financeControlsApi } from '../../services/financeControlsApi';
 import type { DashboardAlerts } from '../../services/financeControlsApi';
@@ -58,6 +59,7 @@ export const DashboardView: React.FC = () => {
   const { activeCompany, hasPermission, user } = useAuth();
   const currency = getCurrencySymbol(companyProfile.currency);
   const canReadReports = hasPermission('reports:read');
+  const canReadInvoices = hasPermission('invoices:read');
   const canCreateInvoice = hasPermission('invoices:write');
   const canEnterBill = hasPermission('bills:write');
   const greetingName = (user?.displayName?.trim().split(/\s+/)[0] || user?.username || 'Team').trim();
@@ -80,7 +82,7 @@ export const DashboardView: React.FC = () => {
   const [alertsError, setAlertsError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const { isPhone } = useResponsiveHeader();
+  const { isNarrow } = useResponsiveHeader();
 
   const fyStartDate =
     activeFinancialYearId === 'all'
@@ -136,6 +138,16 @@ export const DashboardView: React.FC = () => {
     return () => window.removeEventListener(ACCOUNTING_UPDATED_EVENT, onUpdated);
   }, [loadDashboard]);
 
+  // Signal the app-level splash gate that the dashboard's initial load has
+  // settled (data loaded or handled error shown). Once per mount: later
+  // refreshes are ordinary in-page reloads and must not resurrect the splash.
+  const initialLoadSignalledRef = useRef(false);
+  useEffect(() => {
+    if (loading || initialLoadSignalledRef.current) return;
+    initialLoadSignalledRef.current = true;
+    window.dispatchEvent(new Event(WORKSPACE_READY_EVENT));
+  }, [loading]);
+
   const kpis = overview?.kpis || {
     ytdRevenue: 0,
     ytdCogs: 0,
@@ -158,6 +170,37 @@ export const DashboardView: React.FC = () => {
   const totalCash = Number(kpis.totalBankCash || 0);
   const totalAr = Number(kpis.totalArOutstanding || 0);
   const totalAp = Number(kpis.totalApOutstanding || 0);
+  const unpaidInvoicesTotal =
+    kpis.unpaidInvoicesTotal !== undefined && kpis.unpaidInvoicesTotal !== null
+      ? Number(kpis.unpaidInvoicesTotal)
+      : totalAr;
+  const unpaidInvoicesCount =
+    typeof kpis.unpaidInvoicesCount === 'number'
+      ? kpis.unpaidInvoicesCount
+      : navBadges.openInvoices;
+  const unpaidOverdueCount =
+    typeof kpis.overdueInvoicesCount === 'number'
+      ? kpis.overdueInvoicesCount
+      : (alerts?.counts?.overdueInvoices ?? navBadges.overdueInvoices ?? 0);
+  const overdueAlertAmount = alerts?.alerts?.find(a => a.key === 'overdue_receivables')?.amount;
+  const overdueInvoicesTotal =
+    kpis.overdueInvoicesTotal !== undefined && kpis.overdueInvoicesTotal !== null
+      ? Number(kpis.overdueInvoicesTotal)
+      : overdueAlertAmount !== undefined
+        ? Number(overdueAlertAmount)
+        : null;
+  const unpaidInvoicesHint =
+    typeof unpaidInvoicesCount === 'number'
+      ? unpaidOverdueCount > 0
+        ? `${unpaidInvoicesCount} open · ${unpaidOverdueCount} overdue`
+        : `${unpaidInvoicesCount} unpaid invoice${unpaidInvoicesCount === 1 ? '' : 's'}`
+      : 'Open accounts receivable';
+  const unpaidBarPct =
+    totalIncome > 0
+      ? Math.min(100, (unpaidInvoicesTotal / totalIncome) * 100)
+      : unpaidInvoicesTotal > 0
+        ? 100
+        : 0;
 
   const expenseSlices = [
     {
@@ -209,7 +252,45 @@ export const DashboardView: React.FC = () => {
 
   const pipeline = overview?.pipeline as { quoted: number; inProduction: number; delivered: number } | undefined;
 
-  // --- Mobile (<600px) dashboard design -------------------------------------
+  // Printing pipeline stages, in flow order. Each stage keeps its own basis
+  // (open stock for quotes/WIP, period throughput for delivered), so the
+  // redesign presents them as a connected flow rather than parts of a whole.
+  const pipelineStages = pipeline
+    ? [
+        {
+          label: 'Open Quotes / Contracts',
+          count: pipeline.quoted,
+          description: 'Draft, sent or accepted quotes',
+          mobileHint: 'Draft / sent / accepted',
+          tone: 'amber' as const,
+          icon: FileText,
+          onSelect: () => setCurrentView('contracts'),
+        },
+        {
+          label: 'In Production',
+          count: pipeline.inProduction,
+          description: 'Work orders & printing jobs in progress',
+          mobileHint: 'Jobs in progress',
+          tone: 'blue' as const,
+          icon: Factory,
+          onSelect: () => setCurrentView('production-schedule'),
+        },
+        {
+          label: 'Delivered (Period)',
+          count: pipeline.delivered,
+          description: 'Delivery notes delivered in period',
+          mobileHint: 'Delivered this period',
+          tone: 'emerald' as const,
+          icon: FileCheck2,
+          onSelect: () => setCurrentView('contracts'),
+        },
+      ]
+    : [];
+  // Mobile pipeline progress bars scale to the largest stage (visual
+  // comparison only — stages keep their own bases, see above).
+  const pipelineMaxCount = pipelineStages.reduce((max, s) => Math.max(max, s.count), 0);
+
+  // --- Mobile & Tablet (<1200px) dashboard design ---------------------------
   const grossMarginPct = totalIncome > 0 ? (grossProfit / totalIncome) * 100 : null;
   const pctOfRevenue = (v: number) => (totalIncome > 0 ? (v / totalIncome) * 100 : 0);
   const pctHint = (v: number) => {
@@ -236,11 +317,12 @@ export const DashboardView: React.FC = () => {
     barPct: number,
     hint: string,
     tone: React.ComponentProps<typeof MetricTile>['tone'],
-    icon: React.ReactNode
+    icon: React.ReactNode,
+    onClick?: () => void
   ) => (
     <button
       type="button"
-      onClick={canReadReports ? () => setCurrentView('reports') : undefined}
+      onClick={onClick ?? (canReadReports ? () => setCurrentView('reports') : undefined)}
       className="block w-full text-left"
       aria-label={`${label}: ${formatCurrency(value, currency)}`}
     >
@@ -305,15 +387,55 @@ export const DashboardView: React.FC = () => {
           <Scale className="h-4 w-4" />
         )}
         {mobileKpiCard(
-          'Cost of Goods',
-          totalCogs,
-          pctOfRevenue(totalCogs),
-          pctOfRevenue(totalCogs) > 100 ? '>100% · BOM & materials' : `${pctOfRevenue(totalCogs).toFixed(1)}% · BOM & materials`,
+          'Unpaid Invoices',
+          unpaidInvoicesTotal,
+          unpaidBarPct,
+          unpaidInvoicesHint,
           'amber',
-          <Receipt className="h-4 w-4" />
+          <FileText className="h-4 w-4" />,
+          canReadInvoices ? () => setCurrentView('invoices') : undefined
         )}
         {mobileKpiCard('Operating Exp.', totalExpenses, pctOfRevenue(totalExpenses), pctHint(totalExpenses), 'neutral', <Calculator className="h-4 w-4" />)}
       </div>
+
+      {/* Printing Pipeline KPIs — same compact MetricTile design as the
+          money KPI cards above (tone bar, icon tile, progress row) */}
+      {pipeline && (
+        <section className="surface dashboard-panel" aria-label="Printing contract pipeline">
+          <div className="dashboard-panel-header">
+            <div className="flex items-center gap-2">
+              <Printer className="h-4 w-4 text-brand-600 dark:text-brand-400" aria-hidden="true" />
+              <h2 className="section-title">Printing Pipeline</h2>
+            </div>
+            <span className="dashboard-panel-meta font-mono">
+              {activeFinancialYear ? activeFinancialYear.code : 'Current period'}
+            </span>
+          </div>
+          <div className="dashboard-panel-body">
+            <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 min-[900px]:grid-cols-3">
+              {pipelineStages.map((stage, stageIndex) => (
+                <button
+                  key={stage.label}
+                  type="button"
+                  onClick={stage.onSelect}
+                  className={`block w-full text-left ${stageIndex === pipelineStages.length - 1 ? 'min-[360px]:col-span-2 min-[900px]:col-span-1' : ''}`}
+                  aria-label={`${stage.label}: ${stage.count}. ${stage.description}`}
+                >
+                  <MetricTile
+                    label={stage.label}
+                    value={stage.count}
+                    hint={stage.mobileHint}
+                    icon={<stage.icon className="h-4 w-4" />}
+                    tone={stage.tone}
+                    compact
+                    progressPct={pipelineMaxCount > 0 ? (stage.count / pipelineMaxCount) * 100 : 0}
+                  />
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
     </>
   );
@@ -323,10 +445,10 @@ export const DashboardView: React.FC = () => {
       {/* View Header */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          {isPhone ? (
+          {isNarrow ? (
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h1 className="text-[19px] font-bold tracking-tight text-slate-900 dark:text-white">
+                <h1 className="text-[19px] min-[600px]:text-[22px] font-bold tracking-tight text-slate-900 dark:text-white">
                   {`Good ${now.getHours() < 12 ? 'morning' : now.getHours() < 17 ? 'afternoon' : 'evening'}, ${greetingName}`}
                 </h1>
                 <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -365,7 +487,7 @@ export const DashboardView: React.FC = () => {
             </>
           )}
         </div>
-        <div className="hidden w-full flex-wrap items-center gap-2 min-[600px]:flex min-[600px]:w-auto">
+        <div className="hidden w-full flex-wrap items-center gap-2 min-[1200px]:flex min-[1200px]:w-auto">
           {lastUpdated && (
             <span className="hidden sm:inline text-2xs font-medium text-slate-600 dark:text-slate-400 font-mono tabular-nums">
               Updated {lastUpdated}
@@ -378,7 +500,7 @@ export const DashboardView: React.FC = () => {
             disabled={loading}
             aria-label="Refresh dashboard"
             title="Refresh dashboard"
-            className="flex-1 min-[600px]:flex-initial"
+            className="flex-1 min-[1200px]:flex-initial"
             icon={<RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} strokeWidth={1.75} aria-hidden="true" />}
           >
             Refresh
@@ -387,7 +509,7 @@ export const DashboardView: React.FC = () => {
             <Button
               variant="secondary"
               size="sm"
-              className="flex-1 min-[600px]:flex-initial"
+              className="flex-1 min-[1200px]:flex-initial"
               icon={<Receipt className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />}
               onClick={() => setIsEnterBillOpen(true)}
             >
@@ -398,16 +520,11 @@ export const DashboardView: React.FC = () => {
             <Button
               variant="primary"
               size="sm"
-              className="flex-1 min-[600px]:flex-initial"
+              className="flex-1 min-[1200px]:flex-initial"
               icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />}
               onClick={() => setIsNewInvoiceOpen(true)}
             >
               Create Invoice
-            </Button>
-          )}
-          {canReadReports && (
-            <Button variant="ghost" size="sm" className="w-full min-[600px]:w-auto" onClick={() => setCurrentView('reports')}>
-              View Detailed Reports
             </Button>
           )}
         </div>
@@ -529,9 +646,9 @@ export const DashboardView: React.FC = () => {
         </InlineAlert>
       )}
 
-      {/* Mobile (<600px) uses the compact dark-hero design; tablet/desktop
-          use the 2x2 KPI grid + trend chart hero below. */}
-      {isPhone ? (
+      {/* Mobile & Tablet (<1200px) use the compact hero design; desktop
+          uses the 2x2 KPI grid + trend chart hero below. */}
+      {isNarrow ? (
         mobileDashboard
       ) : (
       <>
@@ -569,22 +686,22 @@ export const DashboardView: React.FC = () => {
 
           <StatCard
             variant="glass"
-            label="Cost of Goods Sold"
+            label="Unpaid Invoices"
             tone="amber"
-            icon={<Receipt className="w-4 h-4" />}
+            icon={<FileText className="w-4 h-4" />}
             loading={loading && !overview}
             value={
-              <span title={formatCurrency(totalCogs, currency)}>
-                {formatCurrency(totalCogs, currency, { decimals: 0 })}
+              <span title={formatCurrency(unpaidInvoicesTotal, currency)}>
+                {formatCurrency(unpaidInvoicesTotal, currency, { decimals: 0 })}
               </span>
             }
-            onClick={canReadReports ? () => setCurrentView('reports') : undefined}
-            hint="BOM & material cost"
+            onClick={canReadInvoices ? () => setCurrentView('invoices') : undefined}
+            hint={unpaidInvoicesHint}
             footer={
               <div className="kpi-meta-row">
-                <span>Operating Expenses</span>
+                <span>{overdueInvoicesTotal !== null ? 'Overdue Balance' : 'Open Receivables (A/R)'}</span>
                 <span className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100">
-                  {formatCurrency(totalExpenses, currency)}
+                  {formatCurrency(overdueInvoicesTotal ?? totalAr, currency)}
                 </span>
               </div>
             }
@@ -660,7 +777,7 @@ export const DashboardView: React.FC = () => {
           />
         </div>
 
-        {!isPhone && (
+        {!isNarrow && (
           <SalesOverviewChart
             title={
               activeFinancialYear
@@ -682,9 +799,8 @@ export const DashboardView: React.FC = () => {
       </>
       )}
 
-      {/* Printing pipeline strip (backend overview.pipeline) — desktop/tablet;
-          phones render the compact pipeline minis in mobileDashboard. */}
-      {pipeline && !isPhone && (
+      {/* Printing pipeline strip (backend overview.pipeline) — desktop only */}
+      {pipeline && !isNarrow && (
         <section className="surface dashboard-panel" aria-label="Printing contract pipeline">
           <div className="dashboard-panel-header">
             <div className="flex items-center gap-2">
@@ -695,49 +811,41 @@ export const DashboardView: React.FC = () => {
               {activeFinancialYear ? activeFinancialYear.code : 'Current period'}
             </span>
           </div>
-          <div className="dashboard-panel-body grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
-            <button
-              type="button"
-              onClick={() => setCurrentView('contracts')}
-              className="breakdown-tile text-left transition-shadow hover:shadow-card-hover"
-            >
-              <span className="breakdown-tile-label">
-                <FileText className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" aria-hidden="true" />
-                Open Quotes / Contracts
-              </span>
-              <span className="breakdown-tile-value">{pipeline.quoted}</span>
-              <span className="text-2xs text-slate-500 dark:text-slate-400">Draft, sent or accepted quotes</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setCurrentView('production-schedule')}
-              className="breakdown-tile text-left transition-shadow hover:shadow-card-hover"
-            >
-              <span className="breakdown-tile-label">
-                <Factory className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" aria-hidden="true" />
-                In Production
-              </span>
-              <span className="breakdown-tile-value">{pipeline.inProduction}</span>
-              <span className="text-2xs text-slate-500 dark:text-slate-400">Work orders &amp; printing jobs in progress</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setCurrentView('contracts')}
-              className="breakdown-tile text-left transition-shadow hover:shadow-card-hover"
-            >
-              <span className="breakdown-tile-label">
-                <FileCheck2 className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" aria-hidden="true" />
-                Delivered (Period)
-              </span>
-              <span className="breakdown-tile-value">{pipeline.delivered}</span>
-              <span className="text-2xs text-slate-500 dark:text-slate-400">Delivery notes delivered in period</span>
-            </button>
+          <div className="dashboard-panel-body">
+            <div className="flex items-stretch gap-2">
+              {pipelineStages.map((stage, stageIndex) => (
+                <React.Fragment key={stage.label}>
+                  {stageIndex > 0 && (
+                    <ChevronRight
+                      className="h-5 w-5 shrink-0 self-center text-slate-300 dark:text-slate-600"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={stage.onSelect}
+                    className="block min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+                    aria-label={`${stage.label}: ${stage.count}. ${stage.description}`}
+                  >
+                    <MetricTile
+                      label={stage.label}
+                      value={stage.count}
+                      hint={stage.description}
+                      icon={<stage.icon className="h-4 w-4" />}
+                      tone={stage.tone}
+                      compact
+                      progressPct={pipelineMaxCount > 0 ? (stage.count / pipelineMaxCount) * 100 : 0}
+                    />
+                  </button>
+                </React.Fragment>
+              ))}
+            </div>
           </div>
         </section>
       )}
 
       {/* Alerts + Cost & Expense Mix Row */}
-      <div className="dashboard-grid dashboard-grid-alerts">
+      <div className={isNarrow ? 'dashboard-grid' : 'dashboard-grid dashboard-grid-alerts'}>
         {alerts && alerts.alerts.length > 0 ? (
           <section className="surface dashboard-panel" aria-label="Operational risk alerts">
             <div className="dashboard-panel-header">
@@ -817,7 +925,7 @@ export const DashboardView: React.FC = () => {
           </section>
         )}
 
-        {!isPhone && (
+        {!isNarrow && (
           <section className="surface dashboard-panel">
             <div className="dashboard-panel-header">
               <div className="flex items-center gap-2">
@@ -839,8 +947,8 @@ export const DashboardView: React.FC = () => {
       </div>
 
       {/* Two-Column Operational Ledger Split */}
-      <div className="grid grid-cols-1 min-[900px]:grid-cols-2 gap-4">
-        {!isPhone && (
+      <div className="grid grid-cols-1 min-[1200px]:grid-cols-2 gap-4">
+        {!isNarrow && (
         <section className="surface dashboard-panel">
           <div className="dashboard-panel-header">
             <div className="flex items-center gap-2">

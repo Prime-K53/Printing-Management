@@ -31,7 +31,7 @@ interface PrimaryNavDestination {
 }
 
 /**
- * Dedicated mobile bottom navigation bar (< 600px).
+ * Dedicated mobile & tablet bottom navigation bar (< 1200px).
  * Matches the 4-destination + centered elevated gold "+" quick-create bar
  * (Home, Sales, +, Stock, More).
  */
@@ -152,7 +152,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       <nav
         id="mobile-bottom-nav"
         aria-label="Mobile primary navigation"
-        className="mobile-bottom-nav no-print min-[600px]:hidden"
+        className="mobile-bottom-nav no-print min-[1200px]:hidden"
       >
         {leftDestinations.map(renderNavItem)}
 

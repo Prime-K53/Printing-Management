@@ -3891,20 +3891,6 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
           onClose={() => setIsBatchPayModalOpen(false)}
           onSuccess={() => { setIsBatchPayModalOpen(false); void loadData(); }}
           bills={bills}
-          bankAccounts={accounts
-            .filter((a: any) => {
-              const t = String(a.account_type || a.accountType || a.type || '').toLowerCase();
-              return (t === 'bank' || t === 'creditcard') && a.is_active !== false;
-            })
-            .map((a: any) => ({
-              id: a.id,
-              name: a.name || a.accountName || `Account ${a.id}`,
-              code: a.code || a.accountCode,
-              account_type: a.account_type || a.accountType || a.type || 'Bank',
-              detail_type: a.detail_type ?? a.detailType ?? null,
-              bank_kind: a.bank_kind ?? a.bankKind ?? null,
-              balance: Number(a.balanceNum ?? a.balance ?? 0),
-            }))}
         />
       )}
       <TransactionDetailDrawer

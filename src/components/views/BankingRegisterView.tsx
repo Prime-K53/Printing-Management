@@ -729,6 +729,7 @@ export const BankingRegisterView: React.FC = () => {
   const [acctIsActive, setAcctIsActive] = useState(true);
 
   // Expense / Check form
+  const [expPaymentAcctId, setExpPaymentAcctId] = useState<number>(0);
   const [expType, setExpType] = useState<'Check' | 'Debit' | 'Credit Card Charge' | 'Fee'>('Check');
   const [expPayee, setExpPayee] = useState('');
   const [expVendorId, setExpVendorId] = useState('');
@@ -740,6 +741,7 @@ export const BankingRegisterView: React.FC = () => {
   const [expMemo, setExpMemo] = useState('');
 
   // Deposit form
+  const [depPaymentAcctId, setDepPaymentAcctId] = useState<number>(0);
   const [depFrom, setDepFrom] = useState('');
   const [depSourceAcctId, setDepSourceAcctId] = useState<number>(0);
   const [depAmount, setDepAmount] = useState('0');
@@ -809,19 +811,12 @@ export const BankingRegisterView: React.FC = () => {
       if (revAcct && !depSourceAcctId) {
         setDepSourceAcctId(revAcct.id);
       }
-      if (activeGl && !xferFromAcctId) {
-        setXferFromAcctId(activeGl);
-      }
-      const otherBank = baList.find(b => b.glAccountId !== activeGl);
-      if (otherBank && !xferToAcctId) {
-        setXferToAcctId(otherBank.glAccountId);
-      }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to load bank register');
     } finally {
       setLoading(false);
     }
-  }, [activeCompany?.id, selectedGlAccountId, expOffsetAcctId, xferFeeAcctId, depSourceAcctId, xferFromAcctId, xferToAcctId]);
+  }, [activeCompany?.id, selectedGlAccountId, expOffsetAcctId, xferFeeAcctId, depSourceAcctId]);
 
   useEffect(() => {
     loadData();
@@ -872,11 +867,15 @@ export const BankingRegisterView: React.FC = () => {
 
   const handleExpenseSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!expPaymentAcctId) {
+      setErrorMsg('Select a Payment Method before posting.');
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
       await commercialApi.recordExpenseOrCheck({
-        bankGlAccountId: selectedGlAccountId,
+        bankGlAccountId: expPaymentAcctId,
         txnDate: expDate,
         payee: expPayee,
         txnType: expType,
@@ -899,11 +898,15 @@ export const BankingRegisterView: React.FC = () => {
 
   const handleDepositSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!depPaymentAcctId) {
+      setErrorMsg('Select a Payment Method before recording the deposit.');
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
       await commercialApi.recordDeposit({
-        bankGlAccountId: selectedGlAccountId,
+        bankGlAccountId: depPaymentAcctId,
         txnDate: depDate,
         receivedFrom: depFrom || 'Cash / Customer Deposit',
         memo: depMemo || undefined,
@@ -993,12 +996,15 @@ export const BankingRegisterView: React.FC = () => {
 
   const handleTransferSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!xferFromAcctId || !xferToAcctId || xferFromAcctId === xferToAcctId) {
+      setErrorMsg('Select different source and destination Payment Methods.');
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
-      const fromId = xferFromAcctId || selectedGlAccountId;
       await commercialApi.recordTransfer({
-        fromAccountId: fromId,
+        fromAccountId: xferFromAcctId,
         toAccountId: xferToAcctId,
         amount: xferAmount,
         txnDate: xferDate,
@@ -1118,12 +1124,8 @@ export const BankingRegisterView: React.FC = () => {
                   variant="secondary"
                   size="sm"
                   onClick={() => {
-                    const fromId = selectedGlAccountId || bankAccounts[0]?.glAccountId || 0;
-                    setXferFromAcctId(fromId);
-                    if (!xferToAcctId || xferToAcctId === fromId) {
-                      const other = bankAccounts.find(b => b.glAccountId !== fromId);
-                      setXferToAcctId(other?.glAccountId || 0);
-                    }
+                    setXferFromAcctId(0);
+                    setXferToAcctId(0);
                     setModalKind('transfer');
                   }}
                   icon={<ArrowLeftRight className="w-3.5 h-3.5" />}
@@ -1133,7 +1135,10 @@ export const BankingRegisterView: React.FC = () => {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => setModalKind('deposit')}
+                  onClick={() => {
+                    setDepPaymentAcctId(0);
+                    setModalKind('deposit');
+                  }}
                   icon={<Plus className="w-3.5 h-3.5" />}
                 >
                   Deposit
@@ -1141,7 +1146,10 @@ export const BankingRegisterView: React.FC = () => {
                 <Button
                   variant="primary"
                   size="sm"
-                  onClick={() => setModalKind('expense')}
+                  onClick={() => {
+                    setExpPaymentAcctId(0);
+                    setModalKind('expense');
+                  }}
                   icon={<CreditCard className="w-3.5 h-3.5" />}
                 >
                   Record Payment / Check
@@ -1686,13 +1694,14 @@ export const BankingRegisterView: React.FC = () => {
         />
         <form id="bank-expense-form" onSubmit={handleExpenseSubmit}>
           <ModalBody>
-            <FormField label="Pay From Financial Account" required>
+            <FormField label="Payment Method" required>
               <FinancialAccountSelector
-                value={selectedGlAccountId}
-                onChange={val => setSelectedGlAccountId(Number(val))}
+                value={expPaymentAcctId || ''}
+                onChange={val => setExpPaymentAcctId(Number(val) || 0)}
                 accounts={bankAccounts}
                 includeCreditCard
                 currency={currency}
+                ariaLabel="Payment Method"
                 required
               />
             </FormField>
@@ -1758,6 +1767,7 @@ export const BankingRegisterView: React.FC = () => {
             form="bank-expense-form"
             submitLabel="Post to GL"
             busy={busy}
+            disabled={!expPaymentAcctId}
             tone="brand"
           />
         </form>
@@ -1773,13 +1783,14 @@ export const BankingRegisterView: React.FC = () => {
         />
         <form id="bank-deposit-form" onSubmit={handleDepositSubmit}>
           <ModalBody>
-            <FormField label="Deposit Into Financial Account" required>
+            <FormField label="Payment Method" required>
               <FinancialAccountSelector
-                value={selectedGlAccountId}
-                onChange={val => setSelectedGlAccountId(Number(val))}
+                value={depPaymentAcctId || ''}
+                onChange={val => setDepPaymentAcctId(Number(val) || 0)}
                 accounts={bankAccounts}
                 includeCreditCard
                 currency={currency}
+                ariaLabel="Payment Method"
                 required
               />
             </FormField>
@@ -1808,6 +1819,7 @@ export const BankingRegisterView: React.FC = () => {
             form="bank-deposit-form"
             submitLabel="Record Deposit"
             busy={busy}
+            disabled={!depPaymentAcctId}
             tone="emerald"
           />
         </form>
@@ -1958,33 +1970,34 @@ export const BankingRegisterView: React.FC = () => {
         <form id="bank-transfer-form" onSubmit={handleTransferSubmit}>
           <ModalBody>
             <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 text-xs">
-              <FormField label="Transfer From (Source)" required>
+              <FormField label="Payment Method (From)" required>
                 <FinancialAccountSelector
-                  value={xferFromAcctId || selectedGlAccountId}
+                  value={xferFromAcctId || ''}
                   onChange={val => {
-                    const id = Number(val);
+                    const id = Number(val) || 0;
                     setXferFromAcctId(id);
-                    if (id === xferToAcctId) {
-                      const other = bankAccounts.find(b => b.glAccountId !== id);
-                      setXferToAcctId(other?.glAccountId || 0);
+                    if (id && id === xferToAcctId) {
+                      setXferToAcctId(0);
                     }
                   }}
                   accounts={bankAccounts}
                   includeCreditCard
                   includeUndeposited
                   currency={currency}
+                  ariaLabel="Payment Method (From)"
                   required
                 />
               </FormField>
-              <FormField label="Transfer To (Destination)" required>
+              <FormField label="Payment Method (To)" required>
                 <FinancialAccountSelector
-                  value={xferToAcctId}
-                  onChange={val => setXferToAcctId(Number(val))}
+                  value={xferToAcctId || ''}
+                  onChange={val => setXferToAcctId(Number(val) || 0)}
                   accounts={bankAccounts}
                   includeCreditCard
                   includeUndeposited
-                  excludeAccountIds={[xferFromAcctId || selectedGlAccountId]}
+                  excludeAccountIds={xferFromAcctId ? [xferFromAcctId] : []}
                   currency={currency}
+                  ariaLabel="Payment Method (To)"
                   required
                 />
               </FormField>
@@ -2026,7 +2039,7 @@ export const BankingRegisterView: React.FC = () => {
             form="bank-transfer-form"
             submitLabel="Post Transfer"
             busy={busy}
-            disabled={!xferToAcctId || (xferFromAcctId || selectedGlAccountId) === xferToAcctId}
+            disabled={!xferFromAcctId || !xferToAcctId || xferFromAcctId === xferToAcctId}
             tone="brand"
           />
         </form>

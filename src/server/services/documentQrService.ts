@@ -1164,6 +1164,8 @@ export async function generateQrToken(
   documentNumber?: string;
   documentVersion: number;
   contentHash: string | null;
+  createdAt?: string | null;
+  sealedAt?: string | null;
 }> {
   const entry = resolveDocumentRegistryEntry(options.docType || documentKind);
   const canonicalKind = entry?.kind || normalizeDocumentKind(documentKind);
@@ -1196,7 +1198,7 @@ export async function generateQrToken(
 
   // Check for an existing active unrevoked, unsuperseded token
   const existingRes = await tx.query<any>(
-    `SELECT id, qr_token_hash, encrypted_token, document_version, document_hash, document_number, metadata_json
+    `SELECT id, qr_token_hash, encrypted_token, document_version, document_hash, document_number, metadata_json, created_at
        FROM document_qr_codes
       WHERE company_id = $1
         AND (canonical_kind = $2 OR lower(document_kind) = lower($3))
@@ -1247,6 +1249,8 @@ export async function generateQrToken(
         documentNumber: effectiveDocNumber || existing.document_number || undefined,
         documentVersion: existingVer,
         contentHash: existingHash,
+        createdAt: existing.created_at ? new Date(existing.created_at).toISOString() : null,
+        sealedAt: existing.created_at ? new Date(existing.created_at).toISOString() : null,
       };
     }
   }
@@ -1265,7 +1269,7 @@ export async function generateQrToken(
        qr_token_hash, qr_token_salt, token_lookup, document_version, document_hash
      )
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14)
-     RETURNING id`,
+     RETURNING id, created_at`,
     [
       companyId,
       storedKind,
@@ -1284,6 +1288,9 @@ export async function generateQrToken(
     ]
   );
   const newTokenId = Number(insRes.rows[0].id);
+  const insertedAt = (insRes.rows[0] as any)?.created_at
+    ? new Date((insRes.rows[0] as any).created_at).toISOString()
+    : new Date().toISOString();
 
   // Supersede any older active tokens for the same document (version change or content change)
   if (existingRes.rows.length > 0) {
@@ -1326,6 +1333,8 @@ export async function generateQrToken(
     documentNumber: effectiveDocNumber,
     documentVersion: version,
     contentHash: effectiveContentHash,
+    createdAt: insertedAt,
+    sealedAt: insertedAt,
   };
 }
 

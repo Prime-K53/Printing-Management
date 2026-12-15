@@ -188,21 +188,22 @@ export const CancelContractModal: React.FC<{ contract: PrintingContract; onClose
   contract,
   onClose,
 }) => {
-  const { cancelPrintingContract, triggerShortcutNotice, accounts } = useAccounting();
+  const { cancelPrintingContract, triggerShortcutNotice } = useAccounting();
   const remaining = Number(contract.remainingBalance) || 0;
   const [mode, setMode] = useState<'refund' | 'forfeit'>(remaining > 0 ? 'refund' : 'forfeit');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const idem = useStableIdempotencyKey(`contract-cancel-${contract.id}`);
-  const banks = (accounts || []).filter((a: Account) => a.type === 'Bank');
-  const [refundBankAccountId, setRefundBankAccountId] = useState<string>(
-    banks[0]?.id ? String(banks[0].id) : ''
-  );
+  const [refundBankAccountId, setRefundBankAccountId] = useState<string>('');
 
   const submit = async () => {
     if (!reason.trim()) {
       setError('A cancellation reason is required.');
+      return;
+    }
+    if (remaining > 0 && mode === 'refund' && !refundBankAccountId) {
+      setError('Select a Payment Method for the refund.');
       return;
     }
     setBusy(true);
@@ -238,7 +239,11 @@ export const CancelContractModal: React.FC<{ contract: PrintingContract; onClose
           <Btn variant="ghost" onClick={onClose} disabled={busy}>
             Keep Contract
           </Btn>
-          <Btn variant="danger" onClick={submit} disabled={busy || !reason.trim()}>
+          <Btn
+            variant="danger"
+            onClick={submit}
+            disabled={busy || !reason.trim() || (remaining > 0 && mode === 'refund' && !refundBankAccountId)}
+          >
             {busy ? 'Cancelling…' : 'Cancel Contract'}
           </Btn>
         </>
@@ -268,20 +273,22 @@ export const CancelContractModal: React.FC<{ contract: PrintingContract; onClose
               </label>
             </div>
             {mode === 'refund' && (
-              <Field label="Refund financial account (Cash, Bank, Mobile Money)">
+              <Field label="Payment Method">
                 <FinancialAccountSelector
+                  id="cancel-refund-payment-method"
+                  ariaLabel="Payment Method"
                   value={refundBankAccountId}
                   onChange={setRefundBankAccountId}
-                  placeholder={banks.length === 0 ? 'No active financial accounts' : undefined}
+                  includeCategories={['cash', 'bank', 'mobile_money']}
+                  required
                   className={inputClsModal}
-                  ariaLabel="Refund financial account"
                 />
               </Field>
             )}
             <p className="text-body text-ink-3">
               {mode === 'refund'
-                ? `Posts Dr Unearned Contract Revenue ${remaining.toFixed(2)} / Cr Bank ${remaining.toFixed(2)}.`
-                : `Posts Dr Unearned Contract Revenue ${remaining.toFixed(2)} / Cr Other Income ${remaining.toFixed(2)}.`}
+                ? `Refunds ${remaining.toFixed(2)} of the remaining retainer balance.`
+                : `Forfeits ${remaining.toFixed(2)} of the remaining retainer balance as earned income.`}
             </p>
           </>
         ) : (
@@ -307,15 +314,14 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
   contract,
   onClose,
 }) => {
-  const { triggerShortcutNotice, accounts } = useAccounting();
+  const { triggerShortcutNotice } = useAccounting();
   const [amount, setAmount] = useState('');
   const [depositDate, setDepositDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const idem = useStableIdempotencyKey(`contract-topup-${contract.backendId ?? contract.id}`);
-  const banks = (accounts || []).filter((a: Account) => a.type === 'Bank');
-  const [bankAccountId, setBankAccountId] = useState<string>(banks[0]?.id ? String(banks[0].id) : '');
+  const [bankAccountId, setBankAccountId] = useState<string>('');
 
   const submit = async () => {
     const value = Number(amount);
@@ -324,7 +330,7 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
       return;
     }
     if (!bankAccountId) {
-      setError('Select a deposit bank account.');
+      setError('Select a Payment Method (deposit bank account).');
       return;
     }
     if (!contract.backendId) {
@@ -396,25 +402,25 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
             className={`${inputClsModal} text-right font-mono font-bold`}
           />
         </Field>
-        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
-          <Field label="Deposit financial account">
-            <FinancialAccountSelector
-              value={bankAccountId}
-              onChange={setBankAccountId}
-              placeholder={banks.length === 0 ? 'No active financial accounts' : undefined}
-              className={inputClsModal}
-              ariaLabel="Deposit financial account"
-            />
-          </Field>
-          <Field label="Deposit date">
-            <input
-              type="date"
-              value={depositDate}
-              onChange={e => setDepositDate(e.target.value)}
-              className={inputClsModal}
-            />
-          </Field>
-        </div>
+        <Field label="Payment Method">
+          <FinancialAccountSelector
+            id="topup-payment-method"
+            ariaLabel="Payment Method"
+            value={bankAccountId}
+            onChange={setBankAccountId}
+            includeCategories={['cash', 'bank', 'mobile_money']}
+            required
+            className={inputClsModal}
+          />
+        </Field>
+        <Field label="Deposit date">
+          <input
+            type="date"
+            value={depositDate}
+            onChange={e => setDepositDate(e.target.value)}
+            className={inputClsModal}
+          />
+        </Field>
         <Field label="Notes">
           <input
             value={notes}
@@ -424,8 +430,7 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
           />
         </Field>
         <p className="text-body text-ink-3">
-          Posts Dr Bank / Cr Unearned Contract Revenue and adds the amount to both the prepaid total and the
-          remaining balance.
+          Adds the amount to both the prepaid total and the remaining balance.
         </p>
         {error && <p role="alert" className="text-body font-semibold text-danger">{error}</p>}
       </div>
@@ -439,6 +444,7 @@ export const RenewContractModal: React.FC<{ contract: PrintingContract; onClose:
 }) => {
   const { renewPrintingContract, triggerShortcutNotice } = useAccounting();
   const [depositAmount, setDepositAmount] = useState(String(Number(contract.totalPrepaidAmount) || 0));
+  const [bankAccountId, setBankAccountId] = useState<string>('');
   const [startDate, setStartDate] = useState(contract.startDate);
   const [endDate, setEndDate] = useState(contract.endDate);
   const [busy, setBusy] = useState(false);
@@ -451,6 +457,10 @@ export const RenewContractModal: React.FC<{ contract: PrintingContract; onClose:
       setError('A deposit amount greater than zero is required to renew.');
       return;
     }
+    if (!bankAccountId) {
+      setError('Select a Payment Method for the renewal deposit.');
+      return;
+    }
     if (endDate < startDate) {
       setError('End date cannot be earlier than the start date.');
       return;
@@ -458,7 +468,13 @@ export const RenewContractModal: React.FC<{ contract: PrintingContract; onClose:
     setBusy(true);
     setError(null);
     try {
-      await renewPrintingContract(contract.id, { amount, startDate, endDate, idempotencyKey: idem.get() });
+      await renewPrintingContract(contract.id, {
+        amount,
+        bankAccountId: Number(bankAccountId),
+        startDate,
+        endDate,
+        idempotencyKey: idem.get(),
+      });
       idem.clear();
       triggerShortcutNotice(`Created renewal draft for ${contract.contractNumber}`);
       onClose();
@@ -482,7 +498,7 @@ export const RenewContractModal: React.FC<{ contract: PrintingContract; onClose:
           <Btn variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Btn>
-          <Btn variant="primary" onClick={submit} disabled={busy}>
+          <Btn variant="primary" onClick={submit} disabled={busy || !bankAccountId}>
             {busy ? 'Creating…' : 'Create Renewal Draft'}
           </Btn>
         </>
@@ -498,6 +514,17 @@ export const RenewContractModal: React.FC<{ contract: PrintingContract; onClose:
             value={depositAmount}
             onChange={e => setDepositAmount(e.target.value)}
             className={`${inputClsModal} text-right font-mono font-bold`}
+          />
+        </Field>
+        <Field label="Payment Method">
+          <FinancialAccountSelector
+            id="renew-payment-method"
+            ariaLabel="Payment Method"
+            value={bankAccountId}
+            onChange={setBankAccountId}
+            includeCategories={['cash', 'bank', 'mobile_money']}
+            required
+            className={inputClsModal}
           />
         </Field>
         <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">

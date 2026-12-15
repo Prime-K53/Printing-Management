@@ -102,9 +102,7 @@ export const NewContractModal: React.FC<{
   const [contractSubmitError, setContractSubmitError] = useState<string | null>(null);
   const [contractSubmitting, setContractSubmitting] = useState(false);
 
-  const [depositBankAccountId, setDepositBankAccountId] = useState(
-    bankAccounts[0]?.id || companyProfile.defaultBankAccountId
-  );
+  const [depositBankAccountId, setDepositBankAccountId] = useState('');
   const [contractNotes, setContractNotes] = useState('');
 
   // Sync async defaults once customers, bankAccounts, or rawMaterials finish loading
@@ -114,12 +112,6 @@ export const NewContractModal: React.FC<{
       if (firstSchool) setSchoolCustomerId(firstSchool.id);
     }
   }, [customers, schoolCustomerId]);
-
-  React.useEffect(() => {
-    if ((!depositBankAccountId || !bankAccounts.some(b => b.id === depositBankAccountId)) && bankAccounts.length > 0) {
-      setDepositBankAccountId(bankAccounts[0].id);
-    }
-  }, [bankAccounts, depositBankAccountId]);
 
   React.useEffect(() => {
     if ((!draftPaperItemId || !rawMaterials.some(r => r.id === draftPaperItemId)) && defaultPaperId) {
@@ -232,7 +224,7 @@ export const NewContractModal: React.FC<{
     setDraftPaperItemId(defaultPaperId);
     setDraftTonerItemId(defaultTonerId);
     setContractSubmitError(null);
-    setDepositBankAccountId(bankAccounts[0]?.id || companyProfile.defaultBankAccountId || '');
+    setDepositBankAccountId('');
     setContractNotes('');
     setSchoolZone('');
     setCustomerPhone('');
@@ -386,6 +378,12 @@ export const NewContractModal: React.FC<{
     }
     if (endDate < startDate) {
       const msg = 'End date cannot be before the start date.';
+      setContractSubmitError(msg);
+      triggerShortcutNotice(msg, 'error');
+      return;
+    }
+    if (!depositBankAccountId) {
+      const msg = 'Select a Payment Method for the contract deposit.';
       setContractSubmitError(msg);
       triggerShortcutNotice(msg, 'error');
       return;
@@ -995,21 +993,24 @@ export const NewContractModal: React.FC<{
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Start date</label>
                     <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="app-input app-input-mono" required />
                   </div>
-                  <div className="min-[600px]:col-span-2 space-y-1">
+                  <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">End date (may cross FY)</label>
                     <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="app-input app-input-mono" required />
                   </div>
-                </div>
-                <div className="space-y-1">
-                  <label className="font-semibold text-ink-2 dark:text-ink-2">Deposit financial account</label>
-                  <FinancialAccountSelector
-                    accounts={bankAccounts}
-                    value={depositBankAccountId}
-                    onChange={setDepositBankAccountId}
-                    className="app-input"
-                    ariaLabel="Deposit financial account"
-                    required
-                  />
+                  <div className="space-y-1">
+                    <label htmlFor="new-contract-payment-method" className="font-semibold text-ink-2 dark:text-ink-2">
+                      Payment Method <span className="text-danger">*</span>
+                    </label>
+                    <FinancialAccountSelector
+                      id="new-contract-payment-method"
+                      ariaLabel="Payment Method"
+                      value={depositBankAccountId}
+                      onChange={setDepositBankAccountId}
+                      includeCategories={['cash', 'bank', 'mobile_money']}
+                      required
+                      className="app-input"
+                    />
+                  </div>
                 </div>
               </section>
 
@@ -1255,7 +1256,7 @@ export const NewContractModal: React.FC<{
               <button
                 type="submit"
                 form="new-contract-form"
-                disabled={!assessmentRowsValid || learnersPerAssessment <= 0 || effectiveContractTotal <= 0 || contractSubmitting}
+                disabled={!assessmentRowsValid || learnersPerAssessment <= 0 || effectiveContractTotal <= 0 || !depositBankAccountId || contractSubmitting}
                 className="btn modal-btn-primary disabled:opacity-50"
               >
                 {contractSubmitting ? 'Saving…' : 'Save Contract'}

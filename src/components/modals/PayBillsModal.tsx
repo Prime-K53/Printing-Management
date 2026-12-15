@@ -2,20 +2,19 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { commercialApi, ApiBill, ApiVendor } from '../../services/commercialApi';
-import { accountingApi, ApiAccount } from '../../services/accountingApi';
-import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { useFxRates } from '../../hooks/useFxRates';
 import {
-  ArrowRightLeft,
   Banknote,
   CheckCircle2,
-  CreditCard,
-  FileText,
-  Landmark,
   Save,
-  Smartphone,
 } from 'lucide-react';
 import { ModalHeader, ModalShell, InlineAlert } from '../common/ui';
+import {
+  FinancialAccountSelector,
+  formatFinancialAccountOptionLabel,
+  useFinancialAccounts,
+  type FinancialCategoryKey,
+} from '../common/FinancialAccountSelector';
 import { AiAssistPanel } from '../ai/AiAssistPanel';
 
 export type BillPaymentMethod =
@@ -26,57 +25,6 @@ export type BillPaymentMethod =
   | 'ACH / Wire'
   | 'Credit Card';
 
-const PAYMENT_METHOD_OPTIONS: Array<{
-  value: BillPaymentMethod;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  refLabel: string;
-  refPlaceholder: string;
-}> = [
-  {
-    value: 'Bank Transfer',
-    label: 'Bank Account',
-    icon: Landmark,
-    refLabel: 'Transfer reference',
-    refPlaceholder: 'e.g. EFT-9921',
-  },
-  {
-    value: 'Cash',
-    label: 'Cash',
-    icon: Banknote,
-    refLabel: 'Cash voucher #',
-    refPlaceholder: 'e.g. PCV-0042',
-  },
-  {
-    value: 'Mobile Money',
-    label: 'Mobile Money',
-    icon: Smartphone,
-    refLabel: 'Mobile txn / phone ref',
-    refPlaceholder: 'e.g. MM-88412-TXN',
-  },
-  {
-    value: 'Check',
-    label: 'Check',
-    icon: FileText,
-    refLabel: 'Check # (optional)',
-    refPlaceholder: 'e.g. CHK-1042',
-  },
-  {
-    value: 'ACH / Wire',
-    label: 'ACH / Wire',
-    icon: ArrowRightLeft,
-    refLabel: 'Wire / trace #',
-    refPlaceholder: 'e.g. WIRE-7710',
-  },
-  {
-    value: 'Credit Card',
-    label: 'Credit Card',
-    icon: CreditCard,
-    refLabel: 'Card auth / last 4',
-    refPlaceholder: 'e.g. AUTH-4412',
-  },
-];
-
 export interface PayBillsModalProps {
   open?: boolean;
   onClose?: () => void;
@@ -86,35 +34,33 @@ export interface PayBillsModalProps {
   onOpenBill?: (bill: ApiBill) => void;
 }
 
-function accountMatchesMethod(account: ApiAccount, method: BillPaymentMethod): boolean {
-  const name = `${account.name} ${account.detail_type || ''} ${account.bank_kind || ''}`.toLowerCase();
-  const detail = String(account.detail_type || '').toLowerCase();
-  const kind = String(account.bank_kind || '').toLowerCase();
+function deriveBillPaymentMethod(
+  category: FinancialCategoryKey | undefined,
+  payByCheque: boolean
+): BillPaymentMethod {
+  if (category === 'cash' || category === 'undeposited') return 'Cash';
+  if (category === 'mobile_money') return 'Mobile Money';
+  if (category === 'credit_card') return 'Credit Card';
+  return payByCheque ? 'Check' : 'Bank Transfer';
+}
+
+function referenceMetaForMethod(method: BillPaymentMethod): {
+  refLabel: string;
+  refPlaceholder: string;
+} {
   if (method === 'Cash') {
-    return (
-      kind === 'cash' ||
-      detail === 'cash' ||
-      account.account_type === 'OtherCurrentAsset' ||
-      name.includes('cash') ||
-      name.includes('petty') ||
-      name.includes('till')
-    );
+    return { refLabel: 'Cash voucher #', refPlaceholder: 'e.g. PCV-0042' };
   }
   if (method === 'Mobile Money') {
-    return (
-      kind === 'mobile_money' ||
-      detail === 'mobile_money' ||
-      name.includes('mobile') ||
-      name.includes('momo') ||
-      name.includes('mpamba') ||
-      name.includes('airtel') ||
-      name.includes('wallet')
-    );
+    return { refLabel: 'Mobile txn / phone ref', refPlaceholder: 'e.g. MM-88412-TXN' };
+  }
+  if (method === 'Check') {
+    return { refLabel: 'Check # (optional)', refPlaceholder: 'e.g. CHK-1042' };
   }
   if (method === 'Credit Card') {
-    return account.account_type === 'CreditCard' || kind === 'credit_card' || name.includes('card');
+    return { refLabel: 'Card auth / last 4', refPlaceholder: 'e.g. AUTH-4412' };
   }
-  return account.account_type === 'Bank' && kind !== 'cash' && kind !== 'mobile_money';
+  return { refLabel: 'Transfer reference', refPlaceholder: 'e.g. EFT-9921' };
 }
 
 export const PayBillsModal: React.FC<PayBillsModalProps> = ({
@@ -148,7 +94,12 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
 
   const [bills, setBills] = useState<ApiBill[]>([]);
   const [vendors, setVendors] = useState<ApiVendor[]>([]);
-  const [paymentAccounts, setPaymentAccounts] = useState<ApiAccount[]>([]);
+  const {
+    accounts: financialAccounts,
+    loading: accountsLoading,
+    error: accountsError,
+    reload: reloadAccounts,
+  } = useFinancialAccounts(undefined, { includeUndepositedFallback: false });
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -157,9 +108,8 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
   const [allocations, setAllocations] = useState<Record<string, { checked: boolean; amount: number }>>({});
   const [amountPaid, setAmountPaid] = useState<number>(0);
   const [date, setDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [paymentMethod, setPaymentMethod] = useState<BillPaymentMethod>('Bank Transfer');
   const [payFromAccountId, setPayFromAccountId] = useState<string>('');
-  const [accountManuallySelected, setAccountManuallySelected] = useState(false);
+  const [payByCheque, setPayByCheque] = useState(false);
   const [referenceNumber, setReferenceNumber] = useState('');
   const [autoAssignCheck, setAutoAssignCheck] = useState(false);
   const [paymentCurrency, setPaymentCurrency] = useState(baseCurrency);
@@ -178,36 +128,26 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
     idemRef.current = `billpay-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     setLoading(true);
     setError(null);
-    setAccountManuallySelected(false);
+    setPayFromAccountId('');
+    setPayByCheque(false);
     setReferenceNumber('');
     setAutoAssignCheck(false);
     setWithholdingTax('');
     setMemo('');
     setDate(new Date().toISOString().split('T')[0]);
+    reloadAccounts();
 
     const preVendorId = initialBill?.vendorId ?? initialVendorId ?? '';
     setSelectedVendorId(preVendorId ? String(preVendorId) : '');
-    setPaymentMethod('Bank Transfer');
 
     Promise.all([
       commercialApi.listBills().catch(() => [] as ApiBill[]),
       commercialApi.listVendors().catch(() => [] as ApiVendor[]),
-      accountingApi.listAccounts(true).catch(() => [] as ApiAccount[]),
     ])
-      .then(([bs, vs, accts]) => {
+      .then(([bs, vs]) => {
         const unpaid = bs.filter(b => b.status !== 'voided' && (b.balanceDue || 0) > 0);
         setBills(unpaid);
         setVendors(vs);
-        const eligibleAccounts = accts.filter(
-          a =>
-            a.account_type === 'Bank' ||
-            a.account_type === 'OtherCurrentAsset' ||
-            a.account_type === 'CreditCard'
-        );
-        setPaymentAccounts(eligibleAccounts);
-        const defaultBank =
-          eligibleAccounts.find(a => a.account_type === 'Bank') || eligibleAccounts[0];
-        if (defaultBank) setPayFromAccountId(String(defaultBank.id));
 
         if (initialBill && initialBill.balanceDue > 0) {
           const cur = initialBill.currencyCode || baseCurrency;
@@ -268,7 +208,6 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
   );
 
   const selectedVendor = vendors.find(v => String(v.id) === selectedVendorId) || null;
-  const selectedAccount = paymentAccounts.find(a => String(a.id) === payFromAccountId) || null;
 
   const displayCurrency = paymentCurrency || vendorBills[0]?.currencyCode || baseCurrency;
   const displaySymbol = getCurrencySymbol(displayCurrency);
@@ -283,22 +222,18 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
   const netDisbursed = Math.max(0, Number((totalAllocated - whtAmount).toFixed(2)));
   const unappliedDiff = Math.max(0, Number((amountPaid - totalAllocated).toFixed(2)));
 
-  const currentMethodMeta =
-    PAYMENT_METHOD_OPTIONS.find(m => m.value === paymentMethod) || PAYMENT_METHOD_OPTIONS[0];
-
-  const handleMethodChange = (nextMethod: BillPaymentMethod) => {
-    setPaymentMethod(nextMethod);
-    if (nextMethod !== 'Check') {
-      setAutoAssignCheck(false);
-    }
-    if (!accountManuallySelected && paymentAccounts.length > 0) {
-      const preferred =
-        paymentAccounts.find(a => accountMatchesMethod(a, nextMethod)) ||
-        paymentAccounts.find(a => a.account_type === 'Bank') ||
-        paymentAccounts[0];
-      if (preferred) setPayFromAccountId(String(preferred.id));
-    }
-  };
+  const selectedFinancialAccount = useMemo(
+    () => financialAccounts.find(a => a.id === payFromAccountId) || null,
+    [financialAccounts, payFromAccountId]
+  );
+  const paymentMethod = deriveBillPaymentMethod(
+    selectedFinancialAccount?.category,
+    payByCheque
+  );
+  const selectedAccountLabel = selectedFinancialAccount
+    ? formatFinancialAccountOptionLabel(selectedFinancialAccount)
+    : 'Not selected';
+  const currentMethodMeta = referenceMetaForMethod(paymentMethod);
 
   const handleVendorChange = (id: string) => {
     setSelectedVendorId(id);
@@ -381,6 +316,10 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedVendorId || totalAllocated <= 0 || checkedCount === 0) return;
+    if (!payFromAccountId) {
+      setError('Select a Payment Method before recording the bill payment.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -421,7 +360,7 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
       const displayRef = bp?.referenceNumber || bp?.checkNumber || cleanRef;
 
       triggerShortcutNotice?.(
-        `Disbursed ${pmtNumber} (${amtStr} via ${paymentMethod}) & updated General Ledger`
+        `Disbursed ${pmtNumber} (${amtStr} via ${selectedAccountLabel}) & updated General Ledger`
       );
       showTransactionSuccess?.({
         title: 'Supplier Bill Payment Disbursed Successfully',
@@ -437,11 +376,7 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
             emphasis: true,
           },
           { label: 'Payment Date', value: date, mono: true },
-          { label: 'Payment Method', value: paymentMethod },
-          {
-            label: 'Paid From',
-            value: selectedAccount ? `${selectedAccount.code} · ${selectedAccount.name}` : '—',
-          },
+          { label: 'Payment Method', value: selectedAccountLabel },
           {
             label: 'Bills Covered',
             value: `${lines.length} bill${lines.length === 1 ? '' : 's'}`,
@@ -579,77 +514,60 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
-                  <div>
-                    <label htmlFor="pay-bills-date" className="app-label">
-                      Payment date <span className="text-rose-600">*</span>
-                    </label>
-                    <input
-                      id="pay-bills-date"
-                      type="date"
-                      value={date}
-                      onChange={e => setDate(e.target.value)}
-                      className="app-input app-input-mono"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="pay-bills-account" className="app-label">
-                      Pay from account <span className="text-rose-600">*</span>
-                    </label>
-                    <FinancialAccountSelector
-                      id="pay-bills-account"
-                      ariaLabel="Pay from account"
-                      accounts={paymentAccounts}
-                      value={payFromAccountId}
-                      onChange={val => {
-                        setPayFromAccountId(val);
-                        setAccountManuallySelected(true);
-                      }}
-                      includeCreditCard
-                      includeUndeposited
-                      className="app-input"
-                      required
-                    />
-                  </div>
+                <div>
+                  <label htmlFor="pay-bills-date" className="app-label">
+                    Payment date <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    id="pay-bills-date"
+                    type="date"
+                    value={date}
+                    onChange={e => setDate(e.target.value)}
+                    className="app-input app-input-mono"
+                    required
+                  />
                 </div>
 
-                {/* Expanded Payment Method Selector */}
+                {/* Dynamic Financial Account Payment Method Selector */}
                 <div>
-                  <span className="app-label">
-                    Payment method <span className="text-rose-600">*</span>
-                  </span>
-                  <div
-                    role="radiogroup"
-                    aria-label="Supplier payment method"
-                    className="mt-1 grid grid-cols-2 gap-1.5 min-[600px]:grid-cols-3"
-                  >
-                    {PAYMENT_METHOD_OPTIONS.map(opt => {
-                      const Icon = opt.icon;
-                      const active = paymentMethod === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => handleMethodChange(opt.value)}
-                          className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-caption font-semibold transition-colors whitespace-nowrap ${
-                            active
-                              ? 'border-brand-600 bg-brand-600 text-white shadow-xs dark:border-brand-500 dark:bg-brand-600'
-                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-200 dark:hover:bg-white/[0.08]'
-                          }`}
-                        >
-                          <Icon
-                            className={`h-3.5 w-3.5 shrink-0 ${
-                              active ? 'text-white' : 'text-brand-600 dark:text-brand-400'
-                            }`}
-                          />
-                          <span className="truncate">{opt.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <label htmlFor="pay-bills-payment-method" className="app-label">
+                    Payment Method <span className="text-rose-600">*</span>
+                  </label>
+                  <FinancialAccountSelector
+                    id="pay-bills-payment-method"
+                    ariaLabel="Payment Method"
+                    value={payFromAccountId}
+                    onChange={val => {
+                      setPayFromAccountId(val);
+                      const nextAcct = financialAccounts.find(a => a.id === val);
+                      if (!nextAcct || nextAcct.category !== 'bank') {
+                        setPayByCheque(false);
+                        setAutoAssignCheck(false);
+                      }
+                    }}
+                    includeCategories={['cash', 'bank', 'mobile_money']}
+                    includeCreditCard
+                    filterCurrencyCode={displayCurrency}
+                    loading={accountsLoading}
+                    error={accountsError}
+                    onRetry={reloadAccounts}
+                    className="app-input"
+                    required
+                  />
+                  {selectedFinancialAccount?.category === 'bank' && (
+                    <label className="mt-1.5 inline-flex cursor-pointer items-center gap-1.5 text-2xs text-slate-600 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={payByCheque}
+                        onChange={e => {
+                          setPayByCheque(e.target.checked);
+                          if (!e.target.checked) setAutoAssignCheck(false);
+                        }}
+                        className="h-3.5 w-3.5 accent-brand-600"
+                      />
+                      Pay by cheque (issue cheque #)
+                    </label>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
@@ -777,7 +695,7 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
                 </div>
 
                 <AiAssistPanel
-                  context={`Supplier: ${selectedVendor?.companyName || selectedVendor?.name || '—'} · Method: ${paymentMethod} · Allocated: ${formatCurrency(totalAllocated, displayCurrency)}`}
+                  context={`Supplier: ${selectedVendor?.companyName || selectedVendor?.name || '—'} · Payment Method: ${selectedAccountLabel} · Allocated: ${formatCurrency(totalAllocated, displayCurrency)}`}
                   suggestions={[
                     'How much do we owe this supplier?',
                     'Are any supplier bills overdue?',
@@ -909,17 +827,9 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
 
                 <div className="space-y-1.5 border-t border-slate-200 pt-2 dark:border-white/[0.08]">
                   <div className="flex justify-between gap-2 text-2xs">
-                    <span className="text-slate-500 dark:text-slate-400">Method</span>
+                    <span className="text-slate-500 dark:text-slate-400">Payment Method</span>
                     <span className="font-semibold text-slate-800 dark:text-slate-200">
-                      {paymentMethod}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2 text-2xs">
-                    <span className="text-slate-500 dark:text-slate-400">Pay from</span>
-                    <span className="truncate font-mono text-slate-700 dark:text-slate-200">
-                      {selectedAccount
-                        ? `${selectedAccount.code} · ${selectedAccount.name}`
-                        : '—'}
+                      {selectedAccountLabel}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
@@ -973,7 +883,7 @@ export const PayBillsModal: React.FC<PayBillsModalProps> = ({
         <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 min-[600px]:px-[22px] py-3.5 dark:border-white/10">
           <span className="modal-status">
             {checkedCount > 0
-              ? `${formatCurrency(totalAllocated, displayCurrency)} · ${checkedCount} bill${checkedCount === 1 ? '' : 's'} selected · ${paymentMethod}`
+              ? `${formatCurrency(totalAllocated, displayCurrency)} · ${checkedCount} bill${checkedCount === 1 ? '' : 's'} selected · ${selectedAccountLabel}`
               : 'Select a supplier and at least one open bill'}
           </span>
           <div className="flex w-full min-[600px]:w-auto items-center gap-2.5">

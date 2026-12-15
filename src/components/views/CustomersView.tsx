@@ -179,7 +179,7 @@ export const CustomersView: React.FC = () => {
   const [uploadOpen, setUploadOpen] = useState(false);
 
   const [editingCust, setEditingCust] = useState(false);
-  const [editForm, setEditForm] = useState({ name: '', email: '', phone: '', creditLimit: '', billingAddress: '', shippingAddress: '' });
+  const [editForm, setEditForm] = useState({ companyName: '', name: '', email: '', phone: '', creditLimit: '', billingAddress: '', shippingAddress: '' });
   const [unappliedPayments, setUnappliedPayments] = useState<any[]>([]);
   const [statements, setStatements] = useState<any[]>([]);
   const [allocation, setAllocation] = useState({ paymentId: '', invoiceId: '', amount: '' });
@@ -906,11 +906,20 @@ export const CustomersView: React.FC = () => {
   async function saveCustomerEdit(e?: React.FormEvent) {
     e?.preventDefault();
     if (!selectedCustomer) return;
+    const trimmedCompany = editForm.companyName.trim();
+    const trimmedName = editForm.name.trim();
+    if (!trimmedCompany && !trimmedName) {
+      setErrorMsg('Customer name cannot be empty');
+      return;
+    }
+    const resolvedCompanyName = trimmedCompany || trimmedName;
+    const resolvedContactName = trimmedName || resolvedCompanyName;
     setBusy(true);
     setErrorMsg(null);
     try {
       await commercialApi.updateCustomer(selectedCustomer.id, {
-        name: editForm.name || undefined,
+        companyName: resolvedCompanyName,
+        name: resolvedContactName,
         email: editForm.email || undefined,
         phone: editForm.phone || undefined,
         billingAddress: editForm.billingAddress || undefined,
@@ -931,7 +940,8 @@ export const CustomersView: React.FC = () => {
   const startEditingCustomer = () => {
     if (!selectedCustomer) return;
     setEditForm({
-      name: selectedCustomer.name || selectedCustomer.companyName,
+      companyName: selectedCustomer.companyName || selectedCustomer.name || '',
+      name: selectedCustomer.name || selectedCustomer.companyName || '',
       email: selectedCustomer.email || '',
       phone: selectedCustomer.phone || '',
       billingAddress: selectedCustomer.billingAddress || '',
@@ -1564,6 +1574,21 @@ export const CustomersView: React.FC = () => {
                   onSubmit={saveCustomerEdit}
                   className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-white/10 dark:bg-white/[0.03]"
                 >
+                  <FormField label="Customer / Company Name" required>
+                    <input
+                      className="app-input"
+                      required
+                      value={editForm.companyName}
+                      onChange={e => {
+                        const nextCompany = e.target.value;
+                        setEditForm(f => ({
+                          ...f,
+                          companyName: nextCompany,
+                          name: f.name === f.companyName ? nextCompany : f.name,
+                        }));
+                      }}
+                    />
+                  </FormField>
                   <FormField label="Primary Contact Name">
                     <input
                       className="app-input"

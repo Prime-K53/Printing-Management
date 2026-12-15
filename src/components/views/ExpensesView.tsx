@@ -196,9 +196,6 @@ export const ExpensesView: React.FC = () => {
       setExpenseAccounts(expOnly);
       setBills(billList);
       setClaims(claimList);
-      if (bankList.length > 0) {
-        setBankGlAccountId(prev => prev || String(bankList[0].glAccountId));
-      }
       if (expOnly.length > 0) {
         setLines(prev =>
           prev.map((l, idx) => (idx === 0 && !l.accountId ? { ...l, accountId: String(expOnly[0].id) } : l))
@@ -385,13 +382,11 @@ export const ExpensesView: React.FC = () => {
   const openRecordModal = () => {
     setFormError(null);
     setTxnType('Debit');
+    setBankGlAccountId('');
     setPayee('');
     setTxnDate(new Date().toISOString().slice(0, 10));
     setRefNumber('');
     setMemo('');
-    if (!bankGlAccountId && bankAccounts.length > 0) {
-      setBankGlAccountId(String(bankAccounts[0].glAccountId));
-    }
     setLines([makeSplitLine(expenseAccounts[0] ? String(expenseAccounts[0].id) : '')]);
     setIsRecordOpen(true);
   };
@@ -1089,7 +1084,7 @@ export const ExpensesView: React.FC = () => {
               </FormField>
 
               <FormField
-                label="Paid From Account"
+                label="Payment Method"
                 required
                 hint={
                   selectedPaidAccount
@@ -1100,11 +1095,23 @@ export const ExpensesView: React.FC = () => {
                 <FinancialAccountSelector
                   accounts={bankAccounts}
                   value={bankGlAccountId}
-                  onChange={setBankGlAccountId}
+                  onChange={val => {
+                    setBankGlAccountId(val);
+                    const picked = bankAccounts.find(b => String(b.glAccountId) === val);
+                    const isCard =
+                      picked?.accountType === 'CreditCard' ||
+                      picked?.accountCategory === 'credit_card' ||
+                      picked?.bankKind === 'credit_card';
+                    if (isCard) {
+                      setTxnType('Credit Card Charge');
+                    } else if (txnType === 'Credit Card Charge') {
+                      setTxnType('Debit');
+                    }
+                  }}
                   includeCreditCard
                   currency={currency}
                   className="app-input"
-                  ariaLabel="Paid From Account"
+                  ariaLabel="Payment Method"
                   required
                 />
               </FormField>
@@ -1233,7 +1240,7 @@ export const ExpensesView: React.FC = () => {
           <ModalFooter
             onCancel={() => setIsRecordOpen(false)}
             submitLabel="Record & Post Expense"
-            disabled={submitting || splitTotal <= 0}
+            disabled={submitting || splitTotal <= 0 || !bankGlAccountId}
             busy={submitting}
             tone="brand"
           />

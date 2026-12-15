@@ -25,6 +25,7 @@ import {
   todayIsoDate,
 } from './commercialHelpers.ts';
 import { consumeLineInventory } from './salesService.ts';
+import { deriveFinancialAccountCategory, resolveEligibleFinancialAccount } from './bankingService.ts';
 import {
   isStockManagedCategory,
   recordReturnDisposition,
@@ -183,8 +184,16 @@ export async function getPosCatalogAndOrders(tx: Transaction, companyId: number)
                 a.balance::text, ba.institution_name, ba.account_mask
            FROM accounts a
            LEFT JOIN bank_accounts ba ON ba.company_id = a.company_id AND ba.gl_account_id = a.id
-          WHERE a.company_id = $1 AND a.is_active = TRUE
-            AND a.account_type IN ('Bank', 'OtherCurrentAsset')
+          WHERE a.company_id = $1
+            AND a.is_active = TRUE
+            AND COALESCE(ba.is_active, TRUE) = TRUE
+            AND (
+              a.account_type = 'Bank'
+              OR (
+                a.account_type = 'OtherCurrentAsset'
+                AND (a.code = '1050' OR LOWER(a.name) LIKE '%undeposited%' OR LOWER(a.name) LIKE '%cash drawer%')
+              )
+            )
           ORDER BY CASE WHEN a.code IN ('1050', '1030', '1010') THEN 0 ELSE 1 END, a.code ASC, a.name ASC`,
         [companyId]
       ),
@@ -339,6 +348,14 @@ export async function getPosCatalogAndOrders(tx: Transaction, companyId: number)
       code: a.code || '',
       name: a.name,
       accountType: a.account_type,
+      detailType: a.detail_type || undefined,
+      bankKind: a.bank_kind || null,
+      accountCategory:
+        a.account_type === 'OtherCurrentAsset'
+          ? 'undeposited'
+          : deriveFinancialAccountCategory(a.account_type, a.bank_kind, a.detail_type),
+      institutionName: a.institution_name || null,
+      accountMask: a.account_mask || null,
       balance: toMoneyNumber(parseDecimal4(a.balance)),
     })),
     activePromotions: promosRes.rows.map(p => ({
@@ -594,7 +611,7 @@ async function resolveOrCreateWalkInCustomer(
   const existing = await tx.query<any>(
     `SELECT id, company_name, phone, credit_limit::text, balance::text, is_tax_exempt, terms_label
        FROM customers
-      WHERE company_id = $1 AND LOWER(company_name) = LOWER($2)
+      WHERE company_id = $1 AND (LOWER(company_name) = LOWER($2) OR LOWER(name) = LOWER($2))
       LIMIT 1 FOR UPDATE`,
     [companyId, targetName]
   );
@@ -748,19 +765,20 @@ export async function checkoutPosOrder(
     for (const rawT of input.tenders) {
       const amt4 = parseDecimal4(rawT.amount);
       if (amt4 <= 0n) continue;
-      const acctId = rawT.depositAccountId ? Number(rawT.depositAccountId) : defaultAccountForMethod(rawT.tenderMethod);
-      const acctRes = await tx.query<{ id: number; account_type: string }>(
-        `SELECT id, account_type FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = TRUE LIMIT 1`,
-        [companyId, acctId]
-      );
-      if (acctRes.rows.length === 0 || !['Bank', 'OtherCurrentAsset'].includes(acctRes.rows[0].account_type)) {
-        throw new AccountingError(400, `Tender account for ${rawT.tenderMethod} must be an active Bank or Cash account`);
-      }
+      const requestedAcctId =
+        rawT.depositAccountId !== undefined && rawT.depositAccountId !== null
+          ? rawT.depositAccountId
+          : defaultAccountForMethod(rawT.tenderMethod);
+      const resolvedAcct = await resolveEligibleFinancialAccount(tx, companyId, requestedAcctId, {
+        allowUndeposited: true,
+        allowCreditCard: false,
+        fieldLabel: `Tender account for ${rawT.tenderMethod}`,
+      });
       sumTenders4 += amt4;
       tenderLegs.push({
         tenderMethod: rawT.tenderMethod,
-        depositAccountId: acctId,
-        accountType: acctRes.rows[0].account_type,
+        depositAccountId: resolvedAcct.id,
+        accountType: resolvedAcct.accountType,
         amount4: amt4,
         referenceNumber: rawT.referenceNumber?.trim() || null,
       });
@@ -780,18 +798,19 @@ export async function checkoutPosOrder(
       bank_transfer: 'Bank Transfer',
     };
     const method = methodMap[input.tenderMode] || 'Cash';
-    const acctId = input.depositToAccountId ? Number(input.depositToAccountId) : defaultAccountForMethod(method);
-    const acctRes = await tx.query<{ id: number; account_type: string }>(
-      `SELECT id, account_type FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = TRUE LIMIT 1`,
-      [companyId, acctId]
-    );
-    if (acctRes.rows.length === 0 || !['Bank', 'OtherCurrentAsset'].includes(acctRes.rows[0].account_type)) {
-      throw new AccountingError(400, 'Deposit account must be an active Bank or Cash account');
-    }
+    const requestedAcctId =
+      input.depositToAccountId !== undefined && input.depositToAccountId !== null
+        ? input.depositToAccountId
+        : defaultAccountForMethod(method);
+    const resolvedAcct = await resolveEligibleFinancialAccount(tx, companyId, requestedAcctId, {
+      allowUndeposited: true,
+      allowCreditCard: false,
+      fieldLabel: 'Deposit account',
+    });
     tenderLegs.push({
       tenderMethod: method,
-      depositAccountId: acctId,
-      accountType: acctRes.rows[0].account_type,
+      depositAccountId: resolvedAcct.id,
+      accountType: resolvedAcct.accountType,
       amount4: pricing.total4,
       referenceNumber: input.tenders?.[0]?.referenceNumber?.trim() || null,
     });
@@ -2594,25 +2613,14 @@ export async function createPosRefund(
   const smartAccts = await resolveSmartOpsAccounts(tx, companyId, actor);
 
   let depositAccountId = po.deposit_to_account_id ? Number(po.deposit_to_account_id) : wfAccts.undeposited1050;
-  if (input.refundAccountId != null && Number(input.refundAccountId) > 0) {
-    const requestedAcctId = Number(input.refundAccountId);
-    const acctRes = await tx.query<{ id: number; account_type: string }>(
-      `SELECT id, account_type
-         FROM accounts
-        WHERE company_id = $1 AND id = $2 AND is_active = TRUE`,
-      [companyId, requestedAcctId]
-    );
-    if (
-      acctRes.rows.length === 0 ||
-      !['Bank', 'OtherCurrentAsset', 'CreditCard'].includes(acctRes.rows[0].account_type)
-    ) {
-      throw new AccountingError(
-        400,
-        'POS refund account must be an active Cash, Bank, Mobile Money, Undeposited Funds, or Credit Card account',
-        'INVALID_REFUND_ACCOUNT'
-      );
-    }
-    depositAccountId = requestedAcctId;
+  if (input.refundAccountId !== undefined && input.refundAccountId !== null) {
+    const resolvedRefundAcct = await resolveEligibleFinancialAccount(tx, companyId, input.refundAccountId, {
+      allowUndeposited: true,
+      allowCreditCard: true,
+      fieldLabel: 'POS refund account',
+      errorCode: 'INVALID_REFUND_ACCOUNT',
+    });
+    depositAccountId = resolvedRefundAcct.id;
   }
 
   let taxRefund4 = 0n;

@@ -411,8 +411,13 @@ async function buildAuthoritativeShareSnapshot(
 
   if (kind === 'pos_receipt' && docId) {
     const posRes = await tx.query<any>(
-      `SELECT id, receipt_number, customer_name, sale_date::text, subtotal, tax_amount, total, status, notes
-         FROM pos_orders WHERE company_id = $1 AND id = $2 LIMIT 1`,
+      `SELECT po.id, po.receipt_number,
+              COALESCE(c.company_name, 'Walk-in Customer') AS customer_name,
+              po.order_date::text AS sale_date,
+              po.subtotal, po.tax_amount, po.total, po.status, po.notes
+         FROM pos_orders po
+         LEFT JOIN customers c ON c.company_id = po.company_id AND c.id = po.customer_id
+        WHERE po.company_id = $1 AND po.id = $2 LIMIT 1`,
       [companyId, docId]
     );
     if (posRes.rows.length === 0) {

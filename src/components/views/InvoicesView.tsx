@@ -27,7 +27,7 @@ import { formatCurrency } from '../../utils/currency';
 import { appDialog, confirmActionModal } from '../../design-system';
 import { RecordNumberLink } from '../common/RecordNumberLink';
 import { TableSelectionBar } from '../common/TableSelectionBar';
-import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
+import { FinancialAccountSelector, useFinancialAccounts, type FinancialCategoryKey } from '../common/FinancialAccountSelector';
 import {
   Button,
   FormField,
@@ -1034,6 +1034,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('invoices:write');
   const { options: fxOptions, baseCurrency, rateFor: fxRateFor } = useFxRates();
+  const {
+    accounts: financialAccounts,
+    loading: financialAccountsLoading,
+    error: financialAccountsError,
+    reload: reloadFinancialAccounts,
+  } = useFinancialAccounts(undefined, { includeUndepositedFallback: true });
 
   const [activeTab, setActiveTab] = useState<SalesTab>(() => {
     if (lockedTab) return lockedTab;
@@ -1309,11 +1315,6 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
         setCmCustomerId(custList[0].id);
         setRecCustomerId(custList[0].id);
       }
-      const bankAccts = acctList.filter(a => a.account_type === 'Bank' && a.is_active);
-      if (bankAccts.length > 0 && !docDepositAcctId) {
-        setDocDepositAcctId(bankAccts[0].id);
-        setPmtDepositAcctId(bankAccts[0].id);
-      }
     } catch (err: any) {
       const msg = err?.message || 'Failed to load sales ledger';
       setErrorMsg(msg);
@@ -1321,7 +1322,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     } finally {
       setLoading(false);
     }
-  }, [activeCompany?.id, docCustomerId, docDepositAcctId, triggerShortcutNotice]);
+  }, [activeCompany?.id, docCustomerId, triggerShortcutNotice]);
 
   const openWorkspace = useCallback(async (id: number) => {
     if (openingRef.current) return;
@@ -1612,6 +1613,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
 
   const openModalFor = (mode: 'invoice' | 'sales_receipt' | 'estimate') => {
     setDocMode(mode);
+    setDocDepositAcctId(0);
     setDocLines([{ itemId: '', description: '', quantity: '1', rate: '0', unitCost: '0', taxable: true }]);
     setDocNotes('');
     setDocCurrency(baseCurrency);
@@ -1639,6 +1641,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   const handleSubmitDoc = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!docCustomerId) return;
+    if (docMode === 'sales_receipt' && !docDepositAcctId) {
+      setErrorMsg('Select a Payment Method for the sales receipt.');
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -1688,6 +1694,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   const openReceivePaymentForInvoice = (inv?: ApiInvoice) => {
     const cid = inv ? inv.customerId : customers[0]?.id || 0;
     setPmtCustomerId(cid);
+    setPmtDepositAcctId(0);
     setPmtCurrency(inv?.currencyCode || baseCurrency);
     setPmtExchangeRate(String(inv?.exchangeRate || 1));
     if (inv) {
@@ -1704,8 +1711,19 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     i => i.customerId === pmtCustomerId && i.status !== 'voided' && !i.isSalesReceipt && i.balanceDue > 0
   );
 
+  const derivePaymentMethodLabel = (cat?: FinancialCategoryKey | null) => {
+    if (cat === 'cash' || cat === 'undeposited') return 'Cash';
+    if (cat === 'mobile_money') return 'Mobile Money';
+    if (cat === 'credit_card') return 'Credit Card';
+    return 'Bank Transfer';
+  };
+
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!pmtDepositAcctId) {
+      setErrorMsg('Select a Payment Method.');
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -1714,12 +1732,14 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
         .map(([invoiceId, amount]) => ({ invoiceId: Number(invoiceId), amount }));
       const totalFromAllocs = allocs.reduce((s, a) => s + Number(a.amount), 0);
       const amountToSend = Number(pmtAmount) > 0 ? pmtAmount : String(totalFromAllocs);
+      const selectedAcct = financialAccounts.find(a => a.id === String(pmtDepositAcctId));
+      const derivedMethod = derivePaymentMethodLabel(selectedAcct?.category);
 
       const pmt = await commercialApi.recordPayment({
         customerId: pmtCustomerId,
         paymentDate: pmtDate,
-        paymentMethod: pmtMethod,
-        depositToAccountId: pmtDepositAcctId || undefined,
+        paymentMethod: derivedMethod,
+        depositToAccountId: pmtDepositAcctId,
         referenceNumber: pmtRef || undefined,
         currencyCode: pmtCurrency,
         exchangeRate: pmtCurrency === baseCurrency ? 1 : Number(pmtExchangeRate || 1),
@@ -3774,14 +3794,19 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                   </FormField>
                 )}
                 {docMode === 'sales_receipt' && (
-                  <FormField label="Deposit To Account">
+                  <FormField label="Payment Method" required>
                     <FinancialAccountSelector
-                      accounts={accounts}
+                      accounts={financialAccounts}
+                      loading={financialAccountsLoading}
+                      error={financialAccountsError}
+                      onRetry={reloadFinancialAccounts}
                       value={docDepositAcctId}
-                      onChange={val => setDocDepositAcctId(Number(val))}
+                      onChange={val => setDocDepositAcctId(Number(val) || 0)}
                       includeUndeposited
+                      filterCurrencyCode={docCurrency}
+                      required
                       className="app-input"
-                      ariaLabel="Deposit To Account"
+                      ariaLabel="Payment Method"
                     />
                   </FormField>
                 )}
@@ -3860,26 +3885,25 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
               <FormField label="Payment Date">
                 <input type="date" value={pmtDate} onChange={e => setPmtDate(e.target.value)} className="app-input app-input-mono" />
               </FormField>
-              <FormField label="Method">
-                <select value={pmtMethod} onChange={e => setPmtMethod(e.target.value)} className="app-input">
-                  <option value="ACH / Wire">ACH / Wire</option>
-                  <option value="Check">Check</option>
-                  <option value="Cash">Cash</option>
-                  <option value="Mobile Money">Mobile Money</option>
-                  <option value="Credit Card">Credit Card</option>
-                </select>
+              <FormField label="Payment Method" required>
+                <FinancialAccountSelector
+                  accounts={financialAccounts}
+                  loading={financialAccountsLoading}
+                  error={financialAccountsError}
+                  onRetry={reloadFinancialAccounts}
+                  value={pmtDepositAcctId}
+                  onChange={val => setPmtDepositAcctId(Number(val) || 0)}
+                  includeUndeposited
+                  filterCurrencyCode={pmtCurrency}
+                  required
+                  className="app-input"
+                  ariaLabel="Payment Method"
+                />
               </FormField>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <FormField label="Deposit To">
-                <FinancialAccountSelector
-                  accounts={accounts}
-                  value={pmtDepositAcctId}
-                  onChange={val => setPmtDepositAcctId(Number(val))}
-                  includeUndeposited
-                  className="app-input"
-                  ariaLabel="Deposit To"
-                />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <FormField label="Reference #">
+                <input type="text" value={pmtRef} onChange={e => setPmtRef(e.target.value)} placeholder="Optional reference" className="app-input" />
               </FormField>
               <FormField label="Currency">
                 <select value={pmtCurrency} onChange={e => setPmtCurrency(e.target.value)} className="app-input">

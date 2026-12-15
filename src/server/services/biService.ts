@@ -323,7 +323,7 @@ export async function getRevenueDrilldown(
 ): Promise<Array<{ id: number; number: string; customer: string; date: string; total: string; status: string }>> {
   const df = buildDateRangeFilter('i.invoice_date', 3, range);
   const res = await tx.query<any>(
-    `SELECT i.id, i.invoice_number, COALESCE(c.name, '') AS customer_name,
+    `SELECT i.id, i.invoice_number, COALESCE(c.company_name, c.name, '') AS customer_name,
             i.invoice_date::text AS invoice_date, i.total::text, i.status
        FROM invoices i
        LEFT JOIN customers c ON c.company_id = i.company_id AND c.id = i.customer_id

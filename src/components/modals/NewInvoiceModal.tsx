@@ -3,7 +3,7 @@ import { useAccounting } from '../../context/AccountingContext';
 import { quoteApi } from '../../services/quoteApi';
 import { formatCurrency } from '../../utils/currency';
 import { commercialApi, ApiCustomer } from '../../services/commercialApi';
-import { accountingApi, ACCOUNTING_UPDATED_EVENT, ApiAccount } from '../../services/accountingApi';
+import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
 import { openQuoteRecord } from '../../services/recordNavigation';
 import { ModalHeader, ModalShell, Button, InlineAlert } from '../common/ui';
 import { appDialog } from '../../design-system';
@@ -13,7 +13,7 @@ import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModa
 import { aiApi, AiProposedAction } from '../../services/v2Api';
 import { useFxRates } from '../../hooks/useFxRates';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
-import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
+import { FinancialAccountSelector, useFinancialAccounts } from '../common/FinancialAccountSelector';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 type Line = {
@@ -263,7 +263,12 @@ export const NewInvoiceModal: React.FC<{
   const [otherCharges, setOtherCharges] = useState('');
   const [taxPercent, setTaxPercent] = useState(0);
   const [bankAccountId, setBankAccountId] = useState<string>('');
-  const [depositAccounts, setDepositAccounts] = useState<ApiAccount[]>([]);
+  const {
+    accounts: financialAccounts,
+    loading: financialAccountsLoading,
+    error: financialAccountsError,
+    reload: reloadFinancialAccounts,
+  } = useFinancialAccounts(undefined, { includeUndepositedFallback: true });
 
   const [creditProfile, setCreditProfile] = useState<CreditProfile | null>(null);
   const [creditLoading, setCreditLoading] = useState(false);
@@ -366,30 +371,19 @@ export const NewInvoiceModal: React.FC<{
     Promise.resolve(commercialApi.getNextNumber?.(nextScope))
       .then(n => setInvoiceNumber(n || ''))
       .catch(() => setInvoiceNumber(''));
+    setBankAccountId('');
+    reloadFinancialAccounts();
     Promise.all([
       commercialApi.listCustomers().catch(() => [] as ApiCustomer[]),
       commercialApi.listInventory().catch(() => [] as any[]),
-      accountingApi.listAccounts(true).catch(() => [] as ApiAccount[]),
     ])
-      .then(([custs, its, accts]) => {
+      .then(([custs, its]) => {
         setCustomers(custs);
         setItems(its);
         const pre = initialCustomerId ? custs.find(c => Number(c.id) === Number(initialCustomerId)) : null;
         const firstCustomer = pre ?? custs[0] ?? null;
         setCustomerId(firstCustomer ? String(firstCustomer.id) : '');
         setInvoiceCurrency(firstCustomer?.currencyCode || baseCurrency || '');
-        const banks = accts.filter(
-          a => (a.account_type === 'Bank' || a.account_type === 'OtherCurrentAsset') && a.is_active
-        );
-        setDepositAccounts(banks);
-        const preferred =
-          (companyProfile.defaultBankAccountId
-            ? banks.find(a => String(a.id) === String(companyProfile.defaultBankAccountId))
-            : null) ||
-          banks.find(a => a.code === '1010') ||
-          banks.find(a => a.code === '1000') ||
-          banks[0];
-        setBankAccountId(preferred ? String(preferred.id) : '');
         setLoading(false);
       })
       .catch(err => {
@@ -850,7 +844,7 @@ export const NewInvoiceModal: React.FC<{
   const handleSave = async (isSalesReceipt: boolean) => {
     if (!customerId || validLineCount === 0 || !currencyReady) return;
     if (isSalesReceipt && !bankAccountId) {
-      setError('A bank/cash account is required to record payment.');
+      setError('Select a Payment Method to record payment.');
       return;
     }
     setSubmitting(true);
@@ -1219,18 +1213,22 @@ export const NewInvoiceModal: React.FC<{
             )}
             {!isEstimate && !isQuoteMode && (
               <div>
-                <label className="mb-1 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-deposit-account">
-                  {isReceiptDefault ? 'Deposit to account' : 'Deposit to (Save & Pay)'}
+                <label className="mb-1 block text-2xs font-medium text-slate-600 dark:text-slate-300" htmlFor="inv-payment-method">
+                  Payment Method {isReceiptDefault && <span className="text-rose-600 dark:text-rose-400">*</span>}
                 </label>
                 <FinancialAccountSelector
-                  id="inv-deposit-account"
-                  ariaLabel="Deposit to account"
-                  accounts={depositAccounts}
+                  id="inv-payment-method"
+                  ariaLabel="Payment Method"
                   value={bankAccountId}
                   onChange={setBankAccountId}
+                  accounts={financialAccounts}
+                  loading={financialAccountsLoading}
+                  error={financialAccountsError}
+                  onRetry={reloadFinancialAccounts}
                   includeUndeposited
-                  showBalance={false}
-                  className="app-input"
+                  filterCurrencyCode={currency}
+                  required={isReceiptDefault}
+                  placeholder={isReceiptDefault ? 'Select payment method…' : 'Select for Save & Pay…'}
                 />
               </div>
             )}
@@ -1700,7 +1698,7 @@ export const NewInvoiceModal: React.FC<{
           >
             Cancel
           </button>
-          {!isEstimate && !isQuoteMode && (
+          {!isEstimate && !isQuoteMode && !isReceiptDefault && (
             <button
               type="button"
               onClick={() => handleSave(true)}
@@ -1712,8 +1710,14 @@ export const NewInvoiceModal: React.FC<{
           )}
           <button
             type="button"
-            onClick={() => (isQuoteMode ? submitQuote() : isEstimate ? submitEstimate() : handleSave(false))}
-            disabled={saveDisabled}
+            onClick={() =>
+              isQuoteMode
+                ? submitQuote()
+                : isEstimate
+                ? submitEstimate()
+                : handleSave(isReceiptDefault)
+            }
+            disabled={saveDisabled || (isReceiptDefault && !bankAccountId)}
             className="btn modal-btn-primary w-full min-[480px]:w-auto"
           >
             {isQuoteMode ? 'Save Quotation' : isEstimate ? 'Save Estimate' : isReceiptDefault ? 'Save Receipt' : 'Save & Finalise'}

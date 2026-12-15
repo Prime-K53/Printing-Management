@@ -1187,40 +1187,6 @@ export const NewItemModal: React.FC<NewItemModalProps> = ({ editItem = null, onC
             </div>
           )}
 
-          <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <label className="app-label" htmlFor="item-income-account">Income account</label>
-              <select
-                id="item-income-account"
-                value={incomeAccountId}
-                onChange={e => setIncomeAccountId(e.target.value)}
-                className="app-input"
-              >
-                {incomeAccounts.map(a => (
-                  <option key={a.id} value={a.id}>
-                    {a.code} - {a.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1">
-              <label className="app-label" htmlFor="item-cogs-account">COGS account</label>
-              <select
-                id="item-cogs-account"
-                value={cogsAccountId}
-                onChange={e => setCogsAccountId(e.target.value)}
-                className="app-input"
-              >
-                {cogsAccounts.map(a => (
-                  <option key={a.id} value={a.id}>
-                    {a.code} - {a.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
           </div>
 
           <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">

@@ -68,6 +68,8 @@ describe('SalesOverviewChart', () => {
     expect(expensesPath).toBeInTheDocument();
     expect(incomePath?.getAttribute('d')).toContain(' C ');
     expect(expensesPath?.getAttribute('d')).toContain(' C ');
+    // Expenses line is solid, matching the Income line style.
+    expect(expensesPath?.getAttribute('stroke-dasharray')).toBeNull();
   });
 
   it('toggles Income and Expenses legend series while keeping at least one visible', async () => {

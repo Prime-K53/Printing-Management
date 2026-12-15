@@ -319,6 +319,16 @@ export const StatementTemplate: React.FC<{ data: StatementData; configOverride?:
             companyWebsite={String(config?.website || config?.companyWebsite || '')}
             documentNumber={identity.number}
             documentHash={data.documentHash}
+            sealedAt={
+              String(
+                (data as any)?.sealedAt ||
+                  (data as any)?.createdAtIso ||
+                  (data as any)?.createdAt ||
+                  (data as any)?.generatedAt ||
+                  (data as any)?.endDate ||
+                  ''
+              ).trim() || undefined
+            }
             qrDataUrl={qrSource}
             qrPayload={String(data.securityQrPayload || (data as any)?.verificationUrl || '')}
             verificationUrl={String((data as any)?.verificationUrl || data.securityQrPayload || '')}

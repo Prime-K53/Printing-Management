@@ -4,6 +4,7 @@ import { checkRouteIdempotency, resolveUnifiedNumberingConfig, saveRouteIdempote
 import { formatUnifiedDocumentNumber } from '../../shared/settingsSchema.ts';
 import { formatDecimal4, parseDecimal4, toMoneyNumber } from '../lib/decimal.ts';
 import { writeAuditLog } from '../audit.ts';
+import { resolveEligibleFinancialAccount } from './bankingService.ts';
 
 function assertIsoDate(value: unknown, fallback?: string): string {
   const raw = String(value || '').trim();
@@ -208,18 +209,23 @@ export async function reimburseExpenseClaim(
 
   const amount4 = parseDecimal4(c.amount);
   const expenseAccountId = input.expenseAccountId ? Number(input.expenseAccountId) : (c.expense_account_id ? Number(c.expense_account_id) : null);
-  const bankAccountId = input.bankAccountId ? Number(input.bankAccountId) : null;
   if (!expenseAccountId) throw new AccountingError(400, 'expenseAccountId is required for reimbursement', 'MISSING_EXPENSE_ACCOUNT');
-  if (!bankAccountId) throw new AccountingError(400, 'bankAccountId is required for reimbursement', 'MISSING_BANK_ACCOUNT');
+  const resolvedBank = await resolveEligibleFinancialAccount(tx, companyId, input.bankAccountId, {
+    allowUndeposited: false,
+    allowCreditCard: true,
+    fieldLabel: 'Reimbursement payment account',
+    errorCode: 'MISSING_BANK_ACCOUNT',
+  });
+  const bankAccountId = resolvedBank.id;
 
-  const acctRes = await tx.query<{ id: number; name: string; account_type: string }>(
-    `SELECT id, name, account_type FROM accounts WHERE company_id = $1 AND id = ANY($2::bigint[]) AND is_active = TRUE`,
-    [companyId, [expenseAccountId, bankAccountId]]
+  const expRes = await tx.query<{ id: number; name: string; account_type: string }>(
+    `SELECT id, name, account_type FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = TRUE`,
+    [companyId, expenseAccountId]
   );
-  if (acctRes.rows.length !== 2) throw new AccountingError(400, 'expense/bank account not found or inactive', 'INVALID_ACCOUNT');
+  if (expRes.rows.length === 0) throw new AccountingError(400, 'expense account not found or inactive', 'INVALID_ACCOUNT');
 
-  const expAcct = acctRes.rows.find(a => Number(a.id) === expenseAccountId);
-  const bankAcctRow = acctRes.rows.find(a => Number(a.id) === bankAccountId);
+  const expAcct = expRes.rows[0];
+  const bankAcctRow = { id: resolvedBank.id, name: resolvedBank.name, account_type: resolvedBank.accountType };
 
   const paymentDate = assertIsoDate(input.paymentDate || input.date, new Date().toISOString().slice(0, 10));
   const posted = await postJournalEntry(tx, companyId, actor, {

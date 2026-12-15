@@ -8,6 +8,7 @@ import {
   loadMalawiConfig,
   type MalawiStatutoryConfig,
 } from './malawiPayroll.ts';
+import { resolveEligibleFinancialAccount } from './bankingService.ts';
 
 /**
  * Server-side payroll execution.
@@ -163,21 +164,13 @@ export async function runPayroll(
     return idem.response;
   }
 
-  const bankAccountId = Number(input.bankAccountId);
-  if (!Number.isInteger(bankAccountId) || bankAccountId <= 0) {
-    throw new AccountingError(400, 'A valid bank account is required to disburse payroll', 'INVALID_BANK_ACCOUNT');
-  }
-
-  const bankCheck = await tx.query<{ id: number; account_type: string }>(
-    `SELECT id, account_type FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = TRUE`,
-    [companyId, bankAccountId]
-  );
-  if (bankCheck.rows.length === 0) {
-    throw new AccountingError(400, 'Payroll bank account not found in active company', 'INVALID_BANK_ACCOUNT');
-  }
-  if (bankCheck.rows[0].account_type !== 'Bank') {
-    throw new AccountingError(400, 'Payroll must be disbursed from a Bank account', 'INVALID_BANK_ACCOUNT');
-  }
+  const resolvedBank = await resolveEligibleFinancialAccount(tx, companyId, input.bankAccountId, {
+    allowUndeposited: false,
+    allowCreditCard: false,
+    fieldLabel: 'Payroll disbursement account',
+    errorCode: 'INVALID_BANK_ACCOUNT',
+  });
+  const bankAccountId = resolvedBank.id;
 
   // Period locking: one processed run per pay period.
   const dupRes = await tx.query<{ id: number }>(

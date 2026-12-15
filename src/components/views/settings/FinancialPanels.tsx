@@ -1099,6 +1099,7 @@ export const FinancialPanels: React.FC<SettingsPanelProps> = ({
                 onChange={val => setCoaForm({ ...coaForm, defaultDepositAccountId: val })}
                 accounts={accounts}
                 includeUndeposited
+                showCode
                 disabled={!canEdit}
                 placeholder="— Select Account —"
                 className="app-input w-full font-mono text-xs"
@@ -1308,6 +1309,7 @@ export const FinancialPanels: React.FC<SettingsPanelProps> = ({
                 onChange={val => setAcctGlId(val)}
                 accounts={accounts}
                 includeUndeposited
+                showCode
                 placeholder="— Optional GL Link —"
                 className="app-input w-full font-mono text-xs"
               />

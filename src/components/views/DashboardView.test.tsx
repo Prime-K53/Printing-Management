@@ -2,6 +2,7 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { DashboardView } from './DashboardView';
+import { WORKSPACE_READY_EVENT } from '../../services/workspaceEvents';
 
 const setCurrentViewMock = vi.fn();
 const getAnalyticsOverviewMock = vi.fn();
@@ -73,6 +74,10 @@ const anomalyOverview = {
     netLiquidCash: 86150,
     totalArOutstanding: 5400,
     totalApOutstanding: 625000,
+    unpaidInvoicesTotal: 9850,
+    unpaidInvoicesCount: 6,
+    overdueInvoicesCount: 2,
+    overdueInvoicesTotal: 3200,
   },
   cashAccounts: [
     { accountId: 1, code: '1010', name: 'Operating Bank', accountType: 'Bank', balance: 50000 },
@@ -90,7 +95,7 @@ function setViewportWidth(w: number) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  setViewportWidth(1024);
+  setViewportWidth(1280);
   getAnalyticsOverviewMock.mockResolvedValue(anomalyOverview);
   listBankTransactionsMock.mockResolvedValue([]);
   dashboardAlertsMock.mockResolvedValue({ alerts: [] });
@@ -98,6 +103,26 @@ beforeEach(() => {
 });
 
 describe('DashboardView (desktop)', () => {
+  it('signals workspace-ready exactly once when the initial dashboard load settles', async () => {
+    const onWorkspaceReady = vi.fn();
+    window.addEventListener(WORKSPACE_READY_EVENT, onWorkspaceReady);
+    try {
+      render(<DashboardView />);
+      expect(await screen.findByText(/Mutinta/)).toBeInTheDocument();
+      await waitFor(() => {
+        expect(onWorkspaceReady).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      window.removeEventListener(WORKSPACE_READY_EVENT, onWorkspaceReady);
+    }
+  });
+
+  it('does not render a View Detailed Reports button', async () => {
+    render(<DashboardView />);
+    expect(await screen.findByText(/Mutinta/)).toBeInTheDocument();
+    expect(screen.queryByText(/View Detailed Reports/)).not.toBeInTheDocument();
+  });
+
   it('greets the signed-in user by name, not a hardcoded name', async () => {
     render(<DashboardView />);
     expect(await screen.findByText(/Mutinta/)).toBeInTheDocument();
@@ -125,6 +150,22 @@ describe('DashboardView (desktop)', () => {
     expect(section?.textContent).toContain('Open Quotes / Contracts');
     expect(section?.textContent).toContain('In Production');
     expect(section?.textContent).toContain('Delivered (Period)');
+    // Desktop stages use the same compact MetricTile KPI design as mobile
+    expect(section?.querySelectorAll('.kpi-progress-fill')).toHaveLength(3);
+  });
+
+  it('navigates from each pipeline stage to its workspace', async () => {
+    render(<DashboardView />);
+    expect(await screen.findByText('Open Quotes / Contracts')).toBeInTheDocument();
+
+    screen.getByText('In Production').closest('button')?.click();
+    expect(setCurrentViewMock).toHaveBeenCalledWith('production-schedule');
+
+    screen.getByText('Delivered (Period)').closest('button')?.click();
+    expect(setCurrentViewMock).toHaveBeenCalledWith('contracts');
+
+    screen.getByText('Open Quotes / Contracts').closest('button')?.click();
+    expect(setCurrentViewMock).toHaveBeenCalledWith('contracts');
   });
 
   it('plots the GL monthly trend instead of fetching invoice sales trends', async () => {
@@ -138,6 +179,25 @@ describe('DashboardView (desktop)', () => {
       expect(screen.getByText(/Total income/)).toBeInTheDocument();
     });
     expect(salesTrendsMock).not.toHaveBeenCalled();
+  });
+
+  it('shows Unpaid Invoices KPI from authoritative overview data on desktop without Cost of Goods KPI', async () => {
+    const { container } = render(<DashboardView />);
+
+    expect(await screen.findByText('Unpaid Invoices')).toBeInTheDocument();
+    expect(screen.getByText('6 open · 2 overdue')).toBeInTheDocument();
+    expect(screen.getByText('Overdue Balance')).toBeInTheDocument();
+    expect(container.textContent).toContain('K9,850');
+    expect(container.textContent).toContain('K3,200.00');
+
+    // KPI grid should no longer show Cost of Goods Sold card (the donut chart slice keeps its COGS label).
+    expect(screen.queryByText('BOM & material cost')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Cost of Goods Sold')).toHaveLength(1);
+
+    screen.getByText('Unpaid Invoices').closest('.kpi-card')?.dispatchEvent(
+      new MouseEvent('click', { bubbles: true })
+    );
+    expect(setCurrentViewMock).toHaveBeenCalledWith('invoices');
   });
 
   it('renders the compact mobile design below 600px', async () => {
@@ -164,22 +224,72 @@ describe('DashboardView (desktop)', () => {
 
     // Compact 2x2 KPI cards with compact money
     expect(screen.getByText('Gross Profit')).toBeInTheDocument();
+    expect(screen.getByText('Unpaid Invoices')).toBeInTheDocument();
+    expect(screen.queryByText('Cost of Goods')).not.toBeInTheDocument();
+    expect(screen.getByText('6 open · 2 overdue')).toBeInTheDocument();
+    expect(container.textContent).toContain('K9.8k');
     expect(screen.getByText('Operating Exp.')).toBeInTheDocument();
     expect(container.textContent).toContain('K1.4M');
 
-    // Removed mobile sections: contract pipeline minis, cost analytics
-    // drawer, and the Receivables/Payables panel must not render on phones
+    // Removed mobile sections: cost analytics drawer and the
+    // Receivables/Payables panel must not render on phones
     expect(screen.queryByText('Contract pipeline')).not.toBeInTheDocument();
     expect(screen.queryByText('Detailed reports')).not.toBeInTheDocument();
-    expect(screen.queryByText('In production')).not.toBeInTheDocument();
     expect(screen.queryByText('Cost & Expense Analytics')).not.toBeInTheDocument();
     expect(screen.queryByText(/Receivables \(A\/R\) vs Payables/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Full Aging Report/)).not.toBeInTheDocument();
 
-    // Desktop hero/pipeline strip must not duplicate on phones
-    expect(screen.queryByText('Printing Pipeline')).not.toBeInTheDocument();
-    // Desktop action row is CSS-hidden below 600px (still in jsdom DOM).
-    expect(screen.getByRole('button', { name: /Create Invoice/ }).parentElement?.className).toContain('hidden');
+    // Printing Pipeline renders on phones as MetricTile KPI cards matching
+    // the money KPI design (tone bar, icon tile, progress row)
+    expect(screen.getByText('Printing Pipeline')).toBeInTheDocument();
+    const pipelineSection = container.querySelector('[aria-label="Printing contract pipeline"]');
+    expect(pipelineSection?.textContent).toContain('Open Quotes / Contracts');
+    expect(pipelineSection?.textContent).toContain('In Production');
+    expect(pipelineSection?.textContent).toContain('Delivered (Period)');
+    expect(pipelineSection?.querySelectorAll('.kpi-progress-fill')).toHaveLength(3);
+    screen.getByText('In Production').closest('button')?.click();
+    expect(setCurrentViewMock).toHaveBeenCalledWith('production-schedule');
+    // Desktop action row is CSS-hidden below 1200px (still in jsdom DOM).
+    expect(screen.getByRole('button', { name: /Create Invoice/ }).parentElement?.className).toContain('min-[1200px]:flex');
     expect(salesTrendsMock).not.toHaveBeenCalled();
   });
+
+  it.each([768, 1024])(
+    'extends the compact mobile design to tablet viewports (%ipx)',
+    async width => {
+      setViewportWidth(width);
+      dashboardAlertsMock.mockResolvedValue({
+        alerts: [{ key: 'overdue-invoices', title: '4 overdue invoices', detail: 'Oldest due 12 days ago', severity: 'warning' }],
+      });
+
+      const { container } = render(<DashboardView />);
+
+      expect(await screen.findByText(/Mutinta/)).toBeInTheDocument();
+      expect(screen.getByText('Ledger balanced')).toBeInTheDocument();
+      expect(screen.queryByText(/Live operational exceptions/)).not.toBeInTheDocument();
+
+      expect(screen.getByText('Revenue & Cost Trend (FY-2026)')).toBeInTheDocument();
+      expect(screen.queryByText(/Total income/)).not.toBeInTheDocument();
+      expect(screen.getAllByText(/4 overdue invoices/).length).toBeGreaterThan(0);
+
+      expect(screen.getByText('Gross Profit')).toBeInTheDocument();
+      expect(screen.getByText('Unpaid Invoices')).toBeInTheDocument();
+      expect(screen.queryByText('Cost of Goods')).not.toBeInTheDocument();
+      expect(screen.getByText('6 open · 2 overdue')).toBeInTheDocument();
+      expect(container.textContent).toContain('K9.8k');
+      expect(screen.getByText('Operating Exp.')).toBeInTheDocument();
+      expect(container.textContent).toContain('K1.4M');
+
+      screen.getByRole('button', { name: /Unpaid Invoices:/ }).click();
+      expect(setCurrentViewMock).toHaveBeenCalledWith('invoices');
+
+      // Printing Pipeline uses the same compact KPI design on tablets
+      expect(screen.getByText('Printing Pipeline')).toBeInTheDocument();
+      expect(screen.getByText('Delivered (Period)')).toBeInTheDocument();
+      expect(screen.queryByText('Cost & Expense Analytics')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Receivables \(A\/R\) vs Payables/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Create Invoice/ }).parentElement?.className).toContain('min-[1200px]:flex');
+      expect(salesTrendsMock).not.toHaveBeenCalled();
+    }
+  );
 });

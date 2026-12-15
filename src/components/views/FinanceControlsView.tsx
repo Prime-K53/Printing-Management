@@ -37,7 +37,10 @@ import {
   PageHeader,
   Tabs,
 } from '../common/ui';
-import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
+import {
+  FinancialAccountSelector,
+  classifyFinancialAccountCategory,
+} from '../common/FinancialAccountSelector';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   ApprovalPolicy,
@@ -406,9 +409,6 @@ export const FinanceControlsView: React.FC = () => {
     setBankAccounts(banks);
     if (expOnly.length > 0) {
       setNewClaimAccountId(prev => prev || String(expOnly[0].id));
-    }
-    if (banks.length > 0) {
-      setReimburseBankGlId(prev => prev || String(banks[0].glAccountId));
     }
   }, []);
 
@@ -1376,7 +1376,7 @@ export const FinanceControlsView: React.FC = () => {
           ? String(expenseAccounts[0].id)
           : ''
     );
-    setReimburseBankGlId(prev => prev || (bankAccounts[0] ? String(bankAccounts[0].glAccountId) : ''));
+    setReimburseBankGlId('');
   };
 
   const renderExpenses = () => {
@@ -2165,14 +2165,30 @@ export const FinanceControlsView: React.FC = () => {
           className="flex min-h-0 flex-1 flex-col"
         >
           <ModalBody className="space-y-4">
-            <FormField label="Pay From Financial Account (Cash, Bank, Mobile Money)" required>
+            <FormField label="Payment Method" required>
               <FinancialAccountSelector
                 accounts={bankAccounts}
                 value={reimburseBankGlId}
-                onChange={setReimburseBankGlId}
+                onChange={val => {
+                  setReimburseBankGlId(val);
+                  const acct = bankAccounts.find(b => String(b.glAccountId) === val);
+                  const cat = acct
+                    ? classifyFinancialAccountCategory({
+                        code: acct.accountCode,
+                        name: acct.accountName,
+                        accountType: acct.accountType,
+                        detailType: acct.detailType,
+                        bankKind: acct.bankKind,
+                        accountCategory: acct.accountCategory,
+                      })
+                    : null;
+                  if (cat === 'cash' || cat === 'undeposited') setReimburseMethod('cash');
+                  else if (cat === 'mobile_money') setReimburseMethod('mobile_money');
+                  else setReimburseMethod('bank_transfer');
+                }}
                 includeCreditCard
                 className="app-input"
-                ariaLabel="Pay From Financial Account"
+                ariaLabel="Payment Method"
                 required
               />
             </FormField>
@@ -2200,33 +2216,21 @@ export const FinanceControlsView: React.FC = () => {
                   required
                 />
               </FormField>
-              <FormField label="Method" required>
-                <select
-                  value={reimburseMethod}
-                  onChange={e => setReimburseMethod(e.target.value)}
-                  className="app-input"
-                >
-                  <option value="bank_transfer">Bank Transfer</option>
-                  <option value="cash">Cash / Petty Cash</option>
-                  <option value="mobile_money">Mobile Money</option>
-                  <option value="cheque">Cheque</option>
-                </select>
+              <FormField label="Payment Reference">
+                <input
+                  type="text"
+                  value={reimburseRef}
+                  onChange={e => setReimburseRef(e.target.value)}
+                  className="app-input font-mono"
+                  placeholder="Voucher / transfer reference"
+                />
               </FormField>
             </div>
-            <FormField label="Payment Reference">
-              <input
-                type="text"
-                value={reimburseRef}
-                onChange={e => setReimburseRef(e.target.value)}
-                className="app-input font-mono"
-                placeholder="Voucher / transfer reference"
-              />
-            </FormField>
           </ModalBody>
           <ModalFooter
             onCancel={() => setReimburseTarget(null)}
             submitLabel="Post Reimbursement"
-            disabled={loading}
+            disabled={loading || !reimburseBankGlId || !reimburseExpenseAcctId}
             busy={loading}
             tone="emerald"
           />

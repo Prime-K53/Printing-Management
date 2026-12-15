@@ -15,7 +15,6 @@ import {
   FileText,
   CheckCircle2,
   Clock,
-  Landmark,
   Save,
   Ban,
 } from 'lucide-react';
@@ -537,21 +536,6 @@ export const ContractInfoModal: React.FC<{
             </div>
             <div className="h-2.5 w-full overflow-hidden rounded bg-paper-inset">
               <div className="h-full bg-success transition-all" style={{ width: `${progressPct}%` }} />
-            </div>
-          </div>
-          <div className="rounded-lg border border-hairline p-3">
-            <div className="mb-1 flex items-center gap-1.5 text-2xs font-bold uppercase text-ink-3">
-              <Landmark className="h-3.5 w-3.5" /> General Ledger Accounts
-            </div>
-            <div className="space-y-1 font-mono text-2xs">
-              <div className="flex justify-between">
-                <span className="text-ink-3">#{contract.liabilityAccountId ?? 2250} Unearned Contract Revenue</span>
-                <span>{formatCurrency(contract.remainingBalance, currency)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-ink-3">Income (Printing Sales)</span>
-                <span className="text-success">{formatCurrency(deducted, currency)}</span>
-              </div>
             </div>
           </div>
         </div>

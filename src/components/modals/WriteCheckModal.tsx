@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency, getCurrencySymbol, getCurrencyWord } from '../../utils/currency';
-import { commercialApi, ApiBankAccount } from '../../services/commercialApi';
+import { commercialApi } from '../../services/commercialApi';
 import { accountingApi, ApiAccount } from '../../services/accountingApi';
 import { CreditCard, Plus, Trash2 } from 'lucide-react';
 import {
@@ -11,7 +11,10 @@ import {
   ModalHeader,
   ModalShell,
 } from '../common/ui';
-import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
+import {
+  FinancialAccountSelector,
+  useFinancialAccounts,
+} from '../common/FinancialAccountSelector';
 
 function numberToWords(num: number, currencyWord = 'Kwacha'): string {
   if (num === 0) return `Zero and 00/100 ${currencyWord}`;
@@ -95,7 +98,12 @@ export const WriteCheckModal: React.FC = () => {
   const currencySymbol = getCurrencySymbol(currency);
   const currencyWord = getCurrencyWord(currency);
 
-  const [bankAccounts, setBankAccounts] = useState<ApiBankAccount[]>([]);
+  const {
+    accounts: financialAccounts,
+    loading: accountsLoading,
+    error: accountsError,
+    reload: reloadAccounts,
+  } = useFinancialAccounts();
   const [expenseAccounts, setExpenseAccounts] = useState<ApiAccount[]>([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -113,32 +121,34 @@ export const WriteCheckModal: React.FC = () => {
     if (!isWriteCheckOpen) return;
     setLoading(true);
     setError(null);
-    Promise.all([
-      commercialApi.listBankAccounts().catch(() => [] as ApiBankAccount[]),
-      accountingApi.listAccounts(true).catch(() => [] as ApiAccount[]),
-    ]).then(([banks, accts]) => {
-      setBankAccounts(banks);
-      const exp = accts.filter(a => ['Expense', 'CostOfGoodsSold', 'OtherExpense'].includes(a.account_type));
-      setExpenseAccounts(exp);
-      if (banks.length && !bankAccountId) setBankAccountId(String(banks[0].glAccountId));
-      if (exp.length) {
-        setLines(prev => {
-          if (prev.length && prev[0].accountId) return prev;
-          return prev.map((l, i) => (i === 0 ? { ...l, accountId: String(exp[0].id) } : l));
-        });
-      }
-      setLoading(false);
-    }).catch(err => { setError(err?.message || 'Failed to load accounts'); setLoading(false); });
+    setBankAccountId('');
+    reloadAccounts();
+    accountingApi
+      .listAccounts(true)
+      .catch(() => [] as ApiAccount[])
+      .then(accts => {
+        const exp = accts.filter(a => ['Expense', 'CostOfGoodsSold', 'OtherExpense'].includes(a.account_type));
+        setExpenseAccounts(exp);
+        if (exp.length) {
+          setLines(prev => {
+            if (prev.length && prev[0].accountId) return prev;
+            return prev.map((l, i) => (i === 0 ? { ...l, accountId: String(exp[0].id) } : l));
+          });
+        }
+        setLoading(false);
+      })
+      .catch(err => {
+        setError(err?.message || 'Failed to load accounts');
+        setLoading(false);
+      });
   }, [isWriteCheckOpen]);
 
   if (!isWriteCheckOpen) return null;
 
   const close = () => setIsWriteCheckOpen(false);
 
-  const currentBank = bankAccounts.find(a => String(a.glAccountId) === bankAccountId);
-  const currentBankBalance = currentBank
-    ? Number((currentBank as any).balance ?? (currentBank as any).currentBalance ?? currentBank.glBalance ?? 0)
-    : 0;
+  const currentBank = financialAccounts.find(a => a.id === bankAccountId);
+  const currentBankBalance = currentBank ? Number(currentBank.balance ?? 0) : 0;
   const balanceAfter = currentBankBalance - amount;
 
   const linesTotal = lines.reduce((s, l) => s + (Number(l.amount) || 0), 0);
@@ -170,7 +180,6 @@ export const WriteCheckModal: React.FC = () => {
         memo: memo || 'Check written',
         lines: lines.map(l => ({ accountId: Number(l.accountId), amount: l.amount, memo })),
       }, `check-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-      const bankAcct = bankAccounts.find(b => String(b.glAccountId ?? b.id) === bankAccountId);
       const amtLabel = `${currencySymbol} ${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
       triggerShortcutNotice?.(`Check ${checkNumber} recorded and posted to General Ledger`);
       showTransactionSuccess?.({
@@ -183,7 +192,6 @@ export const WriteCheckModal: React.FC = () => {
         details: [
           { label: 'Payee', value: payee, emphasis: true },
           { label: 'Date', value: date, mono: true },
-          ...(bankAcct?.accountName ? [{ label: 'Bank Account', value: bankAcct.accountName }] : []),
           { label: 'Split Lines', value: `${lines.length} line${lines.length === 1 ? '' : 's'}` },
           ...(memo ? [{ label: 'Memo', value: memo }] : []),
         ],
@@ -223,23 +231,6 @@ export const WriteCheckModal: React.FC = () => {
             {/* Left column: Check details + expense split */}
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
-                <FormField
-                  label="Paid From Account"
-                  required
-                  hint={currentBank ? `Available: ${formatCurrency(currentBankBalance, currency)}` : undefined}
-                >
-                  <FinancialAccountSelector
-                    accounts={bankAccounts}
-                    value={bankAccountId}
-                    onChange={setBankAccountId}
-                    includeCreditCard
-                    currency={currency}
-                    className="app-input"
-                    ariaLabel="Paid From Account"
-                    required
-                  />
-                </FormField>
-
                 <FormField label="Payee" required>
                   <input
                     type="text"
@@ -255,6 +246,21 @@ export const WriteCheckModal: React.FC = () => {
                       <option key={vendorName} value={vendorName} />
                     ))}
                   </datalist>
+                </FormField>
+
+                <FormField label="Payment Method" required>
+                  <FinancialAccountSelector
+                    id="write-check-payment-method"
+                    ariaLabel="Payment Method"
+                    value={bankAccountId}
+                    onChange={setBankAccountId}
+                    includeCategories={['bank', 'cash', 'mobile_money']}
+                    loading={accountsLoading}
+                    error={accountsError}
+                    onRetry={reloadAccounts}
+                    className="app-input"
+                    required
+                  />
                 </FormField>
               </div>
 

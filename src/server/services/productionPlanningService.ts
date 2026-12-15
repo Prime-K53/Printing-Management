@@ -578,7 +578,11 @@ async function loadPlanningDataset(tx: Transaction, companyId: number) {
       [companyId]
     ),
     tx.query<any>(
-      `SELECT j.id, j.job_number, j.job_type, j.customer_id, j.customer_name,
+      `SELECT j.id, j.job_number, j.job_type, j.customer_id,
+              CASE
+                WHEN c.id IS NOT NULL AND j.customer_name LIKE c.company_name || ' — %' THEN j.customer_name
+                ELSE COALESCE(c.company_name, j.customer_name)
+              END AS customer_name,
               j.machine_id, j.exam_paper_id, j.title, j.pages, j.copies, j.print_side,
               j.sheets_used::text, j.impressions_used::text, j.job_date::text, j.status,
               j.due_date::text, j.priority_level, j.setup_minutes,
@@ -586,6 +590,7 @@ async function loadPlanningDataset(tx: Transaction, companyId: number) {
               j.estimated_completion_at::text, j.schedule_locked,
               cam.scheduled_date::text AS milestone_due_date
          FROM printing_jobs j
+         LEFT JOIN customers c ON c.company_id = j.company_id AND c.id = j.customer_id
          LEFT JOIN exam_papers ep ON ep.company_id = j.company_id AND ep.id = j.exam_paper_id
          LEFT JOIN exam_assessment_batches eab ON eab.company_id = ep.company_id AND eab.id = ep.batch_id
          LEFT JOIN contract_assessment_milestones cam
@@ -597,7 +602,11 @@ async function loadPlanningDataset(tx: Transaction, companyId: number) {
       [companyId]
     ),
     tx.query<any>(
-      `SELECT s.id, s.job_id, j.job_number, j.title AS job_title, j.customer_name,
+      `SELECT s.id, s.job_id, j.job_number, j.title AS job_title,
+              CASE
+                WHEN c.id IS NOT NULL AND j.customer_name LIKE c.company_name || ' — %' THEN j.customer_name
+                ELSE COALESCE(c.company_name, j.customer_name)
+              END AS customer_name,
               j.job_type, j.status AS job_status, j.priority_level, j.due_date::text,
               s.machine_id, m.machine_code, m.name AS machine_name,
               s.scheduled_start::text, s.scheduled_end::text,
@@ -606,6 +615,7 @@ async function loadPlanningDataset(tx: Transaction, companyId: number) {
               s.status, s.notes
          FROM production_schedule_slots s
          JOIN printing_jobs j ON j.company_id = s.company_id AND j.id = s.job_id
+         LEFT JOIN customers c ON c.company_id = j.company_id AND c.id = j.customer_id
          JOIN printing_machines m ON m.company_id = s.company_id AND m.id = s.machine_id
         WHERE s.company_id = $1
           AND s.status IN ('scheduled', 'in_progress')

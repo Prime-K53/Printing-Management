@@ -930,15 +930,6 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
                 </span>
               </span>
             </div>
-            <label className="flex cursor-pointer items-center gap-1.5 text-2xs text-slate-600 dark:text-slate-300">
-              <input
-                type="checkbox"
-                checked={showAccountColumn}
-                onChange={e => setShowAccountColumn(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-slate-300 accent-brand-600"
-              />
-              Assign GL account per line
-            </label>
           </div>
 
           <div className="surface relative z-0 overflow-hidden">

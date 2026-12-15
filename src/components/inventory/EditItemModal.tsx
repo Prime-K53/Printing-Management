@@ -57,7 +57,7 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
   onClose,
   onSuccess,
 }) => {
-  const { inventoryItems, computeBomUnitCost, getRawUsageUnitCost, accounts } = useAccounting();
+  const { inventoryItems, computeBomUnitCost, getRawUsageUnitCost } = useAccounting();
 
   const [sku, setSku] = useState('');
   const [name, setName] = useState('');
@@ -577,39 +577,6 @@ export const EditItemModal: React.FC<EditItemModalProps> = ({
               </>
             )}
           </FormSection>
-
-          {!isRaw && (
-            <FormSection title="Accounts">
-              <FormField label="Income account">
-                <select
-                  value={incomeAccountId}
-                  onChange={e => setIncomeAccountId(e.target.value)}
-                  className="app-input"
-                >
-                  <option value="">Default</option>
-                  {accounts.map(a => (
-                    <option key={a.id} value={String(a.id)}>
-                      {a.code ? `${a.code} — ` : ''}{a.name}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-              <FormField label="COGS account">
-                <select
-                  value={cogsAccountId}
-                  onChange={e => setCogsAccountId(e.target.value)}
-                  className="app-input"
-                >
-                  <option value="">Default</option>
-                  {accounts.map(a => (
-                    <option key={a.id} value={String(a.id)}>
-                      {a.code ? `${a.code} — ` : ''}{a.name}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-            </FormSection>
-          )}
 
           {supportsBom && (
             <div className="min-[900px]:col-span-2">

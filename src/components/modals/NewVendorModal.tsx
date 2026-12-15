@@ -391,23 +391,6 @@ export const NewVendorModal: React.FC = () => {
 
           <div className="mt-3.5">
             <label className="mb-1 block text-caption text-slate-500 dark:text-slate-400">
-              Default expense account
-            </label>
-            <select
-              value={defaultExpenseAccountId}
-              onChange={e => setDefaultExpenseAccountId(e.target.value)}
-              className="app-input"
-            >
-              {expenseAccounts.map(acc => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.code} - {acc.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="mt-3.5">
-            <label className="mb-1 block text-caption text-slate-500 dark:text-slate-400">
               Bank details
             </label>
             <div className="grid grid-cols-1 gap-3.5 min-[600px]:grid-cols-2">

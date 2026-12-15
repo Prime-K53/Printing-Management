@@ -239,6 +239,7 @@ export const ensureBackendDocumentSecurity = async <T extends Record<string, any
         securityQrPayload: verifyUrl,
         securityQrCodeDataUrl: qrDataUrl,
         documentHash: ensured.contentHash || undefined,
+        sealedAt: ensured.sealedAt || ensured.createdAt || base.sealedAt || base.createdAtIso || base.createdAt || undefined,
         qrSecurityStatus: 'VERIFIED_ONLINE',
       } as unknown as T;
     } catch (err: any) {

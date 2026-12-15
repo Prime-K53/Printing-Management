@@ -161,10 +161,16 @@ function getEffectiveUsageUnitCost6(item: {
 
 export async function listPrintingJobs(tx: Transaction, companyId: number) {
   const res = await tx.query<any>(
-    `SELECT j.*, j.job_date::text AS job_date_text,
+    `SELECT j.*,
+            CASE
+              WHEN c.id IS NOT NULL AND j.customer_name LIKE c.company_name || ' — %' THEN j.customer_name
+              ELSE COALESCE(c.company_name, j.customer_name)
+            END AS customer_name,
+            j.job_date::text AS job_date_text,
             j.budget_approved_at::text AS budget_approved_at_text,
             j.cancelled_at::text AS cancelled_at_text
        FROM printing_jobs j
+       LEFT JOIN customers c ON c.company_id = j.company_id AND c.id = j.customer_id
       WHERE j.company_id = $1
       ORDER BY j.id DESC`,
     [companyId]
@@ -2901,20 +2907,25 @@ export async function getInventoryValuationReport(tx: Transaction, companyId: nu
  */
 export async function listQuickPrintJobs(tx: Transaction, companyId: number, limit = 50) {
   const res = await tx.query(
-    `SELECT id, job_number, job_type, customer_id, customer_name, title,
-            pages, copies, print_side,
-            raw_paper_item_id, raw_toner_item_id,
-            sheets_used::text  AS sheets_used,
-            impressions_used::text AS impressions_used,
-            paper_cost::text   AS paper_cost,
-            toner_cost::text   AS toner_cost,
-            extra_cost::text   AS extra_cost,
-            manual_selling_price::text AS manual_selling_price,
-            job_date::text AS job_date, status, invoice_id
-       FROM printing_jobs
-      WHERE company_id = $1
-        AND job_type IN ('quick_photocopy', 'type_and_printing', 'general_print')
-      ORDER BY created_at DESC
+    `SELECT pj.id, pj.job_number, pj.job_type, pj.customer_id,
+            CASE
+              WHEN c.id IS NOT NULL AND pj.customer_name LIKE c.company_name || ' — %' THEN pj.customer_name
+              ELSE COALESCE(c.company_name, pj.customer_name)
+            END AS customer_name,
+            pj.title, pj.pages, pj.copies, pj.print_side,
+            pj.raw_paper_item_id, pj.raw_toner_item_id,
+            pj.sheets_used::text AS sheets_used,
+            pj.impressions_used::text AS impressions_used,
+            pj.paper_cost::text AS paper_cost,
+            pj.toner_cost::text AS toner_cost,
+            pj.extra_cost::text AS extra_cost,
+            pj.manual_selling_price::text AS manual_selling_price,
+            pj.job_date::text AS job_date, pj.status, pj.invoice_id
+       FROM printing_jobs pj
+       LEFT JOIN customers c ON c.company_id = pj.company_id AND c.id = pj.customer_id
+      WHERE pj.company_id = $1
+        AND pj.job_type IN ('quick_photocopy', 'type_and_printing', 'general_print')
+      ORDER BY pj.created_at DESC
       LIMIT $2`,
     [companyId, Math.max(1, Math.min(Number(limit) || 50, 500))]
   );

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, Banknote } from 'lucide-react';
 import { commercialApi } from '../../services/commercialApi';
 import { useAccounting } from '../../context/AccountingContext';
@@ -12,7 +12,7 @@ interface Props {
   onClose: () => void;
   onSuccess: () => void;
   bills: any[];
-  bankAccounts: Array<{
+  bankAccounts?: Array<{
     id: number;
     name: string;
     code?: string;
@@ -23,16 +23,23 @@ interface Props {
   }>;
 }
 
-export const BatchPaymentRunModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, bills, bankAccounts }) => {
+export const BatchPaymentRunModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, bills }) => {
   const { companyProfile, triggerShortcutNotice } = useAccounting();
   const { width } = useResponsiveHeader();
   const isMobileLayout = width < 768;
   const currency = companyProfile.currency || 'K';
-  const [bankAccountId, setBankAccountId] = useState<number>(bankAccounts[0]?.id || 0);
+  const [bankAccountId, setBankAccountId] = useState<number>(0);
   const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [selected, setSelected] = useState<Record<number, boolean>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setBankAccountId(0);
+      setError(null);
+    }
+  }, [isOpen]);
 
   const payableBills = useMemo(() => bills.filter(b => !b.paymentHold && b.status !== 'voided' && b.status !== 'paid' && Number(b.balanceDue || 0) > 0), [bills]);
   const selectedBills = payableBills.filter(b => selected[b.id]);
@@ -52,7 +59,7 @@ export const BatchPaymentRunModal: React.FC<Props> = ({ isOpen, onClose, onSucce
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!bankAccountId) { setError('Select a bank account'); return; }
+    if (!bankAccountId) { setError('Select a Payment Method'); return; }
     if (selectedBills.length === 0) { setError('Select at least one bill'); return; }
     setLoading(true);
     setError(null);
@@ -77,7 +84,7 @@ export const BatchPaymentRunModal: React.FC<Props> = ({ isOpen, onClose, onSucce
     <ModalShell open={isOpen} onClose={onClose} size="4xl" titleId="batch-payment-title">
       <ModalHeader
         title="Batch Payment Run"
-        subtitle="Settle several open vendor bills from one bank account"
+        subtitle="Settle several open vendor bills in one payment run"
         icon={<Banknote className="h-5 w-5" strokeWidth={1.8} />}
         onClose={onClose}
         titleId="batch-payment-title"
@@ -89,16 +96,19 @@ export const BatchPaymentRunModal: React.FC<Props> = ({ isOpen, onClose, onSucce
 
           <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
             <div>
-              <label htmlFor="batch-bank" className="app-label">Pay from account</label>
+              <label htmlFor="batch-payment-method" className="app-label">
+                Payment Method <span className="text-rose-600">*</span>
+              </label>
               <FinancialAccountSelector
-                id="batch-bank"
-                ariaLabel="Pay from account"
-                accounts={bankAccounts as any}
+                id="batch-payment-method"
+                ariaLabel="Payment Method"
                 value={bankAccountId || ''}
-                onChange={val => setBankAccountId(Number(val))}
+                onChange={val => setBankAccountId(Number(val) || 0)}
+                includeCategories={['cash', 'bank', 'mobile_money']}
                 includeCreditCard
-                placeholder="Select financial account"
+                currency={currency}
                 className="app-input"
+                required
               />
             </div>
             <div>
@@ -232,7 +242,7 @@ export const BatchPaymentRunModal: React.FC<Props> = ({ isOpen, onClose, onSucce
             <button type="button" onClick={onClose} disabled={loading} className="btn btn-secondary modal-btn-secondary flex-1 min-[600px]:flex-initial">
               Cancel
             </button>
-            <button type="submit" disabled={loading || selectedBills.length === 0} className="btn modal-btn-primary flex-1 min-[600px]:flex-initial">
+            <button type="submit" disabled={loading || selectedBills.length === 0 || !bankAccountId} className="btn modal-btn-primary flex-1 min-[600px]:flex-initial">
               {loading ? (
                 <span className="inline-flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Posting…</span>
               ) : 'Post Batch Payment'}

@@ -692,10 +692,15 @@ export async function listCompanyDocuments(
     journal_txn_id: number | null;
     notes: string | null;
   }>(
-    `SELECT pj.id, pj.job_number, pj.job_type, pj.customer_id, pj.customer_name,
+    `SELECT pj.id, pj.job_number, pj.job_type, pj.customer_id,
+            CASE
+              WHEN c.id IS NOT NULL AND pj.customer_name LIKE c.company_name || ' — %' THEN pj.customer_name
+              ELSE COALESCE(c.company_name, pj.customer_name)
+            END AS customer_name,
             pj.title, pj.manual_selling_price::text, pj.job_date::text, pj.status,
             pj.invoice_id, inv.invoice_number, pj.journal_txn_id, pj.notes
        FROM printing_jobs pj
+       LEFT JOIN customers c ON c.company_id = pj.company_id AND c.id = pj.customer_id
        LEFT JOIN invoices inv ON inv.company_id = pj.company_id AND inv.id = pj.invoice_id
       WHERE pj.company_id = $1
       ORDER BY pj.job_date DESC, pj.id DESC`,
@@ -1581,7 +1586,11 @@ export async function getDocumentPreviewPayload(
       counterparty: {
         roleLabel: 'Customer',
         id: pj.customer_id ? Number(pj.customer_id) : undefined,
-        name: pj.customer_name || pj.cust_company_name || 'Walk-in Customer',
+        name: pj.cust_company_name
+          ? String(pj.customer_name || '').startsWith(`${pj.cust_company_name} — `)
+            ? pj.customer_name
+            : pj.cust_company_name
+          : pj.customer_name || 'Walk-in Customer',
         accountRole: pj.account_role || undefined,
         departmentName: isDept ? pj.cust_company_name || pj.customer_name : undefined,
         departmentCode: pj.department_code || undefined,

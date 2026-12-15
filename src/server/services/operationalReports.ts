@@ -63,7 +63,10 @@ export async function getPrintingJobProfitability(
   const { startDate, endDate } = resolveRange(options);
   const res = await tx.query<Record<string, unknown>>(
     `SELECT pj.id, pj.job_number, pj.title, pj.job_type, pj.status, pj.job_date::text AS job_date,
-            pj.customer_name,
+            CASE
+              WHEN c.id IS NOT NULL AND pj.customer_name LIKE c.company_name || ' — %' THEN pj.customer_name
+              ELSE COALESCE(c.company_name, pj.customer_name)
+            END AS customer_name,
             pj.ordered_qty::text AS ordered_qty,
             pj.produced_good_qty::text AS produced_good_qty,
             pj.delivered_qty::text AS delivered_qty,
@@ -79,6 +82,7 @@ export async function getPrintingJobProfitability(
             inv.total::text AS invoiced_total,
             inv.status AS invoice_status
        FROM printing_jobs pj
+       LEFT JOIN customers c ON c.company_id = pj.company_id AND c.id = pj.customer_id
        LEFT JOIN invoices inv
          ON inv.company_id = pj.company_id AND inv.id = pj.invoice_id
       WHERE pj.company_id = $1
@@ -157,12 +161,16 @@ export async function getPrintingJobProfitability(
 export async function getWipAgingReport(tx: Transaction, companyId: number) {
   const res = await tx.query<Record<string, unknown>>(
     `SELECT pj.id, pj.job_number, pj.title, pj.job_type, pj.status, pj.job_date::text AS job_date,
-            pj.customer_name,
+            CASE
+              WHEN c.id IS NOT NULL AND pj.customer_name LIKE c.company_name || ' — %' THEN pj.customer_name
+              ELSE COALESCE(c.company_name, pj.customer_name)
+            END AS customer_name,
             pj.wip_cost_accumulated::text AS wip_cost_accumulated,
             pj.wip_cost_relieved::text AS wip_cost_relieved,
             (pj.wip_cost_accumulated - pj.wip_cost_relieved)::NUMERIC(19,4)::text AS wip_balance,
             (CURRENT_DATE - pj.job_date)::text AS age_days
        FROM printing_jobs pj
+       LEFT JOIN customers c ON c.company_id = pj.company_id AND c.id = pj.customer_id
       WHERE pj.company_id = $1
         AND pj.wip_cost_accumulated > pj.wip_cost_relieved
         AND pj.status NOT IN ('cancelled', 'completed')

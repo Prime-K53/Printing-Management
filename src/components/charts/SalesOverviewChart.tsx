@@ -822,7 +822,6 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
                   fill="none"
                   stroke="var(--color-danger)"
                   strokeWidth="2.25"
-                  strokeDasharray="7 4"
                   strokeLinejoin="round"
                   strokeLinecap="round"
                   data-series="expenses"

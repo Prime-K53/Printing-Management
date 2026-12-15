@@ -74,8 +74,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     setIsMobileDrawerOpen,
   } = useAccounting();
 
-  const { tier, band, width, isPhone, isNarrow } = useResponsiveHeader();
-  const effectiveSearchTier = isPhone ? 'mobile' : tier === 'mobile' ? 'compact' : tier;
+  const { tier, band, width, isNarrow } = useResponsiveHeader();
+  const effectiveSearchTier = isNarrow ? 'mobile' : tier === 'mobile' ? 'compact' : tier;
 
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -123,7 +123,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   };
 
   const handleSidebarAvatarClick = () => {
-    if (isPhone && onToggleMobileNav) {
+    if (isNarrow && onToggleMobileNav) {
       onToggleMobileNav();
       return;
     }
@@ -242,17 +242,13 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     tone: action.tone === 'gold' ? 'accent' : 'default',
   }));
 
-  const sidebarToggleLabel = isPhone
+  const sidebarToggleLabel = isNarrow
     ? isMobileNavOpen
       ? 'Close workspace directory'
       : 'Open workspace directory'
-    : isNarrow
-      ? isMobileDrawerOpen
-        ? 'Close navigation menu'
-        : 'Open navigation menu'
-      : isSidebarCollapsed
-        ? 'Expand sidebar'
-        : 'Collapse sidebar';
+    : isSidebarCollapsed
+      ? 'Expand sidebar'
+      : 'Collapse sidebar';
 
   const companyNameForMonogram = (activeCompany?.name || companyProfile.name || 'Prime Printing').trim();
   const companyMonogram =
@@ -269,7 +265,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     setCurrentView(view);
   };
 
-  if (isPhone) {
+  if (isNarrow) {
     return (
       <header
         className="app-topbar app-topbar-mobile no-print select-none"
@@ -358,20 +354,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               onClick={handleSidebarAvatarClick}
               title={sidebarToggleLabel}
               aria-label={sidebarToggleLabel}
-              aria-controls={
-                isPhone
-                  ? 'mobile-navigation-overlay'
-                  : isNarrow
-                    ? 'app-navigation-drawer'
-                    : 'app-navigation-sidebar'
-              }
-              aria-expanded={
-                isPhone
-                  ? isMobileNavOpen
-                  : isNarrow
-                    ? isMobileDrawerOpen
-                    : !isSidebarCollapsed
-              }
+              aria-controls={isNarrow ? 'mobile-navigation-overlay' : 'app-navigation-sidebar'}
+              aria-expanded={isNarrow ? isMobileNavOpen : !isSidebarCollapsed}
               data-header-nav-toggle={isNarrow ? '' : undefined}
             >
               <Printer aria-hidden="true" className="h-4 w-4" strokeWidth={2} />
@@ -462,8 +446,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             </DropdownPanel>
           </div>
 
-          {/* AI Features Menu (tablet & desktop; phones access via Hubs overlay) */}
-          {!isPhone && (
+          {/* AI Features Menu (desktop; mobile/tablet access via Hubs overlay) */}
+          {!isNarrow && (
           <div className="hdr-menu-wrap">
             <button
               ref={aiTriggerRef}
@@ -556,8 +540,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             onOpenChange={open => setOpenMenuId(open ? 'bell' : null)}
           />
 
-          {/* Gear: Settings, Lists & Banking (tablet & desktop; mobile accesses via UserMenu & Hubs) */}
-          {!isPhone && (
+          {/* Gear: Settings, Lists & Banking (desktop; mobile/tablet access via Hubs overlay) */}
+          {!isNarrow && (
           <div className="hdr-menu-wrap">
             <button
               ref={settingsTriggerRef}

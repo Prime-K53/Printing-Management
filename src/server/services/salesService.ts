@@ -28,6 +28,7 @@ import {
   todayIsoDate,
 } from './commercialHelpers.ts';
 import { hasPermission } from '../permissions.ts';
+import { deriveLegacyPaymentMethodLabel, resolveEligibleFinancialAccount } from './bankingService.ts';
 import {
   absBigInt,
   formatDecimal2,
@@ -573,8 +574,48 @@ export async function updateCustomer(
   if (cur.rows.length === 0) throw new AccountingError(404, 'Customer not found', 'CUSTOMER_NOT_FOUND');
   const row = cur.rows[0];
 
-  const nextName = updates.name !== undefined ? String(updates.name).trim() : row.name;
-  if (!nextName) throw new AccountingError(400, 'Customer name cannot be empty');
+  const prevName = String(row.name || '').trim();
+  const prevCompanyName = String(row.company_name || '').trim();
+  const sameBefore = prevName.toLowerCase() === prevCompanyName.toLowerCase();
+
+  let nextName = updates.name !== undefined ? String(updates.name).trim() : prevName;
+  let nextCompanyName =
+    updates.companyName !== undefined ? String(updates.companyName).trim() : prevCompanyName;
+
+  if (updates.companyName !== undefined && updates.name === undefined && sameBefore) {
+    nextName = nextCompanyName;
+  } else if (updates.name !== undefined && updates.companyName === undefined && sameBefore) {
+    nextCompanyName = nextName;
+  }
+  if (!nextName && nextCompanyName) nextName = nextCompanyName;
+  if (!nextCompanyName && nextName) nextCompanyName = nextName;
+  if (!nextName || !nextCompanyName) {
+    throw new AccountingError(400, 'Customer name cannot be empty', 'MISSING_CUSTOMER_NAME');
+  }
+
+  const nameChanged = nextName.toLowerCase() !== prevName.toLowerCase();
+  const companyChanged = nextCompanyName.toLowerCase() !== prevCompanyName.toLowerCase();
+  if (nameChanged || companyChanged) {
+    const dupCheck = await tx.query<{ id: number; name: string; company_name: string }>(
+      `SELECT id, name, company_name
+         FROM customers
+        WHERE company_id = $1
+          AND id <> $2
+          AND (
+            ($3::BOOLEAN AND (LOWER(name) = LOWER($5) OR LOWER(company_name) = LOWER($5)))
+            OR ($4::BOOLEAN AND (LOWER(company_name) = LOWER($6) OR LOWER(name) = LOWER($6)))
+          )
+        LIMIT 1`,
+      [companyId, customerId, nameChanged, companyChanged, nextName, nextCompanyName]
+    );
+    if (dupCheck.rows.length > 0) {
+      throw new AccountingError(
+        409,
+        `Another customer already uses that name: "${dupCheck.rows[0].company_name || dupCheck.rows[0].name}" (ID: ${dupCheck.rows[0].id})`,
+        'DUPLICATE_CUSTOMER'
+      );
+    }
+  }
 
   const nextCreditLimit =
     updates.creditLimit !== undefined
@@ -630,7 +671,7 @@ export async function updateCustomer(
       companyId,
       customerId,
       nextName,
-      updates.companyName !== undefined ? String(updates.companyName).trim() || nextName : row.company_name,
+      nextCompanyName,
       updates.customerType ?? row.customer_type,
       updates.email !== undefined ? updates.email?.trim() || null : row.email,
       updates.phone !== undefined ? updates.phone?.trim() || null : row.phone,
@@ -661,6 +702,36 @@ export async function updateCustomer(
     ]
   );
 
+  if (nextCompanyName !== row.company_name || nextName !== row.name) {
+    await tx.query(
+      `UPDATE printing_jobs
+          SET customer_name = CASE
+            WHEN customer_name LIKE $4 || ' — %'
+              THEN $3 || SUBSTRING(customer_name FROM LENGTH($4) + 1)
+            WHEN customer_name LIKE $5 || ' — %'
+              THEN $3 || SUBSTRING(customer_name FROM LENGTH($5) + 1)
+            ELSE $3
+          END
+        WHERE company_id = $1
+          AND customer_id = $2`,
+      [companyId, customerId, nextCompanyName, row.company_name, row.name]
+    );
+
+    await tx.query(
+      `UPDATE bank_transactions
+          SET payee = $3
+        WHERE company_id = $1
+          AND customer_id = $2
+          AND (
+            payee = $4
+            OR payee = $5
+            OR txn_type IN ('Sales Receipt', 'Payment', 'POS Sale')
+            OR category = 'POS Refund'
+          )`,
+      [companyId, customerId, nextCompanyName, row.company_name, row.name]
+    );
+  }
+
   await writeAuditLog(tx, {
     companyId,
     actorUserId: actor.userId,
@@ -670,6 +741,7 @@ export async function updateCustomer(
     recordId: customerId,
     oldValues: {
       name: row.name,
+      companyName: row.company_name,
       terms: row.terms_label,
       isActive: row.is_active,
       customerStatus: row.customer_status,
@@ -677,6 +749,8 @@ export async function updateCustomer(
     },
     newValues: {
       ...updates,
+      name: nextName,
+      companyName: nextCompanyName,
       customerStatus: nextStatus,
       creditLimit: nextCreditLimit,
     },
@@ -1410,15 +1484,17 @@ export async function createInvoiceOrSalesReceipt(
   let depositAccountId: number | null = null;
   let depositAccountType: string | null = null;
   if (isSalesReceipt) {
-    depositAccountId = input.depositToAccountId ? Number(input.depositToAccountId) : ctx.bank1010;
-    const bankCheck = await tx.query<{ id: number; account_type: string }>(
-      `SELECT id, account_type FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = TRUE`,
-      [companyId, depositAccountId]
-    );
-    if (bankCheck.rows.length === 0 || !['Bank', 'OtherCurrentAsset'].includes(bankCheck.rows[0].account_type)) {
-      throw new AccountingError(400, 'Sales receipt depositToAccountId must be an active Bank/Cash account');
-    }
-    depositAccountType = bankCheck.rows[0].account_type;
+    const requestedDepositId =
+      input.depositToAccountId !== undefined && input.depositToAccountId !== null
+        ? input.depositToAccountId
+        : ctx.bank1010;
+    const resolvedDeposit = await resolveEligibleFinancialAccount(tx, companyId, requestedDepositId, {
+      allowUndeposited: true,
+      allowCreditCard: false,
+      fieldLabel: 'Sales receipt depositToAccountId',
+    });
+    depositAccountId = resolvedDeposit.id;
+    depositAccountType = resolvedDeposit.accountType;
   }
 
   // First compute foreign line amounts
@@ -2108,17 +2184,20 @@ export async function recordCustomerPayment(
   const customer = custRes.rows[0];
 
   const paymentDate = input.paymentDate ? assertIsoDate(input.paymentDate, 'paymentDate') : todayIsoDate();
-  const validMethods = ['Check', 'Credit Card', 'Cash', 'ACH / Wire', 'Mobile Money', 'Wallet'];
-  const method = validMethods.includes(input.paymentMethod) ? input.paymentMethod : 'ACH / Wire';
-  const depositAcctId = input.depositToAccountId ? Number(input.depositToAccountId) : ctx.bank1010;
-
-  const bankRes = await tx.query<{ id: number; account_type: string }>(
-    `SELECT id, account_type FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = TRUE`,
-    [companyId, depositAcctId]
-  );
-  if (bankRes.rows.length === 0 || !['Bank', 'OtherCurrentAsset'].includes(bankRes.rows[0].account_type)) {
-    throw new AccountingError(400, 'depositToAccountId must be an active Bank or Cash account');
-  }
+  const validMethods = ['Check', 'Credit Card', 'Cash', 'ACH / Wire', 'Mobile Money', 'Wallet', 'Bank Transfer'];
+  const requestedDepositId =
+    input.depositToAccountId !== undefined && input.depositToAccountId !== null
+      ? input.depositToAccountId
+      : ctx.bank1010;
+  const resolvedDeposit = await resolveEligibleFinancialAccount(tx, companyId, requestedDepositId, {
+    allowUndeposited: true,
+    allowCreditCard: false,
+    fieldLabel: 'depositToAccountId',
+  });
+  const depositAcctId = resolvedDeposit.id;
+  const method = validMethods.includes(input.paymentMethod)
+    ? input.paymentMethod
+    : deriveLegacyPaymentMethodLabel(resolvedDeposit.category, input.paymentMethod);
 
   const fx = await resolveExchangeRate6(
     tx,
@@ -2351,7 +2430,7 @@ export async function recordCustomerPayment(
     postedJe.transaction.id,
   ]);
 
-  if (bankRes.rows[0].account_type === 'Bank') {
+  if (resolvedDeposit.accountType === 'Bank') {
     const baRes = await tx.query<{ id: number }>(
       `SELECT id FROM bank_accounts WHERE company_id = $1 AND gl_account_id = $2 LIMIT 1`,
       [companyId, depositAcctId]

@@ -16,11 +16,15 @@ import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../utils/currency';
 import { InlineAlert, ModalHeader, ModalShell } from '../common/ui';
+import {
+  FinancialAccountSelector,
+  classifyFinancialAccountCategory,
+} from '../common/FinancialAccountSelector';
+import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
 import { OnlineStatusBanner } from '../pos/OnlineStatusBanner';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { printingApi } from '../../services/printingApi';
 import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModal';
-import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { normalizePhoneToInternational, type WhatsAppDeliveryState } from '../../shared/whatsapp';
 import type { WhatsAppDeliveryDto } from '../../services/whatsappApi';
 import {
@@ -54,6 +58,26 @@ interface SplitTenderRow {
   depositAccountId: string;
   amount: string;
   referenceNumber: string;
+}
+
+function deriveTenderMethodFromAccount(
+  accounts: ApiPosCatalog['depositAccounts'] | undefined,
+  accountId: string
+): TenderMethodLabel {
+  const found = accounts?.find(a => String(a.id) === accountId);
+  if (!found) return 'Cash';
+  const cat = classifyFinancialAccountCategory({
+    code: found.code,
+    name: found.name,
+    accountType: (found as any).accountType,
+    detailType: found.detailType,
+    bankKind: found.bankKind,
+    accountCategory: (found as any).accountCategory,
+  });
+  if (cat === 'mobile_money') return 'Mobile Money';
+  if (cat === 'clearing') return 'Card';
+  if (cat === 'bank') return 'Bank Transfer';
+  return 'Cash';
 }
 
 export const PosModal: React.FC = () => {
@@ -176,13 +200,10 @@ export const PosModal: React.FC = () => {
           return fallback || 'cash';
         });
       }
-      if (data.depositAccounts.length > 0 && !depositAccountId) {
-        const cashAcct =
-          data.depositAccounts.find(a => a.code === '1050') ||
-          data.depositAccounts.find(a => a.code === '1010') ||
-          data.depositAccounts[0];
-        setDepositAccountId(String(cashAcct.id));
-      }
+      // Preserve valid user selection if it still exists; never silently auto-select an arbitrary account.
+      setDepositAccountId(prev =>
+        prev && data.depositAccounts.some(a => String(a.id) === prev) ? prev : ''
+      );
     } catch (err: any) {
       setError(err?.message || 'Unable to load POS catalog');
     } finally {
@@ -194,39 +215,20 @@ export const PosModal: React.FC = () => {
     if (isPosModalOpen) {
       setCompletedOrder(null);
       setConfirmVoidId(null);
+      setDepositAccountId('');
+      setSplitTenders([]);
       loadCatalog();
     }
   }, [isPosModalOpen]);
 
-  // Auto-select sensible default deposit account when tender mode switches
   useEffect(() => {
-    if (!catalog) return;
-    const accts = catalog.depositAccounts;
-    if (tenderMode === 'cash') {
-      const a =
-        accts.find(x => x.code === '1000' || x.bankKind === 'cash' || x.detailType === 'cash') ||
-        accts.find(x => x.code === '1050') ||
-        accts.find(x => x.code === '1010') ||
-        accts[0];
-      if (a) setDepositAccountId(String(a.id));
-    } else if (tenderMode === 'mobile_money') {
-      const a =
-        accts.find(x => x.bankKind === 'mobile_money' || x.detailType === 'mobile_money') ||
-        accts.find(x => x.code === '1030') ||
-        accts.find(x => x.code === '1010') ||
-        accts[0];
-      if (a) setDepositAccountId(String(a.id));
-    } else if (tenderMode === 'card') {
-      const a = accts.find(x => x.code === '1030') || accts.find(x => x.code === '1010') || accts[0];
-      if (a) setDepositAccountId(String(a.id));
-    } else if (tenderMode === 'bank_transfer') {
-      const a =
-        accts.find(x => x.code === '1010') ||
-        accts.find(x => x.bankKind === 'bank' || x.detailType === 'bank') ||
-        accts[0];
-      if (a) setDepositAccountId(String(a.id));
-    }
-  }, [tenderMode, catalog]);
+    if (!isPosModalOpen) return;
+    const onUpdated = () => {
+      void loadCatalog();
+    };
+    window.addEventListener(ACCOUNTING_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(ACCOUNTING_UPDATED_EVENT, onUpdated);
+  }, [isPosModalOpen]);
 
   // Live debounced POS preview calculation from backend
   useEffect(() => {
@@ -398,28 +400,18 @@ export const PosModal: React.FC = () => {
     setTenderMode('split');
     const half = Math.round((totalDue / 2) * 100) / 100;
     const rem = Math.round((totalDue - half) * 100) / 100;
-    const cashAcct =
-      catalog?.depositAccounts.find(a => a.code === '1000' || a.bankKind === 'cash' || a.detailType === 'cash')?.id ??
-      catalog?.depositAccounts.find(a => a.code === '1050')?.id ??
-      catalog?.depositAccounts[0]?.id ??
-      '';
-    const mobAcct =
-      catalog?.depositAccounts.find(a => a.bankKind === 'mobile_money' || a.detailType === 'mobile_money')?.id ??
-      catalog?.depositAccounts.find(a => a.code === '1030')?.id ??
-      catalog?.depositAccounts[0]?.id ??
-      '';
     setSplitTenders([
       {
         key: `st-${Date.now()}-1`,
         tenderMethod: 'Cash',
-        depositAccountId: String(cashAcct),
+        depositAccountId: '',
         amount: String(half),
         referenceNumber: '',
       },
       {
         key: `st-${Date.now()}-2`,
         tenderMethod: 'Mobile Money',
-        depositAccountId: String(mobAcct),
+        depositAccountId: '',
         amount: String(rem),
         referenceNumber: '',
       },
@@ -428,12 +420,29 @@ export const PosModal: React.FC = () => {
 
   const splitSum = splitTenders.reduce((s, t) => s + (Number(t.amount) || 0), 0);
   const splitRemaining = Math.round((totalDue - splitSum) * 100) / 100;
+  const hasValidPaymentSelection =
+    tenderMode === 'on_account'
+      ? true
+      : tenderMode === 'split'
+      ? splitTenders.length > 0 &&
+        splitTenders.every(t => (Number(t.amount) || 0) <= 0 || Boolean(t.depositAccountId))
+      : Boolean(depositAccountId);
 
   const handleCheckout = async () => {
     if (cart.length === 0) return;
-    if (tenderMode === 'split' && Math.abs(splitRemaining) > 0.01) {
-      triggerShortcutNotice('Split tender legs must equal the exact total due', 'warning');
+    if (tenderMode !== 'on_account' && tenderMode !== 'split' && !depositAccountId) {
+      triggerShortcutNotice('Select a Payment Method before completing the sale', 'warning');
       return;
+    }
+    if (tenderMode === 'split') {
+      if (splitTenders.some(t => (Number(t.amount) || 0) > 0 && !t.depositAccountId)) {
+        triggerShortcutNotice('Select a Payment Method for every split tender leg', 'warning');
+        return;
+      }
+      if (Math.abs(splitRemaining) > 0.01) {
+        triggerShortcutNotice('Split tender legs must equal the exact total due', 'warning');
+        return;
+      }
     }
     if (tenderMode === 'cash' && amountTendered && parsedTendered < totalDue) {
       triggerShortcutNotice('Cash tendered is less than total due', 'warning');
@@ -544,6 +553,8 @@ export const PosModal: React.FC = () => {
     setCart([]);
     setPromoCode('');
     setReferralCode('');
+    setDepositAccountId('');
+    setSplitTenders([]);
     setAmountTendered('');
     setPaymentRef('');
     setNotes('');
@@ -1747,18 +1758,22 @@ export const PosModal: React.FC = () => {
                 {tenderMode !== 'split' && tenderMode !== 'on_account' && (
                   <>
                     <div>
-                      <label className="app-label">Deposit to account</label>
+                      <label className="app-label" htmlFor="pos-payment-method">
+                        Payment Method <span className="text-rose-600">*</span>
+                      </label>
                       <FinancialAccountSelector
-                        accounts={catalog?.depositAccounts || []}
+                        id="pos-payment-method"
+                        ariaLabel="Payment Method"
                         value={depositAccountId}
                         onChange={setDepositAccountId}
+                        accounts={catalog?.depositAccounts}
+                        includeCategories={['cash', 'bank', 'mobile_money', 'clearing', 'undeposited']}
                         includeUndeposited
-                        showBalance={false}
+                        loading={loading && !catalog}
                         className="app-input"
-                        ariaLabel="Deposit to account"
+                        required
                       />
                     </div>
-
                     {tenderMode === 'cash' ? (
                       <>
                         <div>
@@ -1797,48 +1812,45 @@ export const PosModal: React.FC = () => {
 
                 {tenderMode === 'split' && (
                   <div className="space-y-2">
+                    <div className="text-2xs font-semibold text-slate-600 dark:text-slate-300">
+                      Split Payment Methods <span className="text-rose-600">*</span>
+                    </div>
                     {splitTenders.map((row, idx) => (
                       <div
                         key={row.key}
-                        className="grid grid-cols-1 items-center gap-1.5 min-[600px]:grid-cols-[96px_1fr_84px]"
+                        className="grid grid-cols-1 items-start gap-1.5 min-[600px]:grid-cols-[minmax(0,1fr)_96px_auto]"
                       >
-                        <select
-                          className="app-input"
-                          value={row.tenderMethod}
-                          onChange={e =>
+                        <FinancialAccountSelector
+                          ariaLabel={`Payment Method leg ${idx + 1}`}
+                          value={row.depositAccountId}
+                          onChange={acctId => {
+                            const nextMethod = deriveTenderMethodFromAccount(
+                              catalog?.depositAccounts,
+                              acctId
+                            );
                             setSplitTenders(prev =>
                               prev.map((r, i) =>
                                 i === idx
-                                  ? { ...r, tenderMethod: e.target.value as TenderMethodLabel }
+                                  ? {
+                                      ...r,
+                                      depositAccountId: acctId,
+                                      tenderMethod: nextMethod,
+                                    }
                                   : r
                               )
-                            )
-                          }
-                        >
-                          <option value="Cash">Cash</option>
-                          <option value="Mobile Money">Mobile Money</option>
-                          <option value="Card">Card</option>
-                          <option value="Bank Transfer">Bank</option>
-                        </select>
-                        <FinancialAccountSelector
-                          accounts={catalog?.depositAccounts || []}
-                          value={row.depositAccountId}
-                          onChange={val =>
-                            setSplitTenders(prev =>
-                              prev.map((r, i) =>
-                                i === idx ? { ...r, depositAccountId: val } : r
-                              )
-                            )
-                          }
+                            );
+                          }}
+                          accounts={catalog?.depositAccounts}
+                          includeCategories={['cash', 'bank', 'mobile_money', 'clearing', 'undeposited']}
                           includeUndeposited
-                          showBalance={false}
-                          className="app-input"
-                          ariaLabel={`Split tender ${idx + 1} account`}
+                          className="app-input text-xs"
+                          required
                         />
                         <input
                           type="number"
                           min="0"
                           step="0.01"
+                          aria-label={`Split amount leg ${idx + 1}`}
                           className="app-input app-input-mono text-right"
                           value={row.amount}
                           onChange={e =>
@@ -1847,6 +1859,18 @@ export const PosModal: React.FC = () => {
                             )
                           }
                         />
+                        {splitTenders.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSplitTenders(prev => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label={`Remove tender leg ${idx + 1}`}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     ))}
                     <div className="flex items-center justify-between text-2xs">
@@ -1858,7 +1882,7 @@ export const PosModal: React.FC = () => {
                             {
                               key: `st-${Date.now()}`,
                               tenderMethod: 'Card',
-                              depositAccountId: String(catalog?.depositAccounts[0]?.id || ''),
+                              depositAccountId: '',
                               amount: String(Math.max(0, splitRemaining)),
                               referenceNumber: '',
                             },
@@ -1937,7 +1961,7 @@ export const PosModal: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={submitting || cart.length === 0}
+                disabled={submitting || cart.length === 0 || !hasValidPaymentSelection}
                 onClick={handleCheckout}
                 className="btn modal-btn-primary"
               >

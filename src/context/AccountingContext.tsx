@@ -2081,7 +2081,33 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   };
 
   const updateCustomer = (id: string, updates: Partial<Customer>) => {
-    setCustomers(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
+    let nextDisplayName: string | undefined;
+    let prevDisplayName: string | undefined;
+    setCustomers(prev =>
+      prev.map(c => {
+        if (c.id !== id) return c;
+        prevDisplayName = c.companyName || c.name;
+        const nextCompany = updates.companyName !== undefined ? updates.companyName : c.companyName;
+        const nextName = updates.name !== undefined ? updates.name : c.name;
+        nextDisplayName = nextCompany || nextName;
+        return { ...c, ...updates };
+      })
+    );
+    const resolvedNext = (updates.companyName ?? updates.name ?? nextDisplayName)?.trim();
+    if (resolvedNext) {
+      setInvoices(prev => prev.map(inv => (inv.customerId === id ? { ...inv, customerName: resolvedNext } : inv)));
+      setEstimates(prev => prev.map(est => (est.customerId === id ? { ...est, customerName: resolvedNext } : est)));
+      setPaymentsReceived(prev => prev.map(pmt => (pmt.customerId === id ? { ...pmt, customerName: resolvedNext } : pmt)));
+      setQuickPrintJobs(prev =>
+        prev.map(job => {
+          if (job.customerId !== id) return job;
+          if (prevDisplayName && job.customerName.startsWith(`${prevDisplayName} — `)) {
+            return { ...job, customerName: `${resolvedNext}${job.customerName.slice(prevDisplayName.length)}` };
+          }
+          return { ...job, customerName: resolvedNext };
+        })
+      );
+    }
   };
 
   // 3. Vendors Management

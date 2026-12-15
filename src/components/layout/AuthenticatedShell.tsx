@@ -12,6 +12,7 @@ import {
   dispatchRecordDeepLink,
   parseWorkspaceLocation,
 } from '../../routing/workspaceRoutes';
+import { WORKSPACE_READY_EVENT } from '../../services/workspaceEvents';
 import { AppHeader } from './AppHeader';
 import { SidebarNavigator } from './SidebarNavigator';
 import { StatusBar } from './StatusBar';
@@ -580,16 +581,18 @@ const AppContent: React.FC = () => {
   } = useAccounting();
   const [routeHydrated, setRouteHydrated] = React.useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = React.useState(false);
-  const { isPhone, isDesktop } = useResponsiveHeader();
+  const { isDesktop } = useResponsiveHeader();
 
   useEffect(() => {
     setIsMobileNavOpen(false);
   }, [currentView]);
 
   useEffect(() => {
-    if (!isPhone) setIsMobileNavOpen(false);
-    if (isDesktop) setIsMobileDrawerOpen(false);
-  }, [isPhone, isDesktop, setIsMobileDrawerOpen]);
+    if (isDesktop) {
+      setIsMobileNavOpen(false);
+      setIsMobileDrawerOpen(false);
+    }
+  }, [isDesktop, setIsMobileDrawerOpen]);
 
   useEffect(() => {
     if (!activeCompany) return;
@@ -635,6 +638,17 @@ const AppContent: React.FC = () => {
       window.location.hash = nextHash;
     }
   }, [currentView, routeHydrated]);
+
+  // Entry-route splash signal for non-dashboard views: there is no dashboard
+  // load to wait for (DashboardView signals WORKSPACE_READY_EVENT itself on
+  // dashboard/workflow entries), so release the splash once the shell has
+  // rendered the entry view. Idempotent at the gate; later navigations are
+  // no-ops there.
+  useEffect(() => {
+    if (!routeHydrated) return;
+    if (currentView === 'dashboard' || currentView === 'workflow') return;
+    window.dispatchEvent(new Event(WORKSPACE_READY_EVENT));
+  }, [routeHydrated, currentView]);
 
   const currentRouteQuery = useMemo(() => {
     if (typeof window === 'undefined') return undefined;
@@ -806,7 +820,7 @@ const AppContent: React.FC = () => {
         <main
           id="main-workspace"
           tabIndex={-1}
-          className="app-canvas flex-1 min-w-0 overflow-y-auto overflow-x-hidden pb-4 min-[600px]:pb-0 focus:outline-none print:overflow-visible"
+          className="app-canvas flex-1 min-w-0 overflow-y-auto overflow-x-hidden pb-4 min-[1200px]:pb-0 focus:outline-none print:overflow-visible"
         >
           {!isOnline && (
             <div
@@ -873,7 +887,7 @@ const AppContent: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className={`animate-toast-enter no-print fixed right-3 left-3 bottom-[calc(4.35rem+env(safe-area-inset-bottom,0px))] z-50 flex items-center gap-3 rounded-xl border py-3 pr-2.5 pl-3.5 text-body font-medium shadow-pop backdrop-blur-md min-[600px]:left-auto min-[600px]:right-4 min-[600px]:bottom-11 min-[600px]:max-w-sm ${
+          className={`animate-toast-enter no-print fixed right-3 left-3 bottom-[calc(4.35rem+env(safe-area-inset-bottom,0px))] z-50 flex items-center gap-3 rounded-xl border py-3 pr-2.5 pl-3.5 text-body font-medium shadow-pop backdrop-blur-md min-[600px]:left-auto min-[600px]:right-4 min-[600px]:max-w-sm min-[1200px]:bottom-11 ${
             activeShortcutNotice.tone === 'error'
               ? 'border-rose-500/30 bg-rose-600 text-white'
               : activeShortcutNotice.tone === 'warning'

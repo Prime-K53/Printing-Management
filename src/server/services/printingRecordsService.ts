@@ -30,6 +30,7 @@ import {
   isImmutable,
   type PrintingContractStatus,
 } from './contractLifecycle.ts';
+import { resolveEligibleFinancialAccount } from './bankingService.ts';
 
 /**
  * Server-owned printing production records: prepaid school retainers and
@@ -326,18 +327,18 @@ export async function createPrintingContract(
     throw new AccountingError(400, 'totalAssessments must be between 2 and 5', 'INVALID_ASSESSMENT_COUNT');
   }
 
-  const depositBankAccountId = Number(input.depositBankAccountId);
-  if (!Number.isInteger(depositBankAccountId) || depositBankAccountId <= 0) {
-    throw new AccountingError(400, 'A deposit bank account is required', 'INVALID_BANK_ACCOUNT');
-  }
-
-  const bankCheck = await tx.query<{ id: number; account_type: string }>(
-    `SELECT id, account_type FROM accounts WHERE company_id = $1 AND id = $2 AND is_active = TRUE`,
-    [companyId, depositBankAccountId]
+  const resolvedDepositAcct = await resolveEligibleFinancialAccount(
+    tx,
+    companyId,
+    input.depositBankAccountId,
+    {
+      allowUndeposited: false,
+      allowCreditCard: false,
+      fieldLabel: 'Contract deposit account',
+      errorCode: 'INVALID_BANK_ACCOUNT',
+    }
   );
-  if (bankCheck.rows.length === 0 || bankCheck.rows[0].account_type !== 'Bank') {
-    throw new AccountingError(400, 'The deposit account must be an active Bank account', 'INVALID_BANK_ACCOUNT');
-  }
+  const depositBankAccountId = resolvedDepositAcct.id;
 
   const custCheck = await tx.query<{ id: number }>(
     `SELECT id FROM customers WHERE company_id = $1 AND id = $2`,
@@ -3511,15 +3512,18 @@ export async function renewPrintingContract(
   if (depositAmount <= 0n) {
     throw new AccountingError(400, 'A deposit amount greater than zero is required to renew', 'DEPOSIT_AMOUNT_REQUIRED');
   }
-  const depositBankAccountId = Number(input?.depositBankAccountId ?? row.deposit_bank_account_id);
-  const bankCheck = await tx.query<{ id: number }>(
-    `SELECT id FROM accounts
-      WHERE company_id = $1 AND id = $2 AND is_active = TRUE AND account_type = 'Bank'`,
-    [companyId, depositBankAccountId]
+  const resolvedRenewAcct = await resolveEligibleFinancialAccount(
+    tx,
+    companyId,
+    input?.depositBankAccountId ?? row.deposit_bank_account_id,
+    {
+      allowUndeposited: false,
+      allowCreditCard: false,
+      fieldLabel: 'Renewal deposit account',
+      errorCode: 'INVALID_BANK_ACCOUNT',
+    }
   );
-  if (bankCheck.rows.length === 0) {
-    throw new AccountingError(400, 'A valid deposit bank account is required', 'INVALID_BANK_ACCOUNT');
-  }
+  const depositBankAccountId = resolvedRenewAcct.id;
 
   const startDate = assertIsoDate(input?.startDate ?? row.start_date, 'startDate');
   const endDate = assertIsoDate(input?.endDate ?? row.end_date, 'endDate');
@@ -3580,15 +3584,13 @@ export async function topUpContract(
     throw new AccountingError(400, 'Top-up amount must be greater than zero', 'INVALID_AMOUNT');
   }
 
-  const bankAccountId = Number(input.bankAccountId);
-  const bankCheck = await tx.query<{ id: number }>(
-    `SELECT id FROM accounts
-      WHERE company_id = $1 AND id = $2 AND is_active = TRUE AND account_type = 'Bank'`,
-    [companyId, bankAccountId]
-  );
-  if (bankCheck.rows.length === 0) {
-    throw new AccountingError(400, 'A valid deposit bank account is required', 'INVALID_BANK_ACCOUNT');
-  }
+  const resolvedTopUpAcct = await resolveEligibleFinancialAccount(tx, companyId, input.bankAccountId, {
+    allowUndeposited: false,
+    allowCreditCard: false,
+    fieldLabel: 'Top-up deposit account',
+    errorCode: 'INVALID_BANK_ACCOUNT',
+  });
+  const bankAccountId = resolvedTopUpAcct.id;
 
   const depositDate = assertIsoDate(input.depositDate, 'depositDate');
 

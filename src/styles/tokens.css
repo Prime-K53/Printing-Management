@@ -125,6 +125,8 @@
 
 @media (max-width: 1199px) {
   :root {
+    --topbar-height: 52px;
+    --bottom-nav-height: 58px;
     --page-pad-x: 18px;
     --page-pad-y: 16px;
   }
@@ -132,8 +134,6 @@
 
 @media (max-width: 599px) {
   :root {
-    --topbar-height: 52px;
-    --bottom-nav-height: 58px;
     --page-pad-x: 12px;
     --page-pad-y: 12px;
     --page-gap: 12px;

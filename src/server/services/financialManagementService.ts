@@ -601,6 +601,7 @@ export async function getFinancialAnalyticsDashboard(
     topVendors,
     ledgerCheckRes,
     pipelineRes,
+    unpaidInvoicesRes,
   ] = await Promise.all([
     getProfitAndLoss(tx, companyId, { startDate: yearStart, endDate: rangeEnd }),
     getArAgingReport(tx, companyId, agingAsOf),
@@ -660,6 +661,24 @@ export async function getFinancialAnalyticsDashboard(
              AND COALESCE(delivered_at::DATE, dispatch_date) <= $3::DATE) AS delivered`,
       [companyId, yearStart, rangeEnd]
     ).catch(() => ({ rows: [{ quoted: 0, in_production: 0, delivered: 0 }] })),
+    tx.query<{
+      unpaid_count: number;
+      overdue_count: number;
+      unpaid_total: string;
+      overdue_total: string;
+    }>(
+      `SELECT
+         COUNT(*)::int AS unpaid_count,
+         COUNT(*) FILTER (WHERE status = 'overdue' OR due_date < $2::DATE)::int AS overdue_count,
+         COALESCE(SUM(balance_due), 0)::NUMERIC(19,4)::text AS unpaid_total,
+         COALESCE(SUM(balance_due) FILTER (WHERE status = 'overdue' OR due_date < $2::DATE), 0)::NUMERIC(19,4)::text AS overdue_total
+       FROM invoices
+       WHERE company_id = $1
+         AND is_sales_receipt = FALSE
+         AND status NOT IN ('paid', 'voided', 'cancelled', 'written_off')
+         AND balance_due > 0`,
+      [companyId, today]
+    ),
   ]);
 
   let bankCash4 = 0n;
@@ -708,6 +727,12 @@ export async function getFinancialAnalyticsDashboard(
   const ledgerBalanced = glDiff4 === 0n;
 
   const pipeRow = pipelineRes.rows[0] ?? { quoted: 0, in_production: 0, delivered: 0 };
+  const unpaidInvRow = unpaidInvoicesRes.rows[0] ?? {
+    unpaid_count: 0,
+    overdue_count: 0,
+    unpaid_total: '0',
+    overdue_total: '0',
+  };
 
   return {
     asOfDate: agingAsOf,
@@ -734,6 +759,10 @@ export async function getFinancialAnalyticsDashboard(
       netLiquidCash: toMoneyNumber(bankCash4 - ccLiability4),
       totalArOutstanding: arAging.totals.total,
       totalApOutstanding: apAging.totals.total,
+      unpaidInvoicesTotal: toMoneyNumber(parseDecimal4(unpaidInvRow.unpaid_total)),
+      unpaidInvoicesCount: Number(unpaidInvRow.unpaid_count || 0),
+      overdueInvoicesCount: Number(unpaidInvRow.overdue_count || 0),
+      overdueInvoicesTotal: toMoneyNumber(parseDecimal4(unpaidInvRow.overdue_total)),
     },
     cashAccounts: cashAccountList,
     arAgingTotals: arAging.totals,

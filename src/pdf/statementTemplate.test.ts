@@ -231,7 +231,7 @@ describe('Account Statement PDF — Short, Long, Mono & Security Verification', 
     expect(compactDefaultVsMissing).toBeTruthy();
   });
 
-  it('renders the compact security footer with Issued by (company name only), Reference, Fingerprint, and compact vector QR on 1 page', async () => {
+  it('renders the redesigned compact security footer in both Sealed and Not sealed yet states with vector QR on 1 page', async () => {
     const extractPdfText = (buf: Buffer): string => {
       const str = buf.toString('latin1');
       const streamRe = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
@@ -254,6 +254,7 @@ describe('Account Statement PDF — Short, Long, Mono & Security Verification', 
         number: 'STMT-1',
         statementNumber: 'STMT-1',
         date: '2026-12-11',
+        sealedAt: '2026-12-14T09:42:00Z',
         startDate: '2026-12-01',
         endDate: '2026-12-11',
         customerName: 'St. John Secondary School',
@@ -263,9 +264,9 @@ describe('Account Statement PDF — Short, Long, Mono & Security Verification', 
         totalCredit: 20000,
         closingBalance: 30000,
         finalBalance: 30000,
-        documentHash: 'b812b4b55c28a1d3e9f40123456789abcdef0123456789abcdef0123456789ab',
+        documentHash: '7f3a91c2b55c28a1d3e9f40123456789abcdef0123456789abcdef01234542bd',
         verificationToken: 'tok_footer_verify_01',
-        verificationUrl: 'https://primepress.mw/verify?doc=ACCOUNT_STATEMENT&num=STMT-1&tok=tok_footer_verify_01',
+        verificationUrl: 'https://verify.primeprinting.mw?doc=ACCOUNT_STATEMENT&num=STMT-1&tok=tok_footer_verify_01',
         transactions: [
           {
             date: '2026-12-05',
@@ -291,7 +292,7 @@ describe('Account Statement PDF — Short, Long, Mono & Security Verification', 
     const buf = await renderPdfToBuffer(
       React.createElement(StatementSummaryTemplate, {
         data: secured,
-        configOverride: { ...COMPANY_CONFIG, companyName: longCompany, website: 'https://primepress.mw' },
+        configOverride: { ...COMPANY_CONFIG, companyName: longCompany, website: 'https://primeprinting.mw' },
       })
     );
     expect(buf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
@@ -323,29 +324,47 @@ describe('Account Statement PDF — Short, Long, Mono & Security Verification', 
       return false;
     };
 
-    const footerTree = VerificationFooterBox({
+    const sealedTree = VerificationFooterBox({
       variant: 'compact',
       companyName: longCompany,
-      companyWebsite: 'https://primepress.mw',
-      documentNumber: 'STMT-1',
-      documentHash: 'b812b4b55c28a1d3e9f40123456789abcdef0123456789abcdef0123456789ab',
-      qrPayload: 'https://primepress.mw/verify?doc=ACCOUNT_STATEMENT&num=STMT-1&tok=tok_footer_verify_01',
-      verificationUrl: 'https://primepress.mw/verify?doc=ACCOUNT_STATEMENT&num=STMT-1&tok=tok_footer_verify_01',
+      companyWebsite: 'https://primeprinting.mw',
+      documentNumber: 'DN-1001',
+      documentHash: '7f3a91c2b55c28a1d3e9f40123456789abcdef0123456789abcdef01234542bd',
+      sealedAt: '2026-12-14T09:42:00Z',
+      qrPayload: 'https://verify.primeprinting.mw?doc=DELIVERY_NOTE&num=DN-1001&tok=tok_footer_verify_01',
+      verificationUrl: 'https://verify.primeprinting.mw?doc=DELIVERY_NOTE&num=DN-1001&tok=tok_footer_verify_01',
     });
 
-    const texts = collectTreeText(footerTree);
-    expect(texts).toContain('Digitally verified');
-    expect(texts).toContain('Valid without a handwritten signature');
-    expect(texts).toContain('Reference');
-    expect(texts).toContain('STMT-1');
-    expect(texts).toContain('Issued by');
-    expect(texts).toContain(longCompany);
-    expect(texts).not.toContain('Issued');
-    expect(texts).not.toContain('11 Dec 2026');
-    expect(texts).toContain('Fingerprint');
-    expect(texts).toContain('Scan to verify');
-    expect(texts).toContain('primepress.mw/verify');
-    expect(hasSvgVectorQr(footerTree)).toBe(true);
+    const sealedTexts = collectTreeText(sealedTree);
+    expect(sealedTexts).toContain('Digitally verified');
+    expect(sealedTexts).toContain('DN-1001');
+    expect(sealedTexts).toContain(longCompany);
+    expect(sealedTexts).toContain('7F3A 91C2 … 42BD');
+    expect(sealedTexts).toContain('14 Dec 2026 09:42');
+    expect(sealedTexts.join('')).toContain('. Valid without a signature.');
+    expect(sealedTexts).toContain('verify.primeprinting.mw');
+    expect(sealedTexts.some((t) => /^[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{4}$/.test(t))).toBe(true);
+    expect(hasSvgVectorQr(sealedTree)).toBe(true);
+
+    const unsealedTree = VerificationFooterBox({
+      variant: 'compact',
+      companyName: longCompany,
+      companyWebsite: 'https://verify.primeprinting.mw',
+      documentNumber: 'DN-1002',
+      documentHash: '',
+      unverifiableDraft: true,
+    });
+
+    const unsealedTexts = collectTreeText(unsealedTree);
+    expect(unsealedTexts).toContain('Not sealed yet');
+    expect(unsealedTexts).toContain('DN-1002');
+    expect(unsealedTexts).toContain(longCompany);
+    expect(unsealedTexts).toContain('No fingerprint recorded. Seal before printing.');
+    expect(unsealedTexts).toContain('verify.primeprinting.mw');
+    expect(unsealedTexts).toContain('---- ---- ----');
+    expect(unsealedTexts).toContain('Seal to');
+    expect(unsealedTexts).toContain('get QR');
+    expect(hasSvgVectorQr(unsealedTree)).toBe(false);
 
     const findFontSizeForText = (node: any, target: string): number | null => {
       if (!node || typeof node !== 'object') return null;
@@ -367,8 +386,8 @@ describe('Account Statement PDF — Short, Long, Mono & Security Verification', 
       return null;
     };
 
-    expect(findFontSizeForText(footerTree, 'Issued by')).toBeGreaterThanOrEqual(7.4);
-    expect(findFontSizeForText(footerTree, longCompany)).toBeGreaterThanOrEqual(8.4);
-    expect(findFontSizeForText(footerTree, 'Digitally verified')).toBeGreaterThanOrEqual(8.2);
+    expect(findFontSizeForText(sealedTree, longCompany)).toBeGreaterThanOrEqual(8.2);
+    expect(findFontSizeForText(sealedTree, 'Digitally verified')).toBeGreaterThanOrEqual(7.8);
+    expect(findFontSizeForText(unsealedTree, 'Not sealed yet')).toBeGreaterThanOrEqual(7.8);
   });
 });

@@ -43,7 +43,7 @@ interface MobileNavigationOverlayProps {
 }
 
 /**
- * Full-screen searchable mobile navigation directory (< 600px).
+ * Full-screen searchable mobile & tablet navigation directory (< 1200px).
  * Exposes all authorized hubs, modules, pinned shortcuts, quick actions,
  * fiscal year context, and global record search without hiding features.
  */
@@ -218,7 +218,7 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
       role="dialog"
       aria-modal="true"
       aria-label="All workspaces and modules"
-      className="mobile-nav-overlay no-print min-[600px]:hidden"
+      className="mobile-nav-overlay no-print min-[1200px]:hidden"
     >
       <div className="mobile-nav-overlay-header">
         <div className="min-w-0">
@@ -479,6 +479,83 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
                     </div>
                   );
                 })}
+              </div>
+            </section>
+
+            <section aria-label="Account and preferences" className="mobile-nav-section">
+              <div className="mobile-nav-section-heading">Account &amp; Preferences</div>
+              <div className="mobile-nav-account-card">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold text-[var(--text)]">
+                      {user?.displayName || user?.username || 'Signed-in user'}
+                    </div>
+                    <div className="truncate text-xs opacity-70">
+                      {activeCompany?.name || companyProfile.name || 'Prime Printing'}
+                      {activeCompany?.role ? ` · ${activeCompany.role}` : ''}
+                    </div>
+                  </div>
+                </div>
+                <div className="mobile-nav-account-actions">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextTheme = companyProfile.theme === 'dark' ? 'light' : 'dark';
+                      updateCompanyProfile({ theme: nextTheme });
+                      void settingsApi.updateSection('appearance', { theme: nextTheme }).catch(() => {});
+                    }}
+                    className="mobile-nav-pill-btn"
+                  >
+                    {companyProfile.theme === 'dark' ? (
+                      <Sun className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Moon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="truncate">
+                      {companyProfile.theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('settings')}
+                    className="mobile-nav-pill-btn"
+                  >
+                    <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Settings</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('access-control')}
+                    className="mobile-nav-pill-btn"
+                  >
+                    <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Permissions</span>
+                  </button>
+                  {!appInstalled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        void requestInstall();
+                      }}
+                      className="mobile-nav-pill-btn"
+                    >
+                      <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">Install App</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      void logout();
+                    }}
+                    className="mobile-nav-pill-btn text-rose-600 dark:text-rose-400"
+                  >
+                    <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Sign Out</span>
+                  </button>
+                </div>
               </div>
             </section>
           </>

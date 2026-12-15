@@ -90,9 +90,6 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
     'Hi {{customerName}}, {{companyName}} would love to serve your next print order. Present {{promoCode}} at checkout!'
   );
 
-  const paymentAccounts = accounts.filter(
-    a => a.type === 'Bank' || a.type === 'OtherCurrentAsset'
-  );
   const expenseAccounts = accounts.filter(a => a.type === 'Expense');
 
   const loadWorkspace = async () => {
@@ -120,10 +117,6 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
   }, []);
 
   useEffect(() => {
-    if (!campPayAccountId && paymentAccounts.length > 0) {
-      const preferred = paymentAccounts.find(a => a.code === '1010') || paymentAccounts[0];
-      setCampPayAccountId(preferred.id);
-    }
     if (!campExpenseAccountId && expenseAccounts.length > 0) {
       const preferredExp = expenseAccounts.find(a => a.code === '6450') || expenseAccounts[0];
       setCampExpenseAccountId(preferredExp.id);
@@ -219,9 +212,13 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
       triggerShortcutNotice('Campaign name and message body are required', 'warning');
       return;
     }
+    const spendVal = Number(campSpend) || 0;
+    if (spendVal > 0 && !campPayAccountId) {
+      triggerShortcutNotice('Select a Payment Method for campaign GL spend', 'warning');
+      return;
+    }
     setBusyKey('dispatch-camp');
     try {
-      const spendVal = Number(campSpend) || 0;
       const created = await smartOpsApi.createCampaign({
         name: campName.trim(),
         channel: 'whatsapp',
@@ -237,6 +234,7 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
       });
       setCampName('');
       setCampSpend('0');
+      setCampPayAccountId('');
       triggerShortcutNotice(
         `Bulk campaign dispatched to ${created.recipientCount} customers${
           spendVal > 0 ? ' & posted to GL Marketing Expense' : ''
@@ -695,15 +693,16 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
                       ))}
                     </select>
                   </FormField>
-                  <FormField label="Paid From Cash / Bank / Mobile Money">
+                  <FormField label="Payment Method" required>
                     <FinancialAccountSelector
-                      accounts={paymentAccounts}
+                      id="camp-payment-method"
                       value={campPayAccountId}
                       onChange={setCampPayAccountId}
                       includeCreditCard
                       includeUndeposited
                       className="app-input"
-                      ariaLabel="Paid From Account"
+                      ariaLabel="Payment Method"
+                      required
                     />
                   </FormField>
                 </div>
