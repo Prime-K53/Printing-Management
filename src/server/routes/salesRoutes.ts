@@ -8,17 +8,28 @@ import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { getInvoiceWorkspace } from '../services/invoiceDetailService.ts';
 import { getReceiptWorkspace, getSalesOrderWorkspace } from '../services/documentWorkspaceService.ts';
 import { getCreditMemoWorkspace, getWorkOrderWorkspace } from '../services/extendedDocumentWorkspaceService.ts';
-import { parseDecimal6, checkRouteIdempotency, saveRouteIdempotency } from '../services/commercialHelpers.ts';
+import { parseDecimal6, parsePaginationParams, checkRouteIdempotency, saveRouteIdempotency } from '../services/commercialHelpers.ts';
 import { computeDocumentDiscountsAndTotals } from '../services/discountMath.ts';
 import { getCustomerReferralEligibility } from '../services/invoiceReferralService.ts';
 import { parseDecimal4 } from '../lib/decimal.ts';
+import { notifyTenantScheduler } from '../scheduler.ts';
 import type { Transaction } from '@electric-sql/pglite';
 import {
   consumeApprovalRequest,
   evaluateApprovalGate,
   sumLineAmounts4,
 } from '../services/approvalService.ts';
-import { cancelSalesOrder, completeAndInvoiceSalesOrder, confirmSalesOrder, getSalesOrderById, listFulfillmentInvoiceCandidates, listSalesOrders, setSalesOrderLinePreDeliveryAllowed } from '../services/salesOrderService.ts';
+import {
+  cancelSalesOrder,
+  cancelSalesOrderWithCreditAndReturn,
+  completeAndInvoiceSalesOrder,
+  confirmSalesOrder,
+  getSalesOrderById,
+  listFulfillmentInvoiceCandidates,
+  listSalesOrders,
+  listSalesOrdersPaginated,
+  setSalesOrderLinePreDeliveryAllowed,
+} from '../services/salesOrderService.ts';
 import { completeWorkOrderFinishedGoods, listWorkOrders, updateWorkOrderStatus } from '../services/workOrderService.ts';
 import {
   applyCreditMemoToInvoice,
@@ -33,6 +44,7 @@ import {
   createInvoiceOrSalesReceipt,
   createRecurringInvoice,
   createResellerPermit,
+  deleteRecurringInvoice,
   dispatchInvoiceReminder,
   processDueReminders,
   createReminderRule,
@@ -40,22 +52,31 @@ import {
   generateCustomerStatement,
   getArAgingReport,
   getCustomerCreditProfile,
+  getInvoiceById,
+  getInvoiceDefaults,
   listCommunicationsAndReminders,
   listCreditMemos,
   listCustomerStatements,
   listCustomers,
+  listCustomersPaginated,
   listEstimates,
   listInvoices,
+  listInvoicesPaginated,
   listPayments,
   listPaymentTerms,
+  listRecurringInvoiceRuns,
   listRecurringInvoices,
   listResellerPermits,
   listUnappliedPayments,
+  pauseRecurringInvoice,
   recordCustomerPayment,
   rejectEstimate,
+  resumeRecurringInvoice,
+  reverseCreditMemoApplication,
   runDueRecurringInvoices,
   sendCustomerStatement,
   updateCustomer,
+  updateRecurringInvoice,
   voidCreditMemo,
   voidCustomerPayment,
   voidInvoice,
@@ -86,7 +107,14 @@ function handleSalesError(res: Response, err: unknown): Response {
     return res.status(err.statusCode).json({ error: err.message, code: err.code });
   }
   const pgCode = (err as any)?.code;
+  const constraint = String((err as any)?.constraint || '');
   const msg = (err as any)?.message || 'Sales operation failed';
+  if (pgCode === '23505' && (constraint === 'uq_payment_alloc_pair' || msg.includes('uq_payment_alloc_pair'))) {
+    return res.status(409).json({
+      error: 'An allocation already exists for this payment and invoice',
+      code: 'ALLOCATION_ALREADY_EXISTS_FOR_INVOICE',
+    });
+  }
   if (pgCode === '23505' || pgCode === '23514' || pgCode === '23001') {
     return res.status(409).json({ error: msg, code: pgCode });
   }
@@ -133,6 +161,23 @@ export function createSalesRouter(db: ServerDatabase): Router {
   // Customers & Reseller Permits
   router.get('/customers', requirePermission('customers:read'), async (req: Request, res: Response) => {
     try {
+      const pagination = parsePaginationParams(req.query as Record<string, any>);
+      const includeInactive = req.query.includeInactive === 'true' || req.query.includeInactive === '1';
+      const status = req.query.status ? String(req.query.status) : undefined;
+      if (pagination.enabled || pagination.search || status || includeInactive) {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          listCustomersPaginated(tx, req.auth!.companyId, {
+            includeInactive,
+            status,
+            pagination,
+          })
+        );
+        return res.json({
+          companyId: req.auth!.companyId,
+          customers: result.customers,
+          pagination: result.pagination,
+        });
+      }
       const customers = await db.withCompanyDb(req.auth!.companyId, tx => listCustomers(tx, req.auth!.companyId));
       return res.json({ companyId: req.auth!.companyId, customers });
     } catch (err) {
@@ -426,17 +471,51 @@ export function createSalesRouter(db: ServerDatabase): Router {
   });
 
   // Invoices & Sales Receipts
+  router.get('/invoices/defaults', requirePermission('invoices:read'), async (req: Request, res: Response) => {
+    try {
+      const rawCustomerId = req.query.customerId;
+      const customerId = rawCustomerId !== undefined && String(rawCustomerId).trim() !== ''
+        ? Number(rawCustomerId)
+        : undefined;
+      if (customerId !== undefined && (!Number.isInteger(customerId) || customerId <= 0)) {
+        return res.status(400).json({ error: 'Invalid customerId' });
+      }
+      const defaults = await db.withCompanyDb(req.auth!.companyId, tx =>
+        getInvoiceDefaults(tx, req.auth!.companyId, customerId)
+      );
+      return res.json({ defaults });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
   router.get('/invoices', requirePermission('invoices:read'), async (req: Request, res: Response) => {
     try {
       const customerId = req.query.customerId ? Number(req.query.customerId) : undefined;
       const startDate = req.query.startDate ? String(req.query.startDate) : undefined;
       const endDate = req.query.endDate ? String(req.query.endDate) : undefined;
+      const status = req.query.status ? String(req.query.status) : undefined;
       const isSalesReceipt =
         req.query.isSalesReceipt === 'true'
           ? true
           : req.query.includeSalesReceipts === 'false' || req.query.isSalesReceipt === 'false'
           ? false
           : undefined;
+      const pagination = parsePaginationParams(req.query as Record<string, any>);
+      if (pagination.enabled || pagination.search || status) {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          listInvoicesPaginated(tx, req.auth!.companyId, {
+            customerId,
+            status,
+            isSalesReceipt,
+            startDate,
+            endDate,
+            pagination,
+          })
+        );
+        const invoices = result.invoices.map(inv => ({ ...inv, invoice_number: inv.invoiceNumber }));
+        return res.json({ companyId: req.auth!.companyId, invoices, pagination: result.pagination });
+      }
       const raw = await db.withCompanyDb(req.auth!.companyId, tx =>
         listInvoices(tx, req.auth!.companyId, { customerId, isSalesReceipt, startDate, endDate })
       );
@@ -483,11 +562,9 @@ export function createSalesRouter(db: ServerDatabase): Router {
       if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
         return res.status(400).json({ error: 'Invalid invoice id' });
       }
-      const list = await db.withCompanyDb(req.auth!.companyId, tx =>
-        listInvoices(tx, req.auth!.companyId)
+      const found = await db.withCompanyDb(req.auth!.companyId, tx =>
+        getInvoiceById(tx, req.auth!.companyId, invoiceId)
       );
-      const found = list.find(i => i.id === invoiceId);
-      if (!found) return res.status(404).json({ error: 'Invoice not found in active company' });
       return res.json({ invoice: { ...found, invoice_number: found.invoiceNumber } });
     } catch (err) {
       return handleSalesError(res, err);
@@ -915,6 +992,24 @@ export function createSalesRouter(db: ServerDatabase): Router {
     }
   });
 
+  router.post('/credit-memos/:id/reverse-application', requirePermission('invoices:write'), async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid credit memo id' });
+      const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+        reverseCreditMemoApplication(tx, req.auth!.companyId, toActor(req), id, {
+          applicationId: req.body?.applicationId ? Number(req.body.applicationId) : undefined,
+          invoiceId: req.body?.invoiceId ? Number(req.body.invoiceId) : undefined,
+          amount: req.body?.amount,
+          reason: req.body?.reason,
+        })
+      );
+      return res.json(result);
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
   router.post('/credit-memos/:id/void', requirePermission('invoices:write'), async (req: Request, res: Response) => {
     try {
       const id = Number(req.params.id);
@@ -1002,7 +1097,78 @@ export function createSalesRouter(db: ServerDatabase): Router {
       const recurringInvoice = await db.withCompanyDb(req.auth!.companyId, tx =>
         createRecurringInvoice(tx, req.auth!.companyId, toActor(req), req.body || {})
       );
+      notifyTenantScheduler(req.auth!.companyId);
       return res.status(201).json({ recurringInvoice });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  router.patch('/recurring-invoices/:id', requirePermission('invoices:write'), async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid recurring invoice id' });
+      const recurringInvoice = await db.withCompanyDb(req.auth!.companyId, tx =>
+        updateRecurringInvoice(tx, req.auth!.companyId, toActor(req), id, req.body || {})
+      );
+      notifyTenantScheduler(req.auth!.companyId);
+      return res.json({ recurringInvoice });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  router.post('/recurring-invoices/:id/pause', requirePermission('invoices:write'), async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid recurring invoice id' });
+      const recurringInvoice = await db.withCompanyDb(req.auth!.companyId, tx =>
+        pauseRecurringInvoice(tx, req.auth!.companyId, toActor(req), id, req.body?.reason)
+      );
+      notifyTenantScheduler(req.auth!.companyId);
+      return res.json({ recurringInvoice });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  router.post('/recurring-invoices/:id/resume', requirePermission('invoices:write'), async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid recurring invoice id' });
+      const recurringInvoice = await db.withCompanyDb(req.auth!.companyId, tx =>
+        resumeRecurringInvoice(tx, req.auth!.companyId, toActor(req), id, req.body?.nextRunDate)
+      );
+      notifyTenantScheduler(req.auth!.companyId);
+      return res.json({ recurringInvoice });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  router.delete('/recurring-invoices/:id', requirePermission('invoices:write'), async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid recurring invoice id' });
+      const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+        deleteRecurringInvoice(tx, req.auth!.companyId, toActor(req), id)
+      );
+      notifyTenantScheduler(req.auth!.companyId);
+      return res.json(result);
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  router.get('/recurring-invoices/:id/runs', requirePermission('invoices:read'), async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid recurring invoice id' });
+      const limit = Number(req.query.limit) || 50;
+      const runs = await db.withCompanyDb(req.auth!.companyId, tx =>
+        listRecurringInvoiceRuns(tx, req.auth!.companyId, id, limit)
+      );
+      return res.json({ runs });
     } catch (err) {
       return handleSalesError(res, err);
     }
@@ -1013,6 +1179,7 @@ export function createSalesRouter(db: ServerDatabase): Router {
       const result = await db.withCompanyDb(req.auth!.companyId, tx =>
         runDueRecurringInvoices(tx, req.auth!.companyId, toActor(req), req.body?.asOfDate)
       );
+      notifyTenantScheduler(req.auth!.companyId);
       return res.json(result);
     } catch (err) {
       return handleSalesError(res, err);
@@ -1123,6 +1290,15 @@ export function createSalesRouter(db: ServerDatabase): Router {
 
   router.get('/sales-orders', requirePermission('estimates:read'), async (req: Request, res: Response) => {
     try {
+      const pagination = parsePaginationParams(req.query as Record<string, any>);
+      const status = req.query.status ? String(req.query.status) : undefined;
+      const customerId = req.query.customerId ? Number(req.query.customerId) : undefined;
+      if (pagination.enabled || pagination.search || status || customerId) {
+        const result = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
+          listSalesOrdersPaginated(tx, req.auth!.companyId, { status, customerId, pagination })
+        );
+        return res.json({ salesOrders: result.salesOrders, pagination: result.pagination });
+      }
       const salesOrders = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) => listSalesOrders(tx, req.auth!.companyId));
       return res.json({ salesOrders });
     } catch (err) { return handleSalesError(res, err); }
@@ -1184,6 +1360,20 @@ export function createSalesRouter(db: ServerDatabase): Router {
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid sales order id' });
       const result = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
         cancelSalesOrder(tx, req.auth!.companyId, toActor(req), id, req.body?.reason || null)
+      );
+      return res.json(result);
+    } catch (err) { return handleSalesError(res, err); }
+  });
+
+  router.post('/sales-orders/:id/cancel-with-credit', requirePermission('invoices:write'), async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid sales order id' });
+      const result = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
+        cancelSalesOrderWithCreditAndReturn(tx, req.auth!.companyId, toActor(req), id, {
+          reason: req.body?.reason || null,
+          restockReturnedGoods: req.body?.restockReturnedGoods,
+        })
       );
       return res.json(result);
     } catch (err) { return handleSalesError(res, err); }

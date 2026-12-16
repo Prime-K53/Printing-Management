@@ -13,6 +13,7 @@ import {
   addDaysToIso,
   advanceRecurringDate,
   assertIsoDate,
+  buildPaginationMeta,
   checkRouteIdempotency,
   computeTax4,
   convertForeign4ToBase4,
@@ -21,6 +22,8 @@ import {
   generateNextDocNumber,
   getCustomerCreditExposure,
   multiplyQty6ByRate4,
+  type PaginationMeta,
+  type PaginationParams,
   parseDecimal6,
   recalculateCustomerBalance,
   resolveCommercialContext,
@@ -93,68 +96,8 @@ export async function listPaymentTerms(tx: Transaction, companyId: number) {
   }));
 }
 
-export async function listCustomers(tx: Transaction, companyId: number, includeInactive = false) {
-  const res = await tx.query<{
-    id: number;
-    parent_customer_id: number | null;
-    school_parent_customer_id: number | null;
-    account_role: string | null;
-    department_code: string | null;
-    parent_school_name: string | null;
-    parent_billing_address: string | null;
-    parent_phone: string | null;
-    customer_type: string;
-    name: string;
-    company_name: string;
-    email: string | null;
-    phone: string | null;
-    billing_address: string | null;
-    shipping_address: string | null;
-    payment_term_id: number | null;
-    terms_label: string;
-    credit_limit: string | null;
-    balance: string;
-    is_tax_exempt: boolean;
-    notes: string | null;
-    is_active: boolean;
-    customer_code: string | null;
-    customer_status: string;
-    currency_code: string;
-    opening_balance_invoice_id: number | null;
-    tax_exemption_valid: boolean;
-    tax_exemption_expiry: string | null;
-    date_joined: string | null;
-    referred_by_customer_id: number | null;
-    referred_by_name: string | null;
-  }>(
-    `SELECT c.id, c.parent_customer_id, c.school_parent_customer_id, c.account_role, c.department_code,
-            p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
-            c.customer_type, c.name, c.company_name, c.email, c.phone,
-            c.billing_address, c.shipping_address, c.payment_term_id, c.terms_label,
-            c.credit_limit::text, c.balance::text, c.is_tax_exempt, c.notes, c.is_active,
-            c.customer_code, c.customer_status, c.currency_code, c.opening_balance_invoice_id,
-            COALESCE(c.date_joined, c.created_at::date)::text AS date_joined,
-            c.referred_by_customer_id,
-            ref.company_name AS referred_by_name,
-            EXISTS (
-              SELECT 1 FROM reseller_permits rp
-               WHERE rp.company_id = c.company_id AND rp.customer_id = c.id
-                 AND rp.is_active = TRUE
-                 AND (rp.expires_at IS NULL OR rp.expires_at >= CURRENT_DATE)
-            ) AS tax_exemption_valid,
-            (
-              SELECT MIN(rp.expires_at)::text FROM reseller_permits rp
-               WHERE rp.company_id = c.company_id AND rp.customer_id = c.id
-                 AND rp.is_active = TRUE AND rp.expires_at >= CURRENT_DATE
-            ) AS tax_exemption_expiry
-       FROM customers c
-       LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
-       LEFT JOIN customers ref ON ref.company_id = c.company_id AND ref.id = c.referred_by_customer_id
-      WHERE c.company_id = $1 ${includeInactive ? '' : 'AND c.is_active = TRUE'}
-      ORDER BY LOWER(c.company_name) ASC, c.id ASC`,
-    [companyId]
-  );
-  return res.rows.map(r => ({
+function mapCustomerRow(r: any) {
+  return {
     id: Number(r.id),
     parentCustomerId: r.parent_customer_id !== null ? Number(r.parent_customer_id) : null,
     schoolParentCustomerId: r.school_parent_customer_id !== null ? Number(r.school_parent_customer_id) : null,
@@ -188,7 +131,109 @@ export async function listCustomers(tx: Transaction, companyId: number, includeI
     dateJoined: r.date_joined || null,
     referredByCustomerId: r.referred_by_customer_id !== null ? Number(r.referred_by_customer_id) : null,
     referredByName: r.referred_by_name || null,
-  }));
+  };
+}
+
+const CUSTOMER_SELECT_SQL = `SELECT c.id, c.parent_customer_id, c.school_parent_customer_id, c.account_role, c.department_code,
+            p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
+            c.customer_type, c.name, c.company_name, c.email, c.phone,
+            c.billing_address, c.shipping_address, c.payment_term_id, c.terms_label,
+            c.credit_limit::text, c.balance::text, c.is_tax_exempt, c.notes, c.is_active,
+            c.customer_code, c.customer_status, c.currency_code, c.opening_balance_invoice_id,
+            COALESCE(c.date_joined, c.created_at::date)::text AS date_joined,
+            c.referred_by_customer_id,
+            ref.company_name AS referred_by_name,
+            EXISTS (
+              SELECT 1 FROM reseller_permits rp
+               WHERE rp.company_id = c.company_id AND rp.customer_id = c.id
+                 AND rp.is_active = TRUE
+                 AND (rp.expires_at IS NULL OR rp.expires_at >= CURRENT_DATE)
+            ) AS tax_exemption_valid,
+            (
+              SELECT MIN(rp.expires_at)::text FROM reseller_permits rp
+               WHERE rp.company_id = c.company_id AND rp.customer_id = c.id
+                 AND rp.is_active = TRUE AND rp.expires_at >= CURRENT_DATE
+            ) AS tax_exemption_expiry
+       FROM customers c
+       LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+       LEFT JOIN customers ref ON ref.company_id = c.company_id AND ref.id = c.referred_by_customer_id`;
+
+export async function getCustomerById(tx: Transaction, companyId: number, customerId: number) {
+  const res = await tx.query<any>(
+    `${CUSTOMER_SELECT_SQL} WHERE c.company_id = $1 AND c.id = $2 LIMIT 1`,
+    [companyId, customerId]
+  );
+  if (res.rows.length === 0) throw new AccountingError(404, 'Customer not found', 'CUSTOMER_NOT_FOUND');
+  return mapCustomerRow(res.rows[0]);
+}
+
+export async function listCustomers(tx: Transaction, companyId: number, includeInactive = false) {
+  const res = await tx.query<any>(
+    `${CUSTOMER_SELECT_SQL}
+      WHERE c.company_id = $1 ${includeInactive ? '' : 'AND c.is_active = TRUE'}
+      ORDER BY LOWER(c.company_name) ASC, c.id ASC`,
+    [companyId]
+  );
+  return res.rows.map(mapCustomerRow);
+}
+
+export async function listCustomersPaginated(
+  tx: Transaction,
+  companyId: number,
+  options: {
+    includeInactive?: boolean;
+    status?: string;
+    pagination?: PaginationParams;
+  } = {}
+): Promise<{ customers: any[]; pagination: PaginationMeta }> {
+  const conds = ['c.company_id = $1'];
+  const params: unknown[] = [companyId];
+  let idx = 2;
+  if (!options.includeInactive) {
+    conds.push('c.is_active = TRUE');
+  }
+  if (options.status && ['active', 'inactive', 'blocked'].includes(options.status)) {
+    conds.push(`c.customer_status = $${idx++}`);
+    params.push(options.status);
+  }
+  const pg = options.pagination;
+  if (pg?.search) {
+    conds.push(
+      `(c.company_name ILIKE $${idx} OR c.name ILIKE $${idx} OR COALESCE(c.customer_code, '') ILIKE $${idx} OR COALESCE(c.email, '') ILIKE $${idx} OR COALESCE(c.phone, '') ILIKE $${idx})`
+    );
+    params.push(`%${pg.search}%`);
+    idx++;
+  }
+  const whereSql = conds.join(' AND ');
+  const sortMap: Record<string, string> = {
+    companyName: 'LOWER(c.company_name)',
+    name: 'LOWER(c.name)',
+    balance: 'c.balance',
+    customerCode: 'c.customer_code',
+    id: 'c.id',
+  };
+  const sortCol = (pg?.sortBy && sortMap[pg.sortBy]) || 'LOWER(c.company_name)';
+  const sortDir = pg?.sortDir === 'DESC' ? 'DESC' : 'ASC';
+
+  const cntRes = await tx.query<{ cnt: string }>(
+    `SELECT COUNT(*)::text AS cnt FROM customers c WHERE ${whereSql}`,
+    params
+  );
+  const total = Number(cntRes.rows[0]?.cnt ?? 0);
+  const limit = pg?.limit ?? 50;
+  const offset = pg?.offset ?? 0;
+
+  const res = await tx.query<any>(
+    `${CUSTOMER_SELECT_SQL}
+      WHERE ${whereSql}
+      ORDER BY ${sortCol} ${sortDir}, c.id ASC
+      LIMIT $${idx++} OFFSET $${idx++}`,
+    [...params, limit, offset]
+  );
+  return {
+    customers: res.rows.map(mapCustomerRow),
+    pagination: buildPaginationMeta(total, limit, offset),
+  };
 }
 
 export async function getCustomerCreditProfile(
@@ -224,13 +269,20 @@ export async function getCustomerCreditProfile(
     customerName: customer.company_name,
     customerCode: customer.customer_code ?? '',
     customerStatus: customer.customer_status,
-    currencyCode: customer.currency_code || 'MWK',
+    currencyCode: exposure.reportingCurrencyCode,
+    baseCurrencyCode: exposure.baseCurrencyCode,
     creditLimit: limit4 !== null ? toMoneyNumber(limit4) : null,
     balance: toMoneyNumber(parseDecimal4(customer.balance)),
     openInvoiceBalance: toMoneyNumber(exposure.openInvoiceBalance4),
     unappliedCreditMemos: toMoneyNumber(exposure.unappliedCreditMemos4),
     unappliedReceipts: toMoneyNumber(exposure.unappliedReceipts4),
     exposure: toMoneyNumber(exposure.exposure4),
+    reportingExposure: toMoneyNumber(exposure.reportingExposure4),
+    reportingOpenInvoiceBalance: toMoneyNumber(exposure.reportingOpenInvoiceBalance4),
+    reportingUnappliedCreditMemos: toMoneyNumber(exposure.reportingUnappliedCreditMemos4),
+    reportingUnappliedReceipts: toMoneyNumber(exposure.reportingUnappliedReceipts4),
+    reportingRate: Number(formatDecimal6(exposure.reportingRate6)),
+    mixedCurrenciesDetected: exposure.mixedCurrenciesDetected,
     availableCredit: available4 !== null ? toMoneyNumber(available4) : null,
     overLimit: limit4 !== null && exposure.exposure4 > limit4,
     creditHold: customer.customer_status === 'blocked',
@@ -278,18 +330,21 @@ export async function createCustomer(
     throw new AccountingError(400, `Invalid customerType '${customerType}'`, 'INVALID_CUSTOMER_TYPE');
   }
 
-  // Duplicate detection: check for existing customers with same name (case-insensitive), email, or phone
+  // Duplicate detection: require company_name, email, or phone uniqueness while
+  // allowing distinct companies to share a contact person name (e.g. "John Banda").
+  const normalizedEmail = input.email?.trim() || null;
+  const normalizedPhone = input.phone?.trim() || null;
   const dupRes = await tx.query<{ id: number; name: string; company_name: string; email: string | null; phone: string | null }>(
     `SELECT id, name, company_name, email, phone
        FROM customers
       WHERE company_id = $1
         AND (
-          LOWER(name) = LOWER($2)
-          OR LOWER(company_name) = LOWER($3)
-          OR ($4::VARCHAR IS NOT NULL AND email IS NOT NULL AND LOWER(email) = LOWER($4::VARCHAR))
-          OR ($5::VARCHAR IS NOT NULL AND phone IS NOT NULL AND phone = $5::VARCHAR)
-        )`,
-    [companyId, name, companyName, input.email ?? null, input.phone ?? null]
+          LOWER(company_name) = LOWER($2)
+          OR ($3::VARCHAR IS NOT NULL AND email IS NOT NULL AND LOWER(email) = LOWER($3::VARCHAR))
+          OR ($4::VARCHAR IS NOT NULL AND phone IS NOT NULL AND phone = $4::VARCHAR)
+        )
+      LIMIT 1`,
+    [companyId, companyName, normalizedEmail, normalizedPhone]
   );
   if (dupRes.rows.length > 0) {
     throw new AccountingError(
@@ -407,8 +462,7 @@ export async function createCustomer(
     });
   }
 
-  const all = await listCustomers(tx, companyId, true);
-  return all.find(c => c.id === id)!;
+  return getCustomerById(tx, companyId, id);
 }
 
 /**
@@ -617,25 +671,21 @@ export async function updateCustomer(
     throw new AccountingError(400, 'Customer name cannot be empty', 'MISSING_CUSTOMER_NAME');
   }
 
-  const nameChanged = nextName.toLowerCase() !== prevName.toLowerCase();
   const companyChanged = nextCompanyName.toLowerCase() !== prevCompanyName.toLowerCase();
-  if (nameChanged || companyChanged) {
+  if (companyChanged) {
     const dupCheck = await tx.query<{ id: number; name: string; company_name: string }>(
       `SELECT id, name, company_name
          FROM customers
         WHERE company_id = $1
           AND id <> $2
-          AND (
-            ($3::BOOLEAN AND (LOWER(name) = LOWER($5) OR LOWER(company_name) = LOWER($5)))
-            OR ($4::BOOLEAN AND (LOWER(company_name) = LOWER($6) OR LOWER(name) = LOWER($6)))
-          )
+          AND LOWER(company_name) = LOWER($3)
         LIMIT 1`,
-      [companyId, customerId, nameChanged, companyChanged, nextName, nextCompanyName]
+      [companyId, customerId, nextCompanyName]
     );
     if (dupCheck.rows.length > 0) {
       throw new AccountingError(
         409,
-        `Another customer already uses that name: "${dupCheck.rows[0].company_name || dupCheck.rows[0].name}" (ID: ${dupCheck.rows[0].id})`,
+        `Another customer already uses that company name: "${dupCheck.rows[0].company_name || dupCheck.rows[0].name}" (ID: ${dupCheck.rows[0].id})`,
         'DUPLICATE_CUSTOMER'
       );
     }
@@ -816,8 +866,7 @@ export async function updateCustomer(
     },
   });
 
-  const all = await listCustomers(tx, companyId, true);
-  return all.find(c => c.id === customerId)!;
+  return getCustomerById(tx, companyId, customerId);
 }
 
 export async function listResellerPermits(tx: Transaction, companyId: number, customerId?: number) {
@@ -949,7 +998,94 @@ export interface CreateInvoiceInput {
   otherCharges?: string | number | null;
   applyReferralDiscount?: boolean;
   referralCode?: string | null;
+  systemAllowPreDelivery?: boolean;
   lines: InvoiceLineInput[];
+}
+
+export async function getInvoiceDefaults(
+  tx: Transaction,
+  companyId: number,
+  customerId?: number | null,
+  asOfDate?: string
+) {
+  const effectiveDate = asOfDate && /^\d{4}-\d{2}-\d{2}$/.test(asOfDate) ? asOfDate : todayIsoDate();
+  const compRes = await tx.query<{
+    base_currency: string;
+    sales_tax_rate: string;
+    require_tax_exemption_permit: boolean;
+  }>(
+    `SELECT base_currency, COALESCE(sales_tax_rate, 0)::text AS sales_tax_rate,
+            COALESCE(require_tax_exemption_permit, FALSE) AS require_tax_exemption_permit
+       FROM companies WHERE id = $1 LIMIT 1`,
+    [companyId]
+  );
+  const comp = compRes.rows[0];
+  const baseCurrency = String(comp?.base_currency || 'MWK').trim().toUpperCase() || 'MWK';
+  const companyTaxRate = Number(comp?.sales_tax_rate ?? 0);
+  const defaultTermsDays = await getConfiguredPaymentTermsDays(tx, companyId, 30);
+
+  let resolvedCurrency = baseCurrency;
+  let resolvedRate6 = 1000000n;
+  let resolvedRateStr = '1.000000';
+  let fxMissing = false;
+  let customerTerms = 'Net 30';
+  let isTaxExempt = false;
+  let taxExemptionReason: string | null = null;
+  let customerStatus: string | null = null;
+  let customerName: string | null = null;
+
+  if (customerId != null && Number.isInteger(Number(customerId)) && Number(customerId) > 0) {
+    const custRes = await tx.query<{
+      id: number;
+      company_name: string;
+      currency_code: string | null;
+      terms_label: string | null;
+      is_tax_exempt: boolean;
+      customer_status: string;
+    }>(
+      `SELECT id, company_name, currency_code, terms_label, is_tax_exempt, customer_status
+         FROM customers WHERE company_id = $1 AND id = $2 LIMIT 1`,
+      [companyId, Number(customerId)]
+    );
+    if (custRes.rows.length > 0) {
+      const cust = custRes.rows[0];
+      customerName = cust.company_name;
+      customerStatus = cust.customer_status;
+      customerTerms = cust.terms_label || 'Net 30';
+      resolvedCurrency = String(cust.currency_code || baseCurrency).trim().toUpperCase() || baseCurrency;
+      const ex = await resolveCustomerTaxExemption(tx, companyId, Number(customerId), effectiveDate, Boolean(cust.is_tax_exempt));
+      isTaxExempt = ex.valid;
+      taxExemptionReason = ex.reason;
+      if (resolvedCurrency !== baseCurrency) {
+        try {
+          const fx = await resolveExchangeRate6(tx, companyId, resolvedCurrency, baseCurrency, effectiveDate);
+          resolvedRate6 = fx.rate6;
+          resolvedRateStr = fx.rateStr;
+        } catch {
+          fxMissing = true;
+        }
+      }
+    }
+  }
+
+  return {
+    customerId: customerId ?? null,
+    customerName,
+    customerStatus,
+    baseCurrency,
+    currencyCode: resolvedCurrency,
+    exchangeRate: Number(resolvedRateStr),
+    exchangeRateExact: resolvedRateStr,
+    fxMissing,
+    companyDefaultTaxRate: companyTaxRate,
+    taxRate: isTaxExempt ? 0 : companyTaxRate,
+    isTaxExempt,
+    taxExemptionReason,
+    terms: customerTerms,
+    defaultTermsDays,
+    invoiceDate: effectiveDate,
+    dueDate: addDaysToIso(effectiveDate, defaultTermsDays),
+  };
 }
 
 async function adjustLocationStockBalanceForDeduction(
@@ -958,11 +1094,11 @@ async function adjustLocationStockBalanceForDeduction(
   itemId: number,
   variantId: number | null,
   deducted6: bigint
-) {
-  if (deducted6 <= 0n) return;
+): Promise<Array<{ location: string; qty: string }>> {
+  if (deducted6 <= 0n) return [];
   let remaining6 = deducted6;
-  const balRes = await tx.query<{ id: number; qty: string }>(
-    `SELECT id, qty::text
+  const balRes = await tx.query<{ id: number; location: string; qty: string }>(
+    `SELECT id, location, qty::text
        FROM stock_balances
       WHERE company_id = $1
         AND item_id = $2
@@ -978,7 +1114,8 @@ async function adjustLocationStockBalanceForDeduction(
       `SELECT on_hand::text, location FROM inventory_items WHERE company_id = $1 AND id = $2`,
       [companyId, itemId]
     );
-    if (itemRes.rows.length === 0) return;
+    if (itemRes.rows.length === 0) return [];
+    const loc = itemRes.rows[0].location || 'Main';
     await tx.query(
       `INSERT INTO stock_balances (company_id, item_id, variant_id, location, qty)
        VALUES ($1, $2, $3, $4, $5::NUMERIC(19,6))`,
@@ -986,12 +1123,13 @@ async function adjustLocationStockBalanceForDeduction(
         companyId,
         itemId,
         variantId,
-        itemRes.rows[0].location || 'Main',
+        loc,
         itemRes.rows[0].on_hand,
       ]
     );
-    return;
+    return [{ location: loc, qty: formatDecimal6(deducted6) }];
   }
+  const allocations: Array<{ location: string; qty: string }> = [];
   for (let idx = 0; idx < balRes.rows.length && remaining6 > 0n; idx++) {
     const row = balRes.rows[idx];
     const rowQty6 = parseDecimal6(row.qty);
@@ -1001,8 +1139,12 @@ async function adjustLocationStockBalanceForDeduction(
       `UPDATE stock_balances SET qty = $3::NUMERIC(19,6), updated_at = NOW() WHERE company_id = $1 AND id = $2`,
       [companyId, Number(row.id), formatDecimal6(next6)]
     );
+    if (take6 > 0n) {
+      allocations.push({ location: row.location || 'Main', qty: formatDecimal6(take6) });
+    }
     remaining6 -= take6;
   }
+  return allocations;
 }
 
 export async function consumeLineInventory(
@@ -1130,14 +1272,14 @@ export async function consumeLineInventory(
         `UPDATE inventory_items SET on_hand = $3::NUMERIC(19,6) WHERE company_id = $1 AND id = $2`,
         [companyId, line.itemId, formatDecimal6(nextOnHand6)]
       );
-      await adjustLocationStockBalanceForDeduction(tx, companyId, line.itemId, line.variantId, deductOnHand6);
+      const locationAllocs = await adjustLocationStockBalanceForDeduction(tx, companyId, line.itemId, line.variantId, deductOnHand6);
 
       const singleLotId = fifoIssue.allocations.length === 1 ? fifoIssue.allocations[0].lotId : null;
       await tx.query(
         `INSERT INTO inventory_movements (
            company_id, item_id, variant_id, movement_type, quantity_delta, unit_cost,
-           balance_qty, balance_avg_cost, source_type, source_id, lot_id
-         ) VALUES ($1, $2, $3, 'sale', $4::NUMERIC(19,6), $5::NUMERIC(19,6), $6::NUMERIC(19,6), $5::NUMERIC(19,6), $7, $8, $9)`,
+           balance_qty, balance_avg_cost, source_type, source_id, lot_id, location, location_allocations
+         ) VALUES ($1, $2, $3, 'sale', $4::NUMERIC(19,6), $5::NUMERIC(19,6), $6::NUMERIC(19,6), $5::NUMERIC(19,6), $7, $8, $9, $10, $11::JSONB)`,
         [
           companyId,
           line.itemId,
@@ -1148,6 +1290,8 @@ export async function consumeLineInventory(
           sourceType,
           sourceId,
           singleLotId,
+          locationAllocs[0]?.location || 'Main',
+          JSON.stringify(locationAllocs),
         ]
       );
     }
@@ -1242,12 +1386,12 @@ export async function consumeLineInventory(
           `UPDATE inventory_items SET on_hand = $3::NUMERIC(19,6) WHERE company_id = $1 AND id = $2`,
           [companyId, Number(rm.id), formatDecimal6(nextRmOnHand6)]
         );
-        await adjustLocationStockBalanceForDeduction(tx, companyId, Number(rm.id), null, actualDeducted6);
+        const rmLocAllocs = await adjustLocationStockBalanceForDeduction(tx, companyId, Number(rm.id), null, actualDeducted6);
         await tx.query(
           `INSERT INTO inventory_movements (
              company_id, item_id, movement_type, quantity_delta, unit_cost,
-             balance_qty, balance_avg_cost, source_type, source_id
-           ) VALUES ($1, $2, 'production_consume', $3::NUMERIC(19,6), $4::NUMERIC(19,6), $5::NUMERIC(19,6), $4::NUMERIC(19,6), $6, $7)`,
+             balance_qty, balance_avg_cost, source_type, source_id, location, location_allocations
+           ) VALUES ($1, $2, 'production_consume', $3::NUMERIC(19,6), $4::NUMERIC(19,6), $5::NUMERIC(19,6), $4::NUMERIC(19,6), $6, $7, $8, $9::JSONB)`,
           [
             companyId,
             Number(rm.id),
@@ -1256,6 +1400,8 @@ export async function consumeLineInventory(
             formatDecimal6(nextRmOnHand6),
             sourceType,
             sourceId,
+            rmLocAllocs[0]?.location || 'Main',
+            JSON.stringify(rmLocAllocs),
           ]
         );
         totalConsumedCost4 += parseDecimal4(fifoConsume.totalCost);
@@ -1295,38 +1441,23 @@ export async function consumeLineInventory(
   };
 }
 
-export async function listInvoices(
-  tx: Transaction,
-  companyId: number,
-  options: { customerId?: number; status?: string; isSalesReceipt?: boolean; startDate?: string; endDate?: string } = {}
-) {
-  const conds = ['i.company_id = $1'];
-  const params: unknown[] = [companyId];
-  let idx = 2;
-  const isoRe = /^\d{4}-\d{2}-\d{2}$/;
-  if (options.customerId) {
-    conds.push(`i.customer_id = $${idx++}`);
-    params.push(options.customerId);
-  }
-  if (options.status) {
-    conds.push(`i.status = $${idx++}`);
-    params.push(options.status);
-  }
-  if (options.isSalesReceipt !== undefined) {
-    conds.push(`i.is_sales_receipt = $${idx++}`);
-    params.push(options.isSalesReceipt);
-  }
-  if (options.startDate && isoRe.test(options.startDate)) {
-    conds.push(`i.invoice_date >= $${idx++}::DATE`);
-    params.push(options.startDate);
-  }
-  if (options.endDate && isoRe.test(options.endDate)) {
-    conds.push(`i.invoice_date <= $${idx++}::DATE`);
-    params.push(options.endDate);
-  }
+export async function syncOverdueInvoices(tx: Transaction, companyId: number): Promise<number> {
+  const upd = await tx.query<{ id: number }>(
+    `UPDATE invoices
+        SET status = 'overdue'
+      WHERE company_id = $1
+        AND is_sales_receipt = FALSE
+        AND status IN ('sent', 'partial')
+        AND balance_due > 0
+        AND due_date < CURRENT_DATE
+        AND disputed_at IS NULL
+      RETURNING id`,
+    [companyId]
+  );
+  return upd.rows.length;
+}
 
-  const res = await tx.query<any>(
-    `SELECT i.id, i.company_id, i.invoice_number, i.customer_id, i.branch_id,
+const INVOICE_HEADER_SELECT_SQL = `SELECT i.id, i.company_id, i.invoice_number, i.customer_id, i.branch_id,
             c.company_name AS customer_name, c.name AS customer_contact,
             c.customer_code, c.account_role, c.department_code,
             c.billing_address AS customer_billing_address, c.phone AS customer_phone,
@@ -1352,19 +1483,15 @@ export async function listInvoices(
        FROM invoices i
        JOIN customers c ON c.company_id = i.company_id AND c.id = i.customer_id
        LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
-       LEFT JOIN customer_branches cb ON cb.company_id = i.company_id AND cb.id = i.branch_id
-      WHERE ${conds.join(' AND ')}
-      ORDER BY i.invoice_date DESC, i.id DESC`,
-    params
-  );
+       LEFT JOIN customer_branches cb ON cb.company_id = i.company_id AND cb.id = i.branch_id`;
 
-  if (res.rows.length === 0) return [];
-  const ids = res.rows.map(r => Number(r.id));
+async function hydrateInvoiceRows(tx: Transaction, companyId: number, rows: any[]) {
+  if (rows.length === 0) return [];
+  const ids = rows.map(r => Number(r.id));
 
-  // Fallback branch lookup when historical rows carry [Branch: Name] in notes without branch_id
   const missingBranchCustIds = Array.from(
     new Set(
-      res.rows
+      rows
         .filter(r => r.branch_id == null && extractBranchNameFromNotes(r.notes))
         .map(r => Number(r.customer_id))
     )
@@ -1415,7 +1542,7 @@ export async function listInvoices(
     linesByInv.set(invId, list);
   }
 
-  return res.rows.map(r => {
+  return rows.map(r => {
     const noteBranchName = r.branch_name ? null : extractBranchNameFromNotes(r.notes);
     const fbBranch =
       !r.branch_name && noteBranchName
@@ -1508,6 +1635,146 @@ export async function listInvoices(
       lines: linesByInv.get(Number(r.id)) ?? [],
     };
   });
+}
+
+export async function getInvoiceById(tx: Transaction, companyId: number, invoiceId: number) {
+  await syncOverdueInvoices(tx, companyId);
+  const res = await tx.query<any>(
+    `${INVOICE_HEADER_SELECT_SQL} WHERE i.company_id = $1 AND i.id = $2 LIMIT 1`,
+    [companyId, invoiceId]
+  );
+  if (res.rows.length === 0) throw new AccountingError(404, 'Invoice not found', 'INVOICE_NOT_FOUND');
+  const hydrated = await hydrateInvoiceRows(tx, companyId, res.rows);
+  return hydrated[0];
+}
+
+export async function listInvoices(
+  tx: Transaction,
+  companyId: number,
+  options: { customerId?: number; status?: string; isSalesReceipt?: boolean; startDate?: string; endDate?: string; search?: string } = {}
+) {
+  await syncOverdueInvoices(tx, companyId);
+  const conds = ['i.company_id = $1'];
+  const params: unknown[] = [companyId];
+  let idx = 2;
+  const isoRe = /^\d{4}-\d{2}-\d{2}$/;
+  if (options.customerId) {
+    conds.push(`i.customer_id = $${idx++}`);
+    params.push(options.customerId);
+  }
+  if (options.status) {
+    conds.push(`i.status = $${idx++}`);
+    params.push(options.status);
+  }
+  if (options.isSalesReceipt !== undefined) {
+    conds.push(`i.is_sales_receipt = $${idx++}`);
+    params.push(options.isSalesReceipt);
+  }
+  if (options.startDate && isoRe.test(options.startDate)) {
+    conds.push(`i.invoice_date >= $${idx++}::DATE`);
+    params.push(options.startDate);
+  }
+  if (options.endDate && isoRe.test(options.endDate)) {
+    conds.push(`i.invoice_date <= $${idx++}::DATE`);
+    params.push(options.endDate);
+  }
+  if (options.search && options.search.trim()) {
+    conds.push(`(i.invoice_number ILIKE $${idx} OR c.company_name ILIKE $${idx} OR COALESCE(i.po_number, '') ILIKE $${idx})`);
+    params.push(`%${options.search.trim()}%`);
+    idx++;
+  }
+
+  const res = await tx.query<any>(
+    `${INVOICE_HEADER_SELECT_SQL}
+      WHERE ${conds.join(' AND ')}
+      ORDER BY i.invoice_date DESC, i.id DESC`,
+    params
+  );
+  return hydrateInvoiceRows(tx, companyId, res.rows);
+}
+
+export async function listInvoicesPaginated(
+  tx: Transaction,
+  companyId: number,
+  options: {
+    customerId?: number;
+    status?: string;
+    isSalesReceipt?: boolean;
+    startDate?: string;
+    endDate?: string;
+    pagination?: PaginationParams;
+  } = {}
+): Promise<{ invoices: any[]; pagination: PaginationMeta }> {
+  await syncOverdueInvoices(tx, companyId);
+  const conds = ['i.company_id = $1'];
+  const params: unknown[] = [companyId];
+  let idx = 2;
+  const isoRe = /^\d{4}-\d{2}-\d{2}$/;
+  if (options.customerId) {
+    conds.push(`i.customer_id = $${idx++}`);
+    params.push(options.customerId);
+  }
+  if (options.status) {
+    conds.push(`i.status = $${idx++}`);
+    params.push(options.status);
+  }
+  if (options.isSalesReceipt !== undefined) {
+    conds.push(`i.is_sales_receipt = $${idx++}`);
+    params.push(options.isSalesReceipt);
+  }
+  if (options.startDate && isoRe.test(options.startDate)) {
+    conds.push(`i.invoice_date >= $${idx++}::DATE`);
+    params.push(options.startDate);
+  }
+  if (options.endDate && isoRe.test(options.endDate)) {
+    conds.push(`i.invoice_date <= $${idx++}::DATE`);
+    params.push(options.endDate);
+  }
+  const pg = options.pagination;
+  if (pg?.search) {
+    conds.push(
+      `(i.invoice_number ILIKE $${idx} OR c.company_name ILIKE $${idx} OR COALESCE(i.po_number, '') ILIKE $${idx})`
+    );
+    params.push(`%${pg.search}%`);
+    idx++;
+  }
+  const whereSql = conds.join(' AND ');
+  const sortMap: Record<string, string> = {
+    invoiceDate: 'i.invoice_date',
+    dueDate: 'i.due_date',
+    invoiceNumber: 'i.invoice_number',
+    total: 'i.total',
+    balanceDue: 'i.balance_due',
+    status: 'i.status',
+    customerName: 'LOWER(c.company_name)',
+    id: 'i.id',
+  };
+  const sortCol = (pg?.sortBy && sortMap[pg.sortBy]) || 'i.invoice_date';
+  const sortDir = pg?.sortDir === 'ASC' ? 'ASC' : 'DESC';
+
+  const cntRes = await tx.query<{ cnt: string }>(
+    `SELECT COUNT(*)::text AS cnt
+       FROM invoices i
+       JOIN customers c ON c.company_id = i.company_id AND c.id = i.customer_id
+      WHERE ${whereSql}`,
+    params
+  );
+  const total = Number(cntRes.rows[0]?.cnt ?? 0);
+  const limit = pg?.limit ?? 50;
+  const offset = pg?.offset ?? 0;
+
+  const res = await tx.query<any>(
+    `${INVOICE_HEADER_SELECT_SQL}
+      WHERE ${whereSql}
+      ORDER BY ${sortCol} ${sortDir}, i.id DESC
+      LIMIT $${idx++} OFFSET $${idx++}`,
+    [...params, limit, offset]
+  );
+  const invoices = await hydrateInvoiceRows(tx, companyId, res.rows);
+  return {
+    invoices,
+    pagination: buildPaginationMeta(total, limit, offset),
+  };
 }
 
 export async function createInvoiceOrSalesReceipt(
@@ -1707,7 +1974,7 @@ export async function createInvoiceOrSalesReceipt(
       const solInvoiced = Number(sol.qty_invoiced);
       const reqQty = Number(formatDecimal6(qty6));
       const depositPercent = Number(sol.deposit_percent || 0);
-      const allowedPreDelivery = Boolean(sol.pre_delivery_invoice_allowed) && hasPermission(actor.role, 'invoices:override_delivery_guard');
+      const allowedPreDelivery = Boolean(sol.pre_delivery_invoice_allowed) && (Boolean(input.systemAllowPreDelivery) || hasPermission(actor.role, 'invoices:override_delivery_guard'));
       const preDeliveryRequested = solInvoiced + reqQty > solDelivered + 1e-9;
       if (preDeliveryRequested && !allowedPreDelivery) {
         throw new AccountingError(409, `Cannot invoice undelivered quantity for sales order line ${salesOrderLineId}. Delivered ${solDelivered}, invoiced ${solInvoiced}, requested ${reqQty}.`, 'PRE_DELIVERY_INVOICE_BLOCKED');
@@ -1826,7 +2093,8 @@ export async function createInvoiceOrSalesReceipt(
   const amountPaid4 = isSalesReceipt ? baseTotal4 : 0n;
   const balanceDue4 = isSalesReceipt ? 0n : baseTotal4;
   const foreignBalanceDue4 = isSalesReceipt ? 0n : foreignTotal4;
-  const initialStatus = isSalesReceipt ? 'paid' : 'sent';
+  const todayIso = todayIsoDate();
+  const initialStatus = isSalesReceipt ? 'paid' : dueDate < todayIso ? 'overdue' : 'sent';
 
   // Insert invoice header first so movements can reference invoice.id
   const hdrIns = await tx.query<{ id: number }>(
@@ -2137,8 +2405,7 @@ export async function createInvoiceOrSalesReceipt(
     },
   });
 
-  const fullList = await listInvoices(tx, companyId, { customerId });
-  const created = fullList.find(inv => inv.id === invoiceId)!;
+  const created = await getInvoiceById(tx, companyId, invoiceId);
   await saveRouteIdempotency(
     tx,
     companyId,
@@ -2212,6 +2479,39 @@ export async function voidInvoice(
     );
   }
 
+  // Block voiding when linked goods have already been delivered unless already returned/credited.
+  const linkedSolDeliveryChk = await tx.query<{
+    sales_order_line_id: number;
+    qty_delivered: string;
+    dn_status: string | null;
+  }>(
+    `SELECT il.sales_order_line_id, sol.qty_delivered::text, dn.status AS dn_status
+       FROM invoice_lines il
+       JOIN sales_order_lines sol ON sol.company_id = il.company_id AND sol.id = il.sales_order_line_id
+       LEFT JOIN delivery_notes dn ON dn.company_id = il.company_id AND dn.id = il.delivery_note_id
+      WHERE il.company_id = $1 AND il.invoice_id = $2 AND il.sales_order_line_id IS NOT NULL`,
+    [companyId, invoiceId]
+  );
+  const linkedDeliveredDnChk = await tx.query<{ id: number; delivery_number: string }>(
+    `SELECT id, delivery_number
+       FROM delivery_notes
+      WHERE company_id = $1 AND invoice_id = $2 AND status = 'delivered'
+      LIMIT 1`,
+    [companyId, invoiceId]
+  );
+  const hasDeliveredGoods =
+    linkedDeliveredDnChk.rows.length > 0 ||
+    linkedSolDeliveryChk.rows.some(
+      r => parseDecimal6(r.qty_delivered) > 0n || r.dn_status === 'delivered'
+    );
+  if (hasDeliveredGoods) {
+    throw new AccountingError(
+      409,
+      `Cannot void ${inv.invoice_number} because goods have already been delivered. Reverse/return the delivery or issue a Credit Memo with customer returns instead.`,
+      'INVOICE_HAS_DELIVERIES'
+    );
+  }
+
   let reversalJournalId: number | null = null;
   if (inv.journal_txn_id) {
     const rev = await reverseJournalEntry(tx, companyId, actor, Number(inv.journal_txn_id), {
@@ -2229,7 +2529,93 @@ export async function voidInvoice(
     );
   }
 
-  // Restore the costed FIFO layers consumed by this sale, then the quantities.
+  // Detach any non-delivered delivery notes pointing to this voided invoice
+  await tx.query(
+    `UPDATE delivery_notes SET invoice_id = NULL
+      WHERE company_id = $1 AND invoice_id = $2 AND status <> 'delivered'`,
+    [companyId, invoiceId]
+  );
+
+  // Decrement qty_invoiced and restore consumed stock reservations on linked active SO lines
+  const invSoLinesRes = await tx.query<{
+    sales_order_line_id: number;
+    invoiced_qty: string;
+    fulfillment_type: string;
+    so_status: string;
+    sol_status: string;
+  }>(
+    `SELECT il.sales_order_line_id, SUM(il.quantity)::text AS invoiced_qty,
+            sol.fulfillment_type, so.status AS so_status, sol.status AS sol_status
+       FROM invoice_lines il
+       JOIN sales_order_lines sol ON sol.company_id = il.company_id AND sol.id = il.sales_order_line_id
+       JOIN sales_orders so ON so.company_id = sol.company_id AND so.id = sol.sales_order_id
+      WHERE il.company_id = $1 AND il.invoice_id = $2 AND il.sales_order_line_id IS NOT NULL
+      GROUP BY il.sales_order_line_id, sol.fulfillment_type, so.status, sol.status`,
+    [companyId, invoiceId]
+  );
+  for (const solRow of invSoLinesRes.rows) {
+    const solId = Number(solRow.sales_order_line_id);
+    const invQty6 = parseDecimal6(solRow.invoiced_qty);
+    await tx.query(
+      `UPDATE sales_order_lines
+          SET qty_invoiced = GREATEST(0, qty_invoiced - $3::NUMERIC(19,6)),
+              updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, solId, formatDecimal6(invQty6)]
+    );
+    if (
+      solRow.fulfillment_type === 'stock' &&
+      solRow.so_status !== 'cancelled' &&
+      solRow.sol_status !== 'cancelled' &&
+      invQty6 > 0n
+    ) {
+      let remRestoreRes6 = invQty6;
+      const resRows = await tx.query<any>(
+        `SELECT id, item_id, variant_id, quantity_reserved, quantity_released, quantity_consumed
+           FROM stock_reservations
+          WHERE company_id = $1 AND sales_order_line_id = $2
+            AND status IN ('consumed', 'partially_consumed')
+            AND quantity_consumed > 0
+          ORDER BY id DESC
+          FOR UPDATE`,
+        [companyId, solId]
+      );
+      for (const r of resRows.rows) {
+        if (remRestoreRes6 <= 0n) break;
+        const consumed6 = parseDecimal6(r.quantity_consumed);
+        if (consumed6 <= 0n) continue;
+        const take6 = remRestoreRes6 >= consumed6 ? consumed6 : remRestoreRes6;
+        const nextConsumed6 = consumed6 - take6;
+        const nextStatus = nextConsumed6 > 0n ? 'partially_consumed' : 'active';
+        await tx.query(
+          `UPDATE stock_reservations
+              SET quantity_consumed = $3::NUMERIC(19,6),
+                  status = $4,
+                  consumed_at = CASE WHEN $4 = 'active' THEN NULL ELSE consumed_at END,
+                  updated_at = NOW()
+            WHERE company_id = $1 AND id = $2`,
+          [companyId, Number(r.id), formatDecimal6(nextConsumed6), nextStatus]
+        );
+        await tx.query(
+          `UPDATE inventory_items
+              SET reserved_qty = COALESCE(reserved_qty, 0) + $3::NUMERIC(19,6)
+            WHERE company_id = $1 AND id = $2`,
+          [companyId, Number(r.item_id), formatDecimal6(take6)]
+        );
+        if (r.variant_id != null) {
+          await tx.query(
+            `UPDATE item_variants
+                SET reserved_qty = COALESCE(reserved_qty, 0) + $4::NUMERIC(19,6)
+              WHERE company_id = $1 AND item_id = $2 AND id = $3`,
+            [companyId, Number(r.item_id), Number(r.variant_id), formatDecimal6(take6)]
+          );
+        }
+        remRestoreRes6 -= take6;
+      }
+    }
+  }
+
+  // Restore the costed FIFO layers consumed by this sale, then the quantities & location stock_balances.
   for (const st of ['invoice', 'sales_receipt'] as const) {
     await reverseLotAllocationsForSource(tx, companyId, actor, {
       sourceType: st,
@@ -2245,8 +2631,10 @@ export async function voidInvoice(
     variant_id: number | null;
     quantity_delta: string;
     unit_cost: string;
+    location: string | null;
+    location_allocations: any;
   }>(
-    `SELECT id, item_id, variant_id, quantity_delta::text, unit_cost::text
+    `SELECT id, item_id, variant_id, quantity_delta::text, unit_cost::text, location, location_allocations
        FROM inventory_movements
       WHERE company_id = $1
         AND source_type IN ('invoice', 'sales_receipt')
@@ -2256,45 +2644,99 @@ export async function voidInvoice(
   );
   for (const m of movs.rows) {
     const restoreQty6 = -parseDecimal6(m.quantity_delta);
-    const itRes = await tx.query<{ on_hand: string; item_type: string; is_stock_managed: boolean }>(
-      `SELECT on_hand::text, item_type, COALESCE(is_stock_managed, FALSE) AS is_stock_managed
+    const itRes = await tx.query<{ on_hand: string; item_type: string; is_stock_managed: boolean; location: string | null }>(
+      `SELECT on_hand::text, item_type, COALESCE(is_stock_managed, FALSE) AS is_stock_managed, location
          FROM inventory_items WHERE company_id = $1 AND id = $2 FOR UPDATE`,
       [companyId, Number(m.item_id)]
     );
     if (itRes.rows.length > 0 && isStockManagedCategory(itRes.rows[0].item_type, itRes.rows[0].is_stock_managed)) {
-      const nextBal6 = parseDecimal6(itRes.rows[0].on_hand) + restoreQty6;
+      const itemRow = itRes.rows[0];
+      const itemIdNum = Number(m.item_id);
+      const variantIdNum = m.variant_id ? Number(m.variant_id) : null;
+      const nextBal6 = parseDecimal6(itemRow.on_hand) + restoreQty6;
       await tx.query(
         `UPDATE inventory_items SET on_hand = $3::NUMERIC(19,6) WHERE company_id = $1 AND id = $2`,
-        [companyId, Number(m.item_id), formatDecimal6(nextBal6)]
+        [companyId, itemIdNum, formatDecimal6(nextBal6)]
       );
-      if (m.variant_id) {
+      if (variantIdNum) {
         const vRes = await tx.query<{ on_hand: string }>(
           `SELECT on_hand::text FROM item_variants WHERE company_id = $1 AND id = $2 FOR UPDATE`,
-          [companyId, Number(m.variant_id)]
+          [companyId, variantIdNum]
         );
         if (vRes.rows.length > 0) {
           const nextVBal6 = parseDecimal6(vRes.rows[0].on_hand) + restoreQty6;
           await tx.query(
             `UPDATE item_variants SET on_hand = $3::NUMERIC(19,6) WHERE company_id = $1 AND id = $2`,
-            [companyId, Number(m.variant_id), formatDecimal6(nextVBal6)]
+            [companyId, variantIdNum, formatDecimal6(nextVBal6)]
           );
         }
       }
+
+      // Restore location stock_balances proportionally/exactly from recorded location_allocations
+      const rawAllocs = Array.isArray(m.location_allocations)
+        ? m.location_allocations
+        : typeof m.location_allocations === 'string'
+        ? JSON.parse(m.location_allocations || '[]')
+        : [];
+      const fallbackLoc = m.location || itemRow.location || 'Main';
+      const restoreAllocs: Array<{ location: string; qty: string }> =
+        Array.isArray(rawAllocs) && rawAllocs.length > 0
+          ? rawAllocs
+          : [{ location: fallbackLoc, qty: formatDecimal6(restoreQty6) }];
+
+      const existingBalRes = await tx.query<{ id: number }>(
+        `SELECT id FROM stock_balances
+          WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = COALESCE($3, 0)
+          LIMIT 1`,
+        [companyId, itemIdNum, variantIdNum]
+      );
+      if (existingBalRes.rows.length === 0) {
+        await tx.query(
+          `INSERT INTO stock_balances (company_id, item_id, variant_id, location, qty)
+           VALUES ($1, $2, $3, $4, $5::NUMERIC(19,6))`,
+          [companyId, itemIdNum, variantIdNum, restoreAllocs[0]?.location || fallbackLoc, formatDecimal6(nextBal6)]
+        );
+      } else {
+        for (const alloc of restoreAllocs) {
+          const allocQty6 = parseDecimal6(alloc.qty);
+          if (allocQty6 <= 0n) continue;
+          const loc = String(alloc.location || fallbackLoc).trim() || 'Main';
+          const locUpd = await tx.query<{ id: number }>(
+            `UPDATE stock_balances
+                SET qty = qty + $4::NUMERIC(19,6), updated_at = NOW()
+              WHERE company_id = $1 AND item_id = $2
+                AND COALESCE(variant_id, 0) = COALESCE($3, 0)
+                AND LOWER(location) = LOWER($5)
+              RETURNING id`,
+            [companyId, itemIdNum, variantIdNum, formatDecimal6(allocQty6), loc]
+          );
+          if (locUpd.rows.length === 0) {
+            await tx.query(
+              `INSERT INTO stock_balances (company_id, item_id, variant_id, location, qty)
+               VALUES ($1, $2, $3, $4, $5::NUMERIC(19,6))`,
+              [companyId, itemIdNum, variantIdNum, loc, formatDecimal6(allocQty6)]
+            );
+          }
+        }
+      }
+
       await tx.query(
         `INSERT INTO inventory_movements (
            company_id, item_id, variant_id, movement_type, quantity_delta, unit_cost,
-           balance_qty, balance_avg_cost, source_type, source_id, reverses_movement_id
-         ) VALUES ($1, $2, $3, 'void', $4::NUMERIC(19,6), $5::NUMERIC(19,6), $6::NUMERIC(19,6), $5::NUMERIC(19,6), $7, $8, $9)`,
+           balance_qty, balance_avg_cost, source_type, source_id, reverses_movement_id, location, location_allocations
+         ) VALUES ($1, $2, $3, 'void', $4::NUMERIC(19,6), $5::NUMERIC(19,6), $6::NUMERIC(19,6), $5::NUMERIC(19,6), $7, $8, $9, $10, $11::JSONB)`,
         [
           companyId,
-          Number(m.item_id),
-          m.variant_id ? Number(m.variant_id) : null,
+          itemIdNum,
+          variantIdNum,
           formatDecimal6(restoreQty6),
           m.unit_cost,
           formatDecimal6(nextBal6),
           inv.is_sales_receipt ? 'sales_receipt' : 'invoice',
           invoiceId,
           Number(m.id),
+          fallbackLoc,
+          JSON.stringify(restoreAllocs),
         ]
       );
     }
@@ -2318,8 +2760,8 @@ export async function voidInvoice(
     newValues: { status: 'voided', reason: reason || null, reversalJournalId },
   });
 
-  const list = await listInvoices(tx, companyId, { customerId: Number(inv.customer_id) });
-  return { invoice: list.find(i => i.id === invoiceId)!, reversalJournalId };
+  const updated = await getInvoiceById(tx, companyId, invoiceId);
+  return { invoice: updated, reversalJournalId };
 }
 
 // ============================================================================
@@ -2738,25 +3180,36 @@ export async function recordCustomerPayment(
 
   for (const a of allocRows) {
     const lineIsCrossBranch = (a.branchId ?? null) !== payerBranchId || crossBranchConfirmed;
-    await tx.query(
-      `INSERT INTO payment_allocations (
-         company_id, payment_id, invoice_id, amount, from_remainder,
-         payer_branch_id, target_branch_id, confirmed_by_user_id, confirmed_at
-       ) VALUES (
-         $1, $2, $3, $4::NUMERIC(19,4), FALSE,
-         $5, $6, $7, CASE WHEN $8 THEN NOW() ELSE NULL END
-       )`,
-      [
-        companyId,
-        paymentId,
-        a.invoiceId,
-        formatDecimal4(a.appliedBase4),
-        payerBranchId,
-        a.branchId,
-        lineIsCrossBranch ? actor.userId : null,
-        lineIsCrossBranch,
-      ]
-    );
+    try {
+      await tx.query(
+        `INSERT INTO payment_allocations (
+           company_id, payment_id, invoice_id, amount, from_remainder,
+           payer_branch_id, target_branch_id, confirmed_by_user_id, confirmed_at
+         ) VALUES (
+           $1, $2, $3, $4::NUMERIC(19,4), FALSE,
+           $5, $6, $7, CASE WHEN $8 THEN NOW() ELSE NULL END
+         )`,
+        [
+          companyId,
+          paymentId,
+          a.invoiceId,
+          formatDecimal4(a.appliedBase4),
+          payerBranchId,
+          a.branchId,
+          lineIsCrossBranch ? actor.userId : null,
+          lineIsCrossBranch,
+        ]
+      );
+    } catch (err: any) {
+      if (err?.code === '23505' || String(err?.message || '').includes('uq_payment_alloc_pair')) {
+        throw new AccountingError(
+          409,
+          `This payment is already allocated to invoice ${a.invoiceNumber}.`,
+          'ALLOCATION_ALREADY_EXISTS_FOR_INVOICE'
+        );
+      }
+      throw err;
+    }
     const nextPaid4 = a.prevPaid4 + a.appliedBase4;
     const nextBal4 = a.prevTotal4 - nextPaid4;
     const nextStatus = nextBal4 === 0n ? 'paid' : 'partial';
@@ -3107,25 +3560,36 @@ export async function applyUnappliedPaymentToInvoice(
   }
 
   const confirmedByUserId = isCrossBranch || input.confirmCrossBranchAllocation ? actor.userId : null;
-  await tx.query(
-    `INSERT INTO payment_allocations (
-       company_id, payment_id, invoice_id, amount, from_remainder,
-       payer_branch_id, target_branch_id, confirmed_by_user_id, confirmed_at
-     ) VALUES (
-       $1, $2, $3, $4::NUMERIC(19,4), TRUE,
-       $5, $6, $7, CASE WHEN $8 THEN NOW() ELSE NULL END
-     )`,
-    [
-      companyId,
-      paymentId,
-      invoiceId,
-      formatDecimal4(requested4),
-      originalPayerBranchId,
-      invoiceBranchId,
-      confirmedByUserId,
-      Boolean(confirmedByUserId),
-    ]
-  );
+  try {
+    await tx.query(
+      `INSERT INTO payment_allocations (
+         company_id, payment_id, invoice_id, amount, from_remainder,
+         payer_branch_id, target_branch_id, confirmed_by_user_id, confirmed_at
+       ) VALUES (
+         $1, $2, $3, $4::NUMERIC(19,4), TRUE,
+         $5, $6, $7, CASE WHEN $8 THEN NOW() ELSE NULL END
+       )`,
+      [
+        companyId,
+        paymentId,
+        invoiceId,
+        formatDecimal4(requested4),
+        originalPayerBranchId,
+        invoiceBranchId,
+        confirmedByUserId,
+        Boolean(confirmedByUserId),
+      ]
+    );
+  } catch (err: any) {
+    if (err?.code === '23505' || String(err?.message || '').includes('uq_payment_alloc_pair')) {
+      throw new AccountingError(
+        409,
+        `Payment ${payment.payment_number} already has an allocation for invoice ${invoice.invoice_number}.`,
+        'ALLOCATION_ALREADY_EXISTS_FOR_INVOICE'
+      );
+    }
+    throw err;
+  }
 
   if (isCrossBranch && input.confirmCrossBranchAllocation) {
     await tx.query(
@@ -3247,8 +3711,17 @@ export async function voidCustomerPayment(
     [companyId, paymentId]
   );
   for (const a of allocs.rows) {
-    const invRes = await tx.query<{ total: string; amount_paid: string; status: string }>(
-      `SELECT total::text, amount_paid::text, status FROM invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    const invRes = await tx.query<{
+      total: string;
+      amount_paid: string;
+      status: string;
+      due_date: string;
+      currency_code: string;
+      exchange_rate: string;
+      foreign_total: string;
+    }>(
+      `SELECT total::text, amount_paid::text, status, due_date::text, currency_code, exchange_rate::text, foreign_total::text
+         FROM invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
       [companyId, Number(a.invoice_id)]
     );
     if (invRes.rows.length > 0) {
@@ -3258,23 +3731,33 @@ export async function voidCustomerPayment(
       const curStatus = invRes.rows[0].status;
       const nextPaid4 = curPaid4 >= alloc4 ? curPaid4 - alloc4 : 0n;
       const nextBal4 = total4 - nextPaid4;
-      // Never clear a dispute or a write-off when reversing a payment; otherwise
-      // derive the status from the restored balance.
+      const todayIso = todayIsoDate();
+      const isOverdue = nextBal4 > 0n && invRes.rows[0].due_date < todayIso;
       const nextStatus =
         curStatus === 'disputed' || curStatus === 'written_off'
           ? curStatus
-          : nextPaid4 === 0n
-            ? 'sent'
-            : nextBal4 === 0n
-              ? 'paid'
-              : 'partial';
+          : nextBal4 === 0n
+            ? 'paid'
+            : isOverdue
+              ? 'overdue'
+              : nextPaid4 === 0n
+                ? 'sent'
+                : 'partial';
+      const invRate6 = parseDecimal6(invRes.rows[0].exchange_rate || '1');
+      const nextForeignBal4 =
+        nextBal4 === 0n
+          ? 0n
+          : invRate6 === 1000000n || total4 === parseDecimal4(invRes.rows[0].foreign_total)
+          ? nextBal4
+          : divRoundBigInt(nextBal4 * 1000000n, invRate6 > 0n ? invRate6 : 1000000n);
       await tx.query(
         `UPDATE invoices
             SET amount_paid = $3::NUMERIC(19,4),
                 balance_due = $4::NUMERIC(19,4),
-                status = $5
+                foreign_balance_due = $5::NUMERIC(19,4),
+                status = $6
           WHERE company_id = $1 AND id = $2`,
-        [companyId, Number(a.invoice_id), formatDecimal4(nextPaid4), formatDecimal4(nextBal4), nextStatus]
+        [companyId, Number(a.invoice_id), formatDecimal4(nextPaid4), formatDecimal4(nextBal4), formatDecimal4(nextForeignBal4), nextStatus]
       );
     }
   }
@@ -3307,6 +3790,10 @@ export async function listCreditMemos(tx: Transaction, companyId: number, custom
             cm.branch_id, cb.branch_name, cb.branch_code,
             cm.credit_date::text, cm.status, cm.subtotal::text, cm.tax_rate::text,
             cm.tax_amount::text, cm.total::text, cm.remaining_credit::text,
+            COALESCE(cm.currency_code, c.currency_code, 'MWK') AS currency_code,
+            COALESCE(cm.exchange_rate, 1)::text AS exchange_rate,
+            COALESCE(cm.foreign_total, cm.total)::text AS foreign_total,
+            COALESCE(cm.foreign_remaining_credit, cm.remaining_credit)::text AS foreign_remaining_credit,
             cm.journal_txn_id, cm.memo
        FROM credit_memos cm
        JOIN customers c ON c.company_id = cm.company_id AND c.id = cm.customer_id
@@ -3315,23 +3802,33 @@ export async function listCreditMemos(tx: Transaction, companyId: number, custom
       ORDER BY cm.credit_date DESC, cm.id DESC`,
     customerId ? [companyId, customerId] : [companyId]
   );
-  return res.rows.map(r => ({
-    id: Number(r.id),
-    creditNumber: r.credit_number,
-    customerId: Number(r.customer_id),
-    customerName: r.customer_name,
-    branchId: r.branch_id !== null ? Number(r.branch_id) : null,
-    branchName: r.branch_name || null,
-    branchCode: r.branch_code || null,
-    creditDate: r.credit_date,
-    status: r.status,
-    subtotal: toMoneyNumber(parseDecimal4(r.subtotal)),
-    taxAmount: toMoneyNumber(parseDecimal4(r.tax_amount)),
-    total: toMoneyNumber(parseDecimal4(r.total)),
-    remainingCredit: toMoneyNumber(parseDecimal4(r.remaining_credit)),
-    journalTxnId: r.journal_txn_id !== null ? Number(r.journal_txn_id) : null,
-    memo: r.memo || '',
-  }));
+  return res.rows.map(r => {
+    const total = toMoneyNumber(parseDecimal4(r.total));
+    const remainingCredit = toMoneyNumber(parseDecimal4(r.remaining_credit));
+    const appliedCredit = Math.max(0, Number((total - remainingCredit).toFixed(4)));
+    return {
+      id: Number(r.id),
+      creditNumber: r.credit_number,
+      customerId: Number(r.customer_id),
+      customerName: r.customer_name,
+      branchId: r.branch_id !== null ? Number(r.branch_id) : null,
+      branchName: r.branch_name || null,
+      branchCode: r.branch_code || null,
+      creditDate: r.credit_date,
+      status: r.status,
+      subtotal: toMoneyNumber(parseDecimal4(r.subtotal)),
+      taxAmount: toMoneyNumber(parseDecimal4(r.tax_amount)),
+      total,
+      appliedCredit,
+      remainingCredit,
+      currencyCode: r.currency_code || 'MWK',
+      exchangeRate: Number(r.exchange_rate || 1),
+      foreignTotal: toMoneyNumber(parseDecimal4(r.foreign_total)),
+      foreignRemainingCredit: toMoneyNumber(parseDecimal4(r.foreign_remaining_credit)),
+      journalTxnId: r.journal_txn_id !== null ? Number(r.journal_txn_id) : null,
+      memo: r.memo || '',
+    };
+  });
 }
 
 export async function createCreditMemo(
@@ -3343,6 +3840,8 @@ export async function createCreditMemo(
     branchId?: number | null;
     creditDate?: string;
     taxRate?: string | number;
+    currencyCode?: string | null;
+    exchangeRate?: string | number | null;
     memo?: string | null;
     idempotencyKey?: string | null;
     lines: Array<{
@@ -3378,8 +3877,8 @@ export async function createCreditMemo(
 
   const ctx = await resolveCommercialContext(tx, companyId, actor);
   const customerId = Number(input.customerId);
-  const custRes = await tx.query<{ id: number; company_name: string }>(
-    `SELECT id, company_name FROM customers WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+  const custRes = await tx.query<{ id: number; company_name: string; currency_code: string }>(
+    `SELECT id, company_name, currency_code FROM customers WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, customerId]
   );
   if (custRes.rows.length === 0) throw new AccountingError(404, 'Customer not found');
@@ -3401,7 +3900,17 @@ export async function createCreditMemo(
     throw new AccountingError(400, 'At least one credit memo line is required');
   }
 
-  let subtotal4 = 0n;
+  const fx = await resolveExchangeRate6(
+    tx,
+    companyId,
+    input.currencyCode || ctx.baseCurrency,
+    ctx.baseCurrency,
+    creditDate,
+    input.exchangeRate
+  );
+
+  let foreignSubtotal4 = 0n;
+  let baseSubtotal4 = 0n;
   const revReversalByAcct = new Map<number, bigint>();
   const lineRows: Array<{
     itemId: number | null;
@@ -3414,30 +3923,37 @@ export async function createCreditMemo(
   for (const raw of input.lines) {
     const qty6 = parseDecimal6(raw.quantity);
     const rate4 = parseDecimal4(raw.rate);
-    const amount4 = multiplyQty6ByRate4(qty6, rate4, ctx.roundingMode);
-    if (amount4 <= 0n) throw new AccountingError(400, 'Credit memo line amount must be positive');
-    subtotal4 += amount4;
+    const foreignAmt4 = multiplyQty6ByRate4(qty6, rate4, ctx.roundingMode);
+    if (foreignAmt4 <= 0n) throw new AccountingError(400, 'Credit memo line amount must be positive');
+    const baseRate4 = convertForeign4ToBase4(rate4, fx.rate6, ctx.roundingMode);
+    const baseAmt4 = convertForeign4ToBase4(foreignAmt4, fx.rate6, ctx.roundingMode);
+    foreignSubtotal4 += foreignAmt4;
+    baseSubtotal4 += baseAmt4;
     const acctId = raw.incomeAccountId ? Number(raw.incomeAccountId) : ctx.revenue4000;
-    revReversalByAcct.set(acctId, (revReversalByAcct.get(acctId) ?? 0n) + amount4);
+    revReversalByAcct.set(acctId, (revReversalByAcct.get(acctId) ?? 0n) + baseAmt4);
     lineRows.push({
       itemId: raw.itemId ? Number(raw.itemId) : null,
       description: String(raw.description || '').trim() || 'Sales Credit',
       quantity6: qty6,
-      rate4,
-      amount4,
+      rate4: baseRate4,
+      amount4: baseAmt4,
     });
   }
 
   const taxRate6 = parseDecimal6(input.taxRate ?? 0);
-  const tax4 = computeTax4(subtotal4, taxRate6, ctx.roundingMode);
+  const foreignTax4 = computeTax4(foreignSubtotal4, taxRate6, ctx.roundingMode);
+  const foreignTotal4 = foreignSubtotal4 + foreignTax4;
+  const tax4 = convertForeign4ToBase4(foreignTax4, fx.rate6, ctx.roundingMode);
+  const subtotal4 = baseSubtotal4;
   const total4 = subtotal4 + tax4;
   const creditNumber = await generateNextDocNumber(tx, companyId, 'credit_memos', 'credit_number', 'CM');
 
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO credit_memos (
        company_id, credit_number, customer_id, branch_id, credit_date, status,
-       subtotal, tax_rate, tax_amount, total, remaining_credit, memo
-     ) VALUES ($1, $2, $3, $4, $5::DATE, 'open', $6::NUMERIC(19,4), $7::NUMERIC(9,6), $8::NUMERIC(19,4), $9::NUMERIC(19,4), $9::NUMERIC(19,4), $10)
+       subtotal, tax_rate, tax_amount, total, remaining_credit, memo,
+       currency_code, exchange_rate, foreign_total, foreign_remaining_credit
+     ) VALUES ($1, $2, $3, $4, $5::DATE, 'open', $6::NUMERIC(19,4), $7::NUMERIC(9,6), $8::NUMERIC(19,4), $9::NUMERIC(19,4), $9::NUMERIC(19,4), $10, $11, $12::NUMERIC(19,6), $13::NUMERIC(19,4), $13::NUMERIC(19,4))
      RETURNING id`,
     [
       companyId,
@@ -3450,6 +3966,9 @@ export async function createCreditMemo(
       formatDecimal4(tax4),
       formatDecimal4(total4),
       input.memo?.trim() || null,
+      fx.currencyCode,
+      fx.rateStr,
+      formatDecimal4(foreignTotal4),
     ]
   );
   const cmId = Number(ins.rows[0].id);
@@ -3751,8 +4270,13 @@ export async function applyCreditMemoToInvoice(
     total: string;
     amount_paid: string;
     balance_due: string;
+    due_date: string;
+    currency_code: string;
+    exchange_rate: string;
+    foreign_balance_due: string;
   }>(
-    `SELECT id, invoice_number, customer_id, status, total::text, amount_paid::text, balance_due::text
+    `SELECT id, invoice_number, customer_id, status, total::text, amount_paid::text, balance_due::text,
+            due_date::text, currency_code, exchange_rate::text, foreign_balance_due::text
        FROM invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, Number(input.invoiceId)]
   );
@@ -3775,9 +4299,12 @@ export async function applyCreditMemoToInvoice(
 
   const appliedDate = input.appliedDate ? assertIsoDate(input.appliedDate, 'appliedDate') : todayIsoDate();
 
-  // Route-level idempotency: a retried submission (double-click / network replay)
-  // with the same credit memo, invoice and amount must not apply the credit twice.
-  const idemKey = `apply-cm-${creditMemoId}-inv-${inv.id}-amt-${formatDecimal4(apply4)}`;
+  // Include active application count in key so reversing then reapplying works cleanly
+  const priorAppCntRes = await tx.query<{ cnt: string }>(
+    `SELECT COUNT(*)::text AS cnt FROM credit_applications WHERE company_id = $1 AND credit_memo_id = $2`,
+    [companyId, creditMemoId]
+  );
+  const idemKey = `apply-cm-${creditMemoId}-inv-${inv.id}-amt-${formatDecimal4(apply4)}-n-${priorAppCntRes.rows[0]?.cnt ?? 0}`;
   const idem = await checkRouteIdempotency<any>(tx, companyId, 'credit_memo_apply', idemKey, {
     creditMemoId,
     invoiceId: inv.id,
@@ -3789,8 +4316,8 @@ export async function applyCreditMemoToInvoice(
   }
 
   await tx.query(
-    `INSERT INTO credit_applications (company_id, credit_memo_id, invoice_id, amount, applied_date)
-     VALUES ($1, $2, $3, $4::NUMERIC(19,4), $5::DATE)`,
+    `INSERT INTO credit_applications (company_id, credit_memo_id, invoice_id, amount, applied_date, status)
+     VALUES ($1, $2, $3, $4::NUMERIC(19,4), $5::DATE, 'applied')`,
     [companyId, creditMemoId, inv.id, formatDecimal4(apply4), appliedDate]
   );
 
@@ -3798,6 +4325,10 @@ export async function applyCreditMemoToInvoice(
   await tx.query(
     `UPDATE credit_memos
         SET remaining_credit = $3::NUMERIC(19,4),
+            foreign_remaining_credit = CASE
+              WHEN exchange_rate = 1 OR exchange_rate IS NULL THEN $3::NUMERIC(19,4)
+              ELSE ROUND($3::NUMERIC(19,4) / exchange_rate, 4)
+            END,
             status = $4
       WHERE company_id = $1 AND id = $2`,
     [companyId, creditMemoId, formatDecimal4(nextRem4), nextRem4 === 0n ? 'applied' : 'open']
@@ -3805,18 +4336,36 @@ export async function applyCreditMemoToInvoice(
 
   const nextInvPaid4 = parseDecimal4(inv.amount_paid) + apply4;
   const nextInvBal4 = parseDecimal4(inv.total) - nextInvPaid4;
+  const invRate6 = parseDecimal6(inv.exchange_rate || '1');
+  const nextForeignBal4 =
+    nextInvBal4 === 0n
+      ? 0n
+      : invRate6 === 1000000n
+      ? nextInvBal4
+      : divRoundBigInt(nextInvBal4 * 1000000n, invRate6 > 0n ? invRate6 : 1000000n);
+  const todayIso = todayIsoDate();
+  const nextInvStatus =
+    inv.status === 'disputed' || inv.status === 'written_off'
+      ? inv.status
+      : nextInvBal4 === 0n
+        ? 'paid'
+        : inv.due_date < todayIso
+          ? 'overdue'
+          : 'partial';
   await tx.query(
     `UPDATE invoices
         SET amount_paid = $3::NUMERIC(19,4),
             balance_due = $4::NUMERIC(19,4),
-            status = $5
+            foreign_balance_due = $5::NUMERIC(19,4),
+            status = $6
       WHERE company_id = $1 AND id = $2`,
     [
       companyId,
       inv.id,
       formatDecimal4(nextInvPaid4),
       formatDecimal4(nextInvBal4),
-      nextInvBal4 === 0n ? 'paid' : 'partial',
+      formatDecimal4(nextForeignBal4),
+      nextInvStatus,
     ]
   );
 
@@ -3843,6 +4392,212 @@ export async function applyCreditMemoToInvoice(
   return result;
 }
 
+export async function reverseCreditMemoApplication(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  creditMemoId: number,
+  input: {
+    applicationId?: number;
+    invoiceId?: number;
+    amount?: string | number | null;
+    reason?: string | null;
+  }
+) {
+  const cmRes = await tx.query<{
+    id: number;
+    credit_number: string;
+    customer_id: number;
+    status: string;
+    total: string;
+    remaining_credit: string;
+  }>(
+    `SELECT id, credit_number, customer_id, status, total::text, remaining_credit::text
+       FROM credit_memos WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, creditMemoId]
+  );
+  if (cmRes.rows.length === 0) throw new AccountingError(404, 'Credit memo not found', 'CREDIT_MEMO_NOT_FOUND');
+  const cm = cmRes.rows[0];
+  if (cm.status === 'voided') {
+    throw new AccountingError(409, 'Voided credit memo applications cannot be reversed', 'ALREADY_VOIDED');
+  }
+
+  let appRes;
+  if (input.applicationId) {
+    appRes = await tx.query<any>(
+      `SELECT id, invoice_id, amount::text, status
+         FROM credit_applications
+        WHERE company_id = $1 AND credit_memo_id = $2 AND id = $3 AND status = 'applied'
+        FOR UPDATE`,
+      [companyId, creditMemoId, Number(input.applicationId)]
+    );
+  } else if (input.invoiceId) {
+    appRes = await tx.query<any>(
+      `SELECT id, invoice_id, amount::text, status
+         FROM credit_applications
+        WHERE company_id = $1 AND credit_memo_id = $2 AND invoice_id = $3 AND status = 'applied'
+        ORDER BY id DESC
+        FOR UPDATE`,
+      [companyId, creditMemoId, Number(input.invoiceId)]
+    );
+  } else {
+    throw new AccountingError(400, 'applicationId or invoiceId is required to reverse a credit application', 'MISSING_TARGET');
+  }
+
+  if (appRes.rows.length === 0) {
+    throw new AccountingError(404, 'No active credit application found to reverse', 'CREDIT_APPLICATION_NOT_FOUND');
+  }
+
+  const totalAppliedOnMatch4 = appRes.rows.reduce((s: bigint, r: any) => s + parseDecimal4(r.amount), 0n);
+  const requestedRev4 =
+    input.amount !== undefined && input.amount !== null && input.amount !== ''
+      ? parseDecimal4(input.amount)
+      : input.applicationId
+        ? parseDecimal4(appRes.rows[0].amount)
+        : totalAppliedOnMatch4;
+
+  if (requestedRev4 <= 0n || requestedRev4 > totalAppliedOnMatch4) {
+    throw new AccountingError(
+      400,
+      `Reversal amount must be between 0.01 and ${formatDecimal2(totalAppliedOnMatch4)}`,
+      'INVALID_REVERSAL_AMOUNT'
+    );
+  }
+
+  let remainingToUnapply4 = requestedRev4;
+  let actualReversed4 = 0n;
+  const affectedInvoices: Array<{ invoiceId: number; reversedAmount: string; nextBalanceDue: string; nextStatus: string }> = [];
+
+  for (const appRow of appRes.rows) {
+    if (remainingToUnapply4 <= 0n) break;
+    const appAmt4 = parseDecimal4(appRow.amount);
+    const reverseNow4 = remainingToUnapply4 >= appAmt4 ? appAmt4 : remainingToUnapply4;
+    const leftoverApp4 = appAmt4 - reverseNow4;
+    const invId = Number(appRow.invoice_id);
+
+    const invRes = await tx.query<{
+      id: number;
+      total: string;
+      amount_paid: string;
+      status: string;
+      due_date: string;
+      exchange_rate: string;
+      foreign_total: string;
+    }>(
+      `SELECT id, total::text, amount_paid::text, status, due_date::text, exchange_rate::text, foreign_total::text
+         FROM invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+      [companyId, invId]
+    );
+    if (invRes.rows.length === 0) {
+      throw new AccountingError(404, `Linked invoice ${invId} not found`, 'INVOICE_NOT_FOUND');
+    }
+    const inv = invRes.rows[0];
+    if (inv.status === 'voided') {
+      throw new AccountingError(409, 'Cannot adjust a voided invoice during credit reversal', 'INVOICE_VOIDED');
+    }
+
+    if (leftoverApp4 === 0n) {
+      await tx.query(
+        `UPDATE credit_applications
+            SET status = 'reversed',
+                reversed_at = NOW(),
+                reversed_by = $3,
+                reversal_reason = $4
+          WHERE company_id = $1 AND id = $2`,
+        [companyId, Number(appRow.id), actor.userId, input.reason?.trim() || 'Reversed credit application']
+      );
+    } else {
+      await tx.query(
+        `UPDATE credit_applications SET amount = $3::NUMERIC(19,4) WHERE company_id = $1 AND id = $2`,
+        [companyId, Number(appRow.id), formatDecimal4(leftoverApp4)]
+      );
+    }
+
+    const total4 = parseDecimal4(inv.total);
+    const curPaid4 = parseDecimal4(inv.amount_paid);
+    const nextPaid4 = curPaid4 >= reverseNow4 ? curPaid4 - reverseNow4 : 0n;
+    const nextBal4 = total4 - nextPaid4;
+    const invRate6 = parseDecimal6(inv.exchange_rate || '1');
+    const nextForeignBal4 =
+      nextBal4 === 0n
+        ? 0n
+        : invRate6 === 1000000n || total4 === parseDecimal4(inv.foreign_total)
+        ? nextBal4
+        : divRoundBigInt(nextBal4 * 1000000n, invRate6 > 0n ? invRate6 : 1000000n);
+    const todayIso = todayIsoDate();
+    const nextInvStatus =
+      inv.status === 'disputed' || inv.status === 'written_off'
+        ? inv.status
+        : nextBal4 === 0n
+          ? 'paid'
+          : inv.due_date < todayIso
+            ? 'overdue'
+            : nextPaid4 === 0n
+              ? 'sent'
+              : 'partial';
+
+    await tx.query(
+      `UPDATE invoices
+          SET amount_paid = $3::NUMERIC(19,4),
+              balance_due = $4::NUMERIC(19,4),
+              foreign_balance_due = $5::NUMERIC(19,4),
+              status = $6
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, invId, formatDecimal4(nextPaid4), formatDecimal4(nextBal4), formatDecimal4(nextForeignBal4), nextInvStatus]
+    );
+
+    affectedInvoices.push({
+      invoiceId: invId,
+      reversedAmount: formatDecimal4(reverseNow4),
+      nextBalanceDue: formatDecimal4(nextBal4),
+      nextStatus: nextInvStatus,
+    });
+    actualReversed4 += reverseNow4;
+    remainingToUnapply4 -= reverseNow4;
+  }
+
+  const totalCm4 = parseDecimal4(cm.total);
+  const nextRemaining4 = parseDecimal4(cm.remaining_credit) + actualReversed4;
+  const clampedRemaining4 = nextRemaining4 > totalCm4 ? totalCm4 : nextRemaining4;
+  await tx.query(
+    `UPDATE credit_memos
+        SET remaining_credit = $3::NUMERIC(19,4),
+            foreign_remaining_credit = CASE
+              WHEN exchange_rate = 1 OR exchange_rate IS NULL THEN $3::NUMERIC(19,4)
+              ELSE ROUND($3::NUMERIC(19,4) / exchange_rate, 4)
+            END,
+            status = CASE WHEN $3::NUMERIC(19,4) > 0 THEN 'open' ELSE 'applied' END
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, creditMemoId, formatDecimal4(clampedRemaining4)]
+  );
+
+  await recalculateCustomerBalance(tx, companyId, Number(cm.customer_id));
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'CREDIT_MEMO_APPLICATION_REVERSED',
+    tableName: 'credit_applications',
+    recordId: creditMemoId,
+    oldValues: { remainingCredit: cm.remaining_credit, status: cm.status },
+    newValues: {
+      creditNumber: cm.credit_number,
+      reversedAmount: formatDecimal4(actualReversed4),
+      nextRemainingCredit: formatDecimal4(clampedRemaining4),
+      reason: input.reason?.trim() || null,
+      affectedInvoices,
+    },
+  });
+
+  const list = await listCreditMemos(tx, companyId, Number(cm.customer_id));
+  return {
+    creditMemo: list.find(c => c.id === creditMemoId)!,
+    reversedAmount: toMoneyNumber(actualReversed4),
+    affectedInvoices,
+  };
+}
+
 export async function voidCreditMemo(
   tx: Transaction,
   companyId: number,
@@ -3866,8 +4621,18 @@ export async function voidCreditMemo(
   if (cmRes.rows.length === 0) throw new AccountingError(404, 'Credit memo not found');
   const cm = cmRes.rows[0];
   if (cm.status === 'voided') throw new AccountingError(409, 'Credit memo is already voided');
-  if (parseDecimal4(cm.remaining_credit) !== parseDecimal4(cm.total)) {
-    throw new AccountingError(409, 'Cannot void a credit memo that has already been applied to invoices');
+  const activeAppsRes = await tx.query<{ cnt: string }>(
+    `SELECT COUNT(*)::text AS cnt
+       FROM credit_applications
+      WHERE company_id = $1 AND credit_memo_id = $2 AND COALESCE(status, 'applied') = 'applied'`,
+    [companyId, creditMemoId]
+  );
+  if (Number(activeAppsRes.rows[0]?.cnt ?? 0) > 0 || parseDecimal4(cm.remaining_credit) !== parseDecimal4(cm.total)) {
+    throw new AccountingError(
+      409,
+      'Cannot void a credit memo that has applied amounts on invoices. Reverse its applications first.',
+      'CREDIT_MEMO_HAS_APPLICATIONS'
+    );
   }
 
   let reversalJournalId: number | null = null;
@@ -4134,6 +4899,8 @@ export async function createEstimate(
     branchId?: number | null;
     estimateDate?: string;
     expiryDate?: string;
+    currencyCode?: string | null;
+    exchangeRate?: string | number | null;
     taxRate?: string | number;
     notes?: string | null;
     discountType?: 'amount' | 'percent' | null;
@@ -4219,14 +4986,26 @@ export async function createEstimate(
   const tax4 = calc.tax4;
   const total4 = calc.total4;
   const estNum = await generateNextDocNumber(tx, companyId, 'estimates', 'estimate_number', 'EST');
+  const compBaseRes = await tx.query<{ base_currency: string }>(
+    `SELECT base_currency FROM companies WHERE id = $1 LIMIT 1`,
+    [companyId]
+  );
+  const custCurrRes = await tx.query<{ currency_code: string }>(
+    `SELECT currency_code FROM customers WHERE company_id = $1 AND id = $2 LIMIT 1`,
+    [companyId, customerId]
+  );
+  const baseCurrency = String(compBaseRes.rows[0]?.base_currency || 'MWK').trim().toUpperCase();
+  const requestedCurr = String(input.currencyCode || custCurrRes.rows[0]?.currency_code || baseCurrency).trim().toUpperCase();
+  const estFx = await resolveExchangeRate6(tx, companyId, requestedCurr, baseCurrency, estimateDate, input.exchangeRate);
 
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO estimates (
        company_id, estimate_number, customer_id, branch_id, estimate_date, expiry_date,
-       status, gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
+       status, currency_code, exchange_rate,
+       gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
        subtotal, tax_rate, tax_amount, total, total_cost, notes
      ) VALUES (
-       $1, $2, $3, $4, $5::DATE, $6::DATE, 'pending',
+       $1, $2, $3, $4, $5::DATE, $6::DATE, 'pending', $18, $19::NUMERIC(19,6),
        $7::NUMERIC(19,4), $8, $9::NUMERIC(19,4), $10::NUMERIC(19,4), $11::NUMERIC(19,4),
        $12::NUMERIC(19,4), $13::NUMERIC(9,6), $14::NUMERIC(19,4), $15::NUMERIC(19,4), $16::NUMERIC(19,4), $17
      ) RETURNING id`,
@@ -4248,6 +5027,8 @@ export async function createEstimate(
       formatDecimal4(total4),
       formatDecimal4(totalCost4),
       input.notes?.trim() || null,
+      estFx.currencyCode,
+      estFx.rateStr,
     ]
   );
   const estId = Number(ins.rows[0].id);
@@ -4464,10 +5245,10 @@ export async function convertEstimateToSalesOrder(
   );
   if (idem.hit) return { ...idem.response, idempotentReplay: true };
 
-  // Support both legacy estimates table and canonical quotes table.
   let sourceTable: 'estimates' | 'quotes' = 'estimates';
   let estRes = await tx.query<any>(
     `SELECT id, estimate_number, customer_id, branch_id, status, estimate_date::text, expiry_date::text,
+            currency_code, exchange_rate::text,
             subtotal::text, tax_rate::text, tax_amount::text, total::text, notes, sales_order_id
        FROM estimates WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, estimateId]
@@ -4475,7 +5256,8 @@ export async function convertEstimateToSalesOrder(
   if (estRes.rows.length === 0) {
     estRes = await tx.query<any>(
       `SELECT id, quote_number AS estimate_number, customer_id, branch_id, status, created_at::date::text AS estimate_date,
-              valid_until::text AS expiry_date, '0'::text AS subtotal, tax_rate::text, '0'::text AS tax_amount, total::text, notes, sales_order_id,
+              valid_until::text AS expiry_date, currency_code, exchange_rate::text,
+              '0'::text AS subtotal, tax_rate::text, '0'::text AS tax_amount, total::text, notes, sales_order_id,
               current_version
          FROM quotes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
       [companyId, estimateId]
@@ -4616,17 +5398,36 @@ export async function convertEstimateToSalesOrder(
     }
   }
 
-  const salesOrderNumber = await generateNextDocNumber(tx, companyId, 'sales_orders', 'sales_order_number', 'SO');
+  const custFxMeta = await tx.query<{ currency_code: string | null; base_currency: string | null }>(
+    `SELECT c.currency_code, co.base_currency
+       FROM customers c
+       JOIN companies co ON co.id = c.company_id
+      WHERE c.company_id = $1 AND c.id = $2
+      LIMIT 1`,
+    [companyId, Number(est.customer_id)]
+  );
+  const baseCurrency = String(custFxMeta.rows[0]?.base_currency || 'MWK').trim().toUpperCase() || 'MWK';
+  const targetCurrency = String(est.currency_code || custFxMeta.rows[0]?.currency_code || baseCurrency).trim().toUpperCase() || baseCurrency;
   const orderDate = todayIsoDate();
+  const fx = await resolveExchangeRate6(
+    tx,
+    companyId,
+    targetCurrency,
+    baseCurrency,
+    orderDate,
+    est.exchange_rate ?? undefined
+  );
+
+  const salesOrderNumber = await generateNextDocNumber(tx, companyId, 'sales_orders', 'sales_order_number', 'SO');
   const soIns = await tx.query<any>(
     `INSERT INTO sales_orders (
        company_id, sales_order_number, customer_id, branch_id, estimate_id, order_date, due_date, status,
        currency_code, exchange_rate, subtotal, tax_rate, tax_amount, total, notes, created_by
-     ) VALUES ($1,$2,$3,$4,$5,$6::DATE,$7::DATE,'draft',$8,$9,$10::NUMERIC(19,4),$11::NUMERIC(9,6),$12::NUMERIC(19,4),$13::NUMERIC(19,4),$14,$15)
+     ) VALUES ($1,$2,$3,$4,$5,$6::DATE,$7::DATE,'draft',$8,$9::NUMERIC(19,6),$10::NUMERIC(19,4),$11::NUMERIC(9,6),$12::NUMERIC(19,4),$13::NUMERIC(19,4),$14,$15)
      RETURNING *`,
     [
       companyId, salesOrderNumber, Number(est.customer_id), est.branch_id !== null ? Number(est.branch_id) : null, estimateId, orderDate, est.expiry_date || null,
-      'MWK', 1, est.subtotal || 0, est.tax_rate || 0, est.tax_amount || 0, est.total || 0,
+      fx.currencyCode, fx.rateStr, est.subtotal || 0, est.tax_rate || 0, est.tax_amount || 0, est.total || 0,
       est.notes || `Converted from Estimate ${est.estimate_number}`, actor.userId
     ]
   );
@@ -4707,12 +5508,17 @@ export async function convertEstimateToSalesOrder(
       estimateId,
       status: 'draft',
       customerId: Number(est.customer_id),
+      currencyCode: fx.currencyCode,
+      exchangeRate: Number(fx.rateStr),
+      subtotal: Number(est.subtotal || 0),
+      taxAmount: Number(est.tax_amount || 0),
       total: Number(est.total),
       lines: createdLines.map((r: any) => ({
         id: Number(r.id),
         itemId: r.item_id == null ? null : Number(r.item_id),
         fulfillmentType: r.fulfillment_type,
         quantity: Number(r.quantity),
+        taxable: Boolean(r.taxable),
         bomSnapshot: r.bom_snapshot_json ?? null,
       })),
     },
@@ -5846,9 +6652,12 @@ export async function sendCustomerStatement(
 
 export async function listRecurringInvoices(tx: Transaction, companyId: number) {
   const hdrs = await tx.query<any>(
-    `SELECT r.id, r.customer_id, c.company_name AS customer_name, r.frequency,
-            r.start_date::text, r.end_date::text, r.next_due::text, r.last_generated_date::text,
-            r.generated_count, r.is_active, r.tax_rate::text, r.notes
+    `SELECT r.id, r.customer_id, c.company_name AS customer_name, c.customer_status, c.credit_limit::text,
+            r.frequency, r.start_date::text, r.end_date::text, r.next_due::text, r.last_generated_date::text,
+            r.generated_count, r.is_active, r.paused_at::text, COALESCE(r.version, 1) AS version,
+            COALESCE(r.auto_post, TRUE) AS auto_post, COALESCE(r.requires_approval, FALSE) AS requires_approval,
+            r.last_run_status, r.last_run_error,
+            r.tax_rate::text, r.notes
        FROM recurring_invoices r
        JOIN customers c ON c.company_id = r.company_id AND c.id = r.customer_id
       WHERE r.company_id = $1
@@ -5881,6 +6690,7 @@ export async function listRecurringInvoices(tx: Transaction, companyId: number) 
     id: Number(r.id),
     customerId: Number(r.customer_id),
     customerName: r.customer_name,
+    customerStatus: r.customer_status,
     frequency: r.frequency,
     startDate: r.start_date,
     endDate: r.end_date,
@@ -5888,6 +6698,13 @@ export async function listRecurringInvoices(tx: Transaction, companyId: number) 
     lastGeneratedDate: r.last_generated_date,
     generatedCount: Number(r.generated_count),
     isActive: Boolean(r.is_active),
+    isPaused: Boolean(r.paused_at) || !Boolean(r.is_active),
+    pausedAt: r.paused_at || null,
+    version: Number(r.version ?? 1),
+    autoPost: Boolean(r.auto_post ?? true),
+    requiresApproval: Boolean(r.requires_approval ?? false),
+    lastRunStatus: r.last_run_status || null,
+    lastRunError: r.last_run_error || null,
     taxRate: Number(r.tax_rate),
     notes: r.notes || '',
     lines: linesMap.get(Number(r.id)) ?? [],
@@ -5905,6 +6722,8 @@ export async function createRecurringInvoice(
     endDate?: string | null;
     taxRate?: string | number;
     notes?: string | null;
+    requiresApproval?: boolean;
+    autoPost?: boolean;
     lines: InvoiceLineInput[];
   }
 ) {
@@ -5915,20 +6734,68 @@ export async function createRecurringInvoice(
   if (!Array.isArray(input.lines) || input.lines.length === 0) {
     throw new AccountingError(400, 'At least one recurring line is required');
   }
+  const customerId = Number(input.customerId);
+  const custRes = await tx.query<{
+    id: number;
+    company_name: string;
+    customer_status: string;
+    credit_limit: string | null;
+  }>(
+    `SELECT id, company_name, customer_status, credit_limit::text
+       FROM customers WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, customerId]
+  );
+  if (custRes.rows.length === 0) throw new AccountingError(404, 'Customer not found', 'CUSTOMER_NOT_FOUND');
+  const customer = custRes.rows[0];
+  if (customer.customer_status === 'blocked') {
+    throw new AccountingError(409, `Customer ${customer.company_name} is blocked and cannot receive recurring schedules`, 'CUSTOMER_BLOCKED');
+  }
+  if (customer.customer_status === 'inactive') {
+    throw new AccountingError(409, `Customer ${customer.company_name} is inactive and cannot receive recurring schedules`, 'CUSTOMER_INACTIVE');
+  }
+
+  const taxRate6 = parseDecimal6(input.taxRate ?? 0);
+  const requiresApproval = Boolean(input.requiresApproval);
+  const autoPost = input.autoPost !== undefined ? Boolean(input.autoPost) : !requiresApproval;
+
+  // Validate credit limit at creation against one invoice cycle
+  if (customer.credit_limit !== null) {
+    const calc = computeDocumentDiscountsAndTotals({
+      lines: input.lines.map(l => ({
+        foreignAmount4: multiplyQty6ByRate4(parseDecimal6(l.quantity), parseDecimal4(l.rate), 'HALF_EVEN'),
+        taxable: l.taxable !== false,
+      })),
+      isTaxExempt: false,
+      taxRatePct6: taxRate6,
+      roundingMode: 'HALF_EVEN',
+    });
+    const exposure = await getCustomerCreditExposure(tx, companyId, customerId);
+    const limit4 = parseDecimal4(customer.credit_limit);
+    if (exposure.exposure4 + calc.total4 > limit4) {
+      throw new AccountingError(
+        409,
+        `Recurring invoice exceeds ${customer.company_name}'s credit limit (${formatDecimal2(limit4)}).`,
+        'CREDIT_LIMIT_EXCEEDED'
+      );
+    }
+  }
 
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO recurring_invoices (
-       company_id, customer_id, frequency, start_date, end_date, next_due, tax_rate, notes
-     ) VALUES ($1, $2, $3, $4::DATE, $5::DATE, $4::DATE, $6::NUMERIC(9,6), $7)
+       company_id, customer_id, frequency, start_date, end_date, next_due, tax_rate, notes,
+       requires_approval, auto_post, version
+     ) VALUES ($1, $2, $3, $4::DATE, $5::DATE, $4::DATE, $6::NUMERIC(9,6), $7, $8, $9, 1)
      RETURNING id`,
     [
       companyId,
-      Number(input.customerId),
+      customerId,
       input.frequency,
       startDate,
       input.endDate || null,
-      formatDecimal6(parseDecimal6(input.taxRate ?? 0)),
+      formatDecimal6(taxRate6),
       input.notes?.trim() || null,
+      requiresApproval,
+      autoPost,
     ]
   );
   const recId = Number(ins.rows[0].id);
@@ -5946,7 +6813,7 @@ export async function createRecurringInvoice(
         String(l.description || '').trim(),
         formatDecimal6(parseDecimal6(l.quantity)),
         formatDecimal4(parseDecimal4(l.rate)),
-        Boolean(l.taxable),
+        l.taxable !== false,
         i + 1,
       ]
     );
@@ -5959,39 +6826,305 @@ export async function createRecurringInvoice(
     action: 'RECURRING_INVOICE_CREATED',
     tableName: 'recurring_invoices',
     recordId: recId,
-    newValues: { customerId: input.customerId, frequency: input.frequency, startDate },
+    newValues: { customerId, frequency: input.frequency, startDate, requiresApproval, autoPost },
   });
 
   const all = await listRecurringInvoices(tx, companyId);
   return all.find(r => r.id === recId)!;
 }
 
+export async function updateRecurringInvoice(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  recurringId: number,
+  input: {
+    version?: number;
+    frequency?: 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'annual';
+    nextDue?: string;
+    endDate?: string | null;
+    taxRate?: string | number;
+    notes?: string | null;
+    requiresApproval?: boolean;
+    autoPost?: boolean;
+    lines?: InvoiceLineInput[];
+  }
+) {
+  const cur = await tx.query<any>(
+    `SELECT * FROM recurring_invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, recurringId]
+  );
+  if (cur.rows.length === 0) throw new AccountingError(404, 'Recurring invoice schedule not found', 'RECURRING_NOT_FOUND');
+  const existing = cur.rows[0];
+  const curVersion = Number(existing.version ?? 1);
+  if (input.version !== undefined && Number(input.version) !== curVersion) {
+    throw new AccountingError(
+      409,
+      `Schedule was modified concurrently (expected version ${input.version}, current ${curVersion}). Refresh and retry.`,
+      'VERSION_CONFLICT'
+    );
+  }
+
+  const nextFreq = input.frequency ?? existing.frequency;
+  if (!['weekly', 'biweekly', 'monthly', 'quarterly', 'annual'].includes(nextFreq)) {
+    throw new AccountingError(400, 'Invalid recurring frequency');
+  }
+  const nextDue = input.nextDue ? assertIsoDate(input.nextDue, 'nextDue') : String(existing.next_due).slice(0, 10);
+  const nextEnd = input.endDate !== undefined ? (input.endDate ? assertIsoDate(input.endDate, 'endDate') : null) : existing.end_date;
+  const nextTaxRate = input.taxRate !== undefined ? formatDecimal6(parseDecimal6(input.taxRate)) : existing.tax_rate;
+  const nextNotes = input.notes !== undefined ? input.notes?.trim() || null : existing.notes;
+  const nextRequiresApproval = input.requiresApproval !== undefined ? Boolean(input.requiresApproval) : Boolean(existing.requires_approval);
+  const nextAutoPost = input.autoPost !== undefined ? Boolean(input.autoPost) : !nextRequiresApproval;
+
+  await tx.query(
+    `UPDATE recurring_invoices
+        SET frequency = $3,
+            next_due = $4::DATE,
+            end_date = $5::DATE,
+            tax_rate = $6::NUMERIC(9,6),
+            notes = $7,
+            requires_approval = $8,
+            auto_post = $9,
+            version = COALESCE(version, 1) + 1,
+            updated_at = NOW()
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, recurringId, nextFreq, nextDue, nextEnd, nextTaxRate, nextNotes, nextRequiresApproval, nextAutoPost]
+  );
+
+  if (Array.isArray(input.lines)) {
+    if (input.lines.length === 0) throw new AccountingError(400, 'At least one recurring line is required');
+    await tx.query(`DELETE FROM recurring_invoice_lines WHERE company_id = $1 AND recurring_invoice_id = $2`, [companyId, recurringId]);
+    for (let i = 0; i < input.lines.length; i++) {
+      const l = input.lines[i];
+      await tx.query(
+        `INSERT INTO recurring_invoice_lines (
+           company_id, recurring_invoice_id, item_id, description, quantity, rate, is_taxable, line_order
+         ) VALUES ($1, $2, $3, $4, $5::NUMERIC(19,6), $6::NUMERIC(19,4), $7, $8)`,
+        [
+          companyId,
+          recurringId,
+          l.itemId ? Number(l.itemId) : null,
+          String(l.description || '').trim(),
+          formatDecimal6(parseDecimal6(l.quantity)),
+          formatDecimal4(parseDecimal4(l.rate)),
+          l.taxable !== false,
+          i + 1,
+        ]
+      );
+    }
+  }
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'RECURRING_INVOICE_UPDATED',
+    tableName: 'recurring_invoices',
+    recordId: recurringId,
+    oldValues: { frequency: existing.frequency, nextDue: existing.next_due, version: curVersion },
+    newValues: { frequency: nextFreq, nextDue, version: curVersion + 1, requiresApproval: nextRequiresApproval },
+  });
+
+  const all = await listRecurringInvoices(tx, companyId);
+  return all.find(r => r.id === recurringId)!;
+}
+
+export async function pauseRecurringInvoice(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  recurringId: number,
+  version?: number
+) {
+  const cur = await tx.query<any>(
+    `SELECT id, is_active, paused_at, COALESCE(version, 1) AS version
+       FROM recurring_invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, recurringId]
+  );
+  if (cur.rows.length === 0) throw new AccountingError(404, 'Recurring invoice schedule not found', 'RECURRING_NOT_FOUND');
+  const existing = cur.rows[0];
+  if (version !== undefined && Number(version) !== Number(existing.version)) {
+    throw new AccountingError(409, 'Schedule version mismatch', 'VERSION_CONFLICT');
+  }
+  await tx.query(
+    `UPDATE recurring_invoices
+        SET is_active = FALSE, paused_at = COALESCE(paused_at, NOW()), version = COALESCE(version, 1) + 1, updated_at = NOW()
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, recurringId]
+  );
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'RECURRING_INVOICE_PAUSED',
+    tableName: 'recurring_invoices',
+    recordId: recurringId,
+  });
+  const all = await listRecurringInvoices(tx, companyId);
+  return all.find(r => r.id === recurringId)!;
+}
+
+export async function resumeRecurringInvoice(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  recurringId: number,
+  version?: number
+) {
+  const cur = await tx.query<any>(
+    `SELECT r.id, COALESCE(r.version, 1) AS version, c.customer_status, c.company_name
+       FROM recurring_invoices r
+       JOIN customers c ON c.company_id = r.company_id AND c.id = r.customer_id
+      WHERE r.company_id = $1 AND r.id = $2 FOR UPDATE OF r`,
+    [companyId, recurringId]
+  );
+  if (cur.rows.length === 0) throw new AccountingError(404, 'Recurring invoice schedule not found', 'RECURRING_NOT_FOUND');
+  const existing = cur.rows[0];
+  if (version !== undefined && Number(version) !== Number(existing.version)) {
+    throw new AccountingError(409, 'Schedule version mismatch', 'VERSION_CONFLICT');
+  }
+  if (existing.customer_status === 'blocked' || existing.customer_status === 'inactive') {
+    throw new AccountingError(409, `Cannot resume schedule while customer ${existing.company_name} is ${existing.customer_status}`, 'CUSTOMER_BLOCKED');
+  }
+  await tx.query(
+    `UPDATE recurring_invoices
+        SET is_active = TRUE, paused_at = NULL, version = COALESCE(version, 1) + 1, updated_at = NOW()
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, recurringId]
+  );
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'RECURRING_INVOICE_RESUMED',
+    tableName: 'recurring_invoices',
+    recordId: recurringId,
+  });
+  const all = await listRecurringInvoices(tx, companyId);
+  return all.find(r => r.id === recurringId)!;
+}
+
+export async function deleteRecurringInvoice(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  recurringId: number
+) {
+  const cur = await tx.query<{ id: number; customer_id: number }>(
+    `SELECT id, customer_id FROM recurring_invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, recurringId]
+  );
+  if (cur.rows.length === 0) throw new AccountingError(404, 'Recurring invoice schedule not found', 'RECURRING_NOT_FOUND');
+  await tx.query(`DELETE FROM recurring_invoices WHERE company_id = $1 AND id = $2`, [companyId, recurringId]);
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'RECURRING_INVOICE_DELETED',
+    tableName: 'recurring_invoices',
+    recordId: recurringId,
+    oldValues: { customerId: Number(cur.rows[0].customer_id) },
+  });
+  return { deleted: true, id: recurringId };
+}
+
+export async function listRecurringInvoiceRuns(
+  tx: Transaction,
+  companyId: number,
+  recurringId?: number,
+  limit = 50
+) {
+  const res = await tx.query<any>(
+    `SELECT rir.id, rir.recurring_invoice_id, rir.run_date::text, rir.scheduled_due_date::text,
+            rir.status, rir.generated_invoice_id, i.invoice_number, rir.approval_request_id,
+            rir.error_code, rir.error_message, rir.skip_reason, rir.created_at::text
+       FROM recurring_invoice_runs rir
+       LEFT JOIN invoices i ON i.company_id = rir.company_id AND i.id = rir.generated_invoice_id
+      WHERE rir.company_id = $1 ${recurringId ? 'AND rir.recurring_invoice_id = $2' : ''}
+      ORDER BY rir.created_at DESC, rir.id DESC
+      LIMIT $${recurringId ? 3 : 2}`,
+    recurringId ? [companyId, recurringId, limit] : [companyId, limit]
+  );
+  return res.rows.map((r: any) => ({
+    id: Number(r.id),
+    recurringInvoiceId: Number(r.recurring_invoice_id),
+    runDate: r.run_date,
+    scheduledDueDate: r.scheduled_due_date,
+    status: r.status,
+    generatedInvoiceId: r.generated_invoice_id !== null ? Number(r.generated_invoice_id) : null,
+    invoiceNumber: r.invoice_number || null,
+    approvalRequestId: r.approval_request_id !== null ? Number(r.approval_request_id) : null,
+    errorCode: r.error_code || null,
+    errorMessage: r.error_message || null,
+    skipReason: r.skip_reason || null,
+    createdAt: r.created_at,
+  }));
+}
+
 export async function runDueRecurringInvoices(
   tx: Transaction,
   companyId: number,
   actor: ActorContext,
-  asOfDate?: string
+  asOfDate?: string,
+  options: { skipAttemptedToday?: boolean } = {}
 ) {
   const runDate = asOfDate ? assertIsoDate(asOfDate, 'asOfDate') : todayIsoDate();
+  const skipFilter = options.skipAttemptedToday
+    ? `AND NOT EXISTS (
+         SELECT 1 FROM recurring_invoice_runs rir
+          WHERE rir.company_id = r.company_id
+            AND rir.recurring_invoice_id = r.id
+            AND rir.run_date = $2::DATE
+            AND rir.status IN ('skipped', 'failed', 'pending_approval')
+       )`
+    : '';
   const dueRes = await tx.query<{
     id: number;
     customer_id: number;
+    customer_name: string;
+    customer_status: string;
+    credit_limit: string | null;
     frequency: 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'annual';
     next_due: string;
     end_date: string | null;
     tax_rate: string;
     notes: string | null;
+    requires_approval: boolean;
+    auto_post: boolean;
   }>(
-    `SELECT id, customer_id, frequency, next_due::text, end_date::text, tax_rate::text, notes
-       FROM recurring_invoices
-      WHERE company_id = $1 AND is_active = TRUE AND next_due <= $2::DATE
-      ORDER BY next_due ASC, id ASC
-      FOR UPDATE`,
+    `SELECT r.id, r.customer_id, c.company_name AS customer_name, c.customer_status, c.credit_limit::text,
+            r.frequency, r.next_due::text, r.end_date::text, r.tax_rate::text, r.notes,
+            COALESCE(r.requires_approval, FALSE) AS requires_approval,
+            COALESCE(r.auto_post, TRUE) AS auto_post
+       FROM recurring_invoices r
+       JOIN customers c ON c.company_id = r.company_id AND c.id = r.customer_id
+      WHERE r.company_id = $1
+        AND r.is_active = TRUE
+        AND r.paused_at IS NULL
+        AND r.next_due <= $2::DATE
+        ${skipFilter}
+      ORDER BY r.next_due ASC, r.id ASC
+      FOR UPDATE OF r`,
     [companyId, runDate]
   );
 
   const generatedInvoices: any[] = [];
+  const results: Array<{
+    recurringInvoiceId: number;
+    customerId: number;
+    customerName: string;
+    scheduledDueDate: string;
+    status: 'generated' | 'skipped' | 'failed' | 'pending_approval';
+    invoiceId?: number;
+    invoiceNumber?: string;
+    approvalRequestId?: number;
+    reason?: string;
+    errorCode?: string;
+  }> = [];
+
   for (const rec of dueRes.rows) {
+    const recId = Number(rec.id);
+    const spName = `sp_rec_${recId}`;
     const linesRes = await tx.query<{
       item_id: number | null;
       description: string;
@@ -6003,39 +7136,238 @@ export async function runDueRecurringInvoices(
          FROM recurring_invoice_lines
         WHERE company_id = $1 AND recurring_invoice_id = $2
         ORDER BY line_order ASC`,
-      [companyId, Number(rec.id)]
+      [companyId, recId]
     );
 
-    const created = await createInvoiceOrSalesReceipt(tx, companyId, actor, {
-      customerId: Number(rec.customer_id),
-      invoiceDate: rec.next_due,
-      taxRate: rec.tax_rate,
-      notes: rec.notes || `Auto-generated recurring invoice (${rec.frequency})`,
-      idempotencyKey: `rec-inv-${companyId}-${rec.id}-${rec.next_due}`,
-      lines: linesRes.rows.map(l => ({
-        itemId: l.item_id !== null ? Number(l.item_id) : null,
-        description: l.description,
-        quantity: l.quantity,
-        rate: l.rate,
-        taxable: l.is_taxable,
-      })),
-    });
-    generatedInvoices.push(created.invoice);
+    if (rec.customer_status === 'blocked' || rec.customer_status === 'inactive') {
+      const reason = `Skipped: customer "${rec.customer_name}" is ${rec.customer_status}`;
+      await tx.query(
+        `INSERT INTO recurring_invoice_runs (
+           company_id, recurring_invoice_id, run_date, scheduled_due_date, status, skip_reason
+         ) VALUES ($1, $2, $3::DATE, $4::DATE, 'skipped', $5)`,
+        [companyId, recId, runDate, rec.next_due, reason]
+      );
+      await tx.query(
+        `UPDATE recurring_invoices
+            SET last_run_status = 'skipped', last_run_error = $3, updated_at = NOW()
+          WHERE company_id = $1 AND id = $2`,
+        [companyId, recId, reason]
+      );
+      results.push({
+        recurringInvoiceId: recId,
+        customerId: Number(rec.customer_id),
+        customerName: rec.customer_name,
+        scheduledDueDate: rec.next_due,
+        status: 'skipped',
+        reason,
+        errorCode: rec.customer_status === 'blocked' ? 'CUSTOMER_BLOCKED' : 'CUSTOMER_INACTIVE',
+      });
+      continue;
+    }
 
-    const nextDue = advanceRecurringDate(rec.next_due, rec.frequency);
-    const keepActive = !rec.end_date || nextDue <= rec.end_date;
-    await tx.query(
-      `UPDATE recurring_invoices
-          SET last_generated_date = $3::DATE,
-              next_due = $4::DATE,
-              generated_count = generated_count + 1,
-              is_active = $5
-        WHERE company_id = $1 AND id = $2`,
-      [companyId, Number(rec.id), rec.next_due, nextDue, keepActive]
-    );
+    if (rec.requires_approval) {
+      const approvalIdemKey = `rec-inv-approval-${companyId}-${recId}-${rec.next_due}`;
+      const existingReqRes = await tx.query<{ id: number; status: string; consumed_at: string | null }>(
+        `SELECT id, status, consumed_at::text
+           FROM approval_requests
+          WHERE company_id = $1 AND action_type = 'invoice' AND idempotency_key = $2
+          LIMIT 1`,
+        [companyId, approvalIdemKey]
+      );
+      const existingReq = existingReqRes.rows[0];
+      if (!existingReq) {
+        const calc = computeDocumentDiscountsAndTotals({
+          lines: linesRes.rows.map(l => ({
+            foreignAmount4: multiplyQty6ByRate4(parseDecimal6(l.quantity), parseDecimal4(l.rate), 'HALF_EVEN'),
+            taxable: Boolean(l.is_taxable),
+          })),
+          isTaxExempt: false,
+          taxRatePct6: parseDecimal6(rec.tax_rate ?? 0),
+          roundingMode: 'HALF_EVEN',
+        });
+        const payload = {
+          recurringInvoiceId: recId,
+          customerId: Number(rec.customer_id),
+          invoiceDate: rec.next_due,
+          lines: linesRes.rows,
+        };
+        const reqIns = await tx.query<{ id: number }>(
+          `INSERT INTO approval_requests (
+             company_id, action_type, entity_type, entity_id, business_date, amount, status,
+             requested_by, payload_json, payload_hash, idempotency_key
+           ) VALUES ($1, 'invoice', 'recurring_invoice', $2, $3::DATE, $4::NUMERIC(19,4), 'pending', $5, $6::JSONB, $7, $8)
+           RETURNING id`,
+          [
+            companyId,
+            recId,
+            rec.next_due,
+            formatDecimal4(calc.total4),
+            actor.userId,
+            JSON.stringify(payload),
+            approvalIdemKey,
+            approvalIdemKey,
+          ]
+        );
+        const approvalRequestId = Number(reqIns.rows[0].id);
+        await tx.query(
+          `INSERT INTO recurring_invoice_runs (
+             company_id, recurring_invoice_id, run_date, scheduled_due_date, status, approval_request_id, skip_reason
+           ) VALUES ($1, $2, $3::DATE, $4::DATE, 'pending_approval', $5, 'Awaiting approval before posting')`,
+          [companyId, recId, runDate, rec.next_due, approvalRequestId]
+        );
+        await tx.query(
+          `UPDATE recurring_invoices SET last_run_status = 'pending_approval', last_run_error = NULL, updated_at = NOW()
+            WHERE company_id = $1 AND id = $2`,
+          [companyId, recId]
+        );
+        results.push({
+          recurringInvoiceId: recId,
+          customerId: Number(rec.customer_id),
+          customerName: rec.customer_name,
+          scheduledDueDate: rec.next_due,
+          status: 'pending_approval',
+          approvalRequestId,
+          reason: 'Awaiting approval before posting',
+        });
+        continue;
+      } else if (existingReq.status === 'pending') {
+        const approvalRequestId = Number(existingReq.id);
+        await tx.query(
+          `INSERT INTO recurring_invoice_runs (
+             company_id, recurring_invoice_id, run_date, scheduled_due_date, status, approval_request_id, skip_reason
+           ) VALUES ($1, $2, $3::DATE, $4::DATE, 'pending_approval', $5, 'Awaiting approval before posting')`,
+          [companyId, recId, runDate, rec.next_due, approvalRequestId]
+        );
+        results.push({
+          recurringInvoiceId: recId,
+          customerId: Number(rec.customer_id),
+          customerName: rec.customer_name,
+          scheduledDueDate: rec.next_due,
+          status: 'pending_approval',
+          approvalRequestId,
+          reason: 'Awaiting approval before posting',
+        });
+        continue;
+      } else if (existingReq.status === 'rejected' || existingReq.status === 'cancelled') {
+        const reason = `Approval request #${existingReq.id} was ${existingReq.status}`;
+        await tx.query(
+          `INSERT INTO recurring_invoice_runs (
+             company_id, recurring_invoice_id, run_date, scheduled_due_date, status, approval_request_id, skip_reason
+           ) VALUES ($1, $2, $3::DATE, $4::DATE, 'skipped', $5, $6)`,
+          [companyId, recId, runDate, rec.next_due, Number(existingReq.id), reason]
+        );
+        results.push({
+          recurringInvoiceId: recId,
+          customerId: Number(rec.customer_id),
+          customerName: rec.customer_name,
+          scheduledDueDate: rec.next_due,
+          status: 'skipped',
+          approvalRequestId: Number(existingReq.id),
+          reason,
+        });
+        continue;
+      }
+      // If approved & unconsumed, proceed to generate invoice below and mark approval consumed
+    }
+
+    await tx.query(`SAVEPOINT ${spName}`);
+    try {
+      const created = await createInvoiceOrSalesReceipt(tx, companyId, actor, {
+        customerId: Number(rec.customer_id),
+        invoiceDate: rec.next_due,
+        taxRate: rec.tax_rate,
+        notes: rec.notes || `Auto-generated recurring invoice (${rec.frequency})`,
+        idempotencyKey: `rec-inv-${companyId}-${recId}-${rec.next_due}`,
+        lines: linesRes.rows.map(l => ({
+          itemId: l.item_id !== null ? Number(l.item_id) : null,
+          description: l.description,
+          quantity: l.quantity,
+          rate: l.rate,
+          taxable: l.is_taxable,
+        })),
+      });
+      await tx.query(`RELEASE SAVEPOINT ${spName}`);
+
+      generatedInvoices.push(created.invoice);
+      const nextDue = advanceRecurringDate(rec.next_due, rec.frequency);
+      const keepActive = !rec.end_date || nextDue <= rec.end_date;
+
+      if (rec.requires_approval) {
+        await tx.query(
+          `UPDATE approval_requests
+              SET consumed_at = NOW(), consumed_by = $3, entity_id = $4
+            WHERE company_id = $1 AND idempotency_key = $2 AND consumed_at IS NULL`,
+          [companyId, `rec-inv-approval-${companyId}-${recId}-${rec.next_due}`, actor.userId, created.invoice.id]
+        );
+      }
+
+      await tx.query(
+        `UPDATE recurring_invoices
+            SET last_generated_date = $3::DATE,
+                next_due = $4::DATE,
+                generated_count = generated_count + 1,
+                is_active = $5,
+                last_run_status = 'generated',
+                last_run_error = NULL,
+                updated_at = NOW()
+          WHERE company_id = $1 AND id = $2`,
+        [companyId, recId, rec.next_due, nextDue, keepActive]
+      );
+      await tx.query(
+        `INSERT INTO recurring_invoice_runs (
+           company_id, recurring_invoice_id, run_date, scheduled_due_date, status, generated_invoice_id
+         ) VALUES ($1, $2, $3::DATE, $4::DATE, 'generated', $5)`,
+        [companyId, recId, runDate, rec.next_due, created.invoice.id]
+      );
+      results.push({
+        recurringInvoiceId: recId,
+        customerId: Number(rec.customer_id),
+        customerName: rec.customer_name,
+        scheduledDueDate: rec.next_due,
+        status: 'generated',
+        invoiceId: created.invoice.id,
+        invoiceNumber: created.invoice.invoiceNumber,
+      });
+    } catch (err: any) {
+      await tx.query(`ROLLBACK TO SAVEPOINT ${spName}`);
+      await tx.query(`RELEASE SAVEPOINT ${spName}`);
+      const errCode = err instanceof AccountingError ? err.code : err?.code || 'RECURRING_RUN_ERROR';
+      const errMsg = err?.message || String(err);
+      const isSkip = ['CREDIT_LIMIT_EXCEEDED', 'CUSTOMER_BLOCKED', 'CUSTOMER_INACTIVE'].includes(errCode);
+      const runStatus = isSkip ? 'skipped' : 'failed';
+      await tx.query(
+        `INSERT INTO recurring_invoice_runs (
+           company_id, recurring_invoice_id, run_date, scheduled_due_date, status, error_code, error_message, skip_reason
+         ) VALUES ($1, $2, $3::DATE, $4::DATE, $5, $6, $7, $8)`,
+        [companyId, recId, runDate, rec.next_due, runStatus, errCode, errMsg, isSkip ? errMsg : null]
+      );
+      await tx.query(
+        `UPDATE recurring_invoices
+            SET last_run_status = $3, last_run_error = $4, updated_at = NOW()
+          WHERE company_id = $1 AND id = $2`,
+        [companyId, recId, runStatus, errMsg]
+      );
+      results.push({
+        recurringInvoiceId: recId,
+        customerId: Number(rec.customer_id),
+        customerName: rec.customer_name,
+        scheduledDueDate: rec.next_due,
+        status: runStatus,
+        reason: errMsg,
+        errorCode: errCode,
+      });
+    }
   }
 
-  return { runDate, generatedCount: generatedInvoices.length, invoices: generatedInvoices };
+  return {
+    runDate,
+    generatedCount: generatedInvoices.length,
+    skippedCount: results.filter(r => r.status === 'skipped').length,
+    failedCount: results.filter(r => r.status === 'failed').length,
+    pendingApprovalCount: results.filter(r => r.status === 'pending_approval').length,
+    invoices: generatedInvoices,
+    results,
+  };
 }
 
 export async function listCommunicationsAndReminders(tx: Transaction, companyId: number) {

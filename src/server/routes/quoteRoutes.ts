@@ -7,7 +7,7 @@ import { parsePositiveIntParam } from '../lib/params.ts';
 import { hasPermission } from '../permissions.ts';
 import { Transaction } from '@electric-sql/pglite';
 import { parseDecimal4 } from '../lib/decimal.ts';
-import { checkRouteIdempotency, saveRouteIdempotency } from '../services/commercialHelpers.ts';
+import { checkRouteIdempotency, parsePaginationParams, saveRouteIdempotency } from '../services/commercialHelpers.ts';
 import { consumeApprovalRequest, evaluateApprovalGate } from '../services/approvalService.ts';
 import * as quoteService from '../services/quoteService.ts';
 
@@ -53,6 +53,24 @@ export function createQuoteRouter(db: ServerDatabase): Router {
   router.get('/quotes', requirePermission('estimates:read'), async (req: Request, res: Response) => {
     try {
       const includeCosts = hasPermission(req.auth!.role, 'estimates:read_costs');
+      const pagination = parsePaginationParams(req.query as Record<string, any>);
+      const status = req.query.status ? String(req.query.status) : undefined;
+      const customerId = req.query.customerId ? Number(req.query.customerId) : undefined;
+      if (pagination.enabled || pagination.search || status || customerId) {
+        const result = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
+          quoteService.listQuotesPaginated(tx, req.auth!.companyId, includeCosts, {
+            status,
+            customerId,
+            pagination,
+          })
+        );
+        return res.json({
+          companyId: req.auth!.companyId,
+          costDetailsIncluded: includeCosts,
+          quotes: result.quotes,
+          pagination: result.pagination,
+        });
+      }
       const quotes = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
         quoteService.listQuotes(tx, req.auth!.companyId, includeCosts)
       );

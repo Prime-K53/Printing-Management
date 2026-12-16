@@ -863,13 +863,49 @@ export async function restockReturnedGoods(
     `UPDATE inventory_items SET on_hand = $3::NUMERIC(19,6) WHERE company_id = $1 AND id = $2`,
     [companyId, Number(input.itemId), formatDecimal6(nextOnHand6)]
   );
+  let nextVarOnHand6: bigint | null = null;
   if (input.variantId) {
-    await tx.query(
+    const vUpd = await tx.query<{ on_hand: string }>(
       `UPDATE item_variants
           SET on_hand = on_hand + $4::NUMERIC(19,6)
-        WHERE company_id = $1 AND id = $2 AND item_id = $3`,
+        WHERE company_id = $1 AND id = $2 AND item_id = $3
+        RETURNING on_hand::text`,
       [companyId, Number(input.variantId), Number(input.itemId), formatDecimal6(qty6)]
     );
+    if (vUpd.rows.length > 0) nextVarOnHand6 = parseDecimal6(vUpd.rows[0].on_hand);
+  }
+
+  const targetLoc = (input.location || item.location || 'Main').trim() || 'Main';
+  const existingBalCheck = await tx.query<{ id: number }>(
+    `SELECT id
+       FROM stock_balances
+      WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = COALESCE($3, 0)
+      LIMIT 1`,
+    [companyId, Number(input.itemId), input.variantId ?? null]
+  );
+  if (existingBalCheck.rows.length === 0) {
+    const seedQty6 = nextVarOnHand6 !== null ? nextVarOnHand6 : nextOnHand6;
+    await tx.query(
+      `INSERT INTO stock_balances (company_id, item_id, variant_id, location, qty)
+       VALUES ($1, $2, $3, $4, $5::NUMERIC(19,6))`,
+      [companyId, Number(input.itemId), input.variantId ?? null, targetLoc, formatDecimal6(seedQty6)]
+    );
+  } else {
+    const locUpd = await tx.query(
+      `UPDATE stock_balances
+          SET qty = qty + $4::NUMERIC(19,6), updated_at = NOW()
+        WHERE company_id = $1 AND item_id = $2
+          AND COALESCE(variant_id, 0) = COALESCE($3, 0)
+          AND LOWER(location) = LOWER($5)`,
+      [companyId, Number(input.itemId), input.variantId ?? null, formatDecimal6(qty6), targetLoc]
+    );
+    if ((locUpd.rowCount ?? 0) === 0) {
+      await tx.query(
+        `INSERT INTO stock_balances (company_id, item_id, variant_id, location, qty)
+         VALUES ($1, $2, $3, $4, $5::NUMERIC(19,6))`,
+        [companyId, Number(input.itemId), input.variantId ?? null, targetLoc, formatDecimal6(qty6)]
+      );
+    }
   }
 
   const mov = await tx.query<{ id: number }>(

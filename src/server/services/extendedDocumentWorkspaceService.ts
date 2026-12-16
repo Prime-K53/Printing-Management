@@ -680,6 +680,7 @@ export async function getCreditMemoWorkspace(
             cm.status, cm.subtotal::text AS subtotal, cm.tax_rate::text AS tax_rate,
             cm.tax_amount::text AS tax_amount, cm.total::text AS total,
             cm.remaining_credit::text AS remaining_credit,
+            cm.currency_code, cm.exchange_rate::text AS exchange_rate,
             cm.journal_txn_id, cm.memo, cm.created_at::text AS created_at,
             c.company_name, c.name AS contact_name, c.email AS customer_email, c.phone AS customer_phone,
             c.parent_customer_id, pc.company_name AS parent_company_name, pc.name AS parent_contact_name,
@@ -714,6 +715,9 @@ export async function getCreditMemoWorkspace(
     ),
     tx.query<any>(
       `SELECT ca.id, ca.invoice_id, ca.amount::text AS amount, ca.applied_date::text AS applied_date,
+              COALESCE(ca.status, 'applied') AS status,
+              ca.reversed_at::text AS reversed_at,
+              ca.reversal_reason,
               i.invoice_number, i.invoice_date::text AS invoice_date, i.status AS invoice_status,
               i.total::text AS invoice_total, i.balance_due::text AS invoice_balance_due
          FROM credit_applications ca
@@ -733,6 +737,8 @@ export async function getCreditMemoWorkspace(
       creditNumber: cm.credit_number,
       status: cm.status,
       creditDate: cm.credit_date,
+      currencyCode: cm.currency_code || 'MWK',
+      exchangeRate: cm.exchange_rate || '1.000000',
       taxRate: cm.tax_rate,
       memo: cm.memo || null,
       createdBy: cm.created_by_username || null,
@@ -774,12 +780,20 @@ export async function getCreditMemoWorkspace(
       invoiceBalanceDue: formatDecimal4(parseDecimal4(a.invoice_balance_due)),
       appliedDate: a.applied_date,
       amount: formatDecimal4(parseDecimal4(a.amount)),
+      status: a.status || 'applied',
+      reversedAt: a.reversed_at || null,
+      reversalReason: a.reversal_reason || null,
     })),
     journal,
     attachments,
     auditEntries,
     permissions: {
       canApply: Boolean(opts.canWrite) && cm.status === 'open' && remaining4 > 0n,
+      canVoid: Boolean(opts.canWrite) && cm.status !== 'voided' && applied4 === 0n,
+      canReverseApplication:
+        Boolean(opts.canWrite) &&
+        cm.status !== 'voided' &&
+        appRes.rows.some((a: any) => (a.status || 'applied') === 'applied'),
       canReadAudit: Boolean(opts.canReadAudit),
     },
   };

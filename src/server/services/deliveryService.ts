@@ -1767,11 +1767,6 @@ async function applySalesOrderFulfillmentForDelivery(
   alreadyInvoiced: boolean,
   actor?: { userId?: number | null; username?: string | null }
 ) {
-  if (alreadyInvoiced) {
-    // Sales Order complete-and-invoice already deducted inventory & credited sol.qty_delivered once.
-    return;
-  }
-
   const linesRes = await tx.query<any>(
     `SELECT * FROM delivery_note_lines WHERE company_id = $1 AND delivery_note_id = $2 ORDER BY id ASC FOR UPDATE`,
     [companyId, deliveryNoteId]
@@ -1810,7 +1805,9 @@ async function applySalesOrderFulfillmentForDelivery(
       );
     }
 
-    // Stock consumption on delivery confirmation
+    // Stock consumption on delivery confirmation. When alreadyInvoiced=true, the invoice step
+    // already deducted on_hand + stock_balances once; release any remaining reservation cleanly
+    // without double-deducting on_hand.
     if (sol.fulfillment_type === 'stock' && sol.item_id != null) {
       let remainingToConsume = qty;
       const resRes = await tx.query<any>(
@@ -1835,9 +1832,9 @@ async function applySalesOrderFulfillmentForDelivery(
         );
         if (itemRes.rows.length === 0) throw new AccountingError(404, `Inventory item ${r.item_id} not found`, 'ITEM_NOT_FOUND');
         const item = itemRes.rows[0];
-        const nextOnHand = Number(item.on_hand) - take;
+        const nextOnHand = alreadyInvoiced ? Number(item.on_hand) : Number(item.on_hand) - take;
         const nextReserved = Math.max(0, Number(item.reserved_qty) - take);
-        if (nextOnHand < -1e-9) throw new AccountingError(409, 'Delivery would make stock negative', 'NEGATIVE_STOCK');
+        if (!alreadyInvoiced && nextOnHand < -1e-9) throw new AccountingError(409, 'Delivery would make stock negative', 'NEGATIVE_STOCK');
         await tx.query(
           `UPDATE inventory_items SET on_hand = $3::NUMERIC(19,6), reserved_qty = $4::NUMERIC(19,6) WHERE company_id = $1 AND id = $2`,
           [companyId, Number(r.item_id), nextOnHand.toFixed(6), nextReserved.toFixed(6)]
@@ -1850,9 +1847,9 @@ async function applySalesOrderFulfillmentForDelivery(
           );
           if (vRes.rows.length > 0) {
             const v = vRes.rows[0];
-            const vNextOnHand = Number(v.on_hand) - take;
+            const vNextOnHand = alreadyInvoiced ? Number(v.on_hand) : Number(v.on_hand) - take;
             const vNextReserved = Math.max(0, Number(v.reserved_qty) - take);
-            if (vNextOnHand < -1e-9) throw new AccountingError(409, 'Delivery would make variant stock negative', 'NEGATIVE_STOCK');
+            if (!alreadyInvoiced && vNextOnHand < -1e-9) throw new AccountingError(409, 'Delivery would make variant stock negative', 'NEGATIVE_STOCK');
             await tx.query(
               `UPDATE item_variants SET on_hand = $4::NUMERIC(19,6), reserved_qty = $5::NUMERIC(19,6) WHERE company_id = $1 AND item_id = $2 AND id = $3`,
               [companyId, Number(r.item_id), Number(r.variant_id), vNextOnHand.toFixed(6), vNextReserved.toFixed(6)]
@@ -1870,7 +1867,7 @@ async function applySalesOrderFulfillmentForDelivery(
         );
         remainingToConsume -= take;
       }
-      if (remainingToConsume > 1e-9) {
+      if (!alreadyInvoiced && remainingToConsume > 1e-9) {
         const itemRes = await tx.query<any>(
           `SELECT id, on_hand::text, COALESCE(reserved_qty,0)::text AS reserved_qty FROM inventory_items WHERE company_id = $1 AND id = $2 FOR UPDATE`,
           [companyId, Number(sol.item_id)]

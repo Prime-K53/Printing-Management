@@ -8,22 +8,31 @@ import {
 } from './accountingEngine.ts';
 import {
   assertIsoDate,
+  buildPaginationMeta,
   checkRouteIdempotency,
   divRoundBigInt,
   formatDecimal6,
   generateNextDocNumber,
+  type PaginationMeta,
+  type PaginationParams,
   parseDecimal6,
+  resolveCommercialContext,
   resolveWorkflowAccounts,
   saveRouteIdempotency,
   todayIsoDate,
 } from './commercialHelpers.ts';
 import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
 import { resolveRawMaterialUsageUnitCost6 } from '../../shared/costingMath.ts';
-import { createInvoiceOrSalesReceipt, type InvoiceLineInput } from './salesService.ts';
+import {
+  applyCreditMemoToInvoice,
+  createCreditMemo,
+  createInvoiceOrSalesReceipt,
+  type InvoiceLineInput,
+} from './salesService.ts';
 import { getConfiguredDefaultLocation } from './settingsService.ts';
 import { releaseActiveReservationsForLine, reserveStockForSalesOrderLine } from './stockReservationService.ts';
 import { createWorkOrderForSalesOrderLine } from './workOrderService.ts';
-import { allocateFifoForIssue } from './fifoLotService.ts';
+import { allocateFifoForIssue, restockReturnedGoods } from './fifoLotService.ts';
 import { selectEffectiveBomRows } from './costingService.ts';
 
 export async function confirmSalesOrder(
@@ -139,6 +148,69 @@ export async function cancelSalesOrder(
     [companyId, salesOrderId]
   );
 
+  // Guard 1: block cancellation if any non-voided invoice exists or qty_invoiced > 0
+  const invCheckRes = await tx.query<{ cnt: number }>(
+    `SELECT COUNT(*)::int AS cnt
+       FROM invoice_lines il
+       JOIN invoices i ON i.company_id = il.company_id AND i.id = il.invoice_id
+       JOIN sales_order_lines sol ON sol.company_id = il.company_id AND sol.id = il.sales_order_line_id
+      WHERE il.company_id = $1
+        AND sol.sales_order_id = $2
+        AND i.status <> 'voided'`,
+    [companyId, salesOrderId]
+  );
+  const hasInvoicedQty = linesRes.rows.some((l: any) => parseDecimal6(l.qty_invoiced) > 0n);
+  if (Number(invCheckRes.rows[0]?.cnt ?? 0) > 0 || hasInvoicedQty) {
+    throw new AccountingError(
+      409,
+      `Sales Order ${so.sales_order_number} has active invoices or invoiced quantities. Void linked invoices first or use Cancel with Credit/Return.`,
+      'SO_HAS_INVOICES'
+    );
+  }
+
+  // Guard 2: block cancellation if any goods have already been delivered
+  const dnDeliveredRes = await tx.query<{ cnt: number }>(
+    `SELECT COUNT(*)::int AS cnt
+       FROM delivery_note_lines dnl
+       JOIN delivery_notes dn ON dn.company_id = dnl.company_id AND dn.id = dnl.delivery_note_id
+       JOIN sales_order_lines sol ON sol.company_id = dnl.company_id AND sol.id = dnl.sales_order_line_id
+      WHERE dnl.company_id = $1
+        AND sol.sales_order_id = $2
+        AND dn.status = 'delivered'`,
+    [companyId, salesOrderId]
+  );
+  const hasDeliveredQty = linesRes.rows.some((l: any) => parseDecimal6(l.qty_delivered) > 0n);
+  if (Number(dnDeliveredRes.rows[0]?.cnt ?? 0) > 0 || hasDeliveredQty) {
+    throw new AccountingError(
+      409,
+      `Sales Order ${so.sales_order_number} has delivered quantities. Reverse delivery or use Cancel with Credit/Return.`,
+      'SO_HAS_DELIVERIES'
+    );
+  }
+
+  // Cancel any non-delivered active delivery notes linked to this SO
+  await tx.query(
+    `UPDATE delivery_notes dn
+        SET status = 'cancelled',
+            cancelled_at = NOW(),
+            cancelled_by = $3,
+            cancellation_reason = COALESCE($4, 'Sales order cancelled')
+      WHERE dn.company_id = $1
+        AND dn.status IN ('prepared', 'in_transit')
+        AND (
+          dn.sales_order_id = $2
+          OR EXISTS (
+            SELECT 1
+              FROM delivery_note_lines dnl
+              JOIN sales_order_lines sol ON sol.company_id = dnl.company_id AND sol.id = dnl.sales_order_line_id
+             WHERE dnl.company_id = dn.company_id
+               AND dnl.delivery_note_id = dn.id
+               AND sol.sales_order_id = $2
+          )
+        )`,
+    [companyId, salesOrderId, actor.userId ?? null, reason || null]
+  );
+
   let releasedReservations = 0;
   for (const line of linesRes.rows) {
     const lineId = Number(line.id);
@@ -175,6 +247,299 @@ export async function cancelSalesOrder(
   });
 
   return { salesOrder: { id: salesOrderId, status: 'cancelled' }, releasedReservations };
+}
+
+export async function cancelSalesOrderWithCreditAndReturn(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  salesOrderId: number,
+  options: { reason?: string | null; restockReturnedGoods?: boolean } = {}
+) {
+  const soRes = await tx.query<any>(
+    `SELECT * FROM sales_orders WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, salesOrderId]
+  );
+  if (soRes.rows.length === 0) throw new AccountingError(404, 'Sales order not found', 'SALES_ORDER_NOT_FOUND');
+  const so = soRes.rows[0];
+  if (so.status === 'cancelled') {
+    return {
+      salesOrder: { id: salesOrderId, status: 'cancelled' },
+      creditMemos: [],
+      releasedReservations: 0,
+      restockedFromDeliveries: 0,
+      idempotentReplay: true,
+    };
+  }
+  if (so.status === 'closed') {
+    throw new AccountingError(409, `Cannot cancel Sales Order in status ${so.status}`, 'INVALID_SO_STATUS');
+  }
+
+  const ctx = await resolveCommercialContext(tx, companyId, actor);
+  const linesRes = await tx.query<any>(
+    `SELECT * FROM sales_order_lines WHERE company_id = $1 AND sales_order_id = $2 ORDER BY id ASC FOR UPDATE`,
+    [companyId, salesOrderId]
+  );
+  const restockRequested = options.restockReturnedGoods !== false;
+  const reasonText = options.reason?.trim() || `Sales order ${so.sales_order_number} cancelled with credit/return`;
+
+  const linkedInvoicesRes = await tx.query<any>(
+    `SELECT i.id, i.invoice_number, i.customer_id, i.branch_id, i.status,
+            i.tax_rate::text, i.subtotal::text, i.tax_amount::text, i.total::text,
+            i.balance_due::text, i.currency_code, i.exchange_rate::text
+       FROM invoices i
+      WHERE i.company_id = $1
+        AND i.status <> 'voided'
+        AND i.id IN (
+          SELECT il.invoice_id
+            FROM invoice_lines il
+            JOIN sales_order_lines sol ON sol.company_id = il.company_id AND sol.id = il.sales_order_line_id
+           WHERE il.company_id = $1 AND sol.sales_order_id = $2
+        )
+      ORDER BY i.id ASC
+      FOR UPDATE OF i`,
+    [companyId, salesOrderId]
+  );
+
+  const creditMemos: any[] = [];
+  for (const inv of linkedInvoicesRes.rows) {
+    const invId = Number(inv.id);
+    const invLinesRes = await tx.query<any>(
+      `SELECT il.id, il.item_id, il.variant_id, il.description, il.quantity::text,
+              il.rate::text, il.amount::text, il.taxable, il.sales_order_line_id,
+              sol.fulfillment_type, sol.qty_delivered::text
+         FROM invoice_lines il
+         LEFT JOIN sales_order_lines sol ON sol.company_id = il.company_id AND sol.id = il.sales_order_line_id
+        WHERE il.company_id = $1 AND il.invoice_id = $2
+        ORDER BY il.line_order ASC, il.id ASC`,
+      [companyId, invId]
+    );
+    if (invLinesRes.rows.length === 0) continue;
+
+    const invCurr = String(inv.currency_code || ctx.baseCurrency).trim().toUpperCase();
+    const fxRate6 = parseDecimal6(inv.exchange_rate || '1');
+    const cmLines: Array<{
+      itemId?: number | null;
+      description: string;
+      quantity: string;
+      rate: string;
+    }> = [];
+    const returns: Array<{
+      itemId: number;
+      quantity: string;
+      variantId?: number | null;
+      originalInvoiceId: number;
+      disposition: 'restock';
+      conditionNotes?: string | null;
+    }> = [];
+
+    for (const il of invLinesRes.rows) {
+      const baseRate4 = parseDecimal4(il.rate);
+      const foreignRate4 =
+        invCurr === ctx.baseCurrency || fxRate6 <= 0n || fxRate6 === 1000000n
+          ? baseRate4
+          : divRoundBigInt(baseRate4 * 1000000n, fxRate6, 'HALF_EVEN');
+      cmLines.push({
+        itemId: il.item_id != null ? Number(il.item_id) : null,
+        description: il.description,
+        quantity: il.quantity,
+        rate: formatDecimal4(foreignRate4),
+      });
+
+      if (restockRequested && il.item_id != null) {
+        const saleMovRes = await tx.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+             FROM inventory_movements
+            WHERE company_id = $1
+              AND source_type IN ('invoice', 'sales_receipt', 'pos_sale')
+              AND source_id = $2
+              AND item_id = $3
+              AND movement_type = 'sale'
+              AND reverses_movement_id IS NULL`,
+          [companyId, invId, Number(il.item_id)]
+        );
+        const alreadyRetRes = await tx.query<{ qty: string }>(
+          `SELECT COALESCE(SUM(quantity), 0)::text AS qty
+             FROM customer_return_dispositions
+            WHERE company_id = $1
+              AND original_source_type IN ('invoice', 'sales_receipt', 'pos_sale')
+              AND original_source_id = $2
+              AND item_id = $3`,
+          [companyId, invId, Number(il.item_id)]
+        );
+        const soldOrDelivered =
+          Number(saleMovRes.rows[0]?.cnt ?? 0) > 0 ||
+          (il.fulfillment_type === 'stock' && parseDecimal6(il.qty_delivered ?? '0') > 0n);
+        const lineQty6 = parseDecimal6(il.quantity);
+        const alreadyRet6 = parseDecimal6(alreadyRetRes.rows[0]?.qty ?? '0');
+        const restockQty6 = lineQty6 > alreadyRet6 ? lineQty6 - alreadyRet6 : 0n;
+        if (soldOrDelivered && restockQty6 > 0n) {
+          returns.push({
+            itemId: Number(il.item_id),
+            quantity: formatDecimal6(restockQty6),
+            variantId: il.variant_id != null ? Number(il.variant_id) : null,
+            originalInvoiceId: invId,
+            disposition: 'restock',
+            conditionNotes: reasonText,
+          });
+        }
+      }
+    }
+
+    const invTax4 = parseDecimal4(inv.tax_amount);
+    const invSub4 = parseDecimal4(inv.subtotal);
+    const allTaxable = invLinesRes.rows.every((il: any) => Boolean(il.taxable));
+    const effectiveTaxRate =
+      invTax4 === 0n
+        ? 0
+        : allTaxable
+          ? Number(inv.tax_rate || 0)
+          : invSub4 > 0n
+            ? Number(((Number(invTax4) / Number(invSub4)) * 100).toFixed(4))
+            : Number(inv.tax_rate || 0);
+
+    const cmResult = await createCreditMemo(tx, companyId, actor, {
+      customerId: Number(inv.customer_id),
+      branchId: inv.branch_id != null ? Number(inv.branch_id) : null,
+      creditDate: todayIsoDate(),
+      taxRate: effectiveTaxRate,
+      currencyCode: invCurr,
+      exchangeRate: inv.exchange_rate,
+      memo: `Cancel ${so.sales_order_number} / ${inv.invoice_number}: ${reasonText}`,
+      lines: cmLines,
+      returns: returns.length > 0 ? returns : undefined,
+    });
+
+    const invBal4 = parseDecimal4(inv.balance_due);
+    const cmRem4 = parseDecimal4(cmResult.creditMemo.remainingCredit ?? cmResult.creditMemo.total ?? '0');
+    const applyAmt4 = invBal4 < cmRem4 ? invBal4 : cmRem4;
+    if (applyAmt4 > 0n) {
+      await applyCreditMemoToInvoice(tx, companyId, actor, Number(cmResult.creditMemo.id), {
+        invoiceId: invId,
+        amount: formatDecimal4(applyAmt4),
+        appliedDate: todayIsoDate(),
+      });
+    }
+    creditMemos.push({
+      id: Number(cmResult.creditMemo.id),
+      creditNumber: cmResult.creditMemo.creditNumber,
+      invoiceId: invId,
+      invoiceNumber: inv.invoice_number,
+      appliedAmount: formatDecimal4(applyAmt4),
+      total: cmResult.creditMemo.total,
+    });
+  }
+
+  // If goods were delivered on a delivery note WITHOUT an invoice, restock un-invoiced delivered stock lines
+  let restockedFromDeliveries = 0;
+  if (restockRequested && linkedInvoicesRes.rows.length === 0) {
+    for (const line of linesRes.rows) {
+      const delQty6 = parseDecimal6(line.qty_delivered);
+      if (line.fulfillment_type === 'stock' && line.item_id != null && delQty6 > 0n) {
+        const dnRes = await tx.query<{ delivery_note_id: number }>(
+          `SELECT dnl.delivery_note_id
+             FROM delivery_note_lines dnl
+             JOIN delivery_notes dn ON dn.company_id = dnl.company_id AND dn.id = dnl.delivery_note_id
+            WHERE dnl.company_id = $1 AND dnl.sales_order_line_id = $2 AND dn.status = 'delivered'
+            ORDER BY dn.id DESC LIMIT 1`,
+          [companyId, Number(line.id)]
+        );
+        const dnId = Number(dnRes.rows[0]?.delivery_note_id ?? salesOrderId);
+        await restockReturnedGoods(tx, companyId, actor, {
+          itemId: Number(line.item_id),
+          variantId: line.variant_id != null ? Number(line.variant_id) : null,
+          quantityBase: formatDecimal6(delQty6),
+          sourceType: 'sales_order_cancel',
+          sourceId: salesOrderId,
+          originalSourceType: 'delivery_note',
+          originalSourceId: dnId,
+          fallbackUnitCostBase: line.unit_cost || '0',
+          conditionNotes: reasonText,
+        });
+        restockedFromDeliveries += 1;
+      }
+    }
+  }
+
+  // Cancel all linked delivery notes that have not already been cancelled
+  await tx.query(
+    `UPDATE delivery_notes dn
+        SET status = 'cancelled',
+            cancelled_at = NOW(),
+            cancelled_by = $3,
+            cancellation_reason = $4
+      WHERE dn.company_id = $1
+        AND dn.status <> 'cancelled'
+        AND (
+          dn.sales_order_id = $2
+          OR EXISTS (
+            SELECT 1
+              FROM delivery_note_lines dnl
+              JOIN sales_order_lines sol ON sol.company_id = dnl.company_id AND sol.id = dnl.sales_order_line_id
+             WHERE dnl.company_id = dn.company_id
+               AND dnl.delivery_note_id = dn.id
+               AND sol.sales_order_id = $2
+          )
+        )`,
+    [companyId, salesOrderId, actor.userId ?? null, reasonText]
+  );
+
+  let releasedReservations = 0;
+  for (const line of linesRes.rows) {
+    const lineId = Number(line.id);
+    if (line.fulfillment_type === 'stock') {
+      const rel = await releaseActiveReservationsForLine(tx, companyId, actor, lineId, reasonText);
+      releasedReservations += rel.releasedQty;
+    }
+    await tx.query(
+      `UPDATE sales_order_lines
+          SET status = 'cancelled',
+              qty_cancelled = quantity,
+              qty_invoiced = 0,
+              updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, lineId]
+    );
+    await tx.query(
+      `UPDATE work_orders SET status = 'cancelled', updated_at = NOW()
+        WHERE company_id = $1 AND sales_order_line_id = $2 AND status <> 'cancelled'`,
+      [companyId, lineId]
+    );
+  }
+
+  await tx.query(
+    `UPDATE sales_orders
+        SET status = 'cancelled',
+            cancelled_at = NOW(),
+            cancelled_by = $3,
+            cancel_reason = $4,
+            updated_at = NOW()
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, salesOrderId, actor.userId ?? null, reasonText]
+  );
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'SALES_ORDER_CANCELLED_WITH_CREDIT',
+    tableName: 'sales_orders',
+    recordId: salesOrderId,
+    newValues: {
+      reason: reasonText,
+      creditMemoCount: creditMemos.length,
+      creditMemos,
+      releasedReservations,
+      restockedFromDeliveries,
+    },
+  });
+
+  return {
+    salesOrder: { id: salesOrderId, status: 'cancelled' },
+    creditMemos,
+    releasedReservations,
+    restockedFromDeliveries,
+  };
 }
 
 export async function getSalesOrderById(tx: Transaction, companyId: number, salesOrderId: number) {
@@ -267,6 +632,129 @@ export async function listSalesOrders(tx: Transaction, companyId: number) {
   });
 }
 
+export async function listSalesOrdersPaginated(
+  tx: Transaction,
+  companyId: number,
+  options: {
+    status?: string;
+    customerId?: number;
+    pagination?: PaginationParams;
+  } = {}
+): Promise<{ salesOrders: any[]; pagination: PaginationMeta }> {
+  const conds = ['so.company_id = $1'];
+  const params: unknown[] = [companyId];
+  let idx = 2;
+  if (options.status) {
+    conds.push(`so.status = $${idx++}`);
+    params.push(options.status);
+  }
+  if (options.customerId) {
+    conds.push(`so.customer_id = $${idx++}`);
+    params.push(options.customerId);
+  }
+  const pg = options.pagination;
+  if (pg?.search) {
+    conds.push(`(so.sales_order_number ILIKE $${idx} OR COALESCE(c.company_name, '') ILIKE $${idx})`);
+    params.push(`%${pg.search}%`);
+    idx++;
+  }
+  const whereSql = conds.join(' AND ');
+  const sortMap: Record<string, string> = {
+    orderDate: 'so.order_date',
+    salesOrderNumber: 'so.sales_order_number',
+    total: 'so.total',
+    status: 'so.status',
+    customerName: 'LOWER(c.company_name)',
+    id: 'so.id',
+  };
+  const sortCol = (pg?.sortBy && sortMap[pg.sortBy]) || 'so.order_date';
+  const sortDir = pg?.sortDir === 'ASC' ? 'ASC' : 'DESC';
+
+  const cntRes = await tx.query<{ cnt: string }>(
+    `SELECT COUNT(*)::text AS cnt
+       FROM sales_orders so
+       LEFT JOIN customers c ON c.company_id = so.company_id AND c.id = so.customer_id
+      WHERE ${whereSql}`,
+    params
+  );
+  const total = Number(cntRes.rows[0]?.cnt ?? 0);
+  const limit = pg?.limit ?? 50;
+  const offset = pg?.offset ?? 0;
+
+  const res = await tx.query<any>(
+    `SELECT so.*,
+            c.company_name AS customer_name,
+            COALESCE(line_agg.ordered_qty, 0)::text AS ordered_qty,
+            COALESCE(line_agg.delivered_qty, 0)::text AS delivered_qty,
+            COALESCE(line_agg.invoiced_qty, 0)::text AS invoiced_qty,
+            COALESCE(line_agg.outstanding_qty, 0)::text AS outstanding_qty,
+            COALESCE(line_agg.uninvoiced_qty, 0)::text AS uninvoiced_qty,
+            COALESCE(line_agg.custom_print_lines, 0)::int AS custom_print_lines,
+            COALESCE(dn_agg.pending_dn_qty, 0)::text AS pending_dn_qty,
+            COALESCE(dn_agg.active_dn_count, 0)::int AS active_dn_count
+       FROM sales_orders so
+       LEFT JOIN customers c ON c.company_id = so.company_id AND c.id = so.customer_id
+       LEFT JOIN LATERAL (
+         SELECT SUM(GREATEST(0, sol.quantity - sol.qty_cancelled)) AS ordered_qty,
+                SUM(sol.qty_delivered) AS delivered_qty,
+                SUM(sol.qty_invoiced) AS invoiced_qty,
+                SUM(GREATEST(0, (sol.quantity - sol.qty_cancelled) - sol.qty_delivered)) AS outstanding_qty,
+                SUM(GREATEST(0, (sol.quantity - sol.qty_cancelled) - sol.qty_invoiced)) AS uninvoiced_qty,
+                COUNT(*) FILTER (WHERE sol.fulfillment_type = 'custom_print')::int AS custom_print_lines
+           FROM sales_order_lines sol
+          WHERE sol.company_id = so.company_id AND sol.sales_order_id = so.id
+       ) line_agg ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT SUM(dnl.quantity_dispatched) FILTER (WHERE dn.status IN ('prepared', 'in_transit')) AS pending_dn_qty,
+                COUNT(DISTINCT dn.id) FILTER (WHERE dn.status <> 'cancelled')::int AS active_dn_count
+           FROM delivery_note_lines dnl
+           JOIN delivery_notes dn ON dn.company_id = dnl.company_id AND dn.id = dnl.delivery_note_id
+           JOIN sales_order_lines sol2 ON sol2.company_id = dnl.company_id AND sol2.id = dnl.sales_order_line_id
+          WHERE dnl.company_id = so.company_id AND sol2.sales_order_id = so.id
+       ) dn_agg ON TRUE
+      WHERE ${whereSql}
+      ORDER BY ${sortCol} ${sortDir}, so.id DESC
+      LIMIT $${idx++} OFFSET $${idx++}`,
+    [...params, limit, offset]
+  );
+
+  const salesOrders = res.rows.map((r: any) => {
+    const ordered = Number(r.ordered_qty || 0);
+    const delivered = Number(r.delivered_qty || 0);
+    const invoiced = Number(r.invoiced_qty || 0);
+    const outstanding = Number(r.outstanding_qty || 0);
+    const uninvoiced = Number(r.uninvoiced_qty || 0);
+    const pendingDn = Number(r.pending_dn_qty || 0);
+    const canDeliverRow =
+      !['draft', 'cancelled', 'closed', 'fulfilled'].includes(r.status) &&
+      outstanding > 1e-9 &&
+      pendingDn < outstanding - 1e-9;
+    const canInvoiceRow =
+      !['cancelled', 'closed'].includes(r.status) && ordered > 1e-9 && uninvoiced > 1e-9;
+    const invoicingStatus =
+      invoiced <= 1e-9 ? 'uninvoiced' : uninvoiced <= 1e-9 ? 'invoiced' : 'partially_invoiced';
+    const fulfilmentStatus =
+      r.status === 'cancelled'
+        ? 'cancelled'
+        : ordered > 1e-9 && delivered >= ordered - 1e-9
+          ? 'fulfilled'
+          : delivered > 1e-9
+            ? 'partially_fulfilled'
+            : 'unfulfilled';
+    return {
+      ...r,
+      can_deliver: canDeliverRow,
+      can_invoice: canInvoiceRow,
+      invoicing_status: invoicingStatus,
+      fulfilment_status: fulfilmentStatus,
+    };
+  });
+  return {
+    salesOrders,
+    pagination: buildPaginationMeta(total, limit, offset),
+  };
+}
+
 export async function setSalesOrderLinePreDeliveryAllowed(
   tx: Transaction, companyId: number, actor: ActorContext, salesOrderLineId: number, allowed: boolean
 ) {
@@ -314,6 +802,7 @@ export interface CompleteAndInvoiceSalesOrderInput {
   driverName?: string | null;
   vehicleReg?: string | null;
   recipientName?: string | null;
+  completeDelivery?: boolean;
   wastageLines?: SalesOrderWastageLineInput[];
   idempotencyKey?: string | null;
 }
@@ -384,6 +873,7 @@ export async function completeAndInvoiceSalesOrder(
       invoiceDate: input.invoiceDate ?? null,
       dueDate: input.dueDate ?? null,
       notes: input.notes ?? null,
+      completeDelivery: Boolean(input.completeDelivery),
       wastageLines: input.wastageLines ?? [],
     }
   );
@@ -705,7 +1195,8 @@ export async function completeAndInvoiceSalesOrder(
     }
   }
 
-  // ── Step A: Complete Fulfilment Progress (Single Delivery Note, no duplicates) ──
+  // ── Step A: Prepare or Complete Fulfilment Progress (Single Delivery Note, no duplicates) ──
+  const completeDelivery = Boolean(input.completeDelivery);
   const linesToDeliver = billableLines.filter(b => b.remainingToDeliver6 > 0n);
   let linkedDeliveryNoteId: number | null = null;
   let linkedDeliveryNumber: string | null = null;
@@ -915,46 +1406,98 @@ export async function completeAndInvoiceSalesOrder(
         }
       }
 
-      await tx.query(
-        `UPDATE sales_order_lines
-            SET qty_delivered = $3::NUMERIC(19,6), status = 'delivered', updated_at = NOW()
-          WHERE company_id = $1 AND id = $2`,
-        [companyId, solId, formatDecimal6(b.activeQty6)]
-      );
-      if (workOrderBySol.has(solId)) {
+      if (completeDelivery) {
         await tx.query(
-          `UPDATE work_orders
-              SET quantity_completed = quantity_ordered,
-                  quantity_delivered = quantity_ordered,
-                  status = 'delivered',
-                  updated_at = NOW()
-            WHERE company_id = $1 AND id = $2 AND status <> 'cancelled'`,
-          [companyId, workOrderBySol.get(solId)]
+          `UPDATE sales_order_lines
+              SET qty_delivered = $3::NUMERIC(19,6), status = 'delivered', updated_at = NOW()
+            WHERE company_id = $1 AND id = $2`,
+          [companyId, solId, formatDecimal6(b.activeQty6)]
+        );
+        if (workOrderBySol.has(solId)) {
+          await tx.query(
+            `UPDATE work_orders
+                SET quantity_completed = quantity_ordered,
+                    quantity_delivered = quantity_ordered,
+                    status = 'delivered',
+                    updated_at = NOW()
+              WHERE company_id = $1 AND id = $2 AND status <> 'cancelled'`,
+            [companyId, workOrderBySol.get(solId)]
+          );
+        }
+      } else {
+        await tx.query(
+          `UPDATE sales_order_lines
+              SET pre_delivery_invoice_allowed = TRUE, updated_at = NOW()
+            WHERE company_id = $1 AND id = $2`,
+          [companyId, solId]
         );
       }
     }
 
-    await writeAuditLog(tx, {
-      companyId,
-      actorUserId: actor.userId,
-      actorUsername: actor.username,
-      action: 'DELIVERY_FULFILLMENT_APPLIED',
-      tableName: 'delivery_notes',
-      recordId: linkedDeliveryNoteId,
-      newValues: { salesOrderIds: [salesOrderId], deliveryNumber: linkedDeliveryNumber },
-    });
+    if (completeDelivery && linkedDeliveryNoteId != null) {
+      const prevDnStatus = linkedDeliveryStatus || 'prepared';
+      await tx.query(
+        `UPDATE delivery_notes
+            SET status = 'delivered',
+                delivered_at = COALESCE(delivered_at, NOW()),
+                delivered_by = COALESCE(delivered_by, $3),
+                recipient_name = COALESCE($4, recipient_name)
+          WHERE company_id = $1 AND id = $2 AND status <> 'cancelled'`,
+        [companyId, linkedDeliveryNoteId, actor.userId ?? null, input.recipientName?.trim() || null]
+      );
+      if (prevDnStatus !== 'delivered') {
+        await tx.query(
+          `INSERT INTO delivery_status_history (
+             company_id, delivery_note_id, from_status, to_status, event_type,
+             actor_user_id, actor_username, reason, metadata
+           ) VALUES ($1, $2, $3, 'delivered', 'pod_confirmed', $4, $5, 'Completed & delivered with Sales Order invoice', $6::jsonb)`,
+          [
+            companyId,
+            linkedDeliveryNoteId,
+            prevDnStatus,
+            actor.userId ?? null,
+            actor.username ?? null,
+            JSON.stringify({ salesOrderId, salesOrderNumber: so.sales_order_number }),
+          ]
+        );
+      }
+      linkedDeliveryStatus = 'delivered';
+      await writeAuditLog(tx, {
+        companyId,
+        actorUserId: actor.userId,
+        actorUsername: actor.username,
+        action: 'DELIVERY_FULFILLMENT_APPLIED',
+        tableName: 'delivery_notes',
+        recordId: linkedDeliveryNoteId,
+        newValues: { salesOrderIds: [salesOrderId], deliveryNumber: linkedDeliveryNumber },
+      });
+    }
   } else if (latestExistingDn) {
     linkedDeliveryNoteId = Number(latestExistingDn.id);
     linkedDeliveryNumber = String(latestExistingDn.delivery_number);
     linkedDeliveryStatus = String(latestExistingDn.status);
   }
 
-  // Mark SO fulfilled
-  await tx.query(
-    `UPDATE sales_orders SET status = 'fulfilled', updated_at = NOW()
-      WHERE company_id = $1 AND id = $2 AND status NOT IN ('cancelled', 'closed')`,
-    [companyId, salesOrderId]
-  );
+  let resultingSoStatus = String(so.status);
+  if (completeDelivery) {
+    resultingSoStatus = 'fulfilled';
+    await tx.query(
+      `UPDATE sales_orders SET status = 'fulfilled', updated_at = NOW()
+        WHERE company_id = $1 AND id = $2 AND status NOT IN ('cancelled', 'closed')`,
+      [companyId, salesOrderId]
+    );
+  } else {
+    // Allow pre-delivery invoicing on billable lines without claiming delivery is fulfilled yet
+    const billableSolIds = billableLines.map(b => Number(b.sol.id));
+    if (billableSolIds.length > 0) {
+      await tx.query(
+        `UPDATE sales_order_lines
+            SET pre_delivery_invoice_allowed = TRUE, updated_at = NOW()
+          WHERE company_id = $1 AND id = ANY($2::BIGINT[])`,
+        [companyId, billableSolIds]
+      );
+    }
+  }
 
   // ── Step B: Create & Post Linked Invoice (deducts stocked goods + good BOM materials once + posts AR/Rev/COGS) ──
   const woMapRes = await tx.query<{ id: number; sales_order_line_id: number; printing_job_id: number | null }>(
@@ -1028,6 +1571,7 @@ export async function completeAndInvoiceSalesOrder(
     exchangeRate: so.exchange_rate || undefined,
     taxRate: Number(so.tax_rate ?? 0),
     sourceEstimateId,
+    systemAllowPreDelivery: !completeDelivery,
     notes: input.notes?.trim() || `Completed & invoiced from ${so.sales_order_number}`,
     lines: invoiceLines,
     idempotencyKey: input.idempotencyKey ? `${input.idempotencyKey}:invoice` : undefined,
@@ -1261,10 +1805,10 @@ export async function completeAndInvoiceSalesOrder(
          ) VALUES (
            $1, $2, 'printed_product', $3, $4,
            $5, $6, $7, $8,
-           1, $9, 'Single-Sided', $10::NUMERIC(19,4), $10::NUMERIC(19,4), $10::NUMERIC(19,4), $10::NUMERIC(19,4), $10::NUMERIC(19,4),
-           $11::NUMERIC(19,6), $12::NUMERIC(19,6), $13::NUMERIC(19,4), $14::NUMERIC(19,4), 0.0000,
-           $15::NUMERIC(19,4), $16::NUMERIC(19,4), $17::NUMERIC(19,4),
-           $18::DATE, 'completed', $19, $20, $21
+           1, $9, 'Single-Sided', $10::NUMERIC(19,4), $10::NUMERIC(19,4), $10::NUMERIC(19,4), $11::NUMERIC(19,4), $10::NUMERIC(19,4),
+           $12::NUMERIC(19,6), $13::NUMERIC(19,6), $14::NUMERIC(19,4), $15::NUMERIC(19,4), 0.0000,
+           $16::NUMERIC(19,4), $17::NUMERIC(19,4), $18::NUMERIC(19,4),
+           $19::DATE, 'completed', $20, $21, $22
          ) RETURNING id`,
         [
           companyId,
@@ -1277,6 +1821,7 @@ export async function completeAndInvoiceSalesOrder(
           String(b.sol.description || so.sales_order_number).slice(0, 200),
           copiesInt,
           formatDecimal4(activeQty4),
+          completeDelivery ? formatDecimal4(activeQty4) : formatDecimal4(parseDecimal4(b.sol.qty_delivered ?? 0)),
           formatDecimal6(sheetsUsed6),
           formatDecimal6(impressionsUsed6),
           formatDecimal4(paperCost4),
@@ -1303,12 +1848,12 @@ export async function completeAndInvoiceSalesOrder(
             SET status = 'completed',
                 invoice_id = COALESCE(invoice_id, $3),
                 produced_good_qty = ordered_qty,
-                delivered_qty = ordered_qty,
+                delivered_qty = CASE WHEN $6 THEN ordered_qty ELSE delivered_qty END,
                 invoiced_qty = ordered_qty,
                 actual_material_cost = actual_material_cost + $4::NUMERIC(19,4),
                 actual_waste_cost = actual_waste_cost + $5::NUMERIC(19,4)
           WHERE company_id = $1 AND id = $2`,
-        [companyId, jobId, invoiceId, formatDecimal4(lineGoodCost4), formatDecimal4(lineWasteCost4)]
+        [companyId, jobId, invoiceId, formatDecimal4(lineGoodCost4), formatDecimal4(lineWasteCost4), completeDelivery]
       );
     }
     syncedJobIds.push(jobId);
@@ -1381,7 +1926,7 @@ export async function completeAndInvoiceSalesOrder(
     salesOrder: {
       id: salesOrderId,
       salesOrderNumber: so.sales_order_number,
-      status: 'fulfilled',
+      status: resultingSoStatus,
     },
     deliveryNote: linkedDeliveryNoteId
       ? {

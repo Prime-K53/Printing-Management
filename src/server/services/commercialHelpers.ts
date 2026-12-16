@@ -754,34 +754,76 @@ export interface CustomerCreditExposure {
   unappliedCreditMemos4: bigint;
   unappliedReceipts4: bigint;
   exposure4: bigint;
+  baseCurrencyCode: string;
+  reportingCurrencyCode: string;
+  reportingRate6: bigint;
+  reportingOpenInvoiceBalance4: bigint;
+  reportingUnappliedCreditMemos4: bigint;
+  reportingUnappliedReceipts4: bigint;
+  reportingExposure4: bigint;
+  mixedCurrenciesDetected: boolean;
 }
 
 /**
  * Authoritative credit exposure (D-9): open invoice balance minus unapplied
  * credit memos and unapplied ordinary receipts. Wallet funds are a separate
  * liability and deliberately excluded (D-4).
+ *
+ * All open documents are normalized into base currency (verified via each
+ * document's stored FX snapshot) and also converted to the customer's
+ * reporting currency when FX rates are available.
  */
 export async function getCustomerCreditExposure(
   tx: Transaction,
   companyId: number,
   customerId: number
 ): Promise<CustomerCreditExposure> {
-  const openInv = await tx.query<{ total_due: string }>(
-    `SELECT COALESCE(SUM(balance_due), 0)::NUMERIC(19,4)::text AS total_due
+  const metaRes = await tx.query<{
+    customer_currency: string | null;
+    base_currency: string | null;
+  }>(
+    `SELECT c.currency_code AS customer_currency, co.base_currency
+       FROM customers c
+       JOIN companies co ON co.id = c.company_id
+      WHERE c.company_id = $1 AND c.id = $2
+      LIMIT 1`,
+    [companyId, customerId]
+  );
+  const baseCurrencyCode = String(metaRes.rows[0]?.base_currency || 'MWK').trim().toUpperCase() || 'MWK';
+  const reportingCurrencyCode =
+    String(metaRes.rows[0]?.customer_currency || baseCurrencyCode).trim().toUpperCase() || baseCurrencyCode;
+
+  const openInv = await tx.query<{
+    currency_code: string | null;
+    exchange_rate: string | null;
+    balance_due: string;
+    foreign_balance_due: string | null;
+  }>(
+    `SELECT currency_code, exchange_rate::text, balance_due::text, foreign_balance_due::text
        FROM invoices
       WHERE company_id = $1 AND customer_id = $2
         AND is_sales_receipt = FALSE
         AND status NOT IN ('voided', 'draft')`,
     [companyId, customerId]
   );
-  const openCm = await tx.query<{ total_credit: string }>(
-    `SELECT COALESCE(SUM(remaining_credit), 0)::NUMERIC(19,4)::text AS total_credit
+  const openCm = await tx.query<{
+    currency_code: string | null;
+    exchange_rate: string | null;
+    remaining_credit: string;
+    foreign_remaining_credit: string | null;
+  }>(
+    `SELECT currency_code, exchange_rate::text, remaining_credit::text, foreign_remaining_credit::text
        FROM credit_memos
-      WHERE company_id = $1 AND customer_id = $2`,
+      WHERE company_id = $1 AND customer_id = $2 AND status <> 'voided'`,
     [companyId, customerId]
   );
-  const unappliedPmt = await tx.query<{ unapplied: string }>(
-    `SELECT COALESCE(SUM(p.amount - COALESCE(alloc.alloc_sum, 0)), 0)::NUMERIC(19,4)::text AS unapplied
+  const unappliedPmt = await tx.query<{
+    currency_code: string | null;
+    exchange_rate: string | null;
+    unapplied: string;
+  }>(
+    `SELECT p.currency_code, p.exchange_rate::text,
+            (p.amount - COALESCE(alloc.alloc_sum, 0))::NUMERIC(19,4)::text AS unapplied
        FROM payments p
        LEFT JOIN (
          SELECT payment_id, SUM(amount) AS alloc_sum
@@ -793,16 +835,111 @@ export async function getCustomerCreditExposure(
     [companyId, customerId]
   );
 
-  const openInvoiceBalance4 = parseDecimal4(openInv.rows[0].total_due);
-  const unappliedCreditMemos4 = parseDecimal4(openCm.rows[0].total_credit);
-  const unappliedReceipts4 = parseDecimal4(unappliedPmt.rows[0].unapplied);
+  const distinctCurrencies = new Set<string>();
+  let openInvoiceBalance4 = 0n;
+  for (const row of openInv.rows) {
+    const docCurr = String(row.currency_code || baseCurrencyCode).trim().toUpperCase();
+    distinctCurrencies.add(docCurr);
+    const storedBase4 = parseDecimal4(row.balance_due);
+    if (storedBase4 > 0n) {
+      openInvoiceBalance4 += storedBase4;
+    } else if (row.foreign_balance_due !== null && docCurr !== baseCurrencyCode) {
+      const f4 = parseDecimal4(row.foreign_balance_due);
+      const r6 = parseDecimal6(row.exchange_rate || '1');
+      openInvoiceBalance4 += f4 > 0n && r6 > 0n ? convertForeign4ToBase4(f4, r6, 'HALF_EVEN') : storedBase4;
+    } else {
+      openInvoiceBalance4 += storedBase4;
+    }
+  }
+
+  let unappliedCreditMemos4 = 0n;
+  for (const row of openCm.rows) {
+    const docCurr = String(row.currency_code || baseCurrencyCode).trim().toUpperCase();
+    distinctCurrencies.add(docCurr);
+    const storedBase4 = parseDecimal4(row.remaining_credit);
+    if (storedBase4 > 0n) {
+      unappliedCreditMemos4 += storedBase4;
+    } else if (row.foreign_remaining_credit !== null && docCurr !== baseCurrencyCode) {
+      const f4 = parseDecimal4(row.foreign_remaining_credit);
+      const r6 = parseDecimal6(row.exchange_rate || '1');
+      unappliedCreditMemos4 += f4 > 0n && r6 > 0n ? convertForeign4ToBase4(f4, r6, 'HALF_EVEN') : storedBase4;
+    } else {
+      unappliedCreditMemos4 += storedBase4;
+    }
+  }
+
+  let unappliedReceipts4 = 0n;
+  for (const row of unappliedPmt.rows) {
+    if (row.currency_code) distinctCurrencies.add(String(row.currency_code).trim().toUpperCase());
+    unappliedReceipts4 += parseDecimal4(row.unapplied);
+  }
+
+  const exposure4 = openInvoiceBalance4 - unappliedCreditMemos4 - unappliedReceipts4;
+
+  let reportingRate6 = 1000000n;
+  if (reportingCurrencyCode !== baseCurrencyCode) {
+    try {
+      const fx = await resolveExchangeRate6(tx, companyId, reportingCurrencyCode, baseCurrencyCode, todayIsoDate());
+      if (fx.rate6 > 0n) reportingRate6 = fx.rate6;
+    } catch {
+      reportingRate6 = 1000000n;
+    }
+  }
+
+  const toReporting = (base4: bigint): bigint =>
+    reportingCurrencyCode === baseCurrencyCode || reportingRate6 === 1000000n
+      ? base4
+      : divRoundBigInt(base4 * 1000000n, reportingRate6, 'HALF_EVEN');
+
+  const reportingOpenInvoiceBalance4 = toReporting(openInvoiceBalance4);
+  const reportingUnappliedCreditMemos4 = toReporting(unappliedCreditMemos4);
+  const reportingUnappliedReceipts4 = toReporting(unappliedReceipts4);
+  const reportingExposure4 = reportingOpenInvoiceBalance4 - reportingUnappliedCreditMemos4 - reportingUnappliedReceipts4;
 
   return {
     openInvoiceBalance4,
     unappliedCreditMemos4,
     unappliedReceipts4,
-    exposure4: openInvoiceBalance4 - unappliedCreditMemos4 - unappliedReceipts4,
+    exposure4,
+    baseCurrencyCode,
+    reportingCurrencyCode,
+    reportingRate6,
+    reportingOpenInvoiceBalance4,
+    reportingUnappliedCreditMemos4,
+    reportingUnappliedReceipts4,
+    reportingExposure4,
+    mixedCurrenciesDetected: distinctCurrencies.size > 1,
   };
+}
+
+/**
+ * Reconciles customers.balance against normalized base-currency AR exposure.
+ */
+export async function checkCustomerBalanceReconciliation(
+  tx: Transaction,
+  companyId: number,
+  customerId?: number
+): Promise<Array<{ customerId: number; storedBalance: string; normalizedExposure: string; variance: string }>> {
+  const res = await tx.query<{ id: number; balance: string }>(
+    `SELECT id, balance::text FROM customers WHERE company_id = $1 ${customerId ? 'AND id = $2' : ''} ORDER BY id ASC`,
+    customerId ? [companyId, customerId] : [companyId]
+  );
+  const mismatches: Array<{ customerId: number; storedBalance: string; normalizedExposure: string; variance: string }> = [];
+  for (const row of res.rows) {
+    const cid = Number(row.id);
+    const stored4 = parseDecimal4(row.balance);
+    const { exposure4 } = await getCustomerCreditExposure(tx, companyId, cid);
+    const diff4 = stored4 - exposure4;
+    if (diff4 !== 0n) {
+      mismatches.push({
+        customerId: cid,
+        storedBalance: formatDecimal4(stored4),
+        normalizedExposure: formatDecimal4(exposure4),
+        variance: formatDecimal4(diff4),
+      });
+    }
+  }
+  return mismatches;
 }
 
 /**
@@ -934,4 +1071,73 @@ export async function resolveExchangeRate6(
   }
   const r6 = parseDecimal6(res.rows[0].rate);
   return { currencyCode: code, rate6: r6, rateStr: formatDecimal6(r6) };
+}
+
+export interface PaginationParams {
+  enabled: boolean;
+  limit: number;
+  offset: number;
+  page: number;
+  search?: string;
+  sortBy?: string;
+  sortDir: 'ASC' | 'DESC';
+}
+
+export interface PaginationMeta {
+  total: number;
+  limit: number;
+  offset: number;
+  page: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
+export function parsePaginationParams(
+  query: Record<string, any> | undefined,
+  opts: { defaultLimit?: number; maxLimit?: number } = {}
+): PaginationParams {
+  const defaultLimit = opts.defaultLimit ?? 50;
+  const maxLimit = opts.maxLimit ?? 200;
+  const q = query || {};
+  const hasPagingParam =
+    q.limit !== undefined ||
+    q.offset !== undefined ||
+    q.page !== undefined ||
+    q.cursor !== undefined ||
+    q.paginated === 'true' ||
+    q.paginated === '1';
+
+  const rawLimit = q.limit !== undefined ? Number(q.limit) : defaultLimit;
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), maxLimit) : defaultLimit;
+  const rawPage = q.page !== undefined ? Number(q.page) : 1;
+  const page = Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1;
+  const rawOffset = q.offset !== undefined ? Number(q.offset) : q.cursor !== undefined ? Number(q.cursor) : (page - 1) * limit;
+  const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+  const search = q.search !== undefined && String(q.search).trim() !== '' ? String(q.search).trim() : undefined;
+  const sortBy = q.sortBy !== undefined && String(q.sortBy).trim() !== '' ? String(q.sortBy).trim() : undefined;
+  const sortDir = String(q.sortDir || 'DESC').toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+
+  return {
+    enabled: hasPagingParam,
+    limit,
+    offset,
+    page: Math.floor(offset / limit) + 1,
+    search,
+    sortBy,
+    sortDir,
+  };
+}
+
+export function buildPaginationMeta(total: number, limit: number, offset: number): PaginationMeta {
+  const safeLimit = limit > 0 ? limit : 50;
+  const page = Math.floor(offset / safeLimit) + 1;
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  return {
+    total,
+    limit: safeLimit,
+    offset,
+    page,
+    totalPages,
+    hasMore: offset + safeLimit < total,
+  };
 }

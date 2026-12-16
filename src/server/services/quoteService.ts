@@ -1,7 +1,17 @@
 import type { Transaction } from '@electric-sql/pglite';
 import { AccountingError, ActorContext } from './accountingEngine.ts';
 import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
-import { assertIsoDate, parseDecimal6, resolveUnifiedNumberingConfig } from './commercialHelpers.ts';
+import {
+  assertIsoDate,
+  buildPaginationMeta,
+  PaginationMeta,
+  PaginationParams,
+  parseDecimal6,
+  resolveCommercialContext,
+  resolveExchangeRate6,
+  resolveUnifiedNumberingConfig,
+  todayIsoDate,
+} from './commercialHelpers.ts';
 import { computeDocumentDiscountsAndTotals } from './discountMath.ts';
 import { formatUnifiedDocumentNumber } from '../../shared/settingsSchema.ts';
 import { writeAuditLog } from '../audit.ts';
@@ -34,6 +44,8 @@ export interface QuoteLineInput {
   rate: string | number;
   /** Optional internal estimated unit cost (for margin analysis). */
   unitCost?: string | number | null;
+  /** Whether line is subject to sales tax (defaults to true unless explicitly false). */
+  taxable?: boolean | null;
   /** Catalog item being quoted. Must be a non-raw-material inventory item. */
   itemId?: number | string | null;
   /** Optional item variant id when quoting a specific variant (e.g. 20p/30p/50p). */
@@ -54,6 +66,8 @@ export interface CreateQuoteInput {
   title: string;
   validUntil?: string | null;
   notes?: string | null;
+  currencyCode?: string | null;
+  exchangeRate?: string | number | null;
   taxRate?: string | number | null;
   discountType?: 'amount' | 'percent' | null;
   discountValue?: string | number | null;
@@ -137,7 +151,7 @@ async function normalizeLines(
   tx: Transaction,
   companyId: number,
   lines: QuoteLineInput[]
-): Promise<Array<{ itemId: number | null; variantId: number | null; variantName: string | null; description: string; quantity: string; rate: string; unitCost: string; amount: string; fulfillmentType: 'stock' | 'custom_print'; bomComponentCount: number; printSpec: any; depositPercent: string; preDeliveryInvoiceAllowed: boolean }>> {
+): Promise<Array<{ itemId: number | null; variantId: number | null; variantName: string | null; description: string; quantity: string; rate: string; unitCost: string; amount: string; taxable: boolean; fulfillmentType: 'stock' | 'custom_print'; bomComponentCount: number; printSpec: any; depositPercent: string; preDeliveryInvoiceAllowed: boolean }>> {
   if (!Array.isArray(lines) || lines.length === 0) {
     throw new AccountingError(400, 'At least one line is required', 'LINES_REQUIRED');
   }
@@ -267,6 +281,7 @@ async function normalizeLines(
       rate: formatDecimal4(rate4),
       unitCost: formatDecimal4(unitCost4),
       amount: formatDecimal4((qty4 * rate4) / 10000n),
+      taxable: l.taxable === undefined || l.taxable === null ? true : Boolean(l.taxable),
       fulfillmentType,
       bomComponentCount,
       printSpec,
@@ -303,6 +318,8 @@ async function loadQuote(tx: Transaction, companyId: number, id: number, forUpda
     total: string;
     total_cost: string;
     tax_rate: string;
+    currency_code?: string | null;
+    exchange_rate?: string | null;
     valid_until: string | null;
     notes: string | null;
     decided_at: string | null;
@@ -326,6 +343,7 @@ async function loadQuote(tx: Transaction, companyId: number, id: number, forUpda
     customer_credit_limit?: string | null;
     customer_balance?: string | null;
     customer_currency?: string | null;
+    customer_is_tax_exempt?: boolean;
     created_at?: string;
     updated_at?: string;
   }>(
@@ -337,6 +355,8 @@ async function loadQuote(tx: Transaction, companyId: number, id: number, forUpda
             COALESCE(q.discount_amount, 0)::text AS discount_amount,
             COALESCE(q.other_charges, 0)::text AS other_charges,
             q.total::text AS total, q.total_cost::text AS total_cost, q.tax_rate::text AS tax_rate,
+            COALESCE(q.currency_code, c.currency_code) AS currency_code,
+            COALESCE(q.exchange_rate, 1)::text AS exchange_rate,
             q.valid_until::text AS valid_until, q.notes, q.decided_at::text AS decided_at,
             q.sales_order_id, q.invoice_id, i.invoice_number AS invoice_number,
             q.payment_terms, q.delivery_terms, q.internal_notes,
@@ -346,6 +366,7 @@ async function loadQuote(tx: Transaction, companyId: number, id: number, forUpda
             c.billing_address AS customer_billing_address, c.shipping_address AS customer_shipping_address,
             c.terms_label AS customer_terms, c.credit_limit::text AS customer_credit_limit,
             c.balance::text AS customer_balance, c.currency_code AS customer_currency,
+            COALESCE(c.is_tax_exempt, FALSE) AS customer_is_tax_exempt,
             q.created_at::text AS created_at, q.updated_at::text AS updated_at
        FROM quotes q
        JOIN customers c ON c.company_id = q.company_id AND c.id = q.customer_id
@@ -375,8 +396,34 @@ async function expireOverdueQuotes(tx: Transaction, companyId: number): Promise<
   );
 }
 
-export async function listQuotes(tx: Transaction, companyId: number, includeCosts = true) {
+export async function listQuotes(
+  tx: Transaction,
+  companyId: number,
+  includeCosts = true,
+  options: { status?: string; customerId?: number; search?: string; limit?: number; offset?: number } = {}
+) {
   await expireOverdueQuotes(tx, companyId);
+  const conds = ['q.company_id = $1'];
+  const params: unknown[] = [companyId];
+  let idx = 2;
+  if (options.status) {
+    conds.push(`q.status = $${idx++}`);
+    params.push(options.status);
+  }
+  if (options.customerId) {
+    conds.push(`q.customer_id = $${idx++}`);
+    params.push(options.customerId);
+  }
+  if (options.search) {
+    conds.push(`(q.quote_number ILIKE $${idx} OR q.title ILIKE $${idx} OR c.company_name ILIKE $${idx})`);
+    params.push(`%${options.search}%`);
+    idx++;
+  }
+  let limitClause = '';
+  if (options.limit !== undefined && options.limit > 0) {
+    limitClause = ` LIMIT $${idx++} OFFSET $${idx++}`;
+    params.push(options.limit, Math.max(0, options.offset ?? 0));
+  }
   const res = await tx.query(
     `SELECT q.id, q.quote_number, q.customer_id, q.branch_id, cb.branch_name, cb.branch_code,
             c.company_name AS customer_name, c.department_code, p.company_name AS parent_school_name,
@@ -387,6 +434,8 @@ export async function listQuotes(tx: Transaction, companyId: number, includeCost
             q.discount_value::text AS discount_value,
             COALESCE(q.discount_amount, 0)::text AS discount_amount,
             COALESCE(q.other_charges, 0)::text AS other_charges,
+            COALESCE(q.currency_code, c.currency_code) AS currency_code,
+            COALESCE(q.exchange_rate, 1)::text AS exchange_rate,
             q.total::text AS total, q.total_cost::text AS total_cost,
             q.tax_rate::text AS tax_rate, q.valid_until::text AS valid_until, q.created_at::text AS created_at,
             q.sales_order_id,
@@ -405,15 +454,56 @@ export async function listQuotes(tx: Transaction, companyId: number, includeCost
          FROM quote_versions qv, jsonb_array_elements(COALESCE(qv.lines, '[]'::jsonb)) l
          WHERE qv.company_id = q.company_id AND qv.quote_id = q.id AND qv.version_no = q.current_version
        ) v ON TRUE
-      WHERE q.company_id = $1
-      ORDER BY q.created_at DESC`,
-    [companyId]
+      WHERE ${conds.join(' AND ')}
+      ORDER BY q.created_at DESC, q.id DESC${limitClause}`,
+    params
   );
   return res.rows.map(r => {
     if (includeCosts) return r;
     const { total_cost, ...rest } = r as any;
     return rest;
   });
+}
+
+export async function listQuotesPaginated(
+  tx: Transaction,
+  companyId: number,
+  includeCosts: boolean,
+  pagination: PaginationParams,
+  filters: { status?: string; customerId?: number } = {}
+): Promise<{ quotes: any[]; pagination: PaginationMeta }> {
+  await expireOverdueQuotes(tx, companyId);
+  const conds = ['q.company_id = $1'];
+  const params: unknown[] = [companyId];
+  let idx = 2;
+  if (filters.status) {
+    conds.push(`q.status = $${idx++}`);
+    params.push(filters.status);
+  }
+  if (filters.customerId) {
+    conds.push(`q.customer_id = $${idx++}`);
+    params.push(filters.customerId);
+  }
+  if (pagination.search) {
+    conds.push(`(q.quote_number ILIKE $${idx} OR q.title ILIKE $${idx} OR c.company_name ILIKE $${idx})`);
+    params.push(`%${pagination.search}%`);
+    idx++;
+  }
+  const cntRes = await tx.query<{ cnt: string }>(
+    `SELECT COUNT(*)::text AS cnt
+       FROM quotes q
+       JOIN customers c ON c.company_id = q.company_id AND c.id = q.customer_id
+      WHERE ${conds.join(' AND ')}`,
+    params
+  );
+  const total = Number(cntRes.rows[0]?.cnt ?? 0);
+  const quotes = await listQuotes(tx, companyId, includeCosts, {
+    ...filters,
+    search: pagination.search,
+    limit: pagination.limit,
+    offset: pagination.offset,
+  });
+  return { quotes, pagination: buildPaginationMeta(total, pagination.limit, pagination.offset) };
 }
 
 
@@ -517,13 +607,15 @@ export async function createQuote(
   const title = String(input.title || '').trim();
   if (!title) throw new AccountingError(400, 'Quote title is required', 'TITLE_REQUIRED');
 
-  const customerRes = await tx.query<{ id: number }>(
-    `SELECT id FROM customers WHERE company_id = $1 AND id = $2 LIMIT 1`,
+  const customerRes = await tx.query<{ id: number; currency_code: string | null; is_tax_exempt: boolean }>(
+    `SELECT id, currency_code, COALESCE(is_tax_exempt, FALSE) AS is_tax_exempt
+       FROM customers WHERE company_id = $1 AND id = $2 LIMIT 1`,
     [companyId, customerId]
   );
   if (customerRes.rows.length === 0) {
     throw new AccountingError(404, 'Customer not found', 'CUSTOMER_NOT_FOUND');
   }
+  const customerRow = customerRes.rows[0];
   let resolvedBranchId = await resolveCustomerBranchId(tx, companyId, customerId, input.branchId);
   if (resolvedBranchId == null) {
     const noteBranch = extractBranchNameFromNotes(input.notes);
@@ -536,16 +628,25 @@ export async function createQuote(
     }
   }
 
+  const ctx = await resolveCommercialContext(tx, companyId, actor);
+  const fx = await resolveExchangeRate6(
+    tx,
+    companyId,
+    input.currencyCode || customerRow.currency_code || ctx.baseCurrency,
+    ctx.baseCurrency,
+    todayIsoDate(),
+    input.exchangeRate
+  );
   const validUntil = input.validUntil ? assertIsoDate(input.validUntil, 'validUntil') : null;
-  const taxRate = input.taxRate ?? 0;
+  const taxRate = customerRow.is_tax_exempt ? 0 : (input.taxRate ?? 0);
   const lines = await normalizeLines(tx, companyId, input.lines);
   const calc = computeDocumentDiscountsAndTotals({
-    lines: lines.map(l => ({ foreignAmount4: parseDecimal4(l.amount), taxable: true })),
+    lines: lines.map(l => ({ foreignAmount4: parseDecimal4(l.amount), taxable: l.taxable })),
     discountType: input.discountType,
     discountValue: input.discountValue,
     discountAmount: input.discountAmount,
     otherCharges: input.otherCharges,
-    isTaxExempt: false,
+    isTaxExempt: Boolean(customerRow.is_tax_exempt),
     taxRatePct6: parseDecimal6(taxRate),
     roundingMode: 'HALF_EVEN',
   });
@@ -556,11 +657,11 @@ export async function createQuote(
     `INSERT INTO quotes (
        company_id, quote_number, customer_id, branch_id, title, status, current_version,
        gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
-       total, tax_rate, valid_until, notes, total_cost
+       total, tax_rate, currency_code, exchange_rate, valid_until, notes, total_cost
      )
      VALUES ($1, $2, $3, $4, $5, 'draft', 1,
              $6::NUMERIC(19,4), $7, $8::NUMERIC(19,4), $9::NUMERIC(19,4), $10::NUMERIC(19,4),
-             $11::NUMERIC(19,4), $12::NUMERIC(9,6), $13::DATE, $14, $15::NUMERIC(19,4))
+             $11::NUMERIC(19,4), $12::NUMERIC(9,6), $13, $14::NUMERIC(19,6), $15::DATE, $16, $17::NUMERIC(19,4))
      RETURNING id`,
     [
       companyId,
@@ -575,6 +676,8 @@ export async function createQuote(
       formatDecimal4(calc.otherCharges4),
       formatDecimal4(calc.total4),
       taxRate,
+      fx.currencyCode,
+      fx.rateStr,
       validUntil,
       input.notes?.trim() || null,
       formatDecimal4(totalCost4),
@@ -616,7 +719,7 @@ export async function createQuote(
     action: 'quote.create',
     tableName: 'quotes',
     recordId: id,
-    newValues: { quoteNumber, title, total: formatDecimal4(calc.total4), discountAmount: formatDecimal4(calc.discount4) },
+    newValues: { quoteNumber, title, total: formatDecimal4(calc.total4), discountAmount: formatDecimal4(calc.discount4), currencyCode: fx.currencyCode },
   });
 
   return getQuote(tx, companyId, id);
@@ -640,18 +743,19 @@ export async function addQuoteVersion(
 
   const lines = await normalizeLines(tx, companyId, input.lines);
   const totalCost4 = sumCosts(lines);
-  const taxRate = input.taxRate !== undefined ? input.taxRate : quote.tax_rate;
+  const isExempt = Boolean(quote.customer_is_tax_exempt);
+  const taxRate = isExempt ? 0 : (input.taxRate !== undefined ? input.taxRate : quote.tax_rate);
   const hasExplicitDiscount =
     input.discountType !== undefined ||
     input.discountValue !== undefined ||
     input.discountAmount !== undefined;
   const calc = computeDocumentDiscountsAndTotals({
-    lines: lines.map(l => ({ foreignAmount4: parseDecimal4(l.amount), taxable: true })),
+    lines: lines.map(l => ({ foreignAmount4: parseDecimal4(l.amount), taxable: l.taxable })),
     discountType: hasExplicitDiscount ? input.discountType : quote.discount_type,
     discountValue: hasExplicitDiscount ? input.discountValue : quote.discount_value,
     discountAmount: hasExplicitDiscount ? input.discountAmount : quote.discount_amount,
     otherCharges: input.otherCharges !== undefined ? input.otherCharges : quote.other_charges,
-    isTaxExempt: false,
+    isTaxExempt: isExempt,
     taxRatePct6: parseDecimal6(taxRate ?? 0),
     roundingMode: 'HALF_EVEN',
   });
@@ -914,7 +1018,7 @@ export async function convertQuoteToInvoice(
     description: String(l.description || ''),
     quantity: String(l.quantity ?? 1),
     rate: String(l.rate ?? 0),
-    taxable: true,
+    taxable: l.taxable === undefined || l.taxable === null ? true : Boolean(l.taxable),
   }));
   if (lines.length === 0) {
     throw new AccountingError(409, 'Quote has no lines to convert', 'QUOTE_NO_LINES');
@@ -927,6 +1031,7 @@ export async function convertQuoteToInvoice(
   const result = await createInvoiceOrSalesReceipt(tx, companyId, actor, {
     customerId: Number(quote.customer_id),
     branchId: quote.branch_id !== null ? Number(quote.branch_id) : null,
+    currencyCode: quote.currency_code || quote.customer_currency || undefined,
     taxRate: quote.tax_rate,
     discountType: (ver?.discount_type as 'amount' | 'percent' | null) ?? null,
     discountValue: ver?.discount_value ?? null,
