@@ -224,53 +224,55 @@ export const GoodsReceiptDetailsWorkspace: React.FC<GoodsReceiptDetailsWorkspace
         </div>
         <div className="p-4">
           {activeTab === 'items' && (
-            <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-              <table className="w-full text-left text-xs">
-                <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                  <tr>
-                    <th className="px-3">Item / Description</th>
-                    <th className="px-3">Store</th>
-                    <th className="px-3 text-right">Ordered</th>
-                    <th className="px-3 text-right">This GRN</th>
-                    <th className="px-3 text-right">Cum. Recv</th>
-                    <th className="px-3 text-right">Remaining</th>
-                    <th className="px-3 text-right">On Hand</th>
-                    <th className="px-3 text-right">Unit Cost</th>
-                    <th className="px-3 text-right">Value</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                  {lines.map((l: any) => (
-                    <tr key={l.id} className="h-9">
-                      <td className="px-3 py-1.5">
-                        <div className="font-medium text-slate-900 dark:text-white">{l.description}</div>
-                        {l.itemId && l.itemSku && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              openInventoryRecord({ recordId: l.itemId, recordNumber: l.itemSku });
-                              setCurrentView('inventory');
-                            }}
-                            className="font-mono text-[11px] text-blue-700 hover:underline dark:text-blue-400"
-                          >
-                            {l.itemSku}
-                          </button>
-                        )}
-                      </td>
-                      <td className="px-3 text-slate-500">{l.location}</td>
-                      <td className="px-3 text-right font-mono tabular-nums">{fmtQty(l.quantityOrdered)}</td>
-                      <td className="px-3 text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                        {fmtQty(l.quantityReceivedThisNote)}
-                      </td>
-                      <td className="px-3 text-right font-mono tabular-nums">{fmtQty(l.quantityTotalReceived)}</td>
-                      <td className="px-3 text-right font-mono tabular-nums">{fmtQty(l.quantityRemaining)}</td>
-                      <td className="px-3 text-right font-mono tabular-nums">{fmtQty(l.currentStock)}</td>
-                      <td className="px-3 text-right font-mono tabular-nums">{fmtMoney(l.unitCost)}</td>
-                      <td className="px-3 text-right font-mono font-semibold tabular-nums">{fmtMoney(l.lineValue)}</td>
+            <div className="surface overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="data-table data-table-compact">
+                  <thead>
+                    <tr>
+                      <th>Item / Description</th>
+                      <th>Store</th>
+                      <th className="text-right">Ordered</th>
+                      <th className="text-right">This GRN</th>
+                      <th className="text-right">Cum. Recv</th>
+                      <th className="text-right">Remaining</th>
+                      <th className="text-right">On Hand</th>
+                      <th className="text-right">Unit Cost</th>
+                      <th className="text-right">Value</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {lines.map((l: any) => (
+                      <tr key={l.id}>
+                        <td>
+                          <div className="font-medium text-slate-900 dark:text-white">{l.description}</div>
+                          {l.itemId && l.itemSku && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                openInventoryRecord({ recordId: l.itemId, recordNumber: l.itemSku });
+                                setCurrentView('inventory');
+                              }}
+                              className="font-mono text-[11px] text-blue-700 hover:underline dark:text-blue-400"
+                            >
+                              {l.itemSku}
+                            </button>
+                          )}
+                        </td>
+                        <td className="text-slate-500">{l.location}</td>
+                        <td className="text-right font-mono tabular-nums">{fmtQty(l.quantityOrdered)}</td>
+                        <td className="text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                          {fmtQty(l.quantityReceivedThisNote)}
+                        </td>
+                        <td className="text-right font-mono tabular-nums">{fmtQty(l.quantityTotalReceived)}</td>
+                        <td className="text-right font-mono tabular-nums">{fmtQty(l.quantityRemaining)}</td>
+                        <td className="text-right font-mono tabular-nums">{fmtQty(l.currentStock)}</td>
+                        <td className="text-right font-mono tabular-nums">{fmtMoney(l.unitCost)}</td>
+                        <td className="text-right font-mono font-semibold tabular-nums">{fmtMoney(l.lineValue)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
           {activeTab === 'journal' && (
@@ -479,47 +481,49 @@ export const SupplierPaymentDetailsWorkspace: React.FC<SupplierPaymentDetailsWor
         </div>
         <div className="p-4">
           {activeTab === 'allocations' && (
-            <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-              <table className="w-full text-left text-xs">
-                <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                  <tr>
-                    <th className="px-3">Supplier Bill</th>
-                    <th className="px-3">PO Ref</th>
-                    <th className="px-3">Bill Date</th>
-                    <th className="px-3">Status</th>
-                    <th className="px-3 text-right">Bill Total</th>
-                    <th className="px-3 text-right">Balance Due</th>
-                    <th className="px-3 text-right">Allocated</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                  {allocations.map((a: any) => (
-                    <tr key={a.id} className="h-9">
-                      <td className="px-3 font-mono font-semibold">
-                        {onOpenBill ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpenBill(a.billId)}
-                            className="text-blue-700 hover:underline dark:text-blue-400"
-                          >
-                            {a.billNumber}
-                          </button>
-                        ) : (
-                          a.billNumber
-                        )}
-                      </td>
-                      <td className="px-3 font-mono text-slate-500">{a.poNumber || '—'}</td>
-                      <td className="px-3">{fmtDate(a.billDate)}</td>
-                      <td className="px-3">
-                        <StatusBadge tone={docStatusTone(a.billStatus)}>{humanizeStatus(a.billStatus)}</StatusBadge>
-                      </td>
-                      <td className="px-3 text-right font-mono tabular-nums">{fmtMoney(a.billTotal)}</td>
-                      <td className="px-3 text-right font-mono tabular-nums">{fmtMoney(a.billBalanceDue)}</td>
-                      <td className="px-3 text-right font-mono font-semibold tabular-nums">{fmtMoney(a.allocatedAmount)}</td>
+            <div className="surface overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="data-table data-table-compact">
+                  <thead>
+                    <tr>
+                      <th>Supplier Bill</th>
+                      <th>PO Ref</th>
+                      <th>Bill Date</th>
+                      <th>Status</th>
+                      <th className="text-right">Bill Total</th>
+                      <th className="text-right">Balance Due</th>
+                      <th className="text-right">Allocated</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {allocations.map((a: any) => (
+                      <tr key={a.id}>
+                        <td className="font-mono font-semibold">
+                          {onOpenBill ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenBill(a.billId)}
+                              className="text-blue-700 hover:underline dark:text-blue-400"
+                            >
+                              {a.billNumber}
+                            </button>
+                          ) : (
+                            a.billNumber
+                          )}
+                        </td>
+                        <td className="font-mono text-slate-500">{a.poNumber || '—'}</td>
+                        <td>{fmtDate(a.billDate)}</td>
+                        <td>
+                          <StatusBadge tone={docStatusTone(a.billStatus)}>{humanizeStatus(a.billStatus)}</StatusBadge>
+                        </td>
+                        <td className="text-right font-mono tabular-nums">{fmtMoney(a.billTotal)}</td>
+                        <td className="text-right font-mono tabular-nums">{fmtMoney(a.billBalanceDue)}</td>
+                        <td className="text-right font-mono font-semibold tabular-nums">{fmtMoney(a.allocatedAmount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
           {activeTab === 'journal' && (
@@ -701,62 +705,64 @@ export const RequisitionDetailsWorkspace: React.FC<RequisitionDetailsWorkspacePr
         </div>
         <div className="p-4">
           {activeTab === 'items' && (
-            <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-              <table className="w-full text-left text-xs">
-                <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                  <tr>
-                    <th className="px-3">Item / Description</th>
-                    <th className="px-3">Preferred Supplier</th>
-                    <th className="px-3 text-right">On Hand</th>
-                    <th className="px-3 text-right">Reorder Pt</th>
-                    <th className="px-3 text-right">Qty</th>
-                    <th className="px-3 text-right">Est. Unit</th>
-                    <th className="px-3 text-right">Est. Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                  {lines.map((l: any) => (
-                    <tr key={l.id} className="h-9">
-                      <td className="px-3 py-1.5">
-                        <div className="font-medium text-slate-900 dark:text-white">{l.description}</div>
-                        {l.itemId && l.itemSku && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              openInventoryRecord({ recordId: l.itemId, recordNumber: l.itemSku });
-                              setCurrentView('inventory');
-                            }}
-                            className="font-mono text-[11px] text-blue-700 hover:underline dark:text-blue-400"
-                          >
-                            {l.itemSku}
-                          </button>
-                        )}
-                      </td>
-                      <td className="px-3 text-slate-600 dark:text-slate-300">
-                        {l.preferredVendorId && l.preferredVendorName ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              openVendorRecord(l.preferredVendorId);
-                              setCurrentView('vendors');
-                            }}
-                            className="text-blue-700 hover:underline dark:text-blue-400"
-                          >
-                            {l.preferredVendorName}
-                          </button>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td className="px-3 text-right font-mono tabular-nums">{fmtQty(l.currentStock)}</td>
-                      <td className="px-3 text-right font-mono tabular-nums">{fmtQty(l.reorderPoint)}</td>
-                      <td className="px-3 text-right font-mono font-semibold tabular-nums">{fmtQty(l.quantity)} {l.unit}</td>
-                      <td className="px-3 text-right font-mono tabular-nums">{fmtMoney(l.estimatedUnitCost)}</td>
-                      <td className="px-3 text-right font-mono font-semibold tabular-nums">{fmtMoney(l.estimatedTotal)}</td>
+            <div className="surface overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="data-table data-table-compact">
+                  <thead>
+                    <tr>
+                      <th>Item / Description</th>
+                      <th>Preferred Supplier</th>
+                      <th className="text-right">On Hand</th>
+                      <th className="text-right">Reorder Pt</th>
+                      <th className="text-right">Qty</th>
+                      <th className="text-right">Est. Unit</th>
+                      <th className="text-right">Est. Total</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {lines.map((l: any) => (
+                      <tr key={l.id}>
+                        <td>
+                          <div className="font-medium text-slate-900 dark:text-white">{l.description}</div>
+                          {l.itemId && l.itemSku && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                openInventoryRecord({ recordId: l.itemId, recordNumber: l.itemSku });
+                                setCurrentView('inventory');
+                              }}
+                              className="font-mono text-[11px] text-blue-700 hover:underline dark:text-blue-400"
+                            >
+                              {l.itemSku}
+                            </button>
+                          )}
+                        </td>
+                        <td className="text-slate-600 dark:text-slate-300">
+                          {l.preferredVendorId && l.preferredVendorName ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                openVendorRecord(l.preferredVendorId);
+                                setCurrentView('vendors');
+                              }}
+                              className="text-blue-700 hover:underline dark:text-blue-400"
+                            >
+                              {l.preferredVendorName}
+                            </button>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="text-right font-mono tabular-nums">{fmtQty(l.currentStock)}</td>
+                        <td className="text-right font-mono tabular-nums">{fmtQty(l.reorderPoint)}</td>
+                        <td className="text-right font-mono font-semibold tabular-nums">{fmtQty(l.quantity)} {l.unit}</td>
+                        <td className="text-right font-mono tabular-nums">{fmtMoney(l.estimatedUnitCost)}</td>
+                        <td className="text-right font-mono font-semibold tabular-nums">{fmtMoney(l.estimatedTotal)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
           {activeTab === 'related' && (
@@ -982,29 +988,31 @@ export const VendorCreditDetailsWorkspace: React.FC<VendorCreditDetailsWorkspace
             </div>
             <div className="p-4">
               {activeTab === 'items' && (
-                <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                  <table className="w-full text-left text-xs">
-                    <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                      <tr>
-                        <th className="px-3">Description</th>
-                        <th className="px-3">Account</th>
-                        <th className="px-3 text-right">Qty</th>
-                        <th className="px-3 text-right">Rate</th>
-                        <th className="px-3 text-right">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                      {lines.map((l: any) => (
-                        <tr key={l.id} className="h-9">
-                          <td className="px-3 py-1.5 font-medium text-slate-900 dark:text-white">{l.description}</td>
-                          <td className="px-3 text-slate-600 dark:text-slate-300">{l.accountLabel || '—'}</td>
-                          <td className="px-3 text-right font-mono tabular-nums">{fmtQty(l.quantity)}</td>
-                          <td className="px-3 text-right font-mono tabular-nums">{fmtMoney(l.rate)}</td>
-                          <td className="px-3 text-right font-mono font-semibold tabular-nums">{fmtMoney(l.amount)}</td>
+                <div className="surface overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="data-table data-table-compact">
+                      <thead>
+                        <tr>
+                          <th>Description</th>
+                          <th>Account</th>
+                          <th className="text-right">Qty</th>
+                          <th className="text-right">Rate</th>
+                          <th className="text-right">Amount</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {lines.map((l: any) => (
+                          <tr key={l.id}>
+                            <td className="font-medium text-slate-900 dark:text-white">{l.description}</td>
+                            <td className="text-slate-600 dark:text-slate-300">{l.accountLabel || '—'}</td>
+                            <td className="text-right font-mono tabular-nums">{fmtQty(l.quantity)}</td>
+                            <td className="text-right font-mono tabular-nums">{fmtMoney(l.rate)}</td>
+                            <td className="text-right font-mono font-semibold tabular-nums">{fmtMoney(l.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
               {activeTab === 'applications' && (
@@ -1015,43 +1023,45 @@ export const VendorCreditDetailsWorkspace: React.FC<VendorCreditDetailsWorkspace
                     description="Apply this vendor credit to offset open supplier bills."
                   />
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                        <tr>
-                          <th className="px-3">Bill</th>
-                          <th className="px-3">Applied Date</th>
-                          <th className="px-3">Status</th>
-                          <th className="px-3 text-right">Applied Amount</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {applications.map((a: any) => (
-                          <tr key={a.id} className="h-9">
-                            <td className="px-3 font-mono font-semibold">
-                              {onOpenBill ? (
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenBill(a.billId)}
-                                  className="text-blue-700 hover:underline dark:text-blue-400"
-                                >
-                                  {a.billNumber}
-                                </button>
-                              ) : (
-                                a.billNumber
-                              )}
-                            </td>
-                            <td className="px-3">{fmtDate(a.appliedDate)}</td>
-                            <td className="px-3">
-                              <StatusBadge tone={docStatusTone(a.billStatus)}>{humanizeStatus(a.billStatus)}</StatusBadge>
-                            </td>
-                            <td className="px-3 text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                              {fmtMoney(a.amount)}
-                            </td>
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Bill</th>
+                            <th>Applied Date</th>
+                            <th>Status</th>
+                            <th className="text-right">Applied Amount</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {applications.map((a: any) => (
+                            <tr key={a.id}>
+                              <td className="font-mono font-semibold">
+                                {onOpenBill ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenBill(a.billId)}
+                                    className="text-blue-700 hover:underline dark:text-blue-400"
+                                  >
+                                    {a.billNumber}
+                                  </button>
+                                ) : (
+                                  a.billNumber
+                                )}
+                              </td>
+                              <td>{fmtDate(a.appliedDate)}</td>
+                              <td>
+                                <StatusBadge tone={docStatusTone(a.billStatus)}>{humanizeStatus(a.billStatus)}</StatusBadge>
+                              </td>
+                              <td className="text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                {fmtMoney(a.amount)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )
               )}

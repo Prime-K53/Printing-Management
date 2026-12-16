@@ -518,18 +518,18 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                           </div>
                         ) : (
                           <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs">
-                              <thead className="border-b border-slate-100 bg-slate-50/40 text-[11px] font-semibold text-slate-500 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-slate-400">
+                            <table className="data-table data-table-compact">
+                              <thead>
                                 <tr>
-                                  <th className="px-3 py-2">Raw Material</th>
-                                  <th className="px-3 py-2 text-right">Planned</th>
-                                  <th className="px-3 py-2 text-right">Avail</th>
-                                  <th className="w-28 px-3 py-2 text-right">Wastage Qty</th>
-                                  <th className="w-40 px-3 py-2">Reason</th>
-                                  <th className="px-3 py-2 text-right">Total Used</th>
+                                  <th>Raw Material</th>
+                                  <th className="text-right">Planned</th>
+                                  <th className="text-right">Avail</th>
+                                  <th className="w-28 text-right">Wastage Qty</th>
+                                  <th className="w-40">Reason</th>
+                                  <th className="text-right">Total Used</th>
                                 </tr>
                               </thead>
-                              <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                              <tbody>
                                 {line.bomComponents.map((comp: any) => {
                                   const rmId = Number(comp.rawMaterialItemId);
                                   const key = `${line.id}:${rmId}`;
@@ -548,8 +548,8 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                                       : null;
 
                                   return (
-                                    <tr key={key} className="align-middle">
-                                      <td className="px-3 py-2">
+                                    <tr key={key}>
+                                      <td>
                                         <div className="font-medium text-slate-900 dark:text-slate-100">
                                           {comp.name}
                                         </div>
@@ -558,7 +558,7 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                                           {unitCost != null ? ` · ${fmtMoney(unitCost)}/${comp.usageUnit}` : ''}
                                         </div>
                                       </td>
-                                      <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                                      <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                                         {fmtQtyCompact(planned)} {comp.usageUnit}
                                       </td>
                                       <td
@@ -570,7 +570,7 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                                       >
                                         {fmtQtyCompact(avail)}
                                       </td>
-                                      <td className="px-3 py-1.5 text-right">
+                                      <td className="text-right">
                                         <Input
                                           type="number"
                                           min="0"
@@ -588,7 +588,7 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                                           className="h-8 text-right text-xs"
                                         />
                                       </td>
-                                      <td className="px-3 py-1.5">
+                                      <td>
                                         <Input
                                           type="text"
                                           disabled={alreadyInvoiced || submitting}
@@ -603,7 +603,7 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                                           className="h-8 text-xs"
                                         />
                                       </td>
-                                      <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums">
+                                      <td className="text-right font-mono font-semibold tabular-nums">
                                         <span
                                           className={
                                             isShort
@@ -638,38 +638,38 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                 title="Stock & Service Items to Fulfil"
                 icon={<Package className="h-3.5 w-3.5" />}
               >
-                <div className="overflow-hidden rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
+                <div className="surface overflow-hidden">
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
+                    <table className="data-table data-table-compact">
+                      <thead>
                         <tr>
-                          <th className="px-3 py-2">Item</th>
-                          <th className="px-3 py-2">Type</th>
-                          <th className="px-3 py-2 text-right">To Deliver</th>
-                          <th className="px-3 py-2 text-right">To Invoice</th>
-                          <th className="px-3 py-2 text-right">Amount</th>
+                          <th>Item</th>
+                          <th>Type</th>
+                          <th className="text-right">To Deliver</th>
+                          <th className="text-right">To Invoice</th>
+                          <th className="text-right">Amount</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                      <tbody>
                         {stockOrServiceLines.map(line => (
                           <tr key={line.id}>
-                            <td className="px-3 py-2 font-medium text-slate-900 dark:text-slate-100">
+                            <td className="font-medium text-slate-900 dark:text-slate-100">
                               {line.description}
                             </td>
-                            <td className="px-3 py-2 text-slate-500 dark:text-slate-400">
+                            <td className="text-slate-500 dark:text-slate-400">
                               {line.fulfillmentType === 'stock'
                                 ? 'Stock'
                                 : line.fulfillmentType === 'custom_print'
                                   ? 'Custom Print'
                                   : 'Service'}
                             </td>
-                            <td className="px-3 py-2 text-right font-mono tabular-nums">
+                            <td className="text-right font-mono tabular-nums">
                               {fmtQtyCompact(line.remainingDeliverQty)}
                             </td>
-                            <td className="px-3 py-2 text-right font-mono tabular-nums font-semibold">
+                            <td className="text-right font-mono tabular-nums font-semibold">
                               {fmtQtyCompact(line.billableQty)}
                             </td>
-                            <td className="px-3 py-2 text-right font-mono tabular-nums">
+                            <td className="text-right font-mono tabular-nums">
                               {fmtMoney(Number(line.amount || 0))}
                             </td>
                           </tr>

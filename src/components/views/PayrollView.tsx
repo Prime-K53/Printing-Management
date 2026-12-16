@@ -467,39 +467,40 @@ export const PayrollView: React.FC = () => {
             </div>
           ) : (
             <div className="surface overflow-hidden">
-              <table className="data-table w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-white/[0.08] uppercase tracking-wider font-semibold text-2xs">
-                  <tr>
-                    <th className="px-4 py-3">Employee</th>
-                    <th className="px-4 py-3">Pay Type</th>
-                    <th className="px-4 py-3 w-28 text-center">Reg Hours</th>
-                    <th className="px-4 py-3 w-28 text-center">OT Hours</th>
-                    <th className="px-4 py-3 text-right">Gross Pay</th>
-                    <th className="px-4 py-3 text-right">PAYE</th>
-                    <th className="px-4 py-3 text-right">Pension (5%)</th>
-                    <th className="px-4 py-3 text-right">Other</th>
-                    <th className="px-4 py-3 text-right">Net Pay</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-                  {computedPayrollItems.map(item => {
-                    const emp = employees.find(e => e.id === item.employeeId);
-                    if (!emp) return null;
-                    const hours = hoursState[emp.id] || { regular: 80, overtime: 0 };
+              <div className="overflow-x-auto">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Employee</th>
+                      <th>Pay Type</th>
+                      <th className="w-28 text-center">Reg Hours</th>
+                      <th className="w-28 text-center">OT Hours</th>
+                      <th className="text-right">Gross Pay</th>
+                      <th className="text-right">PAYE</th>
+                      <th className="text-right">Pension (5%)</th>
+                      <th className="text-right">Other</th>
+                      <th className="text-right">Net Pay</th>
+                      <th className="text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {computedPayrollItems.map(item => {
+                      const emp = employees.find(e => e.id === item.employeeId);
+                      if (!emp) return null;
+                      const hours = hoursState[emp.id] || { regular: 80, overtime: 0 };
 
-                    return (
-                      <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                        <td className="px-4 py-3 font-sans">
+                      return (
+                        <tr key={emp.id}>
+                        <td className="font-sans">
                           <div className="font-bold text-slate-900 dark:text-white">
                             {emp.firstName} {emp.lastName}
                           </div>
                           <div className="text-2xs text-slate-500 font-sans">{emp.title}</div>
                         </td>
-                        <td className="px-4 py-3 font-sans capitalize text-slate-500 text-2xs">
+                        <td className="font-sans capitalize text-slate-500 text-2xs">
                           {emp.payType === 'hourly' ? `${formatCurrency(emp.payRate, currency)}/hr` : 'Salary'}
                         </td>
-                        <td className="px-4 py-3 text-center">
+                        <td className="text-center">
                           {emp.payType === 'hourly' ? (
                             <input
                               type="number"
@@ -515,7 +516,7 @@ export const PayrollView: React.FC = () => {
                             <span className="text-slate-400">80.0</span>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-center">
+                        <td className="text-center">
                           {emp.payType === 'hourly' ? (
                             <input
                               type="number"
@@ -531,29 +532,30 @@ export const PayrollView: React.FC = () => {
                             <span className="text-slate-400">0.0</span>
                           )}
                         </td>
-                        <td className="px-4 py-3 text-right font-bold text-slate-900 dark:text-white tabular-nums">
+                        <td className="text-right font-bold text-slate-900 dark:text-white tabular-nums">
                           {formatCurrency(item.grossPay, currency)}
                         </td>
-                        <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-400 tabular-nums">
+                        <td className="text-right text-slate-600 dark:text-slate-400 tabular-nums">
                           -{formatCurrency(item.fit, currency)}
                         </td>
-                        <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-400 tabular-nums">
+                        <td className="text-right text-slate-600 dark:text-slate-400 tabular-nums">
                           -{formatCurrency(item.socialSecurityEmployee + item.medicareEmployee, currency)}
                         </td>
-                        <td className="px-4 py-3 text-right text-slate-600 dark:text-slate-400 tabular-nums">
+                        <td className="text-right text-slate-600 dark:text-slate-400 tabular-nums">
                           -{formatCurrency(item.sit, currency)}
                         </td>
-                        <td className="px-4 py-3 text-right font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                        <td className="text-right font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
                           {formatCurrency(item.netPay, currency)}
                         </td>
-                        <td className="px-4 py-3 text-right font-sans">
+                        <td className="text-right font-sans">
                           {renderWizardEmpActions(emp, item)}
                         </td>
                       </tr>
                     );
                   })}
-                </tbody>
-              </table>
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -652,7 +654,7 @@ export const PayrollView: React.FC = () => {
         ) : (
           <div className="surface overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="data-table w-full text-left text-xs">
+              <table className="data-table">
                 <thead>
                   <tr>
                     <th>Payroll Run #</th>
@@ -666,7 +668,7 @@ export const PayrollView: React.FC = () => {
                     <th className="text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="font-mono">
+                <tbody>
                   {payrollRuns.map(run => (
                     <tr key={run.id}>
                       <td className="font-semibold text-slate-900 dark:text-white">
@@ -741,7 +743,7 @@ export const PayrollView: React.FC = () => {
         ) : (
           <div className="surface overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="data-table w-full text-left text-xs">
+              <table className="data-table">
                 <thead>
                   <tr>
                     <th>Employee Name</th>
@@ -754,32 +756,32 @@ export const PayrollView: React.FC = () => {
                     <th className="text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                <tbody>
                   {employees.map(emp => (
-                    <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                      <td className="px-4 py-3 font-sans font-bold text-slate-900 dark:text-white">
+                    <tr key={emp.id}>
+                      <td className="font-sans font-bold text-slate-900 dark:text-white">
                         {emp.firstName} {emp.lastName}
                       </td>
-                      <td className="px-4 py-3 font-sans">
+                      <td className="font-sans">
                         <div className="font-semibold text-slate-800 dark:text-slate-200">
                           {emp.title}
                         </div>
                         <div className="text-2xs text-slate-400">{emp.department}</div>
                       </td>
-                      <td className="px-4 py-3 text-slate-500">{emp.ssnMasked}</td>
-                      <td className="px-4 py-3 font-bold text-slate-900 dark:text-white tabular-nums">
+                      <td className="text-slate-500">{emp.ssnMasked}</td>
+                      <td className="font-bold text-slate-900 dark:text-white tabular-nums">
                         {emp.payType === 'hourly'
                           ? `${formatCurrency(emp.payRate, currency)}/hr`
                           : `${formatCurrency(emp.payRate, currency, { decimals: 0 })}/yr`}
                       </td>
-                      <td className="px-4 py-3 font-sans capitalize text-slate-600 dark:text-slate-400">
+                      <td className="font-sans capitalize text-slate-600 dark:text-slate-400">
                         {emp.filingStatus.replace('_', ' ')} (Allow: {emp.w4Allowances})
                       </td>
-                      <td className="px-4 py-3 text-slate-500">
+                      <td className="text-slate-500">
                         Routing: {emp.directDepositRouting} · Acct: {emp.directDepositAccountMasked}
                       </td>
-                      <td className="px-4 py-3 text-slate-500">{emp.hireDate}</td>
-                      <td className="px-4 py-3 text-right font-sans">
+                      <td className="text-slate-500">{emp.hireDate}</td>
+                      <td className="text-right font-sans">
                         {renderEmpActions(emp)}
                       </td>
                     </tr>

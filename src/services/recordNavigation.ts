@@ -17,6 +17,35 @@ export const OPEN_EXAM_EVENT = 'pms:open-exam';
 export const OPEN_JOURNAL_EVENT = 'pms:open-journal';
 export const OPEN_JOB_EVENT = 'pms:open-job';
 export const OPEN_VIEW_TAB_EVENT = 'pms:open-view-tab';
+export const OPEN_CUSTOMER_STATEMENT_EVENT = 'pms:open-customer-statement';
+
+export interface CustomerStatementOpenTarget {
+  customerId: number;
+  periodStart?: string;
+  periodEnd?: string;
+  statementType?: 'individual' | 'consolidated';
+  branchId?: number | null;
+  saveSnapshot?: boolean;
+}
+
+let pendingCustomerStatementTarget: CustomerStatementOpenTarget | null = null;
+
+export function openCustomerStatementTarget(target: CustomerStatementOpenTarget): void {
+  const id = Number(target.customerId);
+  if (!Number.isInteger(id) || id <= 0) return;
+  pendingCustomerStatementTarget = { ...target, customerId: id };
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(OPEN_CUSTOMER_STATEMENT_EVENT, { detail: pendingCustomerStatementTarget })
+    );
+  }
+}
+
+export function consumePendingCustomerStatementTarget(): CustomerStatementOpenTarget | null {
+  const next = pendingCustomerStatementTarget;
+  pendingCustomerStatementTarget = null;
+  return next;
+}
 
 export interface ViewTabTarget {
   view: string;

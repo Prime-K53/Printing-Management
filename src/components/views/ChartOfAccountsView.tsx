@@ -238,19 +238,19 @@ function buildJournalSections(
       title: 'Debit / Credit lines',
       content: (
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-2xs">
-            <thead className="text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-700">
+          <table className="data-table data-table-compact">
+            <thead>
               <tr>
-                <th className="py-1.5 pr-2">Account</th>
-                <th className="py-1.5 px-2 text-right">Debit</th>
-                <th className="py-1.5 px-2 text-right">Credit</th>
-                <th className="py-1.5 pl-2">Basis</th>
+                <th>Account</th>
+                <th className="text-right">Debit</th>
+                <th className="text-right">Credit</th>
+                <th>Basis</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+            <tbody className="font-mono">
               {entry.lines.map((l) => (
                 <tr key={l.id}>
-                  <td className="py-1.5 pr-2 font-sans">
+                  <td className="font-sans">
                     <button
                       type="button"
                       onClick={() => onOpenAccount(l.accountId)}
@@ -260,22 +260,22 @@ function buildJournalSections(
                       {l.accountName}
                     </button>
                   </td>
-                  <td className="py-1.5 px-2 text-right tabular-nums text-blue-600 dark:text-blue-400">
+                  <td className="text-right tabular-nums text-blue-600 dark:text-blue-400">
                     {l.debitNum > 0 ? formatCurrency(l.debitNum, currency) : ''}
                   </td>
-                  <td className="py-1.5 px-2 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
+                  <td className="text-right tabular-nums text-emerald-600 dark:text-emerald-400">
                     {l.creditNum > 0 ? formatCurrency(l.creditNum, currency) : ''}
                   </td>
-                  <td className="py-1.5 pl-2 text-slate-500">{l.basis}</td>
+                  <td className="text-slate-500">{l.basis}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot className="font-bold border-t border-slate-200 dark:border-slate-700">
               <tr>
-                <td className="py-1.5 pr-2">Totals</td>
-                <td className="py-1.5 px-2 text-right tabular-nums">{formatCurrency(totalDebit, currency)}</td>
-                <td className="py-1.5 px-2 text-right tabular-nums">{formatCurrency(totalCredit, currency)}</td>
-                <td className="py-1.5 pl-2">
+                <td>Totals</td>
+                <td className="text-right tabular-nums">{formatCurrency(totalDebit, currency)}</td>
+                <td className="text-right tabular-nums">{formatCurrency(totalCredit, currency)}</td>
+                <td>
                   <span className={balanced ? 'text-emerald-600' : 'text-rose-600'}>
                     {balanced ? 'Balanced' : 'Out of balance'}
                   </span>
@@ -574,12 +574,12 @@ function JournalLedgerInner({
           )}
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+        <div className="surface overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <th className="px-3 py-2.5 w-8">
+                  <th className="w-8">
                     <input
                       type="checkbox"
                       aria-label="Select all journals"
@@ -587,15 +587,15 @@ function JournalLedgerInner({
                       onChange={() => (allSelected ? selection.clear() : selection.selectAll(journals.map((j) => j.id)))}
                     />
                   </th>
-                  <th className="px-4 py-2.5">ENTRY #</th>
-                  <th className="px-4 py-2.5">DATE</th>
-                  <th className="px-4 py-2.5">SOURCE / DESCRIPTION</th>
-                  <th className="px-4 py-2.5">SPLIT LINES</th>
-                  <th className="px-4 py-2.5 text-right">AMOUNT</th>
-                  <th className="px-4 py-2.5 text-right">ACTIONS</th>
+                  <th>ENTRY #</th>
+                  <th>DATE</th>
+                  <th>SOURCE / DESCRIPTION</th>
+                  <th>SPLIT LINES</th>
+                  <th className="text-right">AMOUNT</th>
+                  <th className="text-right">ACTIONS</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody>
                 {journals.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
@@ -619,16 +619,16 @@ function JournalLedgerInner({
                           setContextMenu({ point: { x: e.clientX, y: e.clientY }, entry: je, resolved, ctx });
                         }}
                         className={`cursor-pointer transition-colors ${
-                          je.status === 'voided' ? 'bg-slate-50/70 dark:bg-slate-850/40 opacity-75' : ''
+                          je.status === 'voided' ? 'bg-slate-50/70 dark:bg-white/[0.02] opacity-75' : ''
                         } ${
                           isHighlighted
                             ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80'
                             : isSelected
-                            ? 'bg-blue-50 dark:bg-blue-950/40'
-                            : 'hover:bg-slate-50 dark:hover:bg-slate-850/50'
+                            ? 'row-selected'
+                            : ''
                         }`}
                       >
-                        <td className="px-3 py-3 align-top" onClick={(e) => e.stopPropagation()}>
+                        <td className="align-top" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
                             aria-label={`Select ${je.entryNumber}`}
@@ -636,7 +636,7 @@ function JournalLedgerInner({
                             onChange={(e) => selection.toggle(je.id, { shiftKey: (e.nativeEvent as MouseEvent).shiftKey })}
                           />
                         </td>
-                        <td className="px-4 py-3 font-mono font-bold text-slate-900 dark:text-white align-top whitespace-nowrap">
+                        <td className="font-mono font-bold text-slate-900 dark:text-white align-top whitespace-nowrap">
                           <div>
                             <RecordNumberLink
                               number={je.entryNumber}
@@ -649,7 +649,7 @@ function JournalLedgerInner({
                             {je.isAdjusting ? ' · ADJ' : ''}
                           </div>
                         </td>
-                        <td className="px-4 py-3 font-mono text-slate-600 dark:text-slate-300 align-top whitespace-nowrap">
+                        <td className="font-mono text-slate-600 dark:text-slate-300 align-top whitespace-nowrap">
                           <div>{je.txnDate}</div>
                           {je.reference && (
                             <div className="text-2xs text-slate-400">
@@ -665,14 +665,14 @@ function JournalLedgerInner({
                             </div>
                           )}
                         </td>
-                        <td className="px-4 py-3 align-top max-w-xs">
+                        <td className="align-top max-w-xs">
                           <div className="font-semibold text-slate-900 dark:text-white">{je.description || '—'}</div>
                           <div className="text-2xs text-slate-500 mt-0.5">
                             Source: {je.sourceType}
                             {je.postedByUsername ? ` · Posted by ${je.postedByUsername}` : ''}
                           </div>
                         </td>
-                        <td className="px-4 py-3 align-top">
+                        <td className="align-top">
                           <div className="space-y-1 font-mono text-2xs">
                             {je.lines.map((l) => (
                               <div key={l.id} className="flex items-center justify-between gap-4">
@@ -691,10 +691,10 @@ function JournalLedgerInner({
                             ))}
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-right font-mono tabular-nums font-bold align-top whitespace-nowrap">
+                        <td className="text-right font-mono tabular-nums font-bold align-top whitespace-nowrap">
                           {formatCurrency(Number(je.totalDebits), currency)}
                         </td>
-                        <td className="px-4 py-3 text-right align-top" onClick={(e) => e.stopPropagation()}>
+                        <td className="text-right align-top" onClick={(e) => e.stopPropagation()}>
                           {resolved.length > 0 && (
                             <TransactionActionMenu
                               label={`Actions for ${je.entryNumber}`}
@@ -1501,17 +1501,17 @@ export const ChartOfAccountsView: React.FC = () => {
               </div>
             ) : (
               <div className="overflow-x-auto max-h-[620px] overflow-y-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs sticky top-0 border-b border-slate-200 dark:border-slate-800">
+                <table className="data-table">
+                  <thead className="sticky top-0 z-10">
                     <tr>
-                      <th className="px-4 py-2.5 w-16">CODE</th>
-                      <th className="px-4 py-2.5">ACCOUNT NAME</th>
-                      <th className="px-4 py-2.5">TYPE / NORMAL</th>
-                      <th className="px-4 py-2.5 text-right">BALANCE</th>
-                      <th className="px-4 py-2.5 text-right">ACTIONS</th>
+                      <th className="w-16">CODE</th>
+                      <th>ACCOUNT NAME</th>
+                      <th>TYPE / NORMAL</th>
+                      <th className="text-right">BALANCE</th>
+                      <th className="text-right">ACTIONS</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  <tbody>
                     {loading ? (
                       <tr>
                         <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
@@ -1534,15 +1534,13 @@ export const ChartOfAccountsView: React.FC = () => {
                             className={`cursor-pointer transition-colors ${
                               !acc.is_active ? 'opacity-55' : ''
                             } ${
-                              isSelected
-                                ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-100'
-                                : 'hover:bg-slate-50 dark:hover:bg-slate-850/50'
+                              isSelected ? 'row-selected' : ''
                             }`}
                           >
-                            <td className="px-4 py-2.5 font-mono font-bold text-slate-500">
+                            <td className="font-mono font-bold text-slate-500">
                               {acc.code || '—'}
                             </td>
-                            <td className="px-4 py-2.5">
+                            <td>
                               <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
                                 {acc.parent_id ? <span className="text-slate-400">↳</span> : null}
                                 <span>{acc.name}</span>
@@ -1556,7 +1554,7 @@ export const ChartOfAccountsView: React.FC = () => {
                                 )}
                               </div>
                             </td>
-                            <td className="px-4 py-2.5 text-2xs text-slate-500">
+                            <td className="text-2xs text-slate-500">
                               {acc.account_type === 'Bank' && (acc.bank_kind === 'cash' || acc.detail_type === 'cash')
                                 ? 'Cash Account'
                                 : acc.account_type === 'Bank' && (acc.bank_kind === 'mobile_money' || acc.detail_type === 'mobile_money')
@@ -1571,7 +1569,7 @@ export const ChartOfAccountsView: React.FC = () => {
                             >
                               {formatCurrency(acc.balanceNum, currency)}
                             </td>
-                            <td className="px-4 py-2.5 text-right" onClick={e => e.stopPropagation()}>
+                            <td className="text-right" onClick={e => e.stopPropagation()}>
                               {renderAccountActions(acc)}
                             </td>
                           </tr>
@@ -1791,38 +1789,40 @@ export const ChartOfAccountsView: React.FC = () => {
               ))}
             </div>
           ) : (
-            <div className="overflow-x-auto max-h-[420px] overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/70 text-2xs uppercase font-bold text-slate-500 sticky top-0 border-b border-slate-200 dark:border-slate-800">
-                  <tr>
-                    <th className="px-4 py-2.5">CODE</th>
-                    <th className="px-4 py-2.5">BALANCE SHEET ACCOUNT</th>
-                    <th className="px-4 py-2.5">NORMAL SIDE</th>
-                    <th className="px-4 py-2.5 text-right w-44">OPENING AMOUNT ({currency})</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {bsAccounts.map(acc => (
-                    <tr key={acc.id}>
-                      <td className="px-4 py-2 font-mono text-slate-500">{acc.code || '—'}</td>
-                      <td className="px-4 py-2 font-semibold text-slate-900 dark:text-white">{acc.name}</td>
-                      <td className="px-4 py-2 text-2xs uppercase font-mono text-slate-500">
-                        {acc.normal_balance}
-                      </td>
-                      <td className="px-4 py-2 text-right">
-                        <input
-                          type="number"
-                          step="0.01"
-                          placeholder="0.00"
-                          value={obAmounts[acc.id] ?? ''}
-                          onChange={e => setObAmounts(prev => ({ ...prev, [acc.id]: e.target.value }))}
-                          className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2.5 py-1 text-right font-mono tabular-nums outline-none"
-                        />
-                      </td>
+            <div className="surface overflow-hidden">
+              <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
+                <table className="data-table data-table-compact">
+                  <thead className="sticky top-0 z-10">
+                    <tr>
+                      <th>CODE</th>
+                      <th>BALANCE SHEET ACCOUNT</th>
+                      <th>NORMAL SIDE</th>
+                      <th className="text-right w-44">OPENING AMOUNT ({currency})</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {bsAccounts.map(acc => (
+                      <tr key={acc.id}>
+                        <td className="font-mono text-slate-500">{acc.code || '—'}</td>
+                        <td className="font-semibold text-slate-900 dark:text-white">{acc.name}</td>
+                        <td className="text-2xs uppercase font-mono text-slate-500">
+                          {acc.normal_balance}
+                        </td>
+                        <td className="text-right">
+                          <input
+                            type="number"
+                            step="0.01"
+                            placeholder="0.00"
+                            value={obAmounts[acc.id] ?? ''}
+                            onChange={e => setObAmounts(prev => ({ ...prev, [acc.id]: e.target.value }))}
+                            className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2.5 py-1 text-right font-mono tabular-nums outline-none"
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 

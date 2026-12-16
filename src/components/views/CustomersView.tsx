@@ -8,8 +8,10 @@ import {
   OPEN_CUSTOMER_EVENT,
   consumePendingCustomer,
   navigateByRecordReference,
+  openCustomerStatementTarget,
   openInvoiceRecord,
 } from '../../services/recordNavigation';
+import { canAccessView } from '../../config/viewPermissions';
 import { RecordNumberLink } from '../common/RecordNumberLink';
 import { ApiCustomer, ApiInvoice, commercialApi } from '../../services/commercialApi';
 import { AttachmentItem, documentsApi } from '../../services/documentsApi';
@@ -25,6 +27,7 @@ import { CustomerBranchesTab } from '../customers/CustomerBranchesTab';
 import { CustomerCommunicationHistoryPanel } from '../notifications/CustomerCommunicationHistoryPanel';
 import { SecureUploadModal } from '../modals/SecureUploadModal';
 import { SendDocumentModal, type SendDocumentPayload } from '../modals/SendDocumentModal';
+import { CustomerStatementModal } from '../modals/CustomerStatementModal';
 import { ExcelImportModal } from '../modals/ExcelImportModal';
 import { excelApi } from '../../services/excelApi';
 import { generatePdfFileFromPrimeDoc } from '../../services/whatsappDelivery';
@@ -204,8 +207,15 @@ export const CustomersView: React.FC = () => {
   const [showAddPermit, setShowAddPermit] = useState(false);
   const [newPermit, setNewPermit] = useState({ permitNumber: '', jurisdiction: 'ZM', expiresAt: '', notes: '' });
 
-  // Live Statement Modal
-  const [statementData, setStatementData] = useState<any | null>(null);
+  // Unified Statement Modal Target
+  const [statementModalTarget, setStatementModalTarget] = useState<{
+    customerId: number;
+    periodStart?: string;
+    periodEnd?: string;
+    statementType: 'individual' | 'consolidated';
+    branchId: number | null;
+    saveSnapshotOnOpen: boolean;
+  } | null>(null);
   const [statementPeriod, setStatementPeriod] = useState({ start: '', end: '' });
   const [statementType, setStatementType] = useState<'individual' | 'consolidated'>('individual');
   const [statementBranchId, setStatementBranchId] = useState<number | null>(null);
@@ -572,17 +582,17 @@ export const CustomersView: React.FC = () => {
     setDetailTab('invoices');
     setStatementType('individual');
     setStatementBranchId(null);
-    setStatementData(null);
+    setStatementModalTarget(null);
     setEditingCust(false);
     setActionsMenuOpen(false);
     setViewMode('detail');
   };
 
-  const handleOpenStatement = async (
+  const handleOpenStatement = (
     customerId: number,
     periodStart?: string,
     periodEnd?: string,
-    opts?: { statementType?: 'individual' | 'consolidated'; branchId?: number | null }
+    opts?: { statementType?: 'individual' | 'consolidated'; branchId?: number | null; saveSnapshot?: boolean }
   ) => {
     const nextType = opts?.statementType ?? statementType;
     const nextBranchId =
@@ -591,31 +601,32 @@ export const CustomersView: React.FC = () => {
         : opts && 'branchId' in opts
           ? (opts.branchId ?? null)
           : statementBranchId;
-    const nextScope =
-      nextType === 'consolidated'
-        ? 'consolidated'
-        : customerBranches.length > 0
-          ? nextBranchId != null
-            ? 'branch'
-            : 'head_office'
-          : 'individual';
-    try {
-      const stmt = await commercialApi.getCustomerStatement(customerId, {
-        saveSnapshot: true,
-        periodStart,
-        periodEnd,
+    const resolvedStart = periodStart || statementPeriod.start || undefined;
+    const resolvedEnd = periodEnd || statementPeriod.end || undefined;
+    setStatementType(nextType);
+    setStatementBranchId(nextBranchId);
+
+    if (canAccessView('customer-statement', permissions)) {
+      openCustomerStatementTarget({
+        customerId,
+        periodStart: resolvedStart,
+        periodEnd: resolvedEnd,
         statementType: nextType,
-        scope: nextScope,
         branchId: nextBranchId,
+        saveSnapshot: opts?.saveSnapshot ?? false,
       });
-      setStatementType(stmt.statementType === 'consolidated' ? 'consolidated' : 'individual');
-      setStatementBranchId(stmt.statementType === 'consolidated' ? null : (stmt.branchId ?? null));
-      setStatementData(stmt);
-      setStatementPeriod({ start: stmt.periodStart, end: stmt.periodEnd });
-      setStatements(await commercialApi.listCustomerStatements(customerId).catch(() => statements));
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Unable to generate customer statement');
+      setCurrentView('customer-statement');
+      return;
     }
+
+    setStatementModalTarget({
+      customerId,
+      periodStart: resolvedStart,
+      periodEnd: resolvedEnd,
+      statementType: nextType,
+      branchId: nextBranchId,
+      saveSnapshotOnOpen: opts?.saveSnapshot ?? true,
+    });
   };
 
   const handleEmailStatement = async (
@@ -644,23 +655,16 @@ export const CustomersView: React.FC = () => {
     try {
       setBusy(true);
       const cust = customers.find(c => c.id === customerId) || selectedCustomer;
-      const canReuse =
-        statementData &&
-        statementData.customerId === customerId &&
-        statementData.statementType === targetType &&
-        (targetType === 'consolidated' || (statementData.branchId ?? null) === targetBranchId);
-      const pStart = canReuse ? statementData.periodStart : statementPeriod.start || undefined;
-      const pEnd = canReuse ? statementData.periodEnd : statementPeriod.end || undefined;
-      const stmt = canReuse
-        ? statementData
-        : await commercialApi.getCustomerStatement(customerId, {
-            saveSnapshot: true,
-            periodStart: pStart,
-            periodEnd: pEnd,
-            statementType: targetType,
-            scope: targetScope,
-            branchId: targetBranchId,
-          });
+      const pStart = statementPeriod.start || undefined;
+      const pEnd = statementPeriod.end || undefined;
+      const stmt = await commercialApi.getCustomerStatement(customerId, {
+        saveSnapshot: true,
+        periodStart: pStart,
+        periodEnd: pEnd,
+        statementType: targetType,
+        scope: targetScope,
+        branchId: targetBranchId,
+      });
       const stmtCur = stmt.currencyCode || currency;
       const stmtLines = Array.isArray(stmt.lines) ? stmt.lines : [];
       const totalDebit = stmtLines.reduce((s: number, l: any) => s + (Number(l.charge) || 0), 0);
@@ -1277,20 +1281,20 @@ export const CustomersView: React.FC = () => {
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                  <table className="data-table">
+                    <thead>
                       <tr>
-                        <th className="px-4 py-3">Code</th>
-                        <th className="px-4 py-3">Customer / Company</th>
-                        <th className="hidden min-[900px]:table-cell px-4 py-3">Primary Contact</th>
-                        <th className="px-4 py-3">Email &amp; Phone</th>
-                        <th className="hidden min-[900px]:table-cell px-4 py-3">Terms</th>
-                        <th className="px-4 py-3">Status</th>
-                        <th className="px-4 py-3 numeric-cell">Balance Due</th>
-                        <th className="px-4 py-3 text-right">Profile</th>
+                        <th>Code</th>
+                        <th>Customer / Company</th>
+                        <th className="hidden min-[900px]:table-cell">Primary Contact</th>
+                        <th>Email &amp; Phone</th>
+                        <th className="hidden min-[900px]:table-cell">Terms</th>
+                        <th>Status</th>
+                        <th className="numeric-cell">Balance Due</th>
+                        <th className="text-right">Profile</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                    <tbody>
                       {pagedCustomers.map(cust => {
                         const stats = invoiceCountsByCustomer.get(cust.id);
                         return (
@@ -1311,12 +1315,12 @@ export const CustomersView: React.FC = () => {
                                 openCustomerProfile(cust.id);
                               }
                             }}
-                            className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50 focus:outline-none focus:bg-brand-50/70 dark:focus:bg-brand-500/10"
+                            className="cursor-pointer focus:outline-none focus-visible:bg-slate-50 dark:focus-visible:bg-white/[0.04]"
                           >
-                            <td className="px-4 py-3 font-mono font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            <td className="font-mono font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
                               {cust.customerCode}
                             </td>
-                            <td className="px-4 py-3">
+                            <td>
                               <div className="flex items-center gap-2.5 min-w-0">
                                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-2xs font-bold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
                                   {initialsFor(cust.companyName)}
@@ -1334,8 +1338,8 @@ export const CustomersView: React.FC = () => {
                                 </div>
                               </div>
                             </td>
-                            <td className="hidden min-[900px]:table-cell px-4 py-3 text-slate-700 dark:text-slate-200">{cust.name || '—'}</td>
-                            <td className="px-4 py-3">
+                            <td className="hidden min-[900px]:table-cell text-slate-700 dark:text-slate-200">{cust.name || '—'}</td>
+                            <td>
                               <div className="text-xs text-slate-700 dark:text-slate-300 truncate max-w-[210px]">
                                 {cust.email || '—'}
                               </div>
@@ -1345,10 +1349,10 @@ export const CustomersView: React.FC = () => {
                                 </div>
                               )}
                             </td>
-                            <td className="hidden min-[900px]:table-cell px-4 py-3 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            <td className="hidden min-[900px]:table-cell font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
                               {cust.terms || 'Net 30'}
                             </td>
-                            <td className="px-4 py-3">
+                            <td>
                               <StatusBadge tone={customerStatusTone(cust.customerStatus)}>
                                 {cust.customerStatus}
                               </StatusBadge>
@@ -1362,7 +1366,7 @@ export const CustomersView: React.FC = () => {
                             >
                               {formatCurrency(cust.balance, cust.currencyCode || currency)}
                             </td>
-                            <td className="px-4 py-3 text-right">
+                            <td className="text-right">
                               <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
                                 Open <ChevronRight className="h-3.5 w-3.5" />
                               </span>
@@ -2539,6 +2543,7 @@ export const CustomersView: React.FC = () => {
                                     handleOpenStatement(selectedCustomer.id, s.periodStart, s.periodEnd, {
                                       statementType: s.statementScope === 'consolidated' ? 'consolidated' : 'individual',
                                       branchId: s.branchId ?? null,
+                                      saveSnapshot: false,
                                     })
                                   }
                                 >
@@ -2911,273 +2916,28 @@ export const CustomersView: React.FC = () => {
         </form>
       </ModalShell>
 
-      {/* Statement Preview Modal */}
-      <ModalShell open={Boolean(statementData)} onClose={() => setStatementData(null)} size="3xl">
-        <ModalHeader
-          title={`${statementData?.statementType === 'consolidated' ? 'Consolidated Institution Statement' : 'Customer Statement'} — ${statementData?.customerName ?? ''}`}
-          icon={<FileText className="h-4 w-4" />}
-          onClose={() => setStatementData(null)}
-        />
-        {statementData && (
-          <>
-            <ModalBody className="space-y-4">
-              <div className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-white/[0.08] dark:bg-white/[0.03]">
-                {(statementData.hasBranches || customerBranches.length > 0) && (
-                  <>
-                    <div>
-                      <label className="app-label">Statement Type</label>
-                      <select
-                        value={statementType}
-                        onChange={e => {
-                          const next = e.target.value === 'consolidated' ? 'consolidated' : 'individual';
-                          setStatementType(next);
-                          void handleOpenStatement(statementData.customerId, statementPeriod.start, statementPeriod.end, {
-                            statementType: next,
-                            branchId: next === 'consolidated' ? null : statementBranchId,
-                          });
-                        }}
-                        className="app-input"
-                      >
-                        <option value="individual">Individual Account Statement</option>
-                        <option value="consolidated">Consolidated Institution Statement</option>
-                      </select>
-                    </div>
-                    {statementType === 'individual' && (
-                      <div>
-                        <label className="app-label">Billing Account</label>
-                        <select
-                          value={statementBranchId != null ? String(statementBranchId) : ''}
-                          onChange={e => {
-                            const nextB = e.target.value ? Number(e.target.value) : null;
-                            setStatementBranchId(nextB);
-                            void handleOpenStatement(statementData.customerId, statementPeriod.start, statementPeriod.end, {
-                              statementType: 'individual',
-                              branchId: nextB,
-                            });
-                          }}
-                          className="app-input"
-                        >
-                          <option value="">Head Office (Main Account Only)</option>
-                          {(statementData.branches || customerBranches).map((b: any) => (
-                            <option key={b.id} value={String(b.id)}>
-                              {b.branchName}{b.branchCode ? ` (${b.branchCode})` : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                  </>
-                )}
-                <div>
-                  <label className="app-label">From</label>
-                  <input
-                    type="date"
-                    value={statementPeriod.start}
-                    onChange={e => setStatementPeriod(p => ({ ...p, start: e.target.value }))}
-                    className="app-input font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="app-label">To</label>
-                  <input
-                    type="date"
-                    value={statementPeriod.end}
-                    onChange={e => setStatementPeriod(p => ({ ...p, end: e.target.value }))}
-                    className="app-input font-mono"
-                  />
-                </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() =>
-                    statementData &&
-                    handleOpenStatement(statementData.customerId, statementPeriod.start, statementPeriod.end)
-                  }
-                >
-                  Rebuild
-                </Button>
-                {canSendStatements && (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() =>
-                      statementData &&
-                      handleEmailStatement(statementData.customerId, {
-                        statementType: statementData.statementType === 'consolidated' ? 'consolidated' : 'individual',
-                        branchId: statementData.branchId ?? null,
-                      })
-                    }
-                  >
-                    {busy ? 'Queueing…' : 'Email Statement'}
-                  </Button>
-                )}
-              </div>
-
-              <div className="flex flex-wrap justify-between gap-3 font-mono border-b border-slate-200 dark:border-white/[0.08] pb-3 text-xs">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-sm font-sans text-slate-900 dark:text-white">
-                      {statementData.customerName}
-                    </span>
-                    <StatusBadge
-                      tone={
-                        statementData.statementType === 'consolidated'
-                          ? 'info'
-                          : statementData.branchId
-                            ? 'warning'
-                            : 'neutral'
-                      }
-                    >
-                      {statementData.accountLabel ||
-                        (statementData.statementType === 'consolidated'
-                          ? 'Consolidated Institution'
-                          : statementData.branchName || 'Head Office')}
-                    </StatusBadge>
-                  </div>
-                  <div className="text-slate-500 mt-1">
-                    Period: {statementData.periodStart} to {statementData.periodEnd}
-                  </div>
-                </div>
-                <div className="text-right space-y-0.5">
-                  <div className="text-slate-600 dark:text-slate-300">
-                    Opening Balance: {formatCurrency(statementData.openingBalance, statementData.currencyCode || currency)}
-                  </div>
-                  {statementData.statementType === 'consolidated' && statementData.headOfficeBalance !== undefined && (
-                    <div className="text-slate-600 dark:text-slate-300">
-                      Head Office Balance: {formatCurrency(statementData.headOfficeBalance, statementData.currencyCode || currency)}
-                    </div>
-                  )}
-                  <div className="font-bold text-sm text-brand-600 dark:text-brand-400">
-                    {statementData.statementType === 'consolidated' ? 'Institution Total Outstanding: ' : 'Closing Balance: '}
-                    {formatCurrency(statementData.closingBalance, statementData.currencyCode || currency)}
-                  </div>
-                </div>
-              </div>
-
-              {statementData.statementType === 'consolidated' && Array.isArray(statementData.accounts) && statementData.accounts.length > 0 && (
-                <div className="surface overflow-hidden">
-                  <div className="px-3 py-2 border-b border-slate-200 dark:border-white/[0.08] text-2xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                    Billing Account Subtotals (Reporting View)
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="data-table font-mono text-xs">
-                      <thead>
-                        <tr>
-                          <th>Billing Account</th>
-                          <th className="numeric-cell">Opening</th>
-                          <th className="numeric-cell">Charges</th>
-                          <th className="numeric-cell">Credits/Pmts</th>
-                          <th className="numeric-cell">Outstanding</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {statementData.accounts.map((acct: any) => (
-                          <tr key={acct.accountKey || acct.accountLabel}>
-                            <td className="font-sans font-semibold">
-                              {acct.accountLabel}
-                              {acct.branchCode ? ` (${acct.branchCode})` : ''}
-                            </td>
-                            <td className="numeric-cell">{formatCurrency(acct.openingBalance, statementData.currencyCode || currency)}</td>
-                            <td className="numeric-cell">{formatCurrency(acct.totalInvoiced, statementData.currencyCode || currency)}</td>
-                            <td className="numeric-cell text-emerald-600 dark:text-emerald-400">
-                              -{formatCurrency(Number(acct.totalPaid || 0) + Number(acct.totalCredits || 0), statementData.currencyCode || currency)}
-                            </td>
-                            <td className="numeric-cell font-bold">{formatCurrency(acct.closingBalance, statementData.currencyCode || currency)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {statementData.aging && (
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-mono text-2xs">
-                  {[
-                    ['Current', statementData.aging.current],
-                    ['1–30', statementData.aging.days1To30],
-                    ['31–60', statementData.aging.days31To60],
-                    ['61–90', statementData.aging.days61To90],
-                    ['90+', statementData.aging.daysOver90],
-                  ].map(([label, value]) => (
-                    <div key={String(label)} className="surface p-2">
-                      <div className="text-2xs uppercase text-slate-500 font-bold">{label}</div>
-                      <div className="font-bold text-slate-900 dark:text-white">
-                        {formatCurrency(Number(value), statementData.currencyCode || currency)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div className="surface overflow-x-auto">
-                <table className="data-table font-mono">
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      {statementData.statementType === 'consolidated' && <th>Billing Account</th>}
-                      <th>Type</th>
-                      <th>Doc #</th>
-                      <th className="numeric-cell">Charges</th>
-                      <th className="numeric-cell">Credits/Pmts</th>
-                      <th className="numeric-cell">Balance</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {statementData.lines.map((l: any, idx: number) => (
-                      <tr key={idx}>
-                        <td>{l.date}</td>
-                        {statementData.statementType === 'consolidated' && (
-                          <td className="font-sans text-xs font-semibold text-slate-700 dark:text-slate-300">
-                            {l.accountLabel || l.branchName || 'Head Office'}
-                          </td>
-                        )}
-                        <td className="font-sans">
-                          <div>{l.type}</div>
-                          {l.isCrossBranch && l.payerBranchLabel && l.targetBranchLabel && (
-                            <div className="text-[10px] text-amber-700 dark:text-amber-300">
-                              Paid by {l.payerBranchLabel} → Settled {l.targetBranchLabel}
-                              {l.confirmedByUsername ? ` (${l.confirmedByUsername})` : ''}
-                            </div>
-                          )}
-                        </td>
-                        <td>
-                          <RecordNumberLink
-                            number={l.number}
-                            showIcon
-                            title={`Open & highlight ${l.number}`}
-                            onClick={() => {
-                              setStatementData(null);
-                              navigateByRecordReference({
-                                number: l.number,
-                                recordId: l.recordId,
-                                recordType: l.recordType || l.type,
-                                setCurrentView,
-                              });
-                            }}
-                          />
-                        </td>
-                        <td className="numeric-cell">{l.charge > 0 ? formatCurrency(l.charge, statementData.currencyCode || currency) : '—'}</td>
-                        <td className="numeric-cell text-emerald-600 dark:text-emerald-400">
-                          {l.credit > 0 ? `-${formatCurrency(l.credit, statementData.currencyCode || currency)}` : '—'}
-                        </td>
-                        <td className="numeric-cell font-bold">{formatCurrency(l.runningBalance, statementData.currencyCode || currency)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </ModalBody>
-            <ModalFooter
-              right={
-                <Button variant="secondary" onClick={() => setStatementData(null)}>
-                  Close
-                </Button>
-              }
-            />
-          </>
-        )}
-      </ModalShell>
+      {/* Unified Statement Preview Modal */}
+      <CustomerStatementModal
+        isOpen={Boolean(statementModalTarget)}
+        onClose={() => setStatementModalTarget(null)}
+        customerId={statementModalTarget?.customerId}
+        lockCustomer
+        customersOverride={customers}
+        initialPeriodStart={statementModalTarget?.periodStart}
+        initialPeriodEnd={statementModalTarget?.periodEnd}
+        initialStatementType={statementModalTarget?.statementType}
+        initialBranchId={statementModalTarget?.branchId}
+        saveSnapshotOnOpen={statementModalTarget?.saveSnapshotOnOpen}
+        onHistoryChanged={() => {
+          if (selectedCustomer) {
+            void commercialApi
+              .listCustomerStatements(selectedCustomer.id)
+              .then(list => setStatements(list))
+              .catch(() => {});
+          }
+        }}
+        showHistory={detailTab !== 'statements'}
+      />
 
       <SendDocumentModal
         open={Boolean(sendStatementDoc)}

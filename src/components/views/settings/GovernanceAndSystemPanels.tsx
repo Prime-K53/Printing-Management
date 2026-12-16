@@ -397,37 +397,39 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
           </div>
 
           {canManageUsers && members.length > 0 && (
-            <div className="overflow-x-auto rounded-md border border-slate-200 dark:border-white/10">
-              <table className="data-table w-full text-left text-xs">
-                <thead>
-                  <tr>
-                    <th>User</th>
-                    <th>Email</th>
-                    <th>Role</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {members.slice(0, 10).map(m => (
-                    <tr key={m.membershipId}>
-                      <td className="font-semibold text-slate-900 dark:text-slate-100">
-                        {m.displayName || m.username}
-                      </td>
-                      <td className="font-mono text-slate-600 dark:text-slate-300">{m.email}</td>
-                      <td>
-                        <StatusBadge tone={m.role === 'Administrator' ? 'info' : 'neutral'}>
-                          {m.role}
-                        </StatusBadge>
-                      </td>
-                      <td>
-                        <StatusBadge tone={m.membershipActive && m.userActive ? 'success' : 'warning'}>
-                          {m.membershipActive && m.userActive ? 'Active' : 'Inactive'}
-                        </StatusBadge>
-                      </td>
+            <div className="surface overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="data-table data-table-compact">
+                  <thead>
+                    <tr>
+                      <th>User</th>
+                      <th>Email</th>
+                      <th>Role</th>
+                      <th>Status</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {members.slice(0, 10).map(m => (
+                      <tr key={m.membershipId}>
+                        <td className="font-semibold text-slate-900 dark:text-slate-100">
+                          {m.displayName || m.username}
+                        </td>
+                        <td className="font-mono text-slate-600 dark:text-slate-300">{m.email}</td>
+                        <td>
+                          <StatusBadge tone={m.role === 'Administrator' ? 'info' : 'neutral'}>
+                            {m.role}
+                          </StatusBadge>
+                        </td>
+                        <td>
+                          <StatusBadge tone={m.membershipActive && m.userActive ? 'success' : 'warning'}>
+                            {m.membershipActive && m.userActive ? 'Active' : 'Inactive'}
+                          </StatusBadge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -439,39 +441,41 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
                 </span>
                 <Users className="h-4 w-4 text-slate-400" />
               </div>
-              <div className="overflow-x-auto rounded-md border border-slate-200 dark:border-white/10">
-                <table className="data-table w-full text-left text-2xs">
-                  <thead>
-                    <tr>
-                      <th>Permission</th>
-                      <th>Admin</th>
-                      <th>Accountant</th>
-                      <th>Bookkeeper</th>
-                      <th>Prod Mgr</th>
-                      <th>Read-Only</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {matrixRows.slice(0, 12).map(row => (
-                      <tr key={row.permission}>
-                        <td className="font-mono text-slate-800 dark:text-slate-200">
-                          {row.permission}
-                        </td>
-                        {(['Administrator', 'Accountant', 'Bookkeeper', 'ProductionManager', 'Read-Only'] as const).map(
-                          roleKey => (
-                            <td key={roleKey}>
-                              {row.roles?.[roleKey] ? (
-                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                              ) : (
-                                <span className="text-slate-300 dark:text-slate-600">—</span>
-                              )}
-                            </td>
-                          )
-                        )}
+              <div className="surface overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="data-table data-table-compact">
+                    <thead>
+                      <tr>
+                        <th>Permission</th>
+                        <th>Admin</th>
+                        <th>Accountant</th>
+                        <th>Bookkeeper</th>
+                        <th>Prod Mgr</th>
+                        <th>Read-Only</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {matrixRows.slice(0, 12).map(row => (
+                        <tr key={row.permission}>
+                          <td className="font-mono text-slate-800 dark:text-slate-200">
+                            {row.permission}
+                          </td>
+                          {(['Administrator', 'Accountant', 'Bookkeeper', 'ProductionManager', 'Read-Only'] as const).map(
+                            roleKey => (
+                              <td key={roleKey}>
+                                {row.roles?.[roleKey] ? (
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                                ) : (
+                                  <span className="text-slate-300 dark:text-slate-600">—</span>
+                                )}
+                              </td>
+                            )
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
@@ -591,57 +595,59 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
               <span>No pending approval requests in queue.</span>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-md border border-slate-200 dark:border-white/10">
-              <table className="data-table w-full text-left text-xs">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Action</th>
-                    <th>Entity</th>
-                    <th className="text-right">Amount</th>
-                    <th>Requested By</th>
-                    <th className="text-right">Decision</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pendingApprovals.map(req => (
-                    <tr key={req.id}>
-                      <td className="font-mono tabular-nums">#{req.id}</td>
-                      <td className="font-mono">{req.action_type}</td>
-                      <td>
-                        {req.entity_type} {req.entity_id != null ? `#${req.entity_id}` : ''}
-                      </td>
-                      <td className="text-right font-mono tabular-nums">
-                        {s.currencies.currencySymbol}
-                        {Number(req.amount || 0).toLocaleString()}
-                      </td>
-                      <td>{req.requested_by_name || `User #${req.requested_by}`}</td>
-                      <td className="text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <Button
-                            variant="emerald"
-                            size="sm"
-                            disabled={!canDecideApprovals}
-                            loading={decidingId === req.id}
-                            onClick={() => void handleDecideApproval(req.id, 'approve')}
-                          >
-                            Approve
-                          </Button>
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            disabled={!canDecideApprovals}
-                            loading={decidingId === req.id}
-                            onClick={() => void handleDecideApproval(req.id, 'reject')}
-                          >
-                            Reject
-                          </Button>
-                        </div>
-                      </td>
+            <div className="surface overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="data-table data-table-compact">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Action</th>
+                      <th>Entity</th>
+                      <th className="text-right">Amount</th>
+                      <th>Requested By</th>
+                      <th className="text-right">Decision</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {pendingApprovals.map(req => (
+                      <tr key={req.id}>
+                        <td className="font-mono tabular-nums">#{req.id}</td>
+                        <td className="font-mono">{req.action_type}</td>
+                        <td>
+                          {req.entity_type} {req.entity_id != null ? `#${req.entity_id}` : ''}
+                        </td>
+                        <td className="text-right font-mono tabular-nums">
+                          {s.currencies.currencySymbol}
+                          {Number(req.amount || 0).toLocaleString()}
+                        </td>
+                        <td>{req.requested_by_name || `User #${req.requested_by}`}</td>
+                        <td className="text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Button
+                              variant="emerald"
+                              size="sm"
+                              disabled={!canDecideApprovals}
+                              loading={decidingId === req.id}
+                              onClick={() => void handleDecideApproval(req.id, 'approve')}
+                            >
+                              Approve
+                            </Button>
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              disabled={!canDecideApprovals}
+                              loading={decidingId === req.id}
+                              onClick={() => void handleDecideApproval(req.id, 'reject')}
+                            >
+                              Reject
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </SectionCard>
@@ -721,39 +727,41 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
           ) : filteredLedger.length === 0 ? (
             <p className="text-xs text-slate-500 dark:text-slate-400">No matching audit entries.</p>
           ) : (
-            <div className="overflow-x-auto rounded-md border border-slate-200 dark:border-white/10">
-              <table className="data-table w-full text-left text-2xs">
-                <thead>
-                  <tr>
-                    <th>Timestamp</th>
-                    <th>Actor</th>
-                    <th>Action</th>
-                    <th>Table / Record</th>
-                    <th>SHA-256 Digest</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredLedger.map(entry => (
-                    <tr key={entry.id}>
-                      <td className="font-mono whitespace-nowrap">
-                        {new Date(entry.occurredAt).toLocaleString()}
-                      </td>
-                      <td className="font-semibold text-slate-800 dark:text-slate-200">
-                        {entry.actorUsername || 'system'}
-                      </td>
-                      <td>
-                        <StatusBadge tone="neutral">{entry.action}</StatusBadge>
-                      </td>
-                      <td className="font-mono">
-                        {entry.tableName} #{entry.recordId}
-                      </td>
-                      <td className="font-mono text-slate-500 dark:text-slate-400">
-                        {entry.sha256Hash ? `${entry.sha256Hash.slice(0, 14)}…` : '—'}
-                      </td>
+            <div className="surface overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="data-table data-table-compact">
+                  <thead>
+                    <tr>
+                      <th>Timestamp</th>
+                      <th>Actor</th>
+                      <th>Action</th>
+                      <th>Table / Record</th>
+                      <th>SHA-256 Digest</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {filteredLedger.map(entry => (
+                      <tr key={entry.id}>
+                        <td className="font-mono whitespace-nowrap">
+                          {new Date(entry.occurredAt).toLocaleString()}
+                        </td>
+                        <td className="font-semibold text-slate-800 dark:text-slate-200">
+                          {entry.actorUsername || 'system'}
+                        </td>
+                        <td>
+                          <StatusBadge tone="neutral">{entry.action}</StatusBadge>
+                        </td>
+                        <td className="font-mono">
+                          {entry.tableName} #{entry.recordId}
+                        </td>
+                        <td className="font-mono text-slate-500 dark:text-slate-400">
+                          {entry.sha256Hash ? `${entry.sha256Hash.slice(0, 14)}…` : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </SectionCard>
@@ -1191,33 +1199,35 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
               No server backup archives found yet. Click “Create Server Snapshot” to generate an archive.
             </p>
           ) : (
-            <div className="overflow-x-auto rounded-md border border-slate-200 dark:border-white/10">
-              <table className="data-table w-full text-left text-xs">
-                <thead>
-                  <tr>
-                    <th>Archive File</th>
-                    <th className="text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {backups.map(fileName => (
-                    <tr key={fileName}>
-                      <td className="font-mono text-slate-800 dark:text-slate-200">{fileName}</td>
-                      <td className="text-right">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={!canWriteAdmin}
-                          onClick={() => void handleDownloadBackup(fileName)}
-                          icon={<Download className="h-3.5 w-3.5" />}
-                        >
-                          Download
-                        </Button>
-                      </td>
+            <div className="surface overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="data-table data-table-compact">
+                  <thead>
+                    <tr>
+                      <th>Archive File</th>
+                      <th className="text-right">Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {backups.map(fileName => (
+                      <tr key={fileName}>
+                        <td className="font-mono text-slate-800 dark:text-slate-200">{fileName}</td>
+                        <td className="text-right">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={!canWriteAdmin}
+                            onClick={() => void handleDownloadBackup(fileName)}
+                            icon={<Download className="h-3.5 w-3.5" />}
+                          >
+                            Download
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 

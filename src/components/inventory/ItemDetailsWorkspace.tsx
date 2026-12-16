@@ -1291,33 +1291,34 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                   })}
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                      <tr>
-                        <th className="px-3 py-2.5">Date</th>
-                        <th className="px-3 py-2.5">Type</th>
-                        <th className="px-3 py-2.5">Reference</th>
-                        <th className="px-3 py-2.5 text-right">Qty Δ</th>
-                        <th className="px-3 py-2.5 text-right">Balance</th>
-                        {canReadCosts && <th className="px-3 py-2.5 text-right">Unit Cost</th>}
-                        <th className="px-3 py-2.5">Notes</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                      {filteredLedger.map((m: any, idx: number) => {
-                        const qty = Number(m.quantity ?? 0);
-                        return (
-                          <tr key={m.id ?? idx} className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02]">
-                            <td className="whitespace-nowrap px-3 py-2 text-slate-600 dark:text-slate-300">
+                <div className="surface overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="data-table data-table-compact">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Type</th>
+                          <th>Reference</th>
+                          <th className="text-right">Qty Δ</th>
+                          <th className="text-right">Balance</th>
+                          {canReadCosts && <th className="text-right">Unit Cost</th>}
+                          <th>Notes</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredLedger.map((m: any, idx: number) => {
+                          const qty = Number(m.quantity ?? 0);
+                          return (
+                            <tr key={m.id ?? idx}>
+                            <td className="whitespace-nowrap text-slate-600 dark:text-slate-300">
                               {fmtDate(m.movement_date || m.created_at)}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2">
+                            <td className="whitespace-nowrap">
                               <StatusBadge tone={qty >= 0 ? 'success' : 'warning'}>
                                 {String(m.movement_type || 'movement').replace(/_/g, ' ')}
                               </StatusBadge>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2 font-mono">
+                            <td className="whitespace-nowrap font-mono">
                               {m.reference ? (
                                 <RecordNumberLink
                                   number={m.reference}
@@ -1338,15 +1339,15 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                             >
                               {qty > 0 ? `+${fmtQty(qty)}` : fmtQty(qty)}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-slate-800 dark:text-slate-100">
+                            <td className="whitespace-nowrap text-right font-mono text-slate-800 dark:text-slate-100">
                               {fmtQty(m.balance_after ?? m.running_balance)}
                             </td>
                             {canReadCosts && (
-                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-slate-600 dark:text-slate-300">
+                              <td className="whitespace-nowrap text-right font-mono text-slate-600 dark:text-slate-300">
                                 {fmtMoney(m.unit_cost)}
                               </td>
                             )}
-                            <td className="max-w-[200px] truncate px-3 py-2 text-slate-500 dark:text-slate-400" title={m.notes || ''}>
+                            <td className="max-w-[200px] truncate text-slate-500 dark:text-slate-400" title={m.notes || ''}>
                               {m.notes || '—'}
                             </td>
                           </tr>
@@ -1354,6 +1355,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                       })}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               )}
 
@@ -1378,37 +1380,39 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                       ))}
                     </div>
                   ) : (
-                    <div className="overflow-x-auto rounded-xl border border-rose-200/70 dark:border-rose-500/20">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-rose-50/70 text-[11px] font-semibold uppercase tracking-wider text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
-                          <tr>
-                            <th className="px-3 py-2">Date</th>
-                            <th className="px-3 py-2">Reason</th>
-                            <th className="px-3 py-2 text-right">Qty</th>
-                            {canReadCosts && <th className="px-3 py-2 text-right">Value</th>}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-rose-100 dark:divide-rose-500/10">
-                          {stock.damages.map((d: any) => (
-                            <tr key={d.id}>
-                              <td className="whitespace-nowrap px-3 py-2 text-slate-600 dark:text-slate-300">
+                    <div className="surface overflow-hidden border-rose-200/70 dark:border-rose-500/20">
+                      <div className="overflow-x-auto">
+                        <table className="data-table data-table-compact">
+                          <thead>
+                            <tr>
+                              <th>Date</th>
+                              <th>Reason</th>
+                              <th className="text-right">Qty</th>
+                              {canReadCosts && <th className="text-right">Value</th>}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {stock.damages.map((d: any) => (
+                              <tr key={d.id}>
+                              <td className="whitespace-nowrap text-slate-600 dark:text-slate-300">
                                 {fmtDate(d.damage_date)}
                               </td>
-                              <td className="px-3 py-2 text-slate-700 dark:text-slate-200">
+                              <td className="text-slate-700 dark:text-slate-200">
                                 {d.reason_code ? `${d.reason_code}: ` : ''}{d.reason || 'Write-off'}
                               </td>
-                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono font-semibold text-rose-700 dark:text-rose-400">
+                              <td className="whitespace-nowrap text-right font-mono font-semibold text-rose-700 dark:text-rose-400">
                                 -{fmtQty(d.quantity)}
                               </td>
                               {canReadCosts && (
-                                <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-slate-700 dark:text-slate-200">
+                                <td className="whitespace-nowrap text-right font-mono text-slate-700 dark:text-slate-200">
                                   {fmtMoney(d.value)}
                                 </td>
                               )}
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1473,25 +1477,26 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                   })}
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                      <tr>
-                        <th className="px-3 py-2.5">Job #</th>
-                        <th className="px-3 py-2.5">Status</th>
-                        <th className="px-3 py-2.5 text-right">Planned</th>
-                        <th className="px-3 py-2.5 text-right">Issued</th>
-                        <th className="px-3 py-2.5 text-right">Returned</th>
-                        <th className="px-3 py-2.5 text-right">Variance</th>
-                        {canReadCosts && <th className="px-3 py-2.5 text-right">Planned Cost</th>}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                      {consumption.jobs.map((j: any, idx: number) => {
-                        const v = Number(j.variance_qty ?? 0);
-                        return (
-                          <tr key={j.id ?? j.job_id ?? idx} className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02]">
-                            <td className="whitespace-nowrap px-3 py-2 font-mono">
+                <div className="surface overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="data-table data-table-compact">
+                      <thead>
+                        <tr>
+                          <th>Job #</th>
+                          <th>Status</th>
+                          <th className="text-right">Planned</th>
+                          <th className="text-right">Issued</th>
+                          <th className="text-right">Returned</th>
+                          <th className="text-right">Variance</th>
+                          {canReadCosts && <th className="text-right">Planned Cost</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {consumption.jobs.map((j: any, idx: number) => {
+                          const v = Number(j.variance_qty ?? 0);
+                          return (
+                            <tr key={j.id ?? j.job_id ?? idx}>
+                            <td className="whitespace-nowrap font-mono">
                               {j.job_number ? (
                                 <RecordNumberLink
                                   number={j.job_number}
@@ -1501,14 +1506,14 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                                 `#${j.job_id}`
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2">
+                            <td className="whitespace-nowrap">
                               <StatusBadge tone={fmtStatusTone(j.status || j.job_status)}>
                                 {String(j.status || j.job_status || 'open').replace(/_/g, ' ')}
                               </StatusBadge>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2 text-right font-mono">{fmtQty(j.planned_usage_qty)}</td>
-                            <td className="whitespace-nowrap px-3 py-2 text-right font-mono">{fmtQty(j.issued_usage_qty)}</td>
-                            <td className="whitespace-nowrap px-3 py-2 text-right font-mono">{fmtQty(j.returned_usage_qty)}</td>
+                            <td className="whitespace-nowrap text-right font-mono">{fmtQty(j.planned_usage_qty)}</td>
+                            <td className="whitespace-nowrap text-right font-mono">{fmtQty(j.issued_usage_qty)}</td>
+                            <td className="whitespace-nowrap text-right font-mono">{fmtQty(j.returned_usage_qty)}</td>
                             <td
                               className={`whitespace-nowrap px-3 py-2 text-right font-mono font-semibold ${
                                 v > 0 ? 'text-rose-600 dark:text-rose-400' : v < 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-600'
@@ -1517,7 +1522,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                               {v > 0 ? `+${fmtQty(v)}` : fmtQty(v)}
                             </td>
                             {canReadCosts && (
-                              <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-slate-600 dark:text-slate-300">
+                              <td className="whitespace-nowrap text-right font-mono text-slate-600 dark:text-slate-300">
                                 {fmtMoney(j.planned_total_cost)}
                               </td>
                             )}
@@ -1526,6 +1531,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                       })}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               )}
             </div>
@@ -1563,26 +1569,27 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                   ))}
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                      <tr>
-                        <th className="px-3 py-2.5">Parent Item</th>
-                        <th className="px-3 py-2.5">SKU</th>
-                        <th className="px-3 py-2.5">Type</th>
-                        <th className="px-3 py-2.5 text-right">Qty / Unit</th>
-                        <th className="px-3 py-2.5">Status</th>
-                        <th className="px-3 py-2.5">Notes</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                      {bomWhereUsed.map((wu, idx) => (
-                        <tr
-                          key={`${wu.parentItemId}-${wu.parentVariantId ?? 'base'}-${idx}`}
-                          onClick={() => onSelectItem(wu.parentItemId)}
-                          className="cursor-pointer transition-colors hover:bg-blue-50/50 dark:hover:bg-blue-500/10"
-                        >
-                          <td className="px-3 py-2.5 font-semibold text-blue-700 dark:text-blue-400">
+                <div className="surface overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="data-table data-table-compact">
+                      <thead>
+                        <tr>
+                          <th>Parent Item</th>
+                          <th>SKU</th>
+                          <th>Type</th>
+                          <th className="text-right">Qty / Unit</th>
+                          <th>Status</th>
+                          <th>Notes</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {bomWhereUsed.map((wu, idx) => (
+                          <tr
+                            key={`${wu.parentItemId}-${wu.parentVariantId ?? 'base'}-${idx}`}
+                            onClick={() => onSelectItem(wu.parentItemId)}
+                            className="cursor-pointer"
+                          >
+                          <td className="font-semibold text-blue-700 dark:text-blue-400">
                             <div className="inline-flex items-center gap-1.5">
                               <span>{wu.parentName}</span>
                               {wu.variantName && (
@@ -1593,29 +1600,30 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                               <ArrowUpRight className="h-3 w-3" />
                             </div>
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 font-mono text-slate-600 dark:text-slate-300">
+                          <td className="whitespace-nowrap font-mono text-slate-600 dark:text-slate-300">
                             {wu.variantSku || wu.parentSku}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5">
+                          <td className="whitespace-nowrap">
                             <StatusBadge tone={wu.parentType === 'printed_product' ? 'purple' : 'success'}>
                               {wu.parentType === 'printed_product' ? 'Printed Product' : 'Service'}
                             </StatusBadge>
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold text-slate-900 dark:text-white">
+                          <td className="whitespace-nowrap text-right font-mono font-semibold text-slate-900 dark:text-white">
                             {fmtQty(wu.quantityPerUnit, 4)} {item.usageUnit}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5">
+                          <td className="whitespace-nowrap">
                             <StatusBadge tone={wu.isActive ? 'success' : 'neutral'}>
                               {wu.isActive ? 'Active' : 'Inactive'}
                             </StatusBadge>
                           </td>
-                          <td className="px-3 py-2.5 text-slate-500 dark:text-slate-400">
+                          <td className="text-slate-500 dark:text-slate-400">
                             {wu.notes || '—'}
                           </td>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>
@@ -1753,66 +1761,68 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                        <tr>
-                          <th className="px-3 py-2.5">Raw Material</th>
-                          <th className="px-3 py-2.5">SKU</th>
-                          <th className="px-3 py-2.5 text-right">Qty / Unit</th>
-                          <th className="px-3 py-2.5">UOM</th>
-                          {canReadCosts && <th className="px-3 py-2.5 text-right">Unit Cost</th>}
-                          {canReadCosts && <th className="px-3 py-2.5 text-right">Extended Cost</th>}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {displayedComponents.map((c: any) => (
-                          <tr
-                            key={c.id ?? `${selectedBomTarget}-${c.rawMaterialId}`}
-                            onClick={() => c.rawMaterialId && onSelectItem(Number(c.rawMaterialId))}
-                            className="cursor-pointer transition-colors hover:bg-blue-50/50 dark:hover:bg-blue-500/10"
-                          >
-                            <td className="px-3 py-2.5 font-semibold text-blue-700 dark:text-blue-400">
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Raw Material</th>
+                            <th>SKU</th>
+                            <th className="text-right">Qty / Unit</th>
+                            <th>UOM</th>
+                            {canReadCosts && <th className="text-right">Unit Cost</th>}
+                            {canReadCosts && <th className="text-right">Extended Cost</th>}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {displayedComponents.map((c: any) => (
+                            <tr
+                              key={c.id ?? `${selectedBomTarget}-${c.rawMaterialId}`}
+                              onClick={() => c.rawMaterialId && onSelectItem(Number(c.rawMaterialId))}
+                              className="cursor-pointer"
+                            >
+                            <td className="font-semibold text-blue-700 dark:text-blue-400">
                               <span className="inline-flex items-center gap-1">
                                 {c.rawMaterialName || '—'}
                                 <ArrowUpRight className="h-3 w-3" />
                               </span>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 font-mono text-slate-600 dark:text-slate-300">
+                            <td className="whitespace-nowrap font-mono text-slate-600 dark:text-slate-300">
                               {c.rawMaterialSku || '—'}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold text-slate-900 dark:text-white">
+                            <td className="whitespace-nowrap text-right font-mono font-semibold text-slate-900 dark:text-white">
                               {fmtQty(c.quantityPerUnit, 4)}
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-slate-500 dark:text-slate-400">
+                            <td className="whitespace-nowrap text-slate-500 dark:text-slate-400">
                               {c.usageUnit}
                             </td>
                             {canReadCosts && (
-                              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-600 dark:text-slate-300">
+                              <td className="whitespace-nowrap text-right font-mono text-slate-600 dark:text-slate-300">
                                 {fmtMoney(c.usageUnitCost)}
                               </td>
                             )}
                             {canReadCosts && (
-                              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold text-slate-900 dark:text-white">
+                              <td className="whitespace-nowrap text-right font-mono font-semibold text-slate-900 dark:text-white">
                                 {fmtMoney(c.extendedUnitCost)}
                               </td>
                             )}
                           </tr>
                         ))}
-                      </tbody>
-                      {canReadCosts && (
-                        <tfoot className="border-t border-slate-200 bg-slate-50/80 font-semibold dark:border-white/[0.1] dark:bg-white/[0.04]">
-                          <tr>
-                            <td colSpan={5} className="px-3 py-2.5 text-right text-slate-700 dark:text-slate-200">
-                              Total BOM Roll-Up Cost ({activeVariant ? activeVariant.variantName : item.usageUnit})
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-900 dark:text-white">
-                              {fmtMoney(displayedRollupCost)}
-                            </td>
-                          </tr>
-                        </tfoot>
-                      )}
-                    </table>
+                        </tbody>
+                        {canReadCosts && (
+                          <tfoot>
+                            <tr>
+                              <td colSpan={5} className="text-right font-semibold text-slate-700 dark:text-slate-200">
+                                Total BOM Roll-Up Cost ({activeVariant ? activeVariant.variantName : item.usageUnit})
+                              </td>
+                              <td className="whitespace-nowrap text-right font-mono font-semibold text-slate-900 dark:text-white">
+                                {fmtMoney(displayedRollupCost)}
+                              </td>
+                            </tr>
+                          </tfoot>
+                        )}
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1868,21 +1878,22 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     ))}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                        <tr>
-                          <th className="px-3 py-2.5">Supplier</th>
-                          <th className="px-3 py-2.5 text-right">Bills</th>
-                          <th className="px-3 py-2.5 text-right">Total Qty</th>
-                          {canReadCosts && <th className="px-3 py-2.5 text-right">Total Spend</th>}
-                          <th className="px-3 py-2.5">Last Purchase</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {purchasing.vendors.map((v: any) => (
-                          <tr key={v.vendorId} className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02]">
-                            <td className="px-3 py-2.5 font-semibold">
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Supplier</th>
+                            <th className="text-right">Bills</th>
+                            <th className="text-right">Total Qty</th>
+                            {canReadCosts && <th className="text-right">Total Spend</th>}
+                            <th>Last Purchase</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {purchasing.vendors.map((v: any) => (
+                            <tr key={v.vendorId}>
+                            <td className="font-semibold">
                               <button
                                 type="button"
                                 onClick={() => openVendor(Number(v.vendorId))}
@@ -1891,18 +1902,19 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                                 {v.vendorName}
                               </button>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">{v.orders}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">{fmtQty(v.totalQuantity)}</td>
+                            <td className="whitespace-nowrap text-right font-mono">{v.orders}</td>
+                            <td className="whitespace-nowrap text-right font-mono">{fmtQty(v.totalQuantity)}</td>
                             {canReadCosts && (
-                              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold">
+                              <td className="whitespace-nowrap text-right font-mono font-semibold">
                                 {fmtMoney(v.totalValue)}
                               </td>
                             )}
-                            <td className="whitespace-nowrap px-3 py-2.5 text-slate-500">{fmtDate(v.lastPurchaseDate)}</td>
+                            <td className="whitespace-nowrap text-slate-500">{fmtDate(v.lastPurchaseDate)}</td>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 ))}
 
@@ -1936,29 +1948,30 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     ))}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                        <tr>
-                          <th className="px-3 py-2.5">PO #</th>
-                          <th className="px-3 py-2.5">Supplier</th>
-                          <th className="px-3 py-2.5">Date</th>
-                          <th className="px-3 py-2.5">Status</th>
-                          <th className="px-3 py-2.5 text-right">Ordered</th>
-                          <th className="px-3 py-2.5 text-right">Received</th>
-                          {canReadCosts && <th className="px-3 py-2.5 text-right">Amount</th>}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {purchasing.purchaseOrders.map((po: any, idx: number) => (
-                          <tr key={`${po.poId}-${idx}`} className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02]">
-                            <td className="whitespace-nowrap px-3 py-2.5 font-mono">
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>PO #</th>
+                            <th>Supplier</th>
+                            <th>Date</th>
+                            <th>Status</th>
+                            <th className="text-right">Ordered</th>
+                            <th className="text-right">Received</th>
+                            {canReadCosts && <th className="text-right">Amount</th>}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {purchasing.purchaseOrders.map((po: any, idx: number) => (
+                            <tr key={`${po.poId}-${idx}`}>
+                            <td className="whitespace-nowrap font-mono">
                               <RecordNumberLink
                                 number={po.poNumber}
                                 onClick={() => navRef(po.poNumber, 'purchase_order', po.poId)}
                               />
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td>
                               <button
                                 type="button"
                                 onClick={() => openVendor(Number(po.vendorId))}
@@ -1967,21 +1980,22 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                                 {po.vendorName}
                               </button>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-slate-500">{fmtDate(po.poDate)}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5">
+                            <td className="whitespace-nowrap text-slate-500">{fmtDate(po.poDate)}</td>
+                            <td className="whitespace-nowrap">
                               <StatusBadge tone={fmtStatusTone(po.status)}>{po.status}</StatusBadge>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">{fmtQty(po.quantity)}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">{fmtQty(po.receivedQty)}</td>
+                            <td className="whitespace-nowrap text-right font-mono">{fmtQty(po.quantity)}</td>
+                            <td className="whitespace-nowrap text-right font-mono">{fmtQty(po.receivedQty)}</td>
                             {canReadCosts && (
-                              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold">
+                              <td className="whitespace-nowrap text-right font-mono font-semibold">
                                 {fmtMoney(po.amount)}
                               </td>
                             )}
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 ))}
 
@@ -2007,39 +2021,41 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     ))}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                        <tr>
-                          <th className="px-3 py-2.5">GRN #</th>
-                          <th className="px-3 py-2.5">Supplier</th>
-                          <th className="px-3 py-2.5">Date</th>
-                          <th className="px-3 py-2.5">Status</th>
-                          <th className="px-3 py-2.5 text-right">Received Qty</th>
-                          {canReadCosts && <th className="px-3 py-2.5 text-right">Unit Cost</th>}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {purchasing.goodsReceipts.map((gr: any, idx: number) => (
-                          <tr key={`${gr.receiptId}-${idx}`} className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02]">
-                            <td className="whitespace-nowrap px-3 py-2.5 font-mono">{gr.receiptNumber}</td>
-                            <td className="px-3 py-2.5 text-slate-800 dark:text-slate-100">{gr.vendorName}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-slate-500">{fmtDate(gr.receiptDate)}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5">
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>GRN #</th>
+                            <th>Supplier</th>
+                            <th>Date</th>
+                            <th>Status</th>
+                            <th className="text-right">Received Qty</th>
+                            {canReadCosts && <th className="text-right">Unit Cost</th>}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {purchasing.goodsReceipts.map((gr: any, idx: number) => (
+                            <tr key={`${gr.receiptId}-${idx}`}>
+                            <td className="whitespace-nowrap font-mono">{gr.receiptNumber}</td>
+                            <td className="text-slate-800 dark:text-slate-100">{gr.vendorName}</td>
+                            <td className="whitespace-nowrap text-slate-500">{fmtDate(gr.receiptDate)}</td>
+                            <td className="whitespace-nowrap">
                               <StatusBadge tone={fmtStatusTone(gr.status)}>{gr.status}</StatusBadge>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold">
+                            <td className="whitespace-nowrap text-right font-mono font-semibold">
                               {fmtQty(gr.quantityReceived)}
                             </td>
                             {canReadCosts && (
-                              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">
+                              <td className="whitespace-nowrap text-right font-mono">
                                 {fmtMoney(gr.unitCost)}
                               </td>
                             )}
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 ))}
 
@@ -2073,29 +2089,30 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     ))}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                        <tr>
-                          <th className="px-3 py-2.5">Bill #</th>
-                          <th className="px-3 py-2.5">Supplier</th>
-                          <th className="px-3 py-2.5">Date</th>
-                          <th className="px-3 py-2.5">Status</th>
-                          <th className="px-3 py-2.5 text-right">Qty</th>
-                          {canReadCosts && <th className="px-3 py-2.5 text-right">Unit Cost</th>}
-                          {canReadCosts && <th className="px-3 py-2.5 text-right">Amount</th>}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {purchasing.bills.map((b: any, idx: number) => (
-                          <tr key={`${b.bill_id}-${idx}`} className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02]">
-                            <td className="whitespace-nowrap px-3 py-2.5 font-mono">
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Bill #</th>
+                            <th>Supplier</th>
+                            <th>Date</th>
+                            <th>Status</th>
+                            <th className="text-right">Qty</th>
+                            {canReadCosts && <th className="text-right">Unit Cost</th>}
+                            {canReadCosts && <th className="text-right">Amount</th>}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {purchasing.bills.map((b: any, idx: number) => (
+                            <tr key={`${b.bill_id}-${idx}`}>
+                            <td className="whitespace-nowrap font-mono">
                               <RecordNumberLink
                                 number={b.bill_number}
                                 onClick={() => navRef(b.bill_number, 'bill', b.bill_id)}
                               />
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td>
                               <button
                                 type="button"
                                 onClick={() => openVendor(Number(b.vendor_id))}
@@ -2104,23 +2121,24 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                                 {b.vendor_name}
                               </button>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-slate-500">{fmtDate(b.bill_date)}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5">
+                            <td className="whitespace-nowrap text-slate-500">{fmtDate(b.bill_date)}</td>
+                            <td className="whitespace-nowrap">
                               <StatusBadge tone={fmtStatusTone(b.bill_status)}>{b.bill_status}</StatusBadge>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">{fmtQty(b.quantity)}</td>
+                            <td className="whitespace-nowrap text-right font-mono">{fmtQty(b.quantity)}</td>
                             {canReadCosts && (
-                              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">{fmtMoney(b.unit_cost)}</td>
+                              <td className="whitespace-nowrap text-right font-mono">{fmtMoney(b.unit_cost)}</td>
                             )}
                             {canReadCosts && (
-                              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold">
+                              <td className="whitespace-nowrap text-right font-mono font-semibold">
                                 {fmtMoney(b.line_amount)}
                               </td>
                             )}
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 ))}
             </div>
@@ -2162,30 +2180,31 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                   ))}
                 </div>
               ) : (
-                <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                      <tr>
-                        <th className="px-3 py-2.5">Work Order</th>
-                        <th className="px-3 py-2.5">Customer</th>
-                        <th className="px-3 py-2.5">Due Date</th>
-                        <th className="px-3 py-2.5">Status</th>
-                        <th className="px-3 py-2.5 text-right">Ordered</th>
-                        <th className="px-3 py-2.5 text-right">Completed</th>
-                        <th className="px-3 py-2.5 text-right">Outstanding</th>
-                        <th className="px-3 py-2.5">Press Job</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                      {productionHistory.map(wo => (
-                        <tr key={wo.id} className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02]">
-                          <td className="whitespace-nowrap px-3 py-2.5 font-mono">
+                <div className="surface overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="data-table data-table-compact">
+                      <thead>
+                        <tr>
+                          <th>Work Order</th>
+                          <th>Customer</th>
+                          <th>Due Date</th>
+                          <th>Status</th>
+                          <th className="text-right">Ordered</th>
+                          <th className="text-right">Completed</th>
+                          <th className="text-right">Outstanding</th>
+                          <th>Press Job</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {productionHistory.map(wo => (
+                          <tr key={wo.id}>
+                          <td className="whitespace-nowrap font-mono">
                             <RecordNumberLink
                               number={wo.workOrderNumber}
                               onClick={() => navRef(wo.workOrderNumber, 'work_order', wo.id)}
                             />
                           </td>
-                          <td className="px-3 py-2.5">
+                          <td>
                             {wo.customerId ? (
                               <button
                                 type="button"
@@ -2198,18 +2217,18 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                               wo.customerName
                             )}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-slate-500">{fmtDate(wo.dueDate)}</td>
-                          <td className="whitespace-nowrap px-3 py-2.5">
+                          <td className="whitespace-nowrap text-slate-500">{fmtDate(wo.dueDate)}</td>
+                          <td className="whitespace-nowrap">
                             <StatusBadge tone={fmtStatusTone(wo.status)}>
                               {String(wo.status || '').replace(/_/g, ' ')}
                             </StatusBadge>
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">{fmtQty(wo.quantityOrdered)}</td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">{fmtQty(wo.quantityCompleted)}</td>
-                          <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold">
+                          <td className="whitespace-nowrap text-right font-mono">{fmtQty(wo.quantityOrdered)}</td>
+                          <td className="whitespace-nowrap text-right font-mono">{fmtQty(wo.quantityCompleted)}</td>
+                          <td className="whitespace-nowrap text-right font-mono font-semibold">
                             {fmtQty(wo.quantityOutstanding)}
                           </td>
-                          <td className="whitespace-nowrap px-3 py-2.5 font-mono text-slate-500">
+                          <td className="whitespace-nowrap font-mono text-slate-500">
                             {wo.printingJobNumber ? (
                               <RecordNumberLink
                                 number={wo.printingJobNumber}
@@ -2220,9 +2239,10 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                             )}
                           </td>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>
@@ -2294,24 +2314,25 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     ))}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                        <tr>
-                          <th className="px-3 py-2.5">Invoice #</th>
-                          <th className="px-3 py-2.5">Customer</th>
-                          <th className="px-3 py-2.5">Date</th>
-                          <th className="px-3 py-2.5">Status</th>
-                          <th className="px-3 py-2.5 text-right">Qty</th>
-                          <th className="px-3 py-2.5 text-right">Rate</th>
-                          <th className="px-3 py-2.5 text-right">Amount</th>
-                          {canReadCosts && <th className="px-3 py-2.5 text-right">Cost</th>}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {salesHistory.map((s: any, idx: number) => (
-                          <tr key={`${s.invoiceId}-${idx}`} className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02]">
-                            <td className="whitespace-nowrap px-3 py-2.5 font-mono">
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Invoice #</th>
+                            <th>Customer</th>
+                            <th>Date</th>
+                            <th>Status</th>
+                            <th className="text-right">Qty</th>
+                            <th className="text-right">Rate</th>
+                            <th className="text-right">Amount</th>
+                            {canReadCosts && <th className="text-right">Cost</th>}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {salesHistory.map((s: any, idx: number) => (
+                            <tr key={`${s.invoiceId}-${idx}`}>
+                            <td className="whitespace-nowrap font-mono">
                               <RecordNumberLink
                                 number={s.invoiceNumber}
                                 onClick={() => {
@@ -2324,7 +2345,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                                 }}
                               />
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td>
                               <button
                                 type="button"
                                 onClick={() => openCustomer(s.customerId)}
@@ -2333,24 +2354,25 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                                 {s.customerName}
                               </button>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-slate-500">{fmtDate(s.invoiceDate)}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5">
+                            <td className="whitespace-nowrap text-slate-500">{fmtDate(s.invoiceDate)}</td>
+                            <td className="whitespace-nowrap">
                               <StatusBadge tone={fmtStatusTone(s.status)}>{s.status}</StatusBadge>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">{fmtQty(s.quantity)}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">{fmtMoney(s.rate)}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold text-slate-900 dark:text-white">
+                            <td className="whitespace-nowrap text-right font-mono">{fmtQty(s.quantity)}</td>
+                            <td className="whitespace-nowrap text-right font-mono">{fmtMoney(s.rate)}</td>
+                            <td className="whitespace-nowrap text-right font-mono font-semibold text-slate-900 dark:text-white">
                               {fmtMoney(s.amount)}
                             </td>
                             {canReadCosts && (
-                              <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-500">
+                              <td className="whitespace-nowrap text-right font-mono text-slate-500">
                                 {fmtMoney(s.totalCost)}
                               </td>
                             )}
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 ))}
 
@@ -2381,28 +2403,29 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                     ))}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                        <tr>
-                          <th className="px-3 py-2.5">Quote #</th>
-                          <th className="px-3 py-2.5">Customer</th>
-                          <th className="px-3 py-2.5">Valid Until</th>
-                          <th className="px-3 py-2.5">Status</th>
-                          <th className="px-3 py-2.5 text-right">Qty</th>
-                          <th className="px-3 py-2.5 text-right">Line Amount</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {quoteHistory.map((q: any) => (
-                          <tr key={q.quoteId} className="hover:bg-slate-50/80 dark:hover:bg-white/[0.02]">
-                            <td className="whitespace-nowrap px-3 py-2.5 font-mono">
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Quote #</th>
+                            <th>Customer</th>
+                            <th>Valid Until</th>
+                            <th>Status</th>
+                            <th className="text-right">Qty</th>
+                            <th className="text-right">Line Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {quoteHistory.map((q: any) => (
+                            <tr key={q.quoteId}>
+                            <td className="whitespace-nowrap font-mono">
                               <RecordNumberLink
                                 number={q.quoteNumber}
                                 onClick={() => navRef(q.quoteNumber, 'quote', q.quoteId)}
                               />
                             </td>
-                            <td className="px-3 py-2.5">
+                            <td>
                               <button
                                 type="button"
                                 onClick={() => openCustomer(q.customerId)}
@@ -2411,18 +2434,19 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                                 {q.customerName}
                               </button>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-slate-500">{fmtDate(q.validUntil)}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5">
+                            <td className="whitespace-nowrap text-slate-500">{fmtDate(q.validUntil)}</td>
+                            <td className="whitespace-nowrap">
                               <StatusBadge tone={fmtStatusTone(q.status)}>{q.status}</StatusBadge>
                             </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">{fmtQty(q.quantity)}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold text-slate-900 dark:text-white">
+                            <td className="whitespace-nowrap text-right font-mono">{fmtQty(q.quantity)}</td>
+                            <td className="whitespace-nowrap text-right font-mono font-semibold text-slate-900 dark:text-white">
                               {fmtMoney(q.lineAmount)}
                             </td>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 ))}
             </div>
@@ -2565,20 +2589,21 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                       })}
                     </div>
                   ) : (
-                    <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-white/[0.08]">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                          <tr>
-                            <th className="px-3 py-2.5">Edition</th>
-                            <th className="px-3 py-2.5">SKU</th>
-                            <th className="px-3 py-2.5">BOM Basis</th>
-                            <th className="px-3 py-2.5 text-right">Selling Price</th>
-                            {canReadCosts && <th className="px-3 py-2.5 text-right">BOM / Unit Cost</th>}
-                            {canReadCosts && <th className="px-3 py-2.5 text-right">Unit Profit</th>}
-                            {canReadCosts && <th className="px-3 py-2.5 text-right">Gross Margin</th>}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                    <div className="surface overflow-hidden">
+                      <div className="overflow-x-auto">
+                        <table className="data-table data-table-compact">
+                          <thead>
+                            <tr>
+                              <th>Edition</th>
+                              <th>SKU</th>
+                              <th>BOM Basis</th>
+                              <th className="text-right">Selling Price</th>
+                              {canReadCosts && <th className="text-right">BOM / Unit Cost</th>}
+                              {canReadCosts && <th className="text-right">Unit Profit</th>}
+                              {canReadCosts && <th className="text-right">Gross Margin</th>}
+                            </tr>
+                          </thead>
+                          <tbody>
                           {variants.map((v: any) => {
                             const vid = Number(v.id);
                             const isSelected = selectedBomTarget !== 'base' && Number(selectedBomTarget) === vid;
@@ -2601,31 +2626,27 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                               <tr
                                 key={v.id}
                                 onClick={() => setSelectedBomTarget(prev => (Number(prev) === vid ? 'base' : vid))}
-                                className={`cursor-pointer transition-colors ${
-                                  isSelected
-                                    ? 'bg-blue-50/70 dark:bg-blue-500/10'
-                                    : 'hover:bg-slate-50/80 dark:hover:bg-white/[0.02]'
-                                }`}
+                                className={`cursor-pointer ${isSelected ? 'row-selected' : ''}`}
                               >
-                                <td className="px-3 py-2.5 font-semibold text-slate-900 dark:text-white">
+                                <td className="font-semibold text-slate-900 dark:text-white">
                                   {v.variantName}
                                 </td>
-                                <td className="whitespace-nowrap px-3 py-2.5 font-mono text-slate-500 dark:text-slate-400">
+                                <td className="whitespace-nowrap font-mono text-slate-500 dark:text-slate-400">
                                   {v.sku}
                                 </td>
-                                <td className="whitespace-nowrap px-3 py-2.5">
+                                <td className="whitespace-nowrap">
                                   <StatusBadge tone={vBomCount > 0 ? 'info' : hasBaseBom ? 'neutral' : 'warning'}>
                                     {vBomCount > 0 ? `Variant BOM (${vBomCount})` : hasBaseBom ? 'Base Default' : 'No BOM'}
                                   </StatusBadge>
                                 </td>
-                                <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-semibold text-slate-900 dark:text-white">
+                                <td className="whitespace-nowrap text-right font-mono font-semibold text-slate-900 dark:text-white">
                                   {fmtMoney(effPrice)}
                                   {!hasOwnPrice && (
                                     <span className="ml-1 text-[10px] font-normal text-slate-400">Base</span>
                                   )}
                                 </td>
                                 {canReadCosts && (
-                                  <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono text-slate-700 dark:text-slate-200">
+                                  <td className="whitespace-nowrap text-right font-mono text-slate-700 dark:text-slate-200">
                                     {fmtMoney(effCost)}
                                   </td>
                                 )}
@@ -2654,8 +2675,9 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
                               </tr>
                             );
                           })}
-                        </tbody>
-                      </table>
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   )}
                 </div>

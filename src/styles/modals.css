@@ -21,6 +21,14 @@
   box-shadow: 0 18px 44px -16px rgb(0 0 0 / 0.65), 0 2px 6px rgb(0 0 0 / 0.4);
 }
 
+/* Create Invoice modal: vertical size capped at 80% of the viewport on tablet/desktop
+   (mobile keeps the fullscreen treatment); body scrolls internally. */
+@media (min-width: 600px) {
+  .modal-themed.create-invoice-modal {
+    max-height: 80dvh;
+  }
+}
+
 /* ---- Header -------------------------------------------------------------- */
 .modal-themed .modal-head {
   position: relative;
@@ -218,44 +226,9 @@
 }
 
 /* ---- Tables -------------------------------------------------------------- */
-.modal-themed .data-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.modal-themed .data-table th {
-  height: 32px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-subtle);
-  color: var(--text-3);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-align: left;
-  text-transform: uppercase;
+/* Modal tables inherit the unified .data-table design from primitives.css. */
+.modal-themed .data-table td:has(input, select, textarea) {
   vertical-align: middle;
-}
-
-.modal-themed .data-table td {
-  height: 36px;
-  padding: 0 10px;
-  border-bottom: 1px dashed var(--border);
-  color: var(--text);
-  font-size: 12.5px;
-  vertical-align: middle;
-}
-
-.modal-themed .data-table th.text-right,
-.modal-themed .data-table td.text-right,
-.modal-themed .data-table .numeric-cell {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.modal-themed .data-table th.text-center,
-.modal-themed .data-table td.text-center {
-  text-align: center;
 }
 
 /* ---- Footer -------------------------------------------------------------- */

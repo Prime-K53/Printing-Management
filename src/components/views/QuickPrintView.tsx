@@ -896,23 +896,23 @@ export const QuickPrintView: React.FC = () => {
                   <th className="text-right">ACTIONS</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+              <tbody className="font-mono">
                 {filteredJobs.map(job => {
                   const margin =
                     job.sellingPriceTotal > 0 ? (job.profit / job.sellingPriceTotal) * 100 : 0;
                   return (
-                    <tr key={job.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                      <td className="px-4 py-3 whitespace-nowrap">
+                    <tr key={job.id}>
+                      <td className="whitespace-nowrap">
                         <div className="font-bold text-slate-900 dark:text-white">{job.jobNumber}</div>
                         <div className="text-2xs text-slate-500">{job.date}</div>
                       </td>
-                      <td className="px-4 py-3 font-sans">
+                      <td className="font-sans">
                         <div className="font-semibold text-slate-900 dark:text-white">{job.title}</div>
                         <div className="text-2xs text-slate-500">
                           {JOB_TYPE_LABELS[job.jobType]} · {job.pages}pp × {job.copies} copies ({job.printSide})
                         </div>
                       </td>
-                      <td className="px-4 py-3 font-sans text-slate-700 dark:text-slate-300">
+                      <td className="font-sans text-slate-700 dark:text-slate-300">
                         <div>{job.customerName}</div>
                         <div className="text-2xs text-slate-400">
                           {job.invoiceId || job.backendInvoiceId
@@ -920,13 +920,13 @@ export const QuickPrintView: React.FC = () => {
                             : 'Cash Counter Sale'}
                         </div>
                       </td>
-                      <td className="hidden px-4 py-3 text-right tabular-nums text-slate-600 dark:text-slate-400 min-[900px]:table-cell">
+                      <td className="hidden text-right tabular-nums text-slate-600 dark:text-slate-400 min-[900px]:table-cell">
                         <div>{job.sheetsUsed.toLocaleString()} shts</div>
                         <div className="text-2xs text-slate-400">
                           {job.impressionsUsed.toLocaleString()} imp
                         </div>
                       </td>
-                      <td className="hidden px-4 py-3 text-right tabular-nums text-amber-700 dark:text-amber-400 min-[900px]:table-cell">
+                      <td className="hidden text-right tabular-nums text-amber-700 dark:text-amber-400 min-[900px]:table-cell">
                         <div className="font-semibold">{formatCurrency(job.totalCost, currency)}</div>
                         <div className="text-2xs text-slate-400">
                           P:{formatCurrency(job.paperCost, currency)} · T:{formatCurrency(job.tonerCost, currency)}
@@ -935,7 +935,7 @@ export const QuickPrintView: React.FC = () => {
                             : ''}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-900 dark:text-white">
+                      <td className="text-right font-bold tabular-nums text-slate-900 dark:text-white">
                         <div>{formatCurrency(job.sellingPriceTotal, currency)}</div>
                         <div className="text-2xs font-normal text-slate-400">
                           {currencySymbol}
@@ -946,7 +946,7 @@ export const QuickPrintView: React.FC = () => {
                           /sht
                         </div>
                       </td>
-                      <td className="hidden px-4 py-3 text-right font-bold tabular-nums min-[900px]:table-cell">
+                      <td className="hidden text-right font-bold tabular-nums min-[900px]:table-cell">
                         <div
                           className={
                             job.profit >= 0
@@ -958,7 +958,7 @@ export const QuickPrintView: React.FC = () => {
                         </div>
                         <div className="text-2xs text-slate-500">{margin.toFixed(1)}%</div>
                       </td>
-                      <td className="px-4 py-3 text-right font-sans">
+                      <td className="text-right font-sans">
                         {renderJobActions(job)}
                       </td>
                     </tr>

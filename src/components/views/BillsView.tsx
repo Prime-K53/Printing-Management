@@ -229,10 +229,10 @@ function BillsTableInner<TRow extends { id: number }>({
           )
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <th className="px-3 py-3 w-8">
+                  <th className="w-8">
                     <input
                       type="checkbox"
                       aria-label="Select all rows"
@@ -243,7 +243,7 @@ function BillsTableInner<TRow extends { id: number }>({
                   {renderHeader()}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+              <tbody className="font-mono">
                 {rows.length === 0 ? (
                   <tr>
                     <td colSpan={colSpan + 1} className="px-4 py-10 text-center text-slate-500 font-sans">
@@ -269,7 +269,7 @@ function BillsTableInner<TRow extends { id: number }>({
                               }
                             : undefined
                         }
-                        className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50 ${
+                        className={`cursor-pointer ${
                           voided ? 'opacity-60' : ''
                         } ${
                           isHighlighted
@@ -281,7 +281,7 @@ function BillsTableInner<TRow extends { id: number }>({
                             : ''
                         }`}
                       >
-                        <td className="px-3 py-3 align-top" onClick={(e) => e.stopPropagation()}>
+                        <td className="align-top" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
                             aria-label={`Select row ${row.id}`}
@@ -2121,35 +2121,35 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
               }
               renderHeader={() => (
                 <>
-                  <th className="px-4 py-3">
+                  <th>
                     <button type="button" onClick={() => toggleBillSort('billNumber')} className="inline-flex items-center gap-1">
                       <span>BILL #</span> <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
-                  <th className="px-4 py-3">VENDOR</th>
-                  <th className="px-4 py-3">
+                  <th>VENDOR</th>
+                  <th>
                     <button type="button" onClick={() => toggleBillSort('date')} className="inline-flex items-center gap-1">
                       <span>BILL DATE</span> <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
-                  <th className="px-4 py-3">
+                  <th>
                     <button type="button" onClick={() => toggleBillSort('dueDate')} className="inline-flex items-center gap-1">
                       <span>DUE DATE</span> <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 text-right">
+                  <th className="text-right">
                     <button type="button" onClick={() => toggleBillSort('total')} className="inline-flex items-center gap-1 ml-auto">
                       <span>TOTAL</span> <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 text-right">PAID</th>
-                  <th className="px-4 py-3 text-right">
+                  <th className="text-right">PAID</th>
+                  <th className="text-right">
                     <button type="button" onClick={() => toggleBillSort('balanceDue')} className="inline-flex items-center gap-1 ml-auto">
                       <span>BALANCE DUE</span> <ArrowUpDown className="w-3 h-3" />
                     </button>
                   </th>
-                  <th className="px-4 py-3 text-center">STATUS</th>
-                  <th className="px-4 py-3 text-right">ACTIONS</th>
+                  <th className="text-center">STATUS</th>
+                  <th className="text-right">ACTIONS</th>
                 </>
               )}
               renderMobileCard={(bill, { selected, onToggleSelect, isHighlighted, voided }) => {
@@ -2352,13 +2352,13 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
               }
               renderHeader={() => (
                 <>
-                  <th className="px-4 py-3">PO #</th>
-                  <th className="px-4 py-3">VENDOR</th>
-                  <th className="px-4 py-3">PO DATE</th>
-                  <th className="px-4 py-3">EXPECTED</th>
-                  <th className="px-4 py-3 text-right">TOTAL</th>
-                  <th className="px-4 py-3 text-center">STATUS</th>
-                  <th className="px-4 py-3 text-right">ACTIONS</th>
+                  <th>PO #</th>
+                  <th>VENDOR</th>
+                  <th>PO DATE</th>
+                  <th>EXPECTED</th>
+                  <th className="text-right">TOTAL</th>
+                  <th className="text-center">STATUS</th>
+                  <th className="text-right">ACTIONS</th>
                 </>
               )}
               renderMobileCard={(po, { selected, onToggleSelect, isHighlighted, voided }) => {
@@ -2766,14 +2766,14 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
               }
               renderHeader={() => (
                 <>
-                  <th className="px-4 py-3">REQUISITION #</th>
-                  <th className="px-4 py-3">DATE</th>
-                  <th className="px-4 py-3">NEEDED BY</th>
-                  <th className="px-4 py-3">SOURCE</th>
-                  <th className="px-4 py-3 text-right">EST. VALUE</th>
-                  <th className="px-4 py-3">LINES</th>
-                  <th className="px-4 py-3 text-center">STATUS</th>
-                  <th className="px-4 py-3 text-right">ACTIONS</th>
+                  <th>REQUISITION #</th>
+                  <th>DATE</th>
+                  <th>NEEDED BY</th>
+                  <th>SOURCE</th>
+                  <th className="text-right">EST. VALUE</th>
+                  <th>LINES</th>
+                  <th className="text-center">STATUS</th>
+                  <th className="text-right">ACTIONS</th>
                 </>
               )}
               renderMobileCard={(req: any, { selected, onToggleSelect, isHighlighted, voided }) => {
@@ -3030,12 +3030,12 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
               }
               renderHeader={() => (
                 <>
-                  <th className="px-4 py-3">RECEIPT #</th>
-                  <th className="px-4 py-3">PURCHASE ORDER</th>
-                  <th className="px-4 py-3">VENDOR</th>
-                  <th className="px-4 py-3">RECEIPT DATE</th>
-                  <th className="px-4 py-3">LINES</th>
-                  <th className="px-4 py-3 text-center">STATUS</th>
+                  <th>RECEIPT #</th>
+                  <th>PURCHASE ORDER</th>
+                  <th>VENDOR</th>
+                  <th>RECEIPT DATE</th>
+                  <th>LINES</th>
+                  <th className="text-center">STATUS</th>
                 </>
               )}
               renderMobileCard={(gr: any, { selected, onToggleSelect, isHighlighted }) => (
@@ -3197,14 +3197,14 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
               }
               renderHeader={() => (
                 <>
-                  <th className="px-4 py-3">PAYMENT #</th>
-                  <th className="px-4 py-3">VENDOR</th>
-                  <th className="px-4 py-3">DATE</th>
-                  <th className="px-4 py-3">METHOD / REF</th>
-                  <th className="px-4 py-3">PAYMENT ACCOUNT</th>
-                  <th className="px-4 py-3 text-right">AMOUNT</th>
-                  <th className="px-4 py-3 text-center">STATUS</th>
-                  <th className="px-4 py-3 text-right">ACTIONS</th>
+                  <th>PAYMENT #</th>
+                  <th>VENDOR</th>
+                  <th>DATE</th>
+                  <th>METHOD / REF</th>
+                  <th>PAYMENT ACCOUNT</th>
+                  <th className="text-right">AMOUNT</th>
+                  <th className="text-center">STATUS</th>
+                  <th className="text-right">ACTIONS</th>
                 </>
               )}
               renderMobileCard={(bp, { selected, onToggleSelect, isHighlighted, voided }) => (
@@ -3369,13 +3369,13 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
               }
               renderHeader={() => (
                 <>
-                  <th className="px-4 py-3">CREDIT #</th>
-                  <th className="px-4 py-3">VENDOR</th>
-                  <th className="px-4 py-3">DATE</th>
-                  <th className="px-4 py-3 text-right">TOTAL</th>
-                  <th className="px-4 py-3 text-right">REMAINING</th>
-                  <th className="px-4 py-3 text-center">STATUS</th>
-                  <th className="px-4 py-3 text-right">ACTIONS</th>
+                  <th>CREDIT #</th>
+                  <th>VENDOR</th>
+                  <th>DATE</th>
+                  <th className="text-right">TOTAL</th>
+                  <th className="text-right">REMAINING</th>
+                  <th className="text-center">STATUS</th>
+                  <th className="text-right">ACTIONS</th>
                 </>
               )}
               renderMobileCard={(vc, { selected, onToggleSelect, isHighlighted, voided }) => {
@@ -4160,24 +4160,24 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                         </div>
                       ) : (
                         <div className="overflow-x-auto">
-                          <table className="w-full text-left text-xs">
-                            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                          <table className="data-table data-table-compact">
+                            <thead>
                               <tr>
-                                <th className="px-3 py-2.5 w-10">SN</th>
-                                <th className="px-3 py-2.5">Description</th>
-                                <th className="px-3 py-2.5 text-right">Qty</th>
-                                <th className="px-3 py-2.5 text-right">Unit Cost</th>
-                                <th className="px-3 py-2.5 text-right">Amount</th>
+                                <th className="w-10">SN</th>
+                                <th>Description</th>
+                                <th className="text-right">Qty</th>
+                                <th className="text-right">Unit Cost</th>
+                                <th className="text-right">Amount</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                            <tbody className="font-mono">
                               {detailPo.lines.map((l: any, idx: number) => (
-                                <tr key={l.id ?? idx} className="hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                                  <td className="px-3 py-2.5 text-slate-500">{idx + 1}</td>
-                                  <td className="px-3 py-2.5 font-sans font-semibold text-slate-900 dark:text-white">{l.description || l.itemName || 'Line item'}</td>
-                                  <td className="px-3 py-2.5 text-right tabular-nums">{Number(l.quantity || 0)}</td>
-                                  <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(Number(l.unitCost || 0), currency)}</td>
-                                  <td className="px-3 py-2.5 text-right font-bold tabular-nums">
+                                <tr key={l.id ?? idx}>
+                                  <td className="text-slate-500">{idx + 1}</td>
+                                  <td className="font-sans font-semibold text-slate-900 dark:text-white">{l.description || l.itemName || 'Line item'}</td>
+                                  <td className="text-right tabular-nums">{Number(l.quantity || 0)}</td>
+                                  <td className="text-right tabular-nums">{formatCurrency(Number(l.unitCost || 0), currency)}</td>
+                                  <td className="text-right font-bold tabular-nums">
                                     {formatCurrency(Number(l.lineTotal ?? Number(l.quantity || 0) * Number(l.unitCost || 0)), currency)}
                                   </td>
                                 </tr>

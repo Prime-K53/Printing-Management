@@ -234,46 +234,48 @@ export const JournalEntryDetailsWorkspace: React.FC<JournalEntryDetailsWorkspace
             </div>
             <div className="p-4">
               {activeTab === 'lines' && (
-                <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                  <table className="w-full text-left text-xs">
-                    <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                      <tr>
-                        <th className="px-3">Account</th>
-                        <th className="px-3">Line Description</th>
-                        <th className="px-3 text-right">Debit</th>
-                        <th className="px-3 text-right">Credit</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                      {lines.map((l: any) => (
-                        <tr key={l.id} className="h-9">
-                          <td className="whitespace-nowrap px-3 font-medium text-slate-900 dark:text-white">
-                            <span className="font-mono text-slate-500">{l.accountCode}</span> · {l.accountName}
+                <div className="surface overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="data-table data-table-compact">
+                      <thead>
+                        <tr>
+                          <th>Account</th>
+                          <th>Line Description</th>
+                          <th className="text-right">Debit</th>
+                          <th className="text-right">Credit</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {lines.map((l: any) => (
+                          <tr key={l.id}>
+                            <td className="whitespace-nowrap font-medium text-slate-900 dark:text-white">
+                              <span className="font-mono text-slate-500">{l.accountCode}</span> · {l.accountName}
+                            </td>
+                            <td className="text-slate-600 dark:text-slate-300">{l.description || '—'}</td>
+                            <td className="whitespace-nowrap text-right font-mono tabular-nums text-slate-900 dark:text-white">
+                              {Number(l.debit) > 0 ? fmtMoney(l.debit) : '—'}
+                            </td>
+                            <td className="whitespace-nowrap text-right font-mono tabular-nums text-slate-900 dark:text-white">
+                              {Number(l.credit) > 0 ? fmtMoney(l.credit) : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr>
+                          <td colSpan={2} className="text-right text-slate-600 dark:text-slate-300">
+                            Double-Entry Totals
                           </td>
-                          <td className="px-3 text-slate-600 dark:text-slate-300">{l.description || '—'}</td>
-                          <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums text-slate-900 dark:text-white">
-                            {Number(l.debit) > 0 ? fmtMoney(l.debit) : '—'}
+                          <td className="whitespace-nowrap text-right font-mono tabular-nums">
+                            {fmtMoney(journal.totalDebit)}
                           </td>
-                          <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums text-slate-900 dark:text-white">
-                            {Number(l.credit) > 0 ? fmtMoney(l.credit) : '—'}
+                          <td className="whitespace-nowrap text-right font-mono tabular-nums">
+                            {fmtMoney(journal.totalCredit)}
                           </td>
                         </tr>
-                      ))}
-                    </tbody>
-                    <tfoot className="h-9 border-t border-slate-200 bg-slate-50/80 font-semibold dark:border-white/[0.1] dark:bg-white/[0.04]">
-                      <tr>
-                        <td colSpan={2} className="px-3 text-right text-slate-600 dark:text-slate-300">
-                          Double-Entry Totals
-                        </td>
-                        <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums">
-                          {fmtMoney(journal.totalDebit)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums">
-                          {fmtMoney(journal.totalCredit)}
-                        </td>
-                      </tr>
-                    </tfoot>
-                  </table>
+                      </tfoot>
+                    </table>
+                  </div>
                 </div>
               )}
 

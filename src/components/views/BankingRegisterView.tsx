@@ -509,10 +509,10 @@ function BankRegisterInner({
       ) : (
         <div className="surface overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="data-table w-full text-left text-xs border-collapse">
-              <thead className="bg-slate-50 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-white/[0.08] uppercase tracking-wider font-semibold text-2xs">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <th className="px-3 py-2.5 w-8">
+                  <th className="w-8">
                     <input
                       type="checkbox"
                       aria-label="Select all transactions"
@@ -520,18 +520,18 @@ function BankRegisterInner({
                       onChange={() => (allSelected ? selection.clear() : selection.selectAll(transactions.map((t) => t.id)))}
                     />
                   </th>
-                  <th className="px-3 py-2.5 w-24">Date</th>
-                  <th className="px-3 py-2.5 w-28">Ref / Chk #</th>
-                  <th className="px-3 py-2.5">Payee / Memo</th>
-                  <th className="px-3 py-2.5 w-40">Category / Offset</th>
-                  <th className="px-3 py-2.5 w-16 text-center">Clr</th>
-                  <th className="px-3 py-2.5 w-28 text-right">Payment (-)</th>
-                  <th className="px-3 py-2.5 w-28 text-right">Deposit (+)</th>
-                  <th className="px-3 py-2.5 w-32 text-right">Running Bal</th>
-                  <th className="px-3 py-2.5 w-16 text-right">Actions</th>
+                  <th className="w-24">Date</th>
+                  <th className="w-28">Ref / Chk #</th>
+                  <th>Payee / Memo</th>
+                  <th className="w-40">Category / Offset</th>
+                  <th className="w-16 text-center">Clr</th>
+                  <th className="w-28 text-right">Payment (-)</th>
+                  <th className="w-28 text-right">Deposit (+)</th>
+                  <th className="w-32 text-right">Running Bal</th>
+                  <th className="w-16 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800 font-mono text-xs">
+              <tbody className="font-mono">
                 {transactions.length === 0 ? (
                   <tr>
                     <td colSpan={10} className="px-4 py-10 text-center font-sans text-slate-400">
@@ -553,9 +553,9 @@ function BankRegisterInner({
                           e.preventDefault();
                           setContextMenu({ point: { x: e.clientX, y: e.clientY }, tx, resolved, ctx });
                         }}
-                        className={`cursor-pointer transition-colors hover:bg-blue-50/50 dark:hover:bg-slate-850 ${
+                        className={`cursor-pointer transition-colors ${
                           tx.status === 'voided' ? 'opacity-50 line-through' : ''
-                        } ${isSelected ? 'bg-blue-50 dark:bg-blue-950/40' : ''}`}
+                        } ${isSelected ? 'row-selected' : ''}`}
                       >
                         <td className={`${cellPad} align-top`} onClick={(e) => e.stopPropagation()}>
                           <input
@@ -592,7 +592,7 @@ function BankRegisterInner({
                         <td className={`${cellPad} text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400 align-top`}>
                           {!isDisbursement ? formatCurrency(tx.amount, currency) : ''}
                         </td>
-                        <td className={`${cellPad} text-right font-bold tabular-nums bg-slate-50 dark:bg-slate-850/50 align-top`}>
+                        <td className={`${cellPad} text-right font-bold tabular-nums bg-slate-50/60 dark:bg-white/[0.02] align-top`}>
                           {tx.status === 'posted' ? formatCurrency(tx.runningBalance, currency) : '—'}
                         </td>
                         <td className={`${cellPad} text-right font-sans align-top`} onClick={(e) => e.stopPropagation()}>
@@ -1629,7 +1629,7 @@ export const BankingRegisterView: React.FC = () => {
                 )
               ) : (
               <div className="overflow-x-auto">
-                <table className="data-table w-full text-left text-xs">
+                <table className="data-table">
                   <thead>
                     <tr>
                       <th>Date</th>

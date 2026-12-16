@@ -1024,7 +1024,7 @@ export const NewPurchaseOrderModal: React.FC<NewPurchaseOrderModalProps> = ({
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="data-table min-w-[620px]">
+                <table className="data-table data-table-compact min-w-[620px]">
                   <thead>
                     <tr>
                       <th className="w-11 text-center">SN</th>

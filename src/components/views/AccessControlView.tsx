@@ -313,21 +313,21 @@ export const AccessControlView: React.FC = () => {
                   </span>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 text-left">
+                  <table className="data-table">
+                    <thead>
                       <tr>
-                        <th className="px-4 py-2.5 font-semibold">User</th>
-                        <th className="px-4 py-2.5 font-semibold">Role</th>
-                        <th className="px-4 py-2.5 font-semibold">Status</th>
-                        <th className="px-4 py-2.5 font-semibold text-right">Actions</th>
+                        <th>User</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th className="text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    <tbody>
                       {members.map(m => {
                         const isSelf = m.userId === user?.id;
                         return (
-                          <tr key={m.membershipId} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                            <td className="px-4 py-2.5">
+                          <tr key={m.membershipId}>
+                            <td>
                               <div className="font-semibold text-slate-900 dark:text-white">
                                 {m.displayName} {isSelf && <span className="text-slate-400 font-normal">(you)</span>}
                               </div>
@@ -335,7 +335,7 @@ export const AccessControlView: React.FC = () => {
                                 {m.username} · {m.email}
                               </div>
                             </td>
-                            <td className="px-4 py-2.5">
+                            <td>
                               <select
                                 value={m.role}
                                 onChange={e => handleRoleChange(m.userId, e.target.value as ServerCompanyRole)}
@@ -349,7 +349,7 @@ export const AccessControlView: React.FC = () => {
                                 ))}
                               </select>
                             </td>
-                            <td className="px-4 py-2.5">
+                            <td>
                               <span
                                 className={`text-xs font-semibold ${
                                   !m.userActive
@@ -369,7 +369,7 @@ export const AccessControlView: React.FC = () => {
                                 <div className="text-2xs text-slate-400 font-mono">Exp {m.expiresOn}</div>
                               )}
                             </td>
-                            <td className="px-4 py-2.5 text-right space-x-2 whitespace-nowrap">
+                            <td className="text-right space-x-2 whitespace-nowrap">
                               {m.membershipActive && !m.revokedAt ? (
                                 <button
                                   type="button"
@@ -623,8 +623,8 @@ export const AccessControlView: React.FC = () => {
 
       {/* TAB 3: RBAC PERMISSION MATRIX */}
       {tab === 'matrix' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="surface overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between">
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                 Server-Enforced Role Permission Matrix
@@ -636,14 +636,14 @@ export const AccessControlView: React.FC = () => {
             <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400">
+            <table className="data-table data-table-compact">
+              <thead>
                 <tr>
-                  <th className="px-4 py-2.5 text-left font-semibold">Capability</th>
+                  <th>Capability</th>
                   {ROLE_OPTIONS.map(r => (
                     <th
                       key={r}
-                      className={`px-3 py-2.5 text-center font-semibold ${
+                      className={`text-center ${
                         r === activeCompany?.role ? 'text-brand-800 dark:text-amber-400 underline' : ''
                       }`}
                     >
@@ -652,14 +652,14 @@ export const AccessControlView: React.FC = () => {
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody>
                 {matrixRows.map(row => (
-                  <tr key={row.permission} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="px-4 py-2 font-mono text-2xs text-slate-800 dark:text-slate-200">
+                  <tr key={row.permission}>
+                    <td className="font-mono text-2xs text-slate-800 dark:text-slate-200">
                       {row.permission}
                     </td>
                     {ROLE_OPTIONS.map(r => (
-                      <td key={r} className="px-3 py-2 text-center">
+                      <td key={r} className="text-center">
                         {row.roles[r] ? (
                           <span className="text-emerald-600 dark:text-emerald-400 font-semibold">Allow</span>
                         ) : (
@@ -677,8 +677,8 @@ export const AccessControlView: React.FC = () => {
 
       {/* TAB 4: SECURITY AUDIT TRAIL */}
       {tab === 'audit' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="surface overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between">
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                 Tamper-Evident Security &amp; Access Audit Log
@@ -695,39 +695,39 @@ export const AccessControlView: React.FC = () => {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 text-left">
+              <table className="data-table">
+                <thead>
                   <tr>
-                    <th className="px-4 py-2.5 font-semibold">Timestamp</th>
-                    <th className="px-4 py-2.5 font-semibold">Actor</th>
-                    <th className="px-4 py-2.5 font-semibold">Action</th>
-                    <th className="px-4 py-2.5 font-semibold">Target</th>
-                    <th className="px-4 py-2.5 font-semibold">SHA-256 Digest</th>
+                    <th>Timestamp</th>
+                    <th>Actor</th>
+                    <th>Action</th>
+                    <th>Target</th>
+                    <th>SHA-256 Digest</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                <tbody>
                   {auditLogs.map(log => (
-                    <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="px-4 py-2 font-mono tabular-nums text-2xs text-slate-500">
+                    <tr key={log.id}>
+                      <td className="font-mono tabular-nums text-2xs text-slate-500">
                         {new Date(log.occurredAt).toLocaleString()}
                       </td>
-                      <td className="px-4 py-2 font-medium text-slate-900 dark:text-white">
+                      <td className="font-medium text-slate-900 dark:text-white">
                         {log.actorUsername || 'system'}
                       </td>
-                      <td className="px-4 py-2 font-mono text-2xs font-semibold text-slate-800 dark:text-slate-200">
+                      <td className="font-mono text-2xs font-semibold text-slate-800 dark:text-slate-200">
                         {log.action}
                       </td>
-                      <td className="px-4 py-2 font-mono text-2xs text-slate-500">
+                      <td className="font-mono text-2xs text-slate-500">
                         {log.tableName}#{log.recordId}
                       </td>
-                      <td className="px-4 py-2 font-mono text-2xs text-slate-400">
+                      <td className="font-mono text-2xs text-slate-400">
                         {log.sha256Hash.slice(0, 16)}…
                       </td>
                     </tr>
                   ))}
                   {auditLogs.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                      <td colSpan={5} className="py-6 text-center text-slate-500">
                         No audit events logged yet in this company.
                       </td>
                     </tr>

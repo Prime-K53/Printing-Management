@@ -30,8 +30,8 @@ export function useCustomerBranches(customerId: string | number | null | undefin
         if (cancelled) return;
         const active = (res?.branches || []).filter(b => b.isActive !== false);
         setBranches(active);
-        const billingDefault = active.find(b => b.isBillingDefault);
-        setBranchId(billingDefault ? String(billingDefault.id) : '');
+        // Head Office (main account) is always the default billing account on new transactions.
+        setBranchId('');
       })
       .catch(() => {
         if (cancelled) return;
@@ -144,7 +144,6 @@ export const CustomerBranchSelect: React.FC<CustomerBranchSelectProps> = ({
           <option key={branch.id} value={String(branch.id)}>
             {branch.branchName}
             {branch.branchCode ? ` (${branch.branchCode})` : ''}
-            {branch.isBillingDefault ? ' — Billing default' : ''}
             {branch.address ? ` · ${branch.address}` : ''}
           </option>
         ))}

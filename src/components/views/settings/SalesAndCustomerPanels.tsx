@@ -518,33 +518,35 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
               </Button>
             </form>
           )}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-2xs uppercase text-slate-500 dark:border-white/10 dark:text-slate-400">
-                  <th className="py-2 pr-3 font-semibold">Code</th>
-                  <th className="py-2 pr-3 font-semibold">Name</th>
-                  <th className="py-2 pr-3 font-semibold">Jurisdiction</th>
-                  <th className="py-2 pr-3 font-semibold">Rate</th>
-                  <th className="py-2 font-semibold">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-                {taxCodes.map(tc => (
-                  <tr key={tc.id}>
-                    <td className="py-2 pr-3 font-mono font-semibold">{tc.code}</td>
-                    <td className="py-2 pr-3">{tc.name}</td>
-                    <td className="py-2 pr-3 text-slate-500">{tc.jurisdiction || 'General'}</td>
-                    <td className="py-2 pr-3 font-mono tabular-nums">{tc.rate}%</td>
-                    <td className="py-2">
-                      <StatusBadge tone={tc.is_active ? 'success' : 'neutral'}>
-                        {tc.is_active ? 'Active' : 'Inactive'}
-                      </StatusBadge>
-                    </td>
+          <div className="surface overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="data-table data-table-compact">
+                <thead>
+                  <tr>
+                    <th>Code</th>
+                    <th>Name</th>
+                    <th>Jurisdiction</th>
+                    <th>Rate</th>
+                    <th>Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {taxCodes.map(tc => (
+                    <tr key={tc.id}>
+                      <td className="font-mono font-semibold">{tc.code}</td>
+                      <td>{tc.name}</td>
+                      <td className="text-slate-500">{tc.jurisdiction || 'General'}</td>
+                      <td className="font-mono tabular-nums">{tc.rate}%</td>
+                      <td>
+                        <StatusBadge tone={tc.is_active ? 'success' : 'neutral'}>
+                          {tc.is_active ? 'Active' : 'Inactive'}
+                        </StatusBadge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </SectionCard>
       </div>

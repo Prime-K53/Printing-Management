@@ -230,4 +230,24 @@ describe('CustomersView customer rename flow', () => {
       expect(screen.queryByRole('tooltip')).toBeNull();
     });
   });
+
+  it('navigates to customer-statement module with the customer pre-loaded when clicking Customer Statement', async () => {
+    render(<CustomersView />);
+
+    const customerCells = await screen.findAllByText('Customer A');
+    fireEvent.click(customerCells[0]);
+
+    const stmtBtn = await screen.findByRole('button', { name: /Customer Statement/i });
+    fireEvent.click(stmtBtn);
+
+    expect(mocks.setCurrentView).toHaveBeenCalledWith('customer-statement');
+    const { consumePendingCustomerStatementTarget } = await import('../../services/recordNavigation');
+    expect(consumePendingCustomerStatementTarget()).toEqual(
+      expect.objectContaining({
+        customerId: 42,
+        statementType: 'individual',
+        branchId: null,
+      })
+    );
+  });
 });

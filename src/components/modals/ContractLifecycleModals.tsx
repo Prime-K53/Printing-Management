@@ -1274,50 +1274,52 @@ export const ReconciliationView: React.FC<{ onClose: () => void }> = ({ onClose 
                 </div>
               )
             ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-2xs">
-                <thead className="text-ink-3 uppercase">
-                  <tr>
-                    <th className="py-1 pr-3">Customer</th>
-                    <th className="py-1 px-2 text-right">Contracts</th>
-                    <th className="py-1 px-2 text-right">Value</th>
-                    <th className="py-1 px-2 text-right">Consumed</th>
-                    <th className="py-1 px-2 text-right">Reserved</th>
-                    <th className="py-1 px-2 text-center">Done/Total</th>
-                    <th className="py-1 px-2 text-right">Docs</th>
-                    <th className="py-1 pl-2 text-right">Issues</th>
-                  </tr>
-                </thead>
-                <tbody className="font-mono">
-                  {rows.map(r => (
-                    <tr key={r.customerId} className="border-t border-hairline">
-                      <td className="py-1 pr-3 font-sans">{nameFor(r.customerId)}</td>
-                      <td className="py-1 px-2 text-right">{r.contractCount}</td>
-                      <td className="py-1 px-2 text-right">{formatCurrency(r.totalValue, '')}</td>
-                      <td className="py-1 px-2 text-right">{formatCurrency(r.consumed, '')}</td>
-                      <td className="py-1 px-2 text-right">{formatCurrency(r.reserved, '')}</td>
-                      <td className="py-1 px-2 text-center">
-                        {r.completedAssessments}/{r.totalAssessments}
-                      </td>
-                      <td className="py-1 px-2 text-right">{r.missingDocuments || '—'}</td>
-                      <td className="py-1 pl-2 text-right">
-                        {r.discrepancies > 0 ? (
-                          <span className="font-bold text-warning">{r.discrepancies}</span>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  {rows.length === 0 && (
+            <div className="surface overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="data-table data-table-compact">
+                  <thead>
                     <tr>
-                      <td colSpan={8} className="py-2 text-center text-ink-3">
-                        No contracts to reconcile.
-                      </td>
+                      <th>Customer</th>
+                      <th className="text-right">Contracts</th>
+                      <th className="text-right">Value</th>
+                      <th className="text-right">Consumed</th>
+                      <th className="text-right">Reserved</th>
+                      <th className="text-center">Done/Total</th>
+                      <th className="text-right">Docs</th>
+                      <th className="text-right">Issues</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="font-mono">
+                    {rows.map(r => (
+                      <tr key={r.customerId}>
+                        <td className="font-sans">{nameFor(r.customerId)}</td>
+                        <td className="text-right">{r.contractCount}</td>
+                        <td className="text-right">{formatCurrency(r.totalValue, '')}</td>
+                        <td className="text-right">{formatCurrency(r.consumed, '')}</td>
+                        <td className="text-right">{formatCurrency(r.reserved, '')}</td>
+                        <td className="text-center">
+                          {r.completedAssessments}/{r.totalAssessments}
+                        </td>
+                        <td className="text-right">{r.missingDocuments || '—'}</td>
+                        <td className="text-right">
+                          {r.discrepancies > 0 ? (
+                            <span className="font-bold text-warning">{r.discrepancies}</span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {rows.length === 0 && (
+                      <tr>
+                        <td colSpan={8} className="py-4 text-center font-sans text-ink-3">
+                          No contracts to reconcile.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
             )}
           </>

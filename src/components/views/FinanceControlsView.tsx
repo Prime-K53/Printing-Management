@@ -713,36 +713,38 @@ export const FinanceControlsView: React.FC = () => {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-xs">
-              <thead className="text-slate-500 dark:text-slate-400">
-                <tr>
-                  <th className="px-2 py-2">Action</th>
-                  <th className="px-2 py-2">Threshold</th>
-                  <th className="px-2 py-2">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {policies.map(p => (
-                  <tr key={p.id} className="border-t border-slate-100 dark:border-slate-800">
-                    <td className="px-2 py-2 font-medium capitalize text-slate-700 dark:text-slate-200">
-                      {p.action_type.replace(/_/g, ' ')}
-                    </td>
-                    <td className="px-2 py-2 font-mono tabular-nums text-slate-700 dark:text-slate-200">
-                      {Number(p.threshold_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </td>
-                    <td className="px-2 py-2">
-                      <StatusBadge status={p.is_enabled ? 'approved' : 'disabled'} />
-                    </td>
-                  </tr>
-                ))}
-                {policies.length === 0 && (
+          <div className="surface overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="data-table data-table-compact">
+                <thead>
                   <tr>
-                    <td className="px-2 py-3 text-slate-500" colSpan={3}>No approval policies loaded.</td>
+                    <th>Action</th>
+                    <th>Threshold</th>
+                    <th>Status</th>
                   </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {policies.map(p => (
+                    <tr key={p.id}>
+                      <td className="font-medium capitalize text-slate-700 dark:text-slate-200">
+                        {p.action_type.replace(/_/g, ' ')}
+                      </td>
+                      <td className="numeric-cell font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                        {Number(p.threshold_amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </td>
+                      <td>
+                        <StatusBadge status={p.is_enabled ? 'approved' : 'disabled'} />
+                      </td>
+                    </tr>
+                  ))}
+                  {policies.length === 0 && (
+                    <tr>
+                      <td className="text-slate-500" colSpan={3}>No approval policies loaded.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
@@ -846,68 +848,72 @@ export const FinanceControlsView: React.FC = () => {
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-left text-xs">
-              <thead className="text-slate-500 dark:text-slate-400">
-                <tr>
-                  <th className="px-2 py-2">#</th>
-                  <th className="px-2 py-2">Action</th>
-                  <th className="px-2 py-2">Amount</th>
-                  <th className="px-2 py-2">Requested by</th>
-                  <th className="px-2 py-2">Status</th>
-                  <th className="px-2 py-2">Date</th>
-                  <th className="px-2 py-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {approvals.map(r => (
-                  <tr key={r.id} className="border-t border-slate-100 dark:border-slate-800">
-                    <td className="px-2 py-2">{r.id}</td>
-                    <td className="px-2 py-2 capitalize">{r.action_type.replace(/_/g, ' ')}</td>
-                      <td className="px-2 py-2 font-semibold">{Number(r.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                    <td className="px-2 py-2">{r.requested_by_name || r.requested_by}</td>
-                    <td className="px-2 py-2"><StatusBadge status={r.status} /></td>
-                    <td className="px-2 py-2">{r.business_date}</td>
-                    <td className="px-2 py-2 text-right">
-                      {r.status === 'pending' && (
-                        <div className="flex justify-end gap-1">
-                          {canDecideApprovals && (
-                            <>
-                              <button
-                                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-2xs font-semibold text-white"
-                                onClick={() => void decide(r, 'approve')}
-                              >
-                                <CheckCircle2 size={12} /> Approve
-                              </button>
-                              <button
-                                className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-1 text-2xs font-semibold text-white"
-                                onClick={() => void decide(r, 'reject')}
-                              >
-                                <XCircle size={12} /> Reject
-                              </button>
-                            </>
-                          )}
-                          {canReadApprovals && (
-                            <button
-                              className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-2xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
-                              onClick={() => void cancelApproval(r)}
-                              title="Cancel this approval request"
-                            >
-                              <Ban size={12} /> Cancel
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                {approvals.length === 0 && (
+          <div className="surface overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="data-table data-table-compact">
+                <thead>
                   <tr>
-                    <td className="px-2 py-4 text-slate-500" colSpan={7}>No approval requests in this status.</td>
+                    <th>#</th>
+                    <th>Action</th>
+                    <th className="text-right">Amount</th>
+                    <th>Requested by</th>
+                    <th>Status</th>
+                    <th>Date</th>
+                    <th />
                   </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {approvals.map(r => (
+                    <tr key={r.id}>
+                      <td className="font-mono tabular-nums">{r.id}</td>
+                      <td className="capitalize">{r.action_type.replace(/_/g, ' ')}</td>
+                      <td className="text-right font-mono tabular-nums font-semibold">
+                        {Number(r.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </td>
+                      <td>{r.requested_by_name || r.requested_by}</td>
+                      <td><StatusBadge status={r.status} /></td>
+                      <td className="font-mono tabular-nums">{r.business_date}</td>
+                      <td className="text-right">
+                        {r.status === 'pending' && (
+                          <div className="flex justify-end gap-1">
+                            {canDecideApprovals && (
+                              <>
+                                <button
+                                  className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-2xs font-semibold text-white"
+                                  onClick={() => void decide(r, 'approve')}
+                                >
+                                  <CheckCircle2 size={12} /> Approve
+                                </button>
+                                <button
+                                  className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-1 text-2xs font-semibold text-white"
+                                  onClick={() => void decide(r, 'reject')}
+                                >
+                                  <XCircle size={12} /> Reject
+                                </button>
+                              </>
+                            )}
+                            {canReadApprovals && (
+                              <button
+                                className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-2xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                                onClick={() => void cancelApproval(r)}
+                                title="Cancel this approval request"
+                              >
+                                <Ban size={12} /> Cancel
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {approvals.length === 0 && (
+                    <tr>
+                      <td className="text-slate-500" colSpan={7}>No approval requests in this status.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
@@ -1171,30 +1177,32 @@ export const FinanceControlsView: React.FC = () => {
               </div>
             )}
             {Array.isArray(report.lines) && report.lines.length > 0 && (
-              <div className="mb-3 overflow-x-auto">
-                <table className="min-w-full text-left text-2xs">
-                  <thead className="text-slate-500 dark:text-slate-400">
-                    <tr>
-                      <th className="px-2 py-1">Account</th>
-                      <th className="px-2 py-1">Code</th>
-                      <th className="px-2 py-1 text-right">COGS</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.lines.map((line: any, i: number) => (
-                      <tr key={i} className="border-t border-slate-100 dark:border-slate-800">
-                        <td className="px-2 py-1 font-medium text-slate-800 dark:text-slate-100">
-                          {line.accountName}
-                          {line.isSpoilage5100 ? ' (spoilage)' : ''}
-                        </td>
-                        <td className="px-2 py-1 font-mono tabular-nums">{line.accountCode ?? ''}</td>
-                        <td className="px-2 py-1 text-right font-mono tabular-nums">
-                          {formatCurrency(Number(line.cogs), currency)}
-                        </td>
+              <div className="mb-3 surface overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="data-table data-table-compact">
+                    <thead>
+                      <tr>
+                        <th>Account</th>
+                        <th>Code</th>
+                        <th className="text-right">COGS</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {report.lines.map((line: any, i: number) => (
+                        <tr key={i}>
+                          <td className="font-medium text-slate-800 dark:text-slate-100">
+                            {line.accountName}
+                            {line.isSpoilage5100 ? ' (spoilage)' : ''}
+                          </td>
+                          <td className="font-mono tabular-nums">{line.accountCode ?? ''}</td>
+                          <td className="text-right font-mono tabular-nums">
+                            {formatCurrency(Number(line.cogs), currency)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
             {rows.length > 0 ? (
@@ -1221,25 +1229,27 @@ export const FinanceControlsView: React.FC = () => {
                     ))}
                   </div>
                 ) : (
-                  <div className="max-h-[520px] overflow-auto">
-                    <table className="min-w-full text-left text-2xs">
-                      <thead className="sticky top-0 bg-white text-slate-500 dark:bg-slate-900 dark:text-slate-400">
-                        <tr>
-                          {columns.map(c => <th key={c.key} className="px-2 py-1">{c.label}</th>)}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rows.map((row, i) => (
-                          <tr key={i} className="border-t border-slate-100 dark:border-slate-800">
-                            {columns.map(c => (
-                              <td key={c.key} className="px-2 py-1">
-                                {renderReportDrill(c.key, row, formatReportValue(c, row[c.key]))}
-                              </td>
-                            ))}
+                  <div className="surface overflow-hidden">
+                    <div className="max-h-[520px] overflow-auto">
+                      <table className="data-table data-table-compact">
+                        <thead className="sticky top-0 z-10">
+                          <tr>
+                            {columns.map(c => <th key={c.key}>{c.label}</th>)}
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {rows.map((row, i) => (
+                            <tr key={i}>
+                              {columns.map(c => (
+                                <td key={c.key}>
+                                  {renderReportDrill(c.key, row, formatReportValue(c, row[c.key]))}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </>
@@ -1687,137 +1697,139 @@ export const FinanceControlsView: React.FC = () => {
             )}
           </div>
         ) : (
-          <div className="overflow-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                  <th className="py-2 px-2">Claim #</th>
-                  <th className="px-2">Date</th>
-                  <th className="px-2">Claimant</th>
-                  <th className="px-2">Category &amp; Account</th>
-                  <th className="px-2">Description</th>
-                  <th className="px-2">Status</th>
-                  <th className="px-2 text-right">Amount</th>
-                  <th className="px-2 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredClaims.length === 0 ? (
+          <div className="surface overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="data-table data-table-compact">
+                <thead>
                   <tr>
-                    <td colSpan={8} className="py-6 text-center text-slate-400">
-                      {expenseClaims.length === 0
-                        ? 'No expense claims submitted yet. Create a new claim to get started.'
-                        : 'No expense claims match your current filter.'}
-                    </td>
+                    <th>Claim #</th>
+                    <th>Date</th>
+                    <th>Claimant</th>
+                    <th>Category &amp; Account</th>
+                    <th>Description</th>
+                    <th>Status</th>
+                    <th className="text-right">Amount</th>
+                    <th className="text-right">Actions</th>
                   </tr>
-                ) : (
-                  filteredClaims.map((c: any) => {
-                    const claimNo = c.claimNumber || c.claim_number || `#${c.id}`;
-                    const claimant = c.claimantName || c.claimant_name || '-';
-                    const dateVal = String(c.claimDate || c.claim_date || '').slice(0, 10) || '—';
-                    const amt = Number(c.amount ?? c.total_amount ?? c.totalAmount ?? 0);
-                    const expAccountLabel = c.expenseAccountCode
-                      ? `${c.expenseAccountCode} · ${c.expenseAccountName}`
-                      : c.expenseAccountName || 'Unassigned';
-                    return (
-                      <tr
-                        key={c.id}
-                        onClick={() => void openExpenseWorkspace(Number(c.id))}
-                        className="cursor-pointer border-t border-slate-100 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-white/[0.04]"
-                      >
-                        <td className="py-2.5 px-2 font-mono font-semibold text-blue-700 hover:underline dark:text-blue-400 whitespace-nowrap">
-                          {claimNo}
-                        </td>
-                        <td className="px-2 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {dateVal}
-                        </td>
-                        <td className="px-2 font-medium text-slate-900 dark:text-slate-100">{claimant}</td>
-                        <td className="px-2">
-                          <div className="capitalize text-slate-800 dark:text-slate-200">{c.category || 'general'}</div>
-                          <div className="text-2xs text-slate-500 dark:text-slate-400">{expAccountLabel}</div>
-                        </td>
-                        <td className="px-2 max-w-[220px] truncate text-slate-600 dark:text-slate-300" title={c.description || ''}>
-                          {c.description || '—'}
-                        </td>
-                        <td className="px-2"><StatusBadge status={c.status || 'draft'} /></td>
-                        <td className="px-2 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
-                          {formatCurrency(amt, c.currencyCode || currency)}
-                        </td>
-                        <td className="px-2 text-right space-x-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                          {c.status === 'draft' && canWriteExpenses && (
-                            <button
-                              type="button"
-                              className="text-2xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
-                              onClick={() =>
-                                void run(async () => {
-                                  await commercialApi.submitExpenseClaim(Number(c.id));
-                                  setExpenseClaims(await commercialApi.listExpenseClaims());
-                                  setNotice(`Claim ${claimNo} submitted`);
-                                })
-                              }
-                            >
-                              Submit
-                            </button>
-                          )}
-                          {c.status === 'submitted' && canWriteExpenses && (
-                            <>
+                </thead>
+                <tbody>
+                  {filteredClaims.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-6 text-center text-slate-400">
+                        {expenseClaims.length === 0
+                          ? 'No expense claims submitted yet. Create a new claim to get started.'
+                          : 'No expense claims match your current filter.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredClaims.map((c: any) => {
+                      const claimNo = c.claimNumber || c.claim_number || `#${c.id}`;
+                      const claimant = c.claimantName || c.claimant_name || '-';
+                      const dateVal = String(c.claimDate || c.claim_date || '').slice(0, 10) || '—';
+                      const amt = Number(c.amount ?? c.total_amount ?? c.totalAmount ?? 0);
+                      const expAccountLabel = c.expenseAccountCode
+                        ? `${c.expenseAccountCode} · ${c.expenseAccountName}`
+                        : c.expenseAccountName || 'Unassigned';
+                      return (
+                        <tr
+                          key={c.id}
+                          onClick={() => void openExpenseWorkspace(Number(c.id))}
+                          className="cursor-pointer"
+                        >
+                          <td className="font-mono font-semibold text-blue-700 hover:underline dark:text-blue-400 whitespace-nowrap">
+                            {claimNo}
+                          </td>
+                          <td className="font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            {dateVal}
+                          </td>
+                          <td className="font-medium text-slate-900 dark:text-slate-100">{claimant}</td>
+                          <td>
+                            <div className="capitalize text-slate-800 dark:text-slate-200">{c.category || 'general'}</div>
+                            <div className="text-2xs text-slate-500 dark:text-slate-400">{expAccountLabel}</div>
+                          </td>
+                          <td className="max-w-[220px] truncate text-slate-600 dark:text-slate-300" title={c.description || ''}>
+                            {c.description || '—'}
+                          </td>
+                          <td><StatusBadge status={c.status || 'draft'} /></td>
+                          <td className="text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                            {formatCurrency(amt, c.currencyCode || currency)}
+                          </td>
+                          <td className="text-right space-x-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            {c.status === 'draft' && canWriteExpenses && (
                               <button
                                 type="button"
-                                className="text-2xs font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
+                                className="text-2xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
                                 onClick={() =>
                                   void run(async () => {
-                                    const acctId = c.expenseAccountId || expenseAccounts[0]?.id;
-                                    await commercialApi.approveExpenseClaim(
-                                      Number(c.id),
-                                      acctId ? { expenseAccountId: Number(acctId) } : {}
-                                    );
+                                    await commercialApi.submitExpenseClaim(Number(c.id));
                                     setExpenseClaims(await commercialApi.listExpenseClaims());
-                                    setNotice(`Claim ${claimNo} approved`);
+                                    setNotice(`Claim ${claimNo} submitted`);
                                   })
                                 }
                               >
-                                Approve
+                                Submit
                               </button>
+                            )}
+                            {c.status === 'submitted' && canWriteExpenses && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="text-2xs font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
+                                  onClick={() =>
+                                    void run(async () => {
+                                      const acctId = c.expenseAccountId || expenseAccounts[0]?.id;
+                                      await commercialApi.approveExpenseClaim(
+                                        Number(c.id),
+                                        acctId ? { expenseAccountId: Number(acctId) } : {}
+                                      );
+                                      setExpenseClaims(await commercialApi.listExpenseClaims());
+                                      setNotice(`Claim ${claimNo} approved`);
+                                    })
+                                  }
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  className="text-2xs font-semibold text-rose-600 hover:underline dark:text-rose-400"
+                                  onClick={() =>
+                                    void run(async () => {
+                                      const reason = await appDialog.prompt({
+                                        title: `Reject Claim ${claimNo}`,
+                                        message: 'Provide a reason for rejecting this expense claim.',
+                                        label: 'Rejection reason',
+                                        defaultValue: 'Rejected',
+                                        required: true,
+                                        destructive: true,
+                                      });
+                                      if (!reason) return;
+                                      await commercialApi.rejectExpenseClaim(Number(c.id), reason);
+                                      setExpenseClaims(await commercialApi.listExpenseClaims());
+                                      setNotice(`Claim ${claimNo} rejected`);
+                                    })
+                                  }
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                            {c.status === 'approved' && canReimburseExpenses && (
                               <button
                                 type="button"
-                                className="text-2xs font-semibold text-rose-600 hover:underline dark:text-rose-400"
-                                onClick={() =>
-                                  void run(async () => {
-                                    const reason = await appDialog.prompt({
-                                      title: `Reject Claim ${claimNo}`,
-                                      message: 'Provide a reason for rejecting this expense claim.',
-                                      label: 'Rejection reason',
-                                      defaultValue: 'Rejected',
-                                      required: true,
-                                      destructive: true,
-                                    });
-                                    if (!reason) return;
-                                    await commercialApi.rejectExpenseClaim(Number(c.id), reason);
-                                    setExpenseClaims(await commercialApi.listExpenseClaims());
-                                    setNotice(`Claim ${claimNo} rejected`);
-                                  })
-                                }
+                                className="text-2xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                                onClick={() => openReimburseModal(c)}
                               >
-                                Reject
+                                Reimburse
                               </button>
-                            </>
-                          )}
-                          {c.status === 'approved' && canReimburseExpenses && (
-                            <button
-                              type="button"
-                              className="text-2xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
-                              onClick={() => openReimburseModal(c)}
-                            >
-                              Reimburse
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
@@ -1849,21 +1861,37 @@ export const FinanceControlsView: React.FC = () => {
           )}
         </div>
       ) : (
-        <div className="overflow-auto max-h-[420px]">
-          <table className="w-full text-xs">
-            <thead><tr className="text-left text-slate-500"><th className="py-1">Time</th><th>Type</th><th>Entity</th><th>Actor</th><th>Note</th></tr></thead>
-            <tbody>
-              {controlEvents.length === 0 ? <tr><td colSpan={5} className="py-4 text-center text-slate-400">No control events.</td></tr> : controlEvents.map((e: any) => (
-                <tr key={e.id} className="border-t border-slate-100 dark:border-slate-800">
-                  <td className="py-1 font-mono text-2xs">{String(e.created_at || e.createdAt || '').slice(0, 19).replace('T', ' ')}</td>
-                  <td>{e.event_type || e.eventType}</td>
-                  <td>{e.entity_type || e.entityType} #{e.entity_id || e.entityId || '-'}</td>
-                  <td>{e.actor_username || e.actorUsername || '-'}</td>
-                  <td className="text-slate-500">{e.note || e.reason || '-'}</td>
+        <div className="surface overflow-hidden">
+          <div className="overflow-auto max-h-[420px]">
+            <table className="data-table data-table-compact">
+              <thead className="sticky top-0 z-10">
+                <tr>
+                  <th>Time</th>
+                  <th>Type</th>
+                  <th>Entity</th>
+                  <th>Actor</th>
+                  <th>Note</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {controlEvents.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-4 text-center text-slate-400">No control events.</td>
+                  </tr>
+                ) : (
+                  controlEvents.map((e: any) => (
+                    <tr key={e.id}>
+                      <td className="font-mono text-2xs whitespace-nowrap">{String(e.created_at || e.createdAt || '').slice(0, 19).replace('T', ' ')}</td>
+                      <td>{e.event_type || e.eventType}</td>
+                      <td className="font-mono">{e.entity_type || e.entityType} #{e.entity_id || e.entityId || '-'}</td>
+                      <td>{e.actor_username || e.actorUsername || '-'}</td>
+                      <td className="text-slate-500">{e.note || e.reason || '-'}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

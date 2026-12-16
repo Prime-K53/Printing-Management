@@ -672,20 +672,20 @@ export const QuotesView: React.FC = () => {
           </>
       ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+            <table className="data-table">
+              <thead>
               <tr>
-                <th className="px-3 py-3 w-8"><input type="checkbox" checked={visibleQuotes.length > 0 && visibleQuotes.every(q => selectedIds[q.id])} onChange={e => { const on = e.target.checked; setSelectedIds(prev => { const n = { ...prev }; visibleQuotes.forEach(q => { n[q.id] = on; }); return n; }); }} /></th>
+                <th className="w-8"><input type="checkbox" checked={visibleQuotes.length > 0 && visibleQuotes.every(q => selectedIds[q.id])} onChange={e => { const on = e.target.checked; setSelectedIds(prev => { const n = { ...prev }; visibleQuotes.forEach(q => { n[q.id] = on; }); return n; }); }} /></th>
                 {([['quote_number', 'Number'], ['date', 'Date'], ['customer', 'Customer'], ['total', 'Total'], ['status', 'Status']]).map(([k, label]) => (
-                  <th key={k} className={k === 'total' ? 'px-4 py-3 text-right cursor-pointer select-none' : 'px-4 py-3 text-left cursor-pointer select-none'} onClick={() => { if (sortKey === k) setSortDir(d => d === 'asc' ? 'desc' : 'asc'); else { setSortKey(k as any); setSortDir(k === 'total' || k === 'date' ? 'desc' : 'asc'); } }}>
+                  <th key={k} className={k === 'total' ? 'text-right cursor-pointer' : 'text-left cursor-pointer'} onClick={() => { if (sortKey === k) setSortDir(d => d === 'asc' ? 'desc' : 'asc'); else { setSortKey(k as any); setSortDir(k === 'total' || k === 'date' ? 'desc' : 'asc'); } }}>
                     {label}{sortKey === k ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
                   </th>
                 ))}
-                <th className="hidden min-[900px]:table-cell px-4 py-3 text-left">Mix</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="hidden min-[900px]:table-cell text-left">Mix</th>
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+            <tbody>
               {visibleQuotes.map(q => {
                 const isHighlighted = highlightedQuoteId === q.id;
                 return (
@@ -693,7 +693,7 @@ export const QuotesView: React.FC = () => {
                   key={q.id}
                   data-record-id={`quote-${q.id}`}
                   data-highlighted={isHighlighted ? 'true' : undefined}
-                  className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50 ${
+                  className={`cursor-pointer ${
                     isHighlighted
                       ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80'
                       : ''
@@ -705,8 +705,8 @@ export const QuotesView: React.FC = () => {
                   onDoubleClick={e => e.stopPropagation()}
                   data-testid={`quote-row-${q.id}`}
                 >
-                  <td className="px-3 py-3 align-top" onClick={e => e.stopPropagation()}><input type="checkbox" checked={!!selectedIds[q.id]} onChange={e => setSelectedIds(p => ({ ...p, [q.id]: e.target.checked }))} /></td>
-                  <td className="px-4 py-3">
+                  <td className="align-top" onClick={e => e.stopPropagation()}><input type="checkbox" checked={!!selectedIds[q.id]} onChange={e => setSelectedIds(p => ({ ...p, [q.id]: e.target.checked }))} /></td>
+                  <td>
                     <RecordNumberLink
                       number={q.quote_number}
                       title={`Open quotation ${q.quote_number}`}
@@ -716,12 +716,12 @@ export const QuotesView: React.FC = () => {
                       }}
                     />
                   </td>
-                  <td className="px-4 py-3 text-slate-500">{q.created_at ? String(q.created_at).slice(0, 10) : (q.valid_until || '—')}</td>
-                  <td className="px-4 py-3">{q.customer_name || '—'}</td>
-                  <td className="px-4 py-3 text-right tabular-nums font-mono">{formatCurrency(Number(q.total), currency)}</td>
-                  <td className="px-4 py-3"><span className={`rounded-full px-2 py-0.5 text-2xs font-bold capitalize ${STATUS_TONE[q.status] || ''}`}>{statusLabel(q.status)}</span></td>
-                  <td className="hidden min-[900px]:table-cell px-4 py-3 text-2xs text-slate-500">{[q.has_stock ? 'stock' : null, q.has_custom_print ? 'custom' : null, q.has_deposit ? 'deposit' : null].filter(Boolean).join(', ') || '—'}</td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="text-slate-500">{q.created_at ? String(q.created_at).slice(0, 10) : (q.valid_until || '—')}</td>
+                  <td>{q.customer_name || '—'}</td>
+                  <td className="text-right tabular-nums font-mono">{formatCurrency(Number(q.total), currency)}</td>
+                  <td><span className={`rounded-full px-2 py-0.5 text-2xs font-bold capitalize ${STATUS_TONE[q.status] || ''}`}>{statusLabel(q.status)}</span></td>
+                  <td className="hidden min-[900px]:table-cell text-2xs text-slate-500">{[q.has_stock ? 'stock' : null, q.has_custom_print ? 'custom' : null, q.has_deposit ? 'deposit' : null].filter(Boolean).join(', ') || '—'}</td>
+                  <td className="text-right">
                     <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
                       <button type="button" onClick={() => void openQuote(q.id)} className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-2xs font-semibold">View</button>
                       {canWrite && q.status === 'draft' && <button type="button" disabled={rowBusyId === q.id} onClick={() => setSendTarget(q)} className="px-2 py-1 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-2xs font-semibold">Send</button>}

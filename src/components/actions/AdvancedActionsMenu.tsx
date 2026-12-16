@@ -41,7 +41,9 @@ export function AdvancedActionsMenu<TRecord = unknown>({
   contextPoint = null,
   onContextClose,
   hideTrigger = false,
-  triggerVariant = 'bordered',
+  // Borderless by default: table action triggers sit on dense rows, so the
+  // ⋯ button is a ghost affordance (hover/open tint only, no box border).
+  triggerVariant = 'ghost',
 }: AdvancedActionsMenuViewProps<TRecord>) {
   const { companyProfile, triggerShortcutNotice } = useAccounting();
   const isDark = companyProfile.theme === 'dark';
@@ -418,8 +420,8 @@ export function AdvancedActionsMenu<TRecord = unknown>({
                   ? 'bg-slate-700/80 text-white'
                   : 'bg-slate-100 text-slate-900'
                 : isDark
-                ? 'border border-transparent text-slate-400 hover:bg-white/10 hover:text-white'
-                : 'border border-transparent text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                ? 'text-slate-400 hover:bg-white/10 hover:text-white'
+                : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
               : open
               ? isDark
                 ? 'border bg-slate-700 border-slate-500 text-white'

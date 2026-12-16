@@ -1177,55 +1177,57 @@ export const ReportsView: React.FC = () => {
               <div className="py-8 text-center text-slate-400">No posted ledger lines in selected period.</div>
             ) : (
               glReport.accounts.map(sec => (
-                <div key={sec.accountId} className="border border-slate-300 rounded-lg overflow-hidden">
-                  <div className="bg-slate-100 px-3 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-300">
-                    <span className="font-bold text-slate-900">
+                <div key={sec.accountId} className="surface overflow-hidden">
+                  <div className="bg-slate-100 dark:bg-white/[0.03] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/10">
+                    <span className="font-bold text-slate-900 dark:text-slate-100">
                       {sec.accountCode ? `${sec.accountCode} - ` : ''}
                       {sec.accountPath}
                     </span>
-                    <span className="font-mono text-2xs text-slate-600 tabular-nums">
+                    <span className="font-mono text-2xs text-slate-600 dark:text-slate-300 tabular-nums">
                       Opening: {formatCurrency(sec.openingBalanceNum, currency)} · Closing:{' '}
                       <strong>{formatCurrency(sec.closingBalanceNum, currency)}</strong>
                     </span>
                   </div>
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-2xs uppercase text-slate-500 border-b border-slate-200">
-                      <tr>
-                        <th className="p-2">DATE</th>
-                        <th className="p-2">ENTRY #</th>
-                        <th className="p-2">DESCRIPTION</th>
-                        <th className="p-2 text-right">DEBIT</th>
-                        <th className="p-2 text-right">CREDIT</th>
-                        <th className="p-2 text-right">RUNNING BAL</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 font-mono">
-                      {sec.entries.map(e => (
-                        <tr key={e.lineId} className={e.voided ? 'opacity-60' : ''}>
-                          <td className="p-2 whitespace-nowrap">{e.txnDate}</td>
-                          <td className="p-2 whitespace-nowrap">
-                            <RecordNumberLink
-                              number={e.entryNumber}
-                              onClick={() => {
-                                openJournalRecord({ recordNumber: e.entryNumber });
-                                setCurrentView('accounts');
-                              }}
-                            />
-                          </td>
-                          <td className="p-2 font-sans text-slate-800">{e.description}</td>
-                          <td className="p-2 text-right tabular-nums">
-                            {e.debitNum > 0 ? formatCurrency(e.debitNum, currency) : '—'}
-                          </td>
-                          <td className="p-2 text-right tabular-nums">
-                            {e.creditNum > 0 ? formatCurrency(e.creditNum, currency) : '—'}
-                          </td>
-                          <td className="p-2 text-right font-bold tabular-nums">
-                            {formatCurrency(e.runningBalanceNum, currency)}
-                          </td>
+                  <div className="overflow-x-auto">
+                    <table className="data-table data-table-compact">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Entry #</th>
+                          <th>Description</th>
+                          <th className="text-right">Debit</th>
+                          <th className="text-right">Credit</th>
+                          <th className="text-right">Running Bal</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {sec.entries.map(e => (
+                          <tr key={e.lineId} className={e.voided ? 'opacity-60' : ''}>
+                            <td className="font-mono tabular-nums whitespace-nowrap">{e.txnDate}</td>
+                            <td className="font-mono whitespace-nowrap">
+                              <RecordNumberLink
+                                number={e.entryNumber}
+                                onClick={() => {
+                                  openJournalRecord({ recordNumber: e.entryNumber });
+                                  setCurrentView('accounts');
+                                }}
+                              />
+                            </td>
+                            <td className="text-slate-800 dark:text-slate-200">{e.description}</td>
+                            <td className="text-right font-mono tabular-nums">
+                              {e.debitNum > 0 ? formatCurrency(e.debitNum, currency) : '—'}
+                            </td>
+                            <td className="text-right font-mono tabular-nums">
+                              {e.creditNum > 0 ? formatCurrency(e.creditNum, currency) : '—'}
+                            </td>
+                            <td className="text-right font-mono font-bold tabular-nums">
+                              {formatCurrency(e.runningBalanceNum, currency)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               ))
             )}
@@ -1679,12 +1681,35 @@ export const ReportsView: React.FC = () => {
                   }}
                 >Create Snapshot</button>
               </div>
-              <div className="max-h-40 overflow-auto text-2xs">
-                <table className="w-full"><thead><tr className="text-slate-500"><th className="text-left py-1">When</th><th className="text-left">Report</th><th className="text-left">Format</th><th className="text-left">Hash</th></tr></thead>
-                  <tbody>{exportSnapshots.length === 0 ? <tr><td colSpan={4} className="py-2 text-slate-400">No snapshots.</td></tr> : exportSnapshots.slice(0,20).map((s:any)=>(
-                    <tr key={s.id} className="border-t border-slate-200"><td className="py-1 font-mono">{String(s.created_at||s.createdAt||'').slice(0,19).replace('T',' ')}</td><td>{s.report_key||s.reportKey}</td><td>{s.format}</td><td className="font-mono text-slate-500">{String(s.snapshot_hash||s.snapshotHash||'').slice(0,16)}…</td></tr>
-                  ))}</tbody>
-                </table>
+              <div className="surface overflow-hidden">
+                <div className="max-h-40 overflow-auto">
+                  <table className="data-table data-table-compact">
+                    <thead className="sticky top-0 z-10">
+                      <tr>
+                        <th>When</th>
+                        <th>Report</th>
+                        <th>Format</th>
+                        <th>Hash</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {exportSnapshots.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="text-center text-slate-400">No snapshots.</td>
+                        </tr>
+                      ) : (
+                        exportSnapshots.slice(0, 20).map((s: any) => (
+                          <tr key={s.id}>
+                            <td className="font-mono text-2xs whitespace-nowrap">{String(s.created_at || s.createdAt || '').slice(0, 19).replace('T', ' ')}</td>
+                            <td>{s.report_key || s.reportKey}</td>
+                            <td>{s.format}</td>
+                            <td className="font-mono text-slate-500">{String(s.snapshot_hash || s.snapshotHash || '').slice(0, 16)}…</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
 

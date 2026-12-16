@@ -169,13 +169,13 @@ export const ExamGroupWorkflowModal: React.FC<{ groupId: number; onClose: () => 
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-body">
+                    <table className="data-table">
                       <thead>
-                        <tr className="border-b border-slate-100 text-2xs uppercase tracking-wider text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
-                          <th className="px-4 py-2.5 text-left font-semibold">Class / Subject</th>
-                          <th className="px-4 py-2.5 text-right font-semibold">Qty</th>
-                          <th className="px-4 py-2.5 text-right font-semibold">Cost</th>
-                          <th className="px-4 py-2.5 text-left font-semibold">Status</th>
+                        <tr>
+                          <th className="text-left">Class / Subject</th>
+                          <th className="text-right">Qty</th>
+                          <th className="text-right">Cost</th>
+                          <th className="text-left">Status</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -185,19 +185,19 @@ export const ExamGroupWorkflowModal: React.FC<{ groupId: number; onClose: () => 
                               <td className="px-4 py-2 font-semibold text-slate-800 dark:text-slate-100" colSpan={2}>
                                 {cls.className} · {cls.learnersCount} learners
                               </td>
-                              <td className="px-4 py-2 text-right font-mono font-semibold text-slate-700 dark:text-slate-200">
+                              <td className="text-right font-mono font-semibold text-slate-700 dark:text-slate-200">
                                 {formatCurrency(cls.learnersCount * cls.pricePerLearner, currency)}
                               </td>
-                              <td className="px-4 py-2" />
+                              <td />
                             </tr>
                             {cls.subjects.map((s: any) => (
                               <tr key={s.paperId} className="border-t border-slate-100 dark:border-white/[0.06]">
-                                <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{s.subjectName}</td>
-                                <td className="px-4 py-2 text-right font-mono text-slate-600 dark:text-slate-300">{s.copies}</td>
-                                <td className="px-4 py-2 text-right font-mono text-slate-600 dark:text-slate-300">
+                                <td className="text-slate-600 dark:text-slate-300">{s.subjectName}</td>
+                                <td className="text-right font-mono text-slate-600 dark:text-slate-300">{s.copies}</td>
+                                <td className="text-right font-mono text-slate-600 dark:text-slate-300">
                                   {formatCurrency(s.materialCost, currency)}
                                 </td>
-                                <td className="px-4 py-2 text-2xs text-slate-500 dark:text-slate-400">{s.status}</td>
+                                <td className="text-2xs text-slate-500 dark:text-slate-400">{s.status}</td>
                               </tr>
                             ))}
                           </React.Fragment>

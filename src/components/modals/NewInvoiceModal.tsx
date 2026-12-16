@@ -1014,7 +1014,7 @@ export const NewInvoiceModal: React.FC<{
       beforeClose={beforeClose}
       size="4xl"
       titleId="invoice-modal-title"
-      className="min-[600px]:!max-w-[1040px]"
+      className="create-invoice-modal min-[600px]:!max-w-[1040px]"
     >
       <ModalHeader
         title={isQuoteMode ? 'New Quotation' : isReceiptDefault ? 'Create Sales Receipt' : 'Create Invoice'}
@@ -1419,7 +1419,7 @@ export const NewInvoiceModal: React.FC<{
               </div>
             ) : (
             <div className="overflow-x-auto">
-            <table className="data-table min-w-[620px]">
+            <table className="data-table data-table-compact min-w-[620px]">
               <thead>
                 <tr>
                   <th className="w-11 text-center">SN</th>

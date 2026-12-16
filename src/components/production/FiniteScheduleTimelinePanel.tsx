@@ -532,25 +532,25 @@ export const FiniteScheduleTimelinePanel: React.FC<FiniteScheduleTimelinePanelPr
           </div>
         ) : (
           <DataTableShell>
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="data-table">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-2xs font-bold uppercase tracking-wider text-slate-500 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-slate-400">
-                  <th className="px-4 py-2.5">Job</th>
-                  <th className="px-4 py-2.5">Priority</th>
-                  <th className="px-4 py-2.5 text-right">Impressions</th>
-                  <th className="px-4 py-2.5 text-right">Est. Duration</th>
-                  <th className="px-4 py-2.5">Due Date</th>
-                  <th className="px-4 py-2.5">Projected ETA</th>
-                  <th className="px-4 py-2.5">Risk</th>
-                  <th className="px-4 py-2.5 text-right">Action</th>
+                <tr>
+                  <th>Job</th>
+                  <th>Priority</th>
+                  <th className="text-right">Impressions</th>
+                  <th className="text-right">Est. Duration</th>
+                  <th>Due Date</th>
+                  <th>Projected ETA</th>
+                  <th>Risk</th>
+                  <th className="text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-white/[0.06]">
+              <tbody>
                 {filteredUnscheduled.map((job: JobDelayForecast) => {
                   const risk = delayRiskMeta(job.delayRisk);
                   return (
-                    <tr key={job.jobId} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
-                      <td className="px-4 py-2.5">
+                    <tr key={job.jobId}>
+                      <td>
                         <div className="font-mono text-2xs font-semibold text-slate-500 dark:text-slate-400">
                           {job.jobNumber}
                         </div>
@@ -561,29 +561,29 @@ export const FiniteScheduleTimelinePanel: React.FC<FiniteScheduleTimelinePanelPr
                           {job.customerName || '—'} · {job.printSide || 'simplex'}
                         </div>
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td>
                         <StatusBadge tone={priorityTone(job.priorityLevel)}>
                           {job.priorityLevel}
                         </StatusBadge>
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                      <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
                         {job.impressions.toLocaleString()}
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                      <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
                         {formatMinutesAsHours(job.estimatedTotalMinutes)}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                      <td className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
                         {formatUtcDateShort(job.dueDate)}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+                      <td className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
                         {formatUtcDateTime(job.estimatedCompletionAt)}
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td>
                         <StatusBadge tone={risk.tone} showIcon>
                           {risk.label}
                         </StatusBadge>
                       </td>
-                      <td className="px-4 py-2.5 text-right">
+                      <td className="text-right">
                         <Button
                           variant="secondary"
                           size="sm"

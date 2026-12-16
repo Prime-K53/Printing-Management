@@ -1206,7 +1206,7 @@ export const PosModal: React.FC = () => {
                     </div>
                   ) : (
                     <div className="surface overflow-x-auto">
-                      <table className="data-table min-w-[540px]">
+                      <table className="data-table data-table-compact min-w-[540px]">
                         <thead>
                           <tr>
                             <th className="w-10 text-center">SN</th>

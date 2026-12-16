@@ -310,30 +310,30 @@ export const MachineCalendarsPanel: React.FC<MachineCalendarsPanelProps> = ({
           </div>
         ) : (
           <DataTableShell>
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="data-table data-table-compact">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-2xs font-bold uppercase tracking-wider text-slate-500 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-slate-400">
-                  <th className="px-4 py-2.5">Day</th>
-                  <th className="px-4 py-2.5">Working</th>
-                  <th className="px-4 py-2.5">Shift Name</th>
-                  <th className="px-4 py-2.5">Start (UTC)</th>
-                  <th className="px-4 py-2.5">End (UTC)</th>
-                  <th className="px-4 py-2.5 text-right">Efficiency %</th>
-                  <th className="px-4 py-2.5 text-right">Effective Hrs</th>
+                <tr>
+                  <th>Day</th>
+                  <th>Working</th>
+                  <th>Shift Name</th>
+                  <th>Start (UTC)</th>
+                  <th>End (UTC)</th>
+                  <th className="text-right">Efficiency %</th>
+                  <th className="text-right">Effective Hrs</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-white/[0.06]">
+              <tbody>
                 {draftShifts.map(row => {
                   const rawHours = row.isWorkingDay
                     ? Math.max(0, (row.endMinute - row.startMinute) / 60)
                     : 0;
                   const effHours = rawHours * (Math.max(1, row.efficiencyPct) / 100);
                   return (
-                    <tr key={row.dayOfWeek} className="hover:bg-slate-50/60 dark:hover:bg-white/[0.015]">
-                      <td className="px-4 py-2 font-semibold text-slate-900 dark:text-white">
+                    <tr key={row.dayOfWeek}>
+                      <td className="font-semibold text-slate-900 dark:text-white">
                         {DAY_NAMES[row.dayOfWeek]}
                       </td>
-                      <td className="px-4 py-2">
+                      <td>
                         <input
                           type="checkbox"
                           aria-label={`${DAY_NAMES[row.dayOfWeek]} working day`}
@@ -342,7 +342,7 @@ export const MachineCalendarsPanel: React.FC<MachineCalendarsPanelProps> = ({
                           className="h-4 w-4 rounded border-slate-300 text-brand-600"
                         />
                       </td>
-                      <td className="px-4 py-2">
+                      <td>
                         <Input
                           value={row.shiftName}
                           onChange={e => updateShiftRow(row.dayOfWeek, { shiftName: e.target.value })}
@@ -350,7 +350,7 @@ export const MachineCalendarsPanel: React.FC<MachineCalendarsPanelProps> = ({
                           className="max-w-[160px]"
                         />
                       </td>
-                      <td className="px-4 py-2">
+                      <td>
                         <Input
                           type="time"
                           mono
@@ -364,7 +364,7 @@ export const MachineCalendarsPanel: React.FC<MachineCalendarsPanelProps> = ({
                           className="w-28"
                         />
                       </td>
-                      <td className="px-4 py-2">
+                      <td>
                         <Input
                           type="time"
                           mono
@@ -378,7 +378,7 @@ export const MachineCalendarsPanel: React.FC<MachineCalendarsPanelProps> = ({
                           className="w-28"
                         />
                       </td>
-                      <td className="px-4 py-2 text-right">
+                      <td className="text-right">
                         <Input
                           type="number"
                           min={10}
@@ -394,7 +394,7 @@ export const MachineCalendarsPanel: React.FC<MachineCalendarsPanelProps> = ({
                           className="ml-auto w-20 text-right"
                         />
                       </td>
-                      <td className="px-4 py-2 text-right font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                      <td className="text-right font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-200">
                         {row.isWorkingDay ? `${effHours.toFixed(1)}h` : 'Off'}
                       </td>
                     </tr>
@@ -507,34 +507,34 @@ export const MachineCalendarsPanel: React.FC<MachineCalendarsPanelProps> = ({
             </div>
           ) : (
             <DataTableShell>
-              <table className="w-full border-collapse text-left text-xs">
+              <table className="data-table data-table-compact">
                 <thead>
-                  <tr className="border-b border-slate-200 text-2xs font-bold uppercase tracking-wider text-slate-500 dark:border-white/[0.08] dark:text-slate-400">
-                    <th className="py-2 pr-3">Machine</th>
-                    <th className="py-2 pr-3">Type</th>
-                    <th className="py-2 pr-3">Title</th>
-                    <th className="py-2 pr-3">Window (UTC)</th>
-                    <th className="py-2 text-right">Remove</th>
+                  <tr>
+                    <th>Machine</th>
+                    <th>Type</th>
+                    <th>Title</th>
+                    <th>Window (UTC)</th>
+                    <th className="text-right">Remove</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-white/[0.06]">
+                <tbody>
                   {overview.exceptions.map(ex => (
                     <tr key={ex.id}>
-                      <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">
+                      <td className="text-slate-700 dark:text-slate-200">
                         {ex.machineName ? `${ex.machineCode} · ${ex.machineName}` : 'All Machines'}
                       </td>
-                      <td className="py-2 pr-3">
+                      <td>
                         <StatusBadge
                           tone={ex.exceptionType === 'overtime_shift' ? 'success' : 'warning'}
                         >
                           {ex.exceptionType.replace(/_/g, ' ')}
                         </StatusBadge>
                       </td>
-                      <td className="py-2 pr-3 font-medium text-slate-900 dark:text-white">{ex.title}</td>
-                      <td className="py-2 pr-3 font-mono text-2xs tabular-nums text-slate-600 dark:text-slate-300">
+                      <td className="font-medium text-slate-900 dark:text-white">{ex.title}</td>
+                      <td className="font-mono text-2xs tabular-nums text-slate-600 dark:text-slate-300">
                         {formatUtcDateTime(ex.startAt)} → {formatUtcDateTime(ex.endAt)}
                       </td>
-                      <td className="py-2 text-right">
+                      <td className="text-right">
                         <Button
                           variant="ghost"
                           size="sm"
@@ -640,34 +640,34 @@ export const MachineCalendarsPanel: React.FC<MachineCalendarsPanelProps> = ({
             </div>
           ) : (
             <DataTableShell>
-              <table className="w-full border-collapse text-left text-xs">
+              <table className="data-table data-table-compact">
                 <thead>
-                  <tr className="border-b border-slate-200 text-2xs font-bold uppercase tracking-wider text-slate-500 dark:border-white/[0.08] dark:text-slate-400">
-                    <th className="py-2 pr-3">Machine</th>
-                    <th className="py-2 pr-3">Code</th>
-                    <th className="py-2 pr-3">Reason</th>
-                    <th className="py-2 pr-3">Started</th>
-                    <th className="py-2 pr-3">Ended</th>
-                    <th className="py-2 text-right">Duration</th>
+                  <tr>
+                    <th>Machine</th>
+                    <th>Code</th>
+                    <th>Reason</th>
+                    <th>Started</th>
+                    <th>Ended</th>
+                    <th className="text-right">Duration</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-white/[0.06]">
+                <tbody>
                   {overview.downtimeEvents.map(dt => (
                     <tr key={dt.id}>
-                      <td className="py-2 pr-3 font-medium text-slate-900 dark:text-white">
+                      <td className="font-medium text-slate-900 dark:text-white">
                         {dt.machineCode} · {dt.machineName}
                       </td>
-                      <td className="py-2 pr-3">
+                      <td>
                         <StatusBadge tone="neutral">{dt.reasonCode}</StatusBadge>
                       </td>
-                      <td className="py-2 pr-3 text-slate-700 dark:text-slate-200">{dt.reason}</td>
-                      <td className="py-2 pr-3 font-mono text-2xs tabular-nums text-slate-600 dark:text-slate-300">
+                      <td className="text-slate-700 dark:text-slate-200">{dt.reason}</td>
+                      <td className="font-mono text-2xs tabular-nums text-slate-600 dark:text-slate-300">
                         {formatUtcDateTime(dt.startedAt)}
                       </td>
-                      <td className="py-2 pr-3 font-mono text-2xs tabular-nums text-slate-600 dark:text-slate-300">
+                      <td className="font-mono text-2xs tabular-nums text-slate-600 dark:text-slate-300">
                         {formatUtcDateTime(dt.endedAt)}
                       </td>
-                      <td className="py-2 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                      <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
                         {dt.downtimeMinutes != null ? `${Math.round(dt.downtimeMinutes)}m` : 'Ongoing'}
                       </td>
                     </tr>

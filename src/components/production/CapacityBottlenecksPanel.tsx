@@ -104,22 +104,22 @@ export const CapacityBottlenecksPanel: React.FC<CapacityBottlenecksPanelProps> =
           </div>
         ) : (
           <DataTableShell>
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="data-table">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-2xs font-bold uppercase tracking-wider text-slate-500 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-slate-400">
-                  <th className="px-4 py-2.5">Machine</th>
-                  <th className="px-4 py-2.5 text-right">Speed</th>
-                  <th className="px-4 py-2.5 text-right">Shift Hrs</th>
-                  <th className="px-4 py-2.5 text-right">Blocked</th>
-                  <th className="px-4 py-2.5 text-right">Net Avail</th>
-                  <th className="px-4 py-2.5 text-right">Scheduled</th>
-                  <th className="px-4 py-2.5 text-right">Backlog</th>
-                  <th className="px-4 py-2.5 text-right">Utilisation</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Bottleneck Findings & Action</th>
+                <tr>
+                  <th>Machine</th>
+                  <th className="text-right">Speed</th>
+                  <th className="text-right">Shift Hrs</th>
+                  <th className="text-right">Blocked</th>
+                  <th className="text-right">Net Avail</th>
+                  <th className="text-right">Scheduled</th>
+                  <th className="text-right">Backlog</th>
+                  <th className="text-right">Utilisation</th>
+                  <th>Status</th>
+                  <th>Bottleneck Findings & Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-white/[0.06]">
+              <tbody>
                 {overview.machines.map(m => {
                   const statusTone =
                     m.bottleneckSeverity === 'critical'
@@ -135,40 +135,40 @@ export const CapacityBottlenecksPanel: React.FC<CapacityBottlenecksPanelProps> =
                       : 'Healthy';
 
                   return (
-                    <tr key={m.machineId} className="align-top hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
-                      <td className="px-4 py-3">
+                    <tr key={m.machineId}>
+                      <td>
                         <div className="font-semibold text-slate-900 dark:text-white">{m.name}</div>
                         <div className="font-mono text-2xs text-slate-500 dark:text-slate-400">
                           {m.machineCode} · {m.machineType.replace(/_/g, ' ')} · {m.status}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                      <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
                         {m.effectiveSpeedPpm} ppm
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                      <td className="text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
                         {m.shiftGrossHours.toFixed(1)}h
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-amber-700 dark:text-amber-300">
+                      <td className="text-right font-mono tabular-nums text-amber-700 dark:text-amber-300">
                         {m.blockedDowntimeHours.toFixed(1)}h
                       </td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-100">
+                      <td className="text-right font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-100">
                         {m.netAvailableHours.toFixed(1)}h
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                      <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
                         {m.scheduledHours.toFixed(1)}h
                       </td>
-                      <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                      <td className="text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
                         {m.backlogUnscheduledHours.toFixed(1)}h
                       </td>
-                      <td className="px-4 py-3 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                      <td className="text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                         {m.utilisationPct}%
                       </td>
-                      <td className="px-4 py-3">
+                      <td>
                         <StatusBadge tone={statusTone} showIcon>
                           {statusLabel}
                         </StatusBadge>
                       </td>
-                      <td className="max-w-xs px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
+                      <td className="max-w-xs text-xs text-slate-600 dark:text-slate-300">
                         {m.bottleneckReasons.length > 0 ? (
                           <div className="space-y-1">
                             {m.bottleneckReasons.map((r, idx) => (
@@ -253,27 +253,27 @@ export const CapacityBottlenecksPanel: React.FC<CapacityBottlenecksPanelProps> =
           </div>
         ) : (
           <DataTableShell>
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="data-table">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-2xs font-bold uppercase tracking-wider text-slate-500 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-slate-400">
-                  <th className="px-4 py-2.5">Job</th>
-                  <th className="px-4 py-2.5">Priority</th>
-                  <th className="px-4 py-2.5">Machine</th>
-                  <th className="px-4 py-2.5 text-right">Work Time</th>
-                  <th className="px-4 py-2.5">Due Date</th>
-                  <th className="px-4 py-2.5">Estimated Completion</th>
-                  <th className="px-4 py-2.5 text-right">Variance</th>
-                  <th className="px-4 py-2.5">Delay Risk</th>
-                  <th className="px-4 py-2.5 text-right">Action</th>
+                <tr>
+                  <th>Job</th>
+                  <th>Priority</th>
+                  <th>Machine</th>
+                  <th className="text-right">Work Time</th>
+                  <th>Due Date</th>
+                  <th>Estimated Completion</th>
+                  <th className="text-right">Variance</th>
+                  <th>Delay Risk</th>
+                  <th className="text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-white/[0.06]">
+              <tbody>
                 {overview.jobForecasts.map(job => {
                   const risk = delayRiskMeta(job.delayRisk);
                   const slot = job.slotId ? slotById.get(job.slotId) : undefined;
                   return (
-                    <tr key={job.jobId} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
-                      <td className="px-4 py-2.5">
+                    <tr key={job.jobId}>
+                      <td>
                         <div className="font-mono text-2xs font-semibold text-slate-500 dark:text-slate-400">
                           {job.jobNumber}
                         </div>
@@ -284,12 +284,12 @@ export const CapacityBottlenecksPanel: React.FC<CapacityBottlenecksPanelProps> =
                           {job.customerName || '—'} · {job.isScheduled ? 'Scheduled' : 'Simulated queue'}
                         </div>
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td>
                         <StatusBadge tone={priorityTone(job.priorityLevel)}>
                           {job.priorityLevel}
                         </StatusBadge>
                       </td>
-                      <td className="px-4 py-2.5 text-slate-700 dark:text-slate-200">
+                      <td className="text-slate-700 dark:text-slate-200">
                         {job.assignedMachineName ? (
                           <div>
                             <div className="font-medium">{job.assignedMachineName}</div>
@@ -299,10 +299,10 @@ export const CapacityBottlenecksPanel: React.FC<CapacityBottlenecksPanelProps> =
                           <span className="text-slate-400">Unassigned</span>
                         )}
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                      <td className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
                         {formatMinutesAsHours(job.estimatedTotalMinutes)}
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td>
                         <div className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
                           {formatUtcDateShort(job.dueDate)}
                         </div>
@@ -310,10 +310,10 @@ export const CapacityBottlenecksPanel: React.FC<CapacityBottlenecksPanelProps> =
                           <div className="text-2xs text-slate-400">Contract milestone</div>
                         )}
                       </td>
-                      <td className="px-4 py-2.5 font-mono tabular-nums text-slate-800 dark:text-slate-100">
+                      <td className="font-mono tabular-nums text-slate-800 dark:text-slate-100">
                         {formatUtcDateTime(job.estimatedCompletionAt)}
                       </td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                      <td className="text-right font-mono tabular-nums">
                         {job.varianceHours == null ? (
                           <span className="text-slate-400">—</span>
                         ) : job.varianceHours > 0 ? (
@@ -326,12 +326,12 @@ export const CapacityBottlenecksPanel: React.FC<CapacityBottlenecksPanelProps> =
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td>
                         <StatusBadge tone={risk.tone} showIcon>
                           {risk.label}
                         </StatusBadge>
                       </td>
-                      <td className="px-4 py-2.5 text-right">
+                      <td className="text-right">
                         <Button
                           variant="secondary"
                           size="sm"

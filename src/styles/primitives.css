@@ -252,64 +252,130 @@ textarea.app-input {
   background: var(--brand);
 }
 
-/* ---- Data tables --------------------------------------------------------- */
-.data-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  text-align: left;
-  font-size: 12.5px;
-}
+/* ---- Data tables (unified with Examination Batch table design) ----------- */
+@layer components {
+  .data-table {
+    width: 100%;
+    min-width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+  }
 
-.data-table thead {
-  background: var(--surface-subtle);
-}
+  .data-table thead {
+    background: #f1f5f9;
+    color: #64748b;
+    font-size: 11px;
+    line-height: 1.4;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
 
-.data-table th {
-  height: 32px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text-3);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  user-select: none;
-}
+  .dark .data-table thead {
+    background: rgba(255, 255, 255, 0.02);
+    color: #94a3b8;
+  }
 
-.data-table tbody {
-  background: var(--surface);
-}
+  .data-table th {
+    padding: 8px 12px;
+    border-bottom: 1px solid rgba(226, 232, 240, 0.85);
+    color: inherit;
+    font-weight: 600;
+    white-space: nowrap;
+    vertical-align: middle;
+    user-select: none;
+  }
 
-.data-table td {
-  height: 36px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text);
-  vertical-align: middle;
-}
+  .dark .data-table th {
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+  }
 
-.data-table tbody tr:last-child td {
-  border-bottom: 0;
-}
+  .data-table tbody {
+    background: transparent;
+  }
 
-.data-table tbody tr {
-  transition: background-color 120ms ease;
-}
+  .data-table td {
+    padding: 9px 12px;
+    border-bottom: 1px solid #f1f5f9;
+    color: var(--text);
+    vertical-align: top;
+  }
 
-.data-table tbody tr:hover {
-  background: var(--brand-tint);
-}
+  .dark .data-table td {
+    border-bottom-color: rgba(255, 255, 255, 0.06);
+  }
 
-.data-table tbody tr[data-selected='true'] {
-  background: var(--brand-tint);
-}
+  .data-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
 
-.numeric-cell,
-.data-table .numeric-cell {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
+  .data-table tbody tr {
+    transition: background-color 120ms ease;
+  }
+
+  .data-table tbody tr:hover {
+    background: rgba(235, 245, 255, 0.6);
+  }
+
+  .dark .data-table tbody tr:hover {
+    background: rgba(255, 255, 255, 0.03);
+  }
+
+  .data-table tbody tr[data-selected='true'] {
+    background: var(--brand-tint);
+  }
+
+  .data-table tfoot td,
+  .data-table tfoot th {
+    padding: 8px 12px;
+    border-top: 1px solid rgba(226, 232, 240, 0.85);
+    background: #f8fafc;
+    color: var(--text);
+    font-weight: 600;
+    vertical-align: middle;
+  }
+
+  .dark .data-table tfoot td,
+  .dark .data-table tfoot th {
+    border-top-color: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  .numeric-cell,
+  .data-table .numeric-cell {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .data-table th.text-right,
+  .data-table td.text-right {
+    text-align: right;
+  }
+
+  .data-table td.text-right {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .data-table th.text-center,
+  .data-table td.text-center {
+    text-align: center;
+  }
+
+  .data-table.data-table-compact th {
+    padding: 7px 10px;
+  }
+
+  .data-table.data-table-compact td {
+    padding: 7px 10px;
+    vertical-align: middle;
+  }
+
+  .data-table.data-table-compact tfoot td,
+  .data-table.data-table-compact tfoot th {
+    padding: 7px 10px;
+  }
 }
 
 /* ---- Badges -------------------------------------------------------------- */

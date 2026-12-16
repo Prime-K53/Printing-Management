@@ -640,99 +640,101 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
                 ))}
               </div>
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                <table className="w-full text-left text-xs">
-                  <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                    <tr>
-                      <th className="px-3">Item / Description</th>
-                      <th className="px-3">Fulfilment</th>
-                      <th className="px-3 text-right">Ordered</th>
-                      <th className="px-3 text-right">Reserved</th>
-                      <th className="px-3 text-right">In Prod</th>
-                      <th className="px-3 text-right">Delivered</th>
-                      <th className="px-3 text-right">Invoiced</th>
-                      <th className="px-3 text-right">Rate</th>
-                      {permissions.canReadCosts && <th className="px-3 text-right">Unit Cost</th>}
-                      <th className="px-3 text-right">Amount</th>
-                      <th className="px-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                    {lines.map((l: any) => (
-                      <tr key={l.id} className="min-h-9 hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
-                        <td className="px-3 py-2">
-                          <div className="font-medium text-slate-900 dark:text-white">
-                            {l.itemId ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  openInventoryRecord({ recordId: l.itemId, recordNumber: l.itemSku });
-                                  setCurrentView('inventory');
-                                }}
-                                className="text-left font-semibold text-blue-700 hover:underline dark:text-blue-400"
-                              >
-                                {l.itemSku ? `${l.itemSku} · ` : ''}
-                                {l.description}
-                              </button>
-                            ) : (
-                              l.description
-                            )}
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-slate-500 dark:text-slate-400">
-                            {l.itemType && <span>{humanizeStatus(l.itemType)}</span>}
-                            {l.paperSpec && (
-                              <span>
-                                · Paper: {l.paperSpec.size || l.paperSpec.code}
-                                {l.paperSpec.gsm ? ` ${l.paperSpec.gsm}gsm` : ''}
-                                {l.paperSpec.finish ? ` ${l.paperSpec.finish}` : ''}
-                              </span>
-                            )}
-                            {l.bomComponentCount > 0 && (
-                              <span>· BOM: {l.bomComponentCount} components</span>
-                            )}
-                            {l.availableStock != null && (
-                              <span>· Avail stock: {fmtQty(l.availableStock)} {l.unit}</span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="whitespace-nowrap px-3 text-[11px] text-slate-600 dark:text-slate-300">
-                          {humanizeStatus(l.fulfillmentType)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums">
-                          {fmtQty(l.quantity)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                          {fmtQty(l.qtyReserved)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                          {fmtQty(l.qtyInProduction)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums">
-                          {fmtQty(l.qtyDelivered)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums">
-                          {fmtQty(l.qtyInvoiced)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums">
-                          {fmtMoney(l.rate)}
-                        </td>
-                        {permissions.canReadCosts && (
-                          <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums text-slate-500">
-                            {l.unitCost != null ? fmtMoney(l.unitCost) : '—'}
-                          </td>
-                        )}
-                        <td className="whitespace-nowrap px-3 text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                          {fmtMoney(l.amount)}
-                        </td>
-                        <td className="whitespace-nowrap px-3">
-                          <StatusBadge tone={docStatusTone(l.status)}>
-                            {humanizeStatus(l.status)}
-                          </StatusBadge>
-                        </td>
+              <div className="surface overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="data-table data-table-compact">
+                    <thead>
+                      <tr>
+                        <th>Item / Description</th>
+                        <th>Fulfilment</th>
+                        <th className="text-right">Ordered</th>
+                        <th className="text-right">Reserved</th>
+                        <th className="text-right">In Prod</th>
+                        <th className="text-right">Delivered</th>
+                        <th className="text-right">Invoiced</th>
+                        <th className="text-right">Rate</th>
+                        {permissions.canReadCosts && <th className="text-right">Unit Cost</th>}
+                        <th className="text-right">Amount</th>
+                        <th>Status</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {lines.map((l: any) => (
+                        <tr key={l.id}>
+                          <td>
+                            <div className="font-medium text-slate-900 dark:text-white">
+                              {l.itemId ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    openInventoryRecord({ recordId: l.itemId, recordNumber: l.itemSku });
+                                    setCurrentView('inventory');
+                                  }}
+                                  className="text-left font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                                >
+                                  {l.itemSku ? `${l.itemSku} · ` : ''}
+                                  {l.description}
+                                </button>
+                              ) : (
+                                l.description
+                              )}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-slate-500 dark:text-slate-400">
+                              {l.itemType && <span>{humanizeStatus(l.itemType)}</span>}
+                              {l.paperSpec && (
+                                <span>
+                                  · Paper: {l.paperSpec.size || l.paperSpec.code}
+                                  {l.paperSpec.gsm ? ` ${l.paperSpec.gsm}gsm` : ''}
+                                  {l.paperSpec.finish ? ` ${l.paperSpec.finish}` : ''}
+                                </span>
+                              )}
+                              {l.bomComponentCount > 0 && (
+                                <span>· BOM: {l.bomComponentCount} components</span>
+                              )}
+                              {l.availableStock != null && (
+                                <span>· Avail stock: {fmtQty(l.availableStock)} {l.unit}</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap text-[11px] text-slate-600 dark:text-slate-300">
+                            {humanizeStatus(l.fulfillmentType)}
+                          </td>
+                          <td className="whitespace-nowrap text-right font-mono tabular-nums">
+                            {fmtQty(l.quantity)}
+                          </td>
+                          <td className="whitespace-nowrap text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                            {fmtQty(l.qtyReserved)}
+                          </td>
+                          <td className="whitespace-nowrap text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                            {fmtQty(l.qtyInProduction)}
+                          </td>
+                          <td className="whitespace-nowrap text-right font-mono tabular-nums">
+                            {fmtQty(l.qtyDelivered)}
+                          </td>
+                          <td className="whitespace-nowrap text-right font-mono tabular-nums">
+                            {fmtQty(l.qtyInvoiced)}
+                          </td>
+                          <td className="whitespace-nowrap text-right font-mono tabular-nums">
+                            {fmtMoney(l.rate)}
+                          </td>
+                          {permissions.canReadCosts && (
+                            <td className="whitespace-nowrap text-right font-mono tabular-nums text-slate-500">
+                              {l.unitCost != null ? fmtMoney(l.unitCost) : '—'}
+                            </td>
+                          )}
+                          <td className="whitespace-nowrap text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                            {fmtMoney(l.amount)}
+                          </td>
+                          <td className="whitespace-nowrap">
+                            <StatusBadge tone={docStatusTone(l.status)}>
+                              {humanizeStatus(l.status)}
+                            </StatusBadge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )
           )}
@@ -752,47 +754,49 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
                     description="Printed or BOM-based line items generate production work orders once confirmed."
                   />
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                        <tr>
-                          <th className="px-3">Work Order</th>
-                          <th className="px-3">Printing Job</th>
-                          <th className="px-3">Due Date</th>
-                          <th className="px-3 text-right">Ordered</th>
-                          <th className="px-3 text-right">Completed</th>
-                          <th className="px-3 text-right">Delivered</th>
-                          <th className="px-3">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {workOrders.map((wo: any) => (
-                          <tr key={wo.id} className="h-9">
-                            <td className="px-3 font-mono font-semibold text-slate-900 dark:text-white">
-                              {wo.workOrderNumber}
-                            </td>
-                            <td className="px-3 font-mono text-slate-600 dark:text-slate-300">
-                              {wo.printingJobNumber || '—'}
-                            </td>
-                            <td className="px-3">{fmtDate(wo.dueDate)}</td>
-                            <td className="px-3 text-right font-mono tabular-nums">
-                              {fmtQty(wo.quantityOrdered)}
-                            </td>
-                            <td className="px-3 text-right font-mono tabular-nums">
-                              {fmtQty(wo.quantityCompleted)}
-                            </td>
-                            <td className="px-3 text-right font-mono tabular-nums">
-                              {fmtQty(wo.quantityDelivered)}
-                            </td>
-                            <td className="px-3">
-                              <StatusBadge tone={docStatusTone(wo.status)}>
-                                {humanizeStatus(wo.status)}
-                              </StatusBadge>
-                            </td>
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Work Order</th>
+                            <th>Printing Job</th>
+                            <th>Due Date</th>
+                            <th className="text-right">Ordered</th>
+                            <th className="text-right">Completed</th>
+                            <th className="text-right">Delivered</th>
+                            <th>Status</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {workOrders.map((wo: any) => (
+                            <tr key={wo.id}>
+                              <td className="font-mono font-semibold text-slate-900 dark:text-white">
+                                {wo.workOrderNumber}
+                              </td>
+                              <td className="font-mono text-slate-600 dark:text-slate-300">
+                                {wo.printingJobNumber || '—'}
+                              </td>
+                              <td>{fmtDate(wo.dueDate)}</td>
+                              <td className="text-right font-mono tabular-nums">
+                                {fmtQty(wo.quantityOrdered)}
+                              </td>
+                              <td className="text-right font-mono tabular-nums">
+                                {fmtQty(wo.quantityCompleted)}
+                              </td>
+                              <td className="text-right font-mono tabular-nums">
+                                {fmtQty(wo.quantityDelivered)}
+                              </td>
+                              <td>
+                                <StatusBadge tone={docStatusTone(wo.status)}>
+                                  {humanizeStatus(wo.status)}
+                                </StatusBadge>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -806,46 +810,48 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
                 {reservations.length === 0 ? (
                   <p className="text-xs text-slate-500">No inventory stock reservations linked.</p>
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                        <tr>
-                          <th className="px-3">Item</th>
-                          <th className="px-3">Location</th>
-                          <th className="px-3 text-right">Reserved</th>
-                          <th className="px-3 text-right">Fulfilled</th>
-                          <th className="px-3 text-right">Released</th>
-                          <th className="px-3">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {reservations.map((r: any) => (
-                          <tr key={r.id} className="h-9">
-                            <td className="px-3 font-medium">
-                              {r.itemSku ? `${r.itemSku} · ` : ''}
-                              {r.itemName || `Item #${r.itemId}`}
-                            </td>
-                            <td className="px-3 text-slate-600 dark:text-slate-300">
-                              {r.location}
-                            </td>
-                            <td className="px-3 text-right font-mono tabular-nums">
-                              {fmtQty(r.quantityReserved)}
-                            </td>
-                            <td className="px-3 text-right font-mono tabular-nums">
-                              {fmtQty(r.quantityFulfilled)}
-                            </td>
-                            <td className="px-3 text-right font-mono tabular-nums">
-                              {fmtQty(r.quantityReleased)}
-                            </td>
-                            <td className="px-3">
-                              <StatusBadge tone={docStatusTone(r.status)}>
-                                {humanizeStatus(r.status)}
-                              </StatusBadge>
-                            </td>
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Item</th>
+                            <th>Location</th>
+                            <th className="text-right">Reserved</th>
+                            <th className="text-right">Fulfilled</th>
+                            <th className="text-right">Released</th>
+                            <th>Status</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {reservations.map((r: any) => (
+                            <tr key={r.id}>
+                              <td className="font-medium">
+                                {r.itemSku ? `${r.itemSku} · ` : ''}
+                                {r.itemName || `Item #${r.itemId}`}
+                              </td>
+                              <td className="text-slate-600 dark:text-slate-300">
+                                {r.location}
+                              </td>
+                              <td className="text-right font-mono tabular-nums">
+                                {fmtQty(r.quantityReserved)}
+                              </td>
+                              <td className="text-right font-mono tabular-nums">
+                                {fmtQty(r.quantityFulfilled)}
+                              </td>
+                              <td className="text-right font-mono tabular-nums">
+                                {fmtQty(r.quantityReleased)}
+                              </td>
+                              <td>
+                                <StatusBadge tone={docStatusTone(r.status)}>
+                                  {humanizeStatus(r.status)}
+                                </StatusBadge>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -859,41 +865,43 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
                 {deliveryNotes.length === 0 ? (
                   <p className="text-xs text-slate-500">No deliveries recorded for this order yet.</p>
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                        <tr>
-                          <th className="px-3">Delivery Note</th>
-                          <th className="px-3">Dispatch Date</th>
-                          <th className="px-3">Delivered</th>
-                          <th className="px-3">Driver / Recipient</th>
-                          <th className="px-3 text-right">Qty</th>
-                          <th className="px-3">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {deliveryNotes.map((dn: any) => (
-                          <tr key={dn.id} className="h-9">
-                            <td className="px-3">
-                              <RecordNumberLink number={dn.deliveryNumber} />
-                            </td>
-                            <td className="px-3">{fmtDate(dn.dispatchDate)}</td>
-                            <td className="px-3">{fmtDate(dn.deliveredAt)}</td>
-                            <td className="px-3 text-slate-600 dark:text-slate-300">
-                              {[dn.driverName, dn.recipientName].filter(Boolean).join(' · ') || '—'}
-                            </td>
-                            <td className="px-3 text-right font-mono tabular-nums">
-                              {fmtQty(dn.qtyDeliveredForOrder)}
-                            </td>
-                            <td className="px-3">
-                              <StatusBadge tone={docStatusTone(dn.status)}>
-                                {humanizeStatus(dn.status)}
-                              </StatusBadge>
-                            </td>
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Delivery Note</th>
+                            <th>Dispatch Date</th>
+                            <th>Delivered</th>
+                            <th>Driver / Recipient</th>
+                            <th className="text-right">Qty</th>
+                            <th>Status</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {deliveryNotes.map((dn: any) => (
+                            <tr key={dn.id}>
+                              <td>
+                                <RecordNumberLink number={dn.deliveryNumber} />
+                              </td>
+                              <td>{fmtDate(dn.dispatchDate)}</td>
+                              <td>{fmtDate(dn.deliveredAt)}</td>
+                              <td className="text-slate-600 dark:text-slate-300">
+                                {[dn.driverName, dn.recipientName].filter(Boolean).join(' · ') || '—'}
+                              </td>
+                              <td className="text-right font-mono tabular-nums">
+                                {fmtQty(dn.qtyDeliveredForOrder)}
+                              </td>
+                              <td>
+                                <StatusBadge tone={docStatusTone(dn.status)}>
+                                  {humanizeStatus(dn.status)}
+                                </StatusBadge>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -913,62 +921,64 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
                     description="Invoicing is tracked independently of delivery. Create an invoice to bill this sales order."
                   />
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                        <tr>
-                          <th className="px-3">Invoice</th>
-                          <th className="px-3">Date</th>
-                          <th className="px-3">Due</th>
-                          <th className="px-3 text-right">Order Amount</th>
-                          <th className="px-3 text-right">Invoice Total</th>
-                          <th className="px-3 text-right">Paid</th>
-                          <th className="px-3 text-right">Balance</th>
-                          <th className="px-3">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {invoices.map((inv: any) => (
-                          <tr key={inv.id} className="h-9">
-                            <td className="px-3">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  openInvoiceRecord({
-                                    invoiceId: inv.id,
-                                    invoiceNumber: inv.invoiceNumber,
-                                    mode: 'workspace',
-                                  });
-                                  setCurrentView('invoices');
-                                }}
-                                className="font-mono font-bold text-blue-700 hover:underline dark:text-blue-400"
-                              >
-                                {inv.invoiceNumber}
-                              </button>
-                            </td>
-                            <td className="px-3">{fmtDate(inv.invoiceDate)}</td>
-                            <td className="px-3">{fmtDate(inv.dueDate)}</td>
-                            <td className="px-3 text-right font-mono tabular-nums">
-                              {fmtMoney(inv.orderLinkedAmount)}
-                            </td>
-                            <td className="px-3 text-right font-mono tabular-nums">
-                              {fmtMoney(inv.total)}
-                            </td>
-                            <td className="px-3 text-right font-mono tabular-nums">
-                              {fmtMoney(inv.amountPaid)}
-                            </td>
-                            <td className="px-3 text-right font-mono font-semibold tabular-nums">
-                              {fmtMoney(inv.balanceDue)}
-                            </td>
-                            <td className="px-3">
-                              <StatusBadge tone={docStatusTone(inv.status)}>
-                                {humanizeStatus(inv.status)}
-                              </StatusBadge>
-                            </td>
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Invoice</th>
+                            <th>Date</th>
+                            <th>Due</th>
+                            <th className="text-right">Order Amount</th>
+                            <th className="text-right">Invoice Total</th>
+                            <th className="text-right">Paid</th>
+                            <th className="text-right">Balance</th>
+                            <th>Status</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {invoices.map((inv: any) => (
+                            <tr key={inv.id}>
+                              <td>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    openInvoiceRecord({
+                                      invoiceId: inv.id,
+                                      invoiceNumber: inv.invoiceNumber,
+                                      mode: 'workspace',
+                                    });
+                                    setCurrentView('invoices');
+                                  }}
+                                  className="font-mono font-bold text-blue-700 hover:underline dark:text-blue-400"
+                                >
+                                  {inv.invoiceNumber}
+                                </button>
+                              </td>
+                              <td>{fmtDate(inv.invoiceDate)}</td>
+                              <td>{fmtDate(inv.dueDate)}</td>
+                              <td className="text-right font-mono tabular-nums">
+                                {fmtMoney(inv.orderLinkedAmount)}
+                              </td>
+                              <td className="text-right font-mono tabular-nums">
+                                {fmtMoney(inv.total)}
+                              </td>
+                              <td className="text-right font-mono tabular-nums">
+                                {fmtMoney(inv.amountPaid)}
+                              </td>
+                              <td className="text-right font-mono font-semibold tabular-nums">
+                                {fmtMoney(inv.balanceDue)}
+                              </td>
+                              <td>
+                                <StatusBadge tone={docStatusTone(inv.status)}>
+                                  {humanizeStatus(inv.status)}
+                                </StatusBadge>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -982,41 +992,43 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
                     No customer payments have been allocated to invoices linked to this order yet.
                   </p>
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                        <tr>
-                          <th className="px-3">Receipt</th>
-                          <th className="px-3">Date</th>
-                          <th className="px-3">Method</th>
-                          <th className="px-3">Applied to Invoice</th>
-                          <th className="px-3 text-right">Allocated</th>
-                          <th className="px-3">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {receipts.map((r: any, idx: number) => (
-                          <tr key={`${r.paymentId}-${r.invoiceId}-${idx}`} className="h-9">
-                            <td className="px-3">
-                              <RecordNumberLink number={r.receiptNumber} />
-                            </td>
-                            <td className="px-3">{fmtDate(r.paymentDate)}</td>
-                            <td className="px-3">{humanizeStatus(r.paymentMethod)}</td>
-                            <td className="px-3">
-                              <RecordNumberLink number={r.invoiceNumber} />
-                            </td>
-                            <td className="px-3 text-right font-mono font-semibold tabular-nums">
-                              {fmtMoney(r.allocatedAmount)}
-                            </td>
-                            <td className="px-3">
-                              <StatusBadge tone={docStatusTone(r.status)}>
-                                {humanizeStatus(r.status)}
-                              </StatusBadge>
-                            </td>
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Receipt</th>
+                            <th>Date</th>
+                            <th>Method</th>
+                            <th>Applied to Invoice</th>
+                            <th className="text-right">Allocated</th>
+                            <th>Status</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {receipts.map((r: any, idx: number) => (
+                            <tr key={`${r.paymentId}-${r.invoiceId}-${idx}`}>
+                              <td>
+                                <RecordNumberLink number={r.receiptNumber} />
+                              </td>
+                              <td>{fmtDate(r.paymentDate)}</td>
+                              <td>{humanizeStatus(r.paymentMethod)}</td>
+                              <td>
+                                <RecordNumberLink number={r.invoiceNumber} />
+                              </td>
+                              <td className="text-right font-mono font-semibold tabular-nums">
+                                {fmtMoney(r.allocatedAmount)}
+                              </td>
+                              <td>
+                                <StatusBadge tone={docStatusTone(r.status)}>
+                                  {humanizeStatus(r.status)}
+                                </StatusBadge>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>

@@ -1073,13 +1073,13 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                           <td colSpan={4} className="px-3 py-2.5 text-right text-xs text-slate-600 dark:text-slate-300">
                             Subtotal {taxAmount > 0 ? `+ Tax (${fmt(taxAmount)})` : ''}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
+                          <td className="text-right font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
                             {fmt(totalAmount)}
                           </td>
                           {perms.costDetailsIncluded && (
                             <>
-                              <td className="px-3 py-2.5 text-right text-2xs text-slate-400">Total Cost</td>
-                              <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+                              <td className="text-right text-2xs text-slate-400">Total Cost</td>
+                              <td className="text-right font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
                                 {fmt(inv.totalCost ?? lines.reduce((s: number, x: any) => s + toNum(x.totalCost), 0))}
                               </td>
                             </>

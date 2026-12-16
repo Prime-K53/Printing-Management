@@ -921,19 +921,19 @@ export const ExpensesView: React.FC = () => {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+            <table className="data-table">
               <thead>
-                <tr className="border-b border-slate-200 text-left text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                  <th className="py-2.5 px-2.5 font-semibold">Date</th>
-                  <th className="px-2.5 font-semibold">Ref #</th>
-                  <th className="px-2.5 font-semibold">Source</th>
-                  <th className="px-2.5 font-semibold">Payee / Claimant</th>
-                  <th className="px-2.5 font-semibold">Expense Category</th>
-                  <th className="px-2.5 font-semibold">Paid From</th>
-                  <th className="px-2.5 font-semibold">Memo</th>
-                  <th className="px-2.5 font-semibold">Status</th>
-                  <th className="px-2.5 text-right font-semibold">Amount</th>
-                  <th className="px-2.5 text-right font-semibold">Open</th>
+                <tr>
+                  <th>Date</th>
+                  <th>Ref #</th>
+                  <th>Source</th>
+                  <th>Payee / Claimant</th>
+                  <th>Expense Category</th>
+                  <th>Paid From</th>
+                  <th>Memo</th>
+                  <th>Status</th>
+                  <th className="text-right">Amount</th>
+                  <th className="text-right">Open</th>
                 </tr>
               </thead>
               <tbody>
@@ -951,36 +951,36 @@ export const ExpensesView: React.FC = () => {
                         setCurrentView('finance-controls', { tab: 'expenses' });
                       }
                     }}
-                    className="cursor-pointer border-t border-slate-100 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-white/[0.03]"
+                    className="cursor-pointer"
                   >
-                    <td className="py-2.5 px-2.5 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    <td className="font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
                       {row.date || '—'}
                     </td>
-                    <td className="px-2.5 font-mono font-semibold text-blue-700 dark:text-blue-400 whitespace-nowrap">
+                    <td className="font-mono font-semibold text-blue-700 dark:text-blue-400 whitespace-nowrap">
                       {row.refNumber}
                     </td>
-                    <td className="px-2.5 whitespace-nowrap">
+                    <td className="whitespace-nowrap">
                       <span className="text-slate-700 dark:text-slate-200">{row.txnTypeLabel}</span>
                     </td>
-                    <td className="px-2.5 font-medium text-slate-900 dark:text-slate-100">
+                    <td className="font-medium text-slate-900 dark:text-slate-100">
                       {row.payee}
                     </td>
-                    <td className="px-2.5 text-slate-700 dark:text-slate-300">
+                    <td className="text-slate-700 dark:text-slate-300">
                       {row.expenseAccountName}
                     </td>
-                    <td className="px-2.5 text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    <td className="text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       {row.paymentAccountName}
                     </td>
-                    <td className="px-2.5 max-w-[200px] truncate text-slate-500 dark:text-slate-400" title={row.memo}>
+                    <td className="max-w-[200px] truncate text-slate-500 dark:text-slate-400" title={row.memo}>
                       {row.memo || '—'}
                     </td>
-                    <td className="px-2.5 whitespace-nowrap">
+                    <td className="whitespace-nowrap">
                       <StatusBadge tone={statusTone(row.status)}>{row.status}</StatusBadge>
                     </td>
-                    <td className="px-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                    <td className="text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
                       {formatCurrency(row.amount, currency)}
                     </td>
-                    <td className="px-2.5 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
+                    <td className="text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
                       {row.source === 'direct' && row.rawDirect ? (
                         <button
                           type="button"

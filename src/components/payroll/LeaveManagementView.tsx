@@ -466,43 +466,43 @@ export const LeaveManagementView: React.FC = () => {
           )}
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
+        <div className="surface overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <th className="px-4 py-3">Employee</th>
-                  <th className="px-4 py-3">Leave Type</th>
-                  <th className="px-4 py-3">Dates</th>
-                  <th className="px-4 py-3">Days</th>
-                  <th className="px-4 py-3">Reason</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th>Employee</th>
+                  <th>Leave Type</th>
+                  <th>Dates</th>
+                  <th>Days</th>
+                  <th>Reason</th>
+                  <th>Status</th>
+                  <th className="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              <tbody>
                 {filteredRequests.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                    <td colSpan={7} className="py-8 text-center text-slate-400">
                       No leave requests found matching current filter.
                     </td>
                   </tr>
                 ) : (
                   filteredRequests.map(req => (
-                    <tr key={req.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
-                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">
+                    <tr key={req.id}>
+                      <td className="font-semibold text-slate-900 dark:text-slate-100">
                         {req.employeeName || getEmpName(req.employeeId)}
                       </td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
+                      <td className="text-slate-600 dark:text-slate-300">
                         <span className="font-medium">{req.leaveTypeName || 'Leave'}</span>
                       </td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                      <td className="text-slate-600 dark:text-slate-300 whitespace-nowrap">
                         {req.startDate} → {req.endDate}
                       </td>
-                      <td className="px-4 py-3 font-mono font-bold text-slate-900 dark:text-white">
+                      <td className="font-mono font-bold text-slate-900 dark:text-white">
                         {req.daysRequested} d
                       </td>
-                      <td className="px-4 py-3 text-slate-500 max-w-xs truncate">
+                      <td className="text-slate-500 max-w-xs truncate">
                         {req.reason || '—'}
                         {req.rejectionReason && (
                           <div className="text-2xs text-rose-500 italic mt-0.5">
@@ -510,10 +510,10 @@ export const LeaveManagementView: React.FC = () => {
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3">
+                      <td>
                         {renderBadge(req.status)}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           {canWrite && req.status === 'pending' && (
                             <>

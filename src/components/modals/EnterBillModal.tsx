@@ -436,21 +436,21 @@ export const EnterBillModal: React.FC = () => {
                 ) : (
                   <div className="surface overflow-hidden">
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[620px]">
+                      <table className="data-table data-table-compact min-w-[620px]">
                         <thead>
-                          <tr className="border-b border-slate-200 bg-slate-50/80 text-2xs font-bold uppercase tracking-wider text-slate-500 dark:border-white/[0.06] dark:bg-white/[0.03] dark:text-slate-400">
-                            <th className="px-2.5 py-2 text-left">Expense Account</th>
-                            <th className="px-2.5 py-2 text-left">Description</th>
-                            <th className="w-16 px-2 py-2 text-center">Qty</th>
-                            <th className="w-24 px-2 py-2 text-right">Unit Cost</th>
-                            <th className="w-20 px-2 py-2 text-center">Use Tax</th>
-                            <th className="w-8 px-2 py-2" />
+                          <tr>
+                            <th>Expense Account</th>
+                            <th>Description</th>
+                            <th className="w-16 text-center">Qty</th>
+                            <th className="w-24 text-right">Unit Cost</th>
+                            <th className="w-20 text-center">Use Tax</th>
+                            <th className="w-8" />
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05]">
+                        <tbody>
                           {lines.map((line, idx) => (
-                            <tr key={line.id} className="align-top transition-colors hover:bg-brand-50/30 dark:hover:bg-white/[0.02]">
-                              <td className="px-2 py-2">
+                            <tr key={line.id}>
+                              <td>
                                 <select
                                   value={line.accountId}
                                   onChange={e => handleAccountChange(line.id, e.target.value)}
@@ -462,7 +462,7 @@ export const EnterBillModal: React.FC = () => {
                                   ))}
                                 </select>
                               </td>
-                              <td className="px-2 py-2">
+                              <td>
                                 <input
                                   type="text"
                                   value={line.description}
@@ -471,7 +471,7 @@ export const EnterBillModal: React.FC = () => {
                                   className="app-input !py-1.5 !text-body"
                                 />
                               </td>
-                              <td className="px-2 py-2">
+                              <td>
                                 <input
                                   type="number"
                                   min="1"
@@ -482,7 +482,7 @@ export const EnterBillModal: React.FC = () => {
                                   className="app-input app-input-mono min-w-0 !w-16 !px-1.5 !py-1.5 text-center !text-body"
                                 />
                               </td>
-                              <td className="px-2 py-2">
+                              <td>
                                 <input
                                   type="number"
                                   step="0.01"
@@ -493,7 +493,7 @@ export const EnterBillModal: React.FC = () => {
                                   className="app-input app-input-mono min-w-0 !w-24 !px-1.5 !py-1.5 text-right !text-body"
                                 />
                               </td>
-                              <td className="px-2 py-2 text-center">
+                              <td className="text-center">
                                 <div className="flex flex-col items-center gap-0.5">
                                   <span className="font-mono text-2xs text-slate-500 dark:text-slate-400">
                                     {line.useTaxRate ? `${line.useTaxRate}%` : '—'}
@@ -508,7 +508,7 @@ export const EnterBillModal: React.FC = () => {
                                   </button>
                                 </div>
                               </td>
-                              <td className="px-2 py-2 text-center">
+                              <td className="text-center">
                                 {lines.length > 1 && (
                                   <button
                                     type="button"

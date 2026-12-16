@@ -330,7 +330,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                   Row errors ({result.errors.length})
                 </div>
                 <div className="max-h-56 overflow-y-auto">
-                  <table className="data-table w-full text-xs">
+                  <table className="data-table data-table-compact">
                     <thead>
                       <tr>
                         <th className="w-16 text-left">Row</th>
@@ -519,7 +519,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                     </span>
                   </div>
                   <div className="max-h-72 overflow-y-auto">
-                    <table className="data-table w-full text-xs">
+                    <table className="data-table data-table-compact">
                       <thead>
                         <tr>
                           <th className="w-14 text-left">Row</th>

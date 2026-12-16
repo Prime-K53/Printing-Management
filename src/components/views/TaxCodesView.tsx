@@ -267,10 +267,10 @@ export const TaxCodesView: React.FC = () => {
               {summary?.totals && (
                 <tfoot className="bg-slate-50/70 font-bold dark:bg-white/[0.03]">
                   <tr>
-                    <td className="px-2.5 py-2">Total</td>
-                    <td className="numeric-cell px-2.5 py-2 font-mono">{summary.totals.invoiceCount}</td>
-                    <td className="numeric-cell px-2.5 py-2 font-mono">{formatCurrency(Number(summary.totals.taxableSales), currency)}</td>
-                    <td className="numeric-cell px-2.5 py-2 font-mono">{formatCurrency(Number(summary.totals.taxCollected), currency)}</td>
+                    <td>Total</td>
+                    <td className="numeric-cell font-mono">{summary.totals.invoiceCount}</td>
+                    <td className="numeric-cell font-mono">{formatCurrency(Number(summary.totals.taxableSales), currency)}</td>
+                    <td className="numeric-cell font-mono">{formatCurrency(Number(summary.totals.taxCollected), currency)}</td>
                   </tr>
                 </tfoot>
               )}

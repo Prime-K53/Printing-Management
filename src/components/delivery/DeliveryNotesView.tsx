@@ -1353,19 +1353,19 @@ export const DeliveryNotesView: React.FC = () => {
           </div>
         ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+          <table className="data-table">
+            <thead>
               <tr>
-                <th className="px-4 py-3">DN Number</th>
-                <th className="px-4 py-3">Customer &amp; Address</th>
-                <th className="px-4 py-3">Dispatch / Transit</th>
-                <th className="px-4 py-3">Driver / Vehicle</th>
-                <th className="px-4 py-3 hidden min-[900px]:table-cell">POD / Location / Outcome</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th>DN Number</th>
+                <th>Customer &amp; Address</th>
+                <th>Dispatch / Transit</th>
+                <th>Driver / Vehicle</th>
+                <th className="hidden min-[900px]:table-cell">POD / Location / Outcome</th>
+                <th>Status</th>
+                <th className="text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            <tbody>
               {filteredNotes.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
@@ -1380,9 +1380,9 @@ export const DeliveryNotesView: React.FC = () => {
                     <tr
                       key={note.id}
                       onClick={() => openNoteWorkspace(note.id)}
-                      className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50"
+                      className="cursor-pointer"
                     >
-                      <td className="px-4 py-3 font-mono font-bold text-blue-600 dark:text-blue-400 align-top">
+                      <td className="font-mono font-bold text-blue-600 dark:text-blue-400 align-top">
                         <div>{note.deliveryNumber}</div>
                         {note.invoiceNumber && (
                           <div className="text-2xs font-medium text-slate-400">Inv {note.invoiceNumber}</div>
@@ -1392,7 +1392,7 @@ export const DeliveryNotesView: React.FC = () => {
                         )}
                       </td>
 
-                      <td className="px-4 py-3 align-top hidden min-[900px]:table-cell">
+                      <td className="align-top hidden min-[900px]:table-cell">
                         <div className="font-semibold text-slate-900 dark:text-slate-100">
                           {getCustomerName(note.customerId, note.customerName)}
                         </div>
@@ -1404,7 +1404,7 @@ export const DeliveryNotesView: React.FC = () => {
                         )}
                       </td>
 
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300 font-mono align-top">
+                      <td className="text-slate-600 dark:text-slate-300 font-mono align-top">
                         <div>{note.dispatchDate}</div>
                         {note.dispatchedAt && (
                           <div className="text-2xs text-blue-600 dark:text-blue-400">
@@ -1418,14 +1418,14 @@ export const DeliveryNotesView: React.FC = () => {
                         )}
                       </td>
 
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300 align-top">
+                      <td className="text-slate-600 dark:text-slate-300 align-top">
                         <div className="font-medium text-slate-800 dark:text-slate-200">
                           {note.driverName || <span className="text-slate-400 italic">Unassigned driver</span>}
                         </div>
                         <div className="font-mono text-2xs text-slate-400">{note.vehicleReg || '—'}</div>
                       </td>
 
-                      <td className="px-4 py-3 align-top">
+                      <td className="align-top">
                         {note.status === 'delivered' ? (
                           <div className="space-y-0.5">
                             <div className="font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
@@ -1469,7 +1469,7 @@ export const DeliveryNotesView: React.FC = () => {
                         )}
                       </td>
 
-                      <td className="px-4 py-3 align-top space-y-1">
+                      <td className="align-top space-y-1">
                         <div>{renderStatusBadge(note.status)}</div>
                         {note.localPendingSync || note.syncStatus === 'pending_offline_sync' ? (
                           <div className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
@@ -1483,7 +1483,7 @@ export const DeliveryNotesView: React.FC = () => {
                         ) : null}
                       </td>
 
-                      <td className="px-4 py-3 text-right align-top" onClick={e => e.stopPropagation()}>
+                      <td className="text-right align-top" onClick={e => e.stopPropagation()}>
                         <div className="flex flex-wrap items-center justify-end gap-1.5">
                           {canAssign && note.status === 'prepared' && (
                             <button

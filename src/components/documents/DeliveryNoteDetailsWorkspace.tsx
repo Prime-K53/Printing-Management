@@ -592,86 +592,88 @@ export const DeliveryNoteDetailsWorkspace: React.FC<DeliveryNoteWorkspaceProps> 
                 description="This delivery note has no line items recorded."
               />
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                <table className="w-full text-left text-xs">
-                  <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                    <tr>
-                      <th className="w-10 px-3">#</th>
-                      <th className="px-3">Description</th>
-                      <th className="px-3">Source Reference</th>
-                      <th className="px-3 text-right">Qty Dispatched</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                    {lines.map((line, idx) => (
-                      <tr key={line.id} className="h-9">
-                        <td className="px-3 font-mono text-slate-400">{idx + 1}</td>
-                        <td className="px-3 font-medium text-slate-900 dark:text-slate-100">
-                          {line.description}
+              <div className="surface overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="data-table data-table-compact">
+                    <thead>
+                      <tr>
+                        <th className="w-10">#</th>
+                        <th>Description</th>
+                        <th>Source Reference</th>
+                        <th className="text-right">Qty Dispatched</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lines.map((line, idx) => (
+                        <tr key={line.id}>
+                          <td className="font-mono text-slate-400">{idx + 1}</td>
+                          <td className="font-medium text-slate-900 dark:text-slate-100">
+                            {line.description}
+                          </td>
+                          <td>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {line.salesOrderNumber && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    navigateByRecordReference({
+                                      recordType: 'sales_order',
+                                      recordId: line.salesOrderId,
+                                      number: line.salesOrderNumber,
+                                      setCurrentView,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                                >
+                                  {line.salesOrderNumber}
+                                  <ArrowUpRight className="h-3 w-3 print:hidden" />
+                                </button>
+                              )}
+                              {line.workOrderNumber && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    navigateByRecordReference({
+                                      recordType: 'work_order',
+                                      recordId: line.workOrderId,
+                                      number: line.workOrderNumber,
+                                      setCurrentView,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold text-blue-700 hover:underline dark:text-blue-400"
+                                >
+                                  {line.workOrderNumber}
+                                  <ArrowUpRight className="h-3 w-3 print:hidden" />
+                                </button>
+                              )}
+                              {line.printingJobNumber && (
+                                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                  Job {line.printingJobNumber}
+                                </span>
+                              )}
+                              {!line.salesOrderNumber && !line.workOrderNumber && !line.printingJobNumber && (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                            {fmtQty(line.quantityDispatched)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr>
+                        <td colSpan={3} className="text-right text-slate-600 dark:text-slate-300">
+                          Total Quantity Dispatched
                         </td>
-                        <td className="px-3">
-                          <div className="flex flex-wrap items-center gap-2">
-                            {line.salesOrderNumber && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  navigateByRecordReference({
-                                    recordType: 'sales_order',
-                                    recordId: line.salesOrderId,
-                                    number: line.salesOrderNumber,
-                                    setCurrentView,
-                                  })
-                                }
-                                className="inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold text-blue-700 hover:underline dark:text-blue-400"
-                              >
-                                {line.salesOrderNumber}
-                                <ArrowUpRight className="h-3 w-3 print:hidden" />
-                              </button>
-                            )}
-                            {line.workOrderNumber && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  navigateByRecordReference({
-                                    recordType: 'work_order',
-                                    recordId: line.workOrderId,
-                                    number: line.workOrderNumber,
-                                    setCurrentView,
-                                  })
-                                }
-                                className="inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold text-blue-700 hover:underline dark:text-blue-400"
-                              >
-                                {line.workOrderNumber}
-                                <ArrowUpRight className="h-3 w-3 print:hidden" />
-                              </button>
-                            )}
-                            {line.printingJobNumber && (
-                              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                                Job {line.printingJobNumber}
-                              </span>
-                            )}
-                            {!line.salesOrderNumber && !line.workOrderNumber && !line.printingJobNumber && (
-                              <span className="text-slate-400">—</span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-3 text-right font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                          {fmtQty(line.quantityDispatched)}
+                        <td className="text-right font-mono tabular-nums text-slate-900 dark:text-white">
+                          {fmtQty(totals?.totalQuantityDispatched)}
                         </td>
                       </tr>
-                    ))}
-                  </tbody>
-                  <tfoot className="h-9 border-t border-slate-200 bg-slate-50/80 font-semibold dark:border-white/[0.1] dark:bg-white/[0.04]">
-                    <tr>
-                      <td colSpan={3} className="px-3 text-right text-slate-600 dark:text-slate-300">
-                        Total Quantity Dispatched
-                      </td>
-                      <td className="px-3 text-right font-mono tabular-nums text-slate-900 dark:text-white">
-                        {fmtQty(totals?.totalQuantityDispatched)}
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
+                    </tfoot>
+                  </table>
+                </div>
               </div>
             )
           )}
@@ -689,50 +691,52 @@ export const DeliveryNoteDetailsWorkspace: React.FC<DeliveryNoteWorkspaceProps> 
                     No unsuccessful or rescheduled delivery attempts recorded.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                        <tr>
-                          <th className="px-3">Attempt #</th>
-                          <th className="px-3">Timestamp</th>
-                          <th className="px-3">Outcome</th>
-                          <th className="px-3">Reason &amp; Notes</th>
-                          <th className="px-3">GPS</th>
-                          <th className="px-3">Recorded By</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {attempts.map(a => (
-                          <tr key={a.id}>
-                            <td className="px-3 py-2 font-mono font-bold">#{a.attemptNumber}</td>
-                            <td className="px-3 py-2 font-mono">{fmtDateTime(a.attemptedAt)}</td>
-                            <td className="px-3 py-2">
-                              <StatusBadge tone="warning">{humanizeStatus(a.outcome)}</StatusBadge>
-                            </td>
-                            <td className="px-3 py-2">
-                              <div className="font-medium text-slate-900 dark:text-white">{a.reason}</div>
-                              {a.notes && <div className="text-2xs text-slate-500">{a.notes}</div>}
-                            </td>
-                            <td className="px-3 py-2 font-mono text-2xs">
-                              {a.gpsLatitude != null && a.gpsLongitude != null ? (
-                                <a
-                                  href={safeOsmUrl(a.gpsLatitude, a.gpsLongitude)}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-blue-600 hover:underline dark:text-blue-400"
-                                >
-                                  {a.gpsLatitude.toFixed(4)}, {a.gpsLongitude.toFixed(4)}
-                                  {a.gpsAccuracyMeters != null ? ` (±${Math.round(a.gpsAccuracyMeters)}m)` : ''}
-                                </a>
-                              ) : (
-                                '—'
-                              )}
-                            </td>
-                            <td className="px-3 py-2 text-slate-500">{a.recordedByUsername || a.driverName || '—'}</td>
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Attempt #</th>
+                            <th>Timestamp</th>
+                            <th>Outcome</th>
+                            <th>Reason &amp; Notes</th>
+                            <th>GPS</th>
+                            <th>Recorded By</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {attempts.map(a => (
+                            <tr key={a.id}>
+                              <td className="font-mono font-bold">#{a.attemptNumber}</td>
+                              <td className="font-mono">{fmtDateTime(a.attemptedAt)}</td>
+                              <td>
+                                <StatusBadge tone="warning">{humanizeStatus(a.outcome)}</StatusBadge>
+                              </td>
+                              <td>
+                                <div className="font-medium text-slate-900 dark:text-white">{a.reason}</div>
+                                {a.notes && <div className="text-2xs text-slate-500">{a.notes}</div>}
+                              </td>
+                              <td className="font-mono text-2xs">
+                                {a.gpsLatitude != null && a.gpsLongitude != null ? (
+                                  <a
+                                    href={safeOsmUrl(a.gpsLatitude, a.gpsLongitude)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-blue-600 hover:underline dark:text-blue-400"
+                                  >
+                                    {a.gpsLatitude.toFixed(4)}, {a.gpsLongitude.toFixed(4)}
+                                    {a.gpsAccuracyMeters != null ? ` (±${Math.round(a.gpsAccuracyMeters)}m)` : ''}
+                                  </a>
+                                ) : (
+                                  '—'
+                                )}
+                              </td>
+                              <td className="text-slate-500">{a.recordedByUsername || a.driverName || '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -748,37 +752,39 @@ export const DeliveryNoteDetailsWorkspace: React.FC<DeliveryNoteWorkspaceProps> 
                     No GPS coordinates logged yet.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                        <tr>
-                          <th className="px-3">Event</th>
-                          <th className="px-3">Captured At</th>
-                          <th className="px-3">Coordinates &amp; Accuracy</th>
-                          <th className="px-3">Device</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {gpsLogs.map(g => (
-                          <tr key={g.id}>
-                            <td className="px-3 py-2 font-semibold capitalize">{g.eventType}</td>
-                            <td className="px-3 py-2 font-mono">{fmtDateTime(g.capturedAt)}</td>
-                            <td className="px-3 py-2 font-mono">
-                              <a
-                                href={safeOsmUrl(g.latitude, g.longitude)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-blue-600 hover:underline dark:text-blue-400"
-                              >
-                                {g.latitude.toFixed(6)}, {g.longitude.toFixed(6)}
-                              </a>
-                              {g.accuracyMeters != null ? ` (±${Math.round(g.accuracyMeters)}m)` : ''}
-                            </td>
-                            <td className="px-3 py-2 text-2xs text-slate-500">{g.deviceInfo || '—'}</td>
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Event</th>
+                            <th>Captured At</th>
+                            <th>Coordinates &amp; Accuracy</th>
+                            <th>Device</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {gpsLogs.map(g => (
+                            <tr key={g.id}>
+                              <td className="font-semibold capitalize">{g.eventType}</td>
+                              <td className="font-mono">{fmtDateTime(g.capturedAt)}</td>
+                              <td className="font-mono">
+                                <a
+                                  href={safeOsmUrl(g.latitude, g.longitude)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-blue-600 hover:underline dark:text-blue-400"
+                                >
+                                  {g.latitude.toFixed(6)}, {g.longitude.toFixed(6)}
+                                </a>
+                                {g.accuracyMeters != null ? ` (±${Math.round(g.accuracyMeters)}m)` : ''}
+                              </td>
+                              <td className="text-2xs text-slate-500">{g.deviceInfo || '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -833,31 +839,33 @@ export const DeliveryNoteDetailsWorkspace: React.FC<DeliveryNoteWorkspaceProps> 
                 description="No scheduled delivery windows have been linked to this delivery note."
               />
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                <table className="w-full text-left text-xs">
-                  <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                    <tr>
-                      <th className="px-3">Scheduled Date</th>
-                      <th className="px-3">Time Window</th>
-                      <th className="px-3">Driver</th>
-                      <th className="px-3">Vehicle</th>
-                      <th className="px-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                    {schedules.map(s => (
-                      <tr key={s.id} className="h-9">
-                        <td className="px-3 font-mono">{fmtDate(s.scheduledDate)}</td>
-                        <td className="px-3 text-slate-600 dark:text-slate-300">{s.timeWindow || '—'}</td>
-                        <td className="px-3 text-slate-800 dark:text-slate-200">{s.driverName || '—'}</td>
-                        <td className="px-3 font-mono text-slate-600 dark:text-slate-300">{s.vehicleReg || '—'}</td>
-                        <td className="px-3">
-                          <StatusBadge tone={docStatusTone(s.status)}>{humanizeStatus(s.status)}</StatusBadge>
-                        </td>
+              <div className="surface overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="data-table data-table-compact">
+                    <thead>
+                      <tr>
+                        <th>Scheduled Date</th>
+                        <th>Time Window</th>
+                        <th>Driver</th>
+                        <th>Vehicle</th>
+                        <th>Status</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {schedules.map(s => (
+                        <tr key={s.id}>
+                          <td className="font-mono">{fmtDate(s.scheduledDate)}</td>
+                          <td className="text-slate-600 dark:text-slate-300">{s.timeWindow || '—'}</td>
+                          <td className="text-slate-800 dark:text-slate-200">{s.driverName || '—'}</td>
+                          <td className="font-mono text-slate-600 dark:text-slate-300">{s.vehicleReg || '—'}</td>
+                          <td>
+                            <StatusBadge tone={docStatusTone(s.status)}>{humanizeStatus(s.status)}</StatusBadge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )
           )}

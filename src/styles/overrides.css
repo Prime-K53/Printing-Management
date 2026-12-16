@@ -77,23 +77,23 @@
   border-color: var(--color-brand-500);
 }
 
-/* Table headers: flat slate-50 -> flat slate-100 (Prime table-header) */
-.bg-slate-50.dark\:bg-slate-800\/60,
-.bg-slate-50 {
+/* Table headers: flat slate-50 -> flat slate-100 in light mode; subtle white tint in dark mode */
+html:not(.dark) .bg-slate-50.dark\:bg-slate-800\/60,
+html:not(.dark) .bg-slate-50 {
   background: #f1f5f9;
 }
 .dark .bg-slate-50.dark\:bg-slate-800\/60 {
-  background: rgb(255 255 255 / 0.03);
+  background: rgb(255 255 255 / 0.02);
 }
 
-/* Table row hovers -> brand tint */
-.hover\:bg-slate-50:hover,
-.hover\:bg-slate-50\/80:hover {
+/* Table row hovers -> calm brand tint in light mode; subtle highlight in dark mode */
+html:not(.dark) .hover\:bg-slate-50:hover,
+html:not(.dark) .hover\:bg-slate-50\/80:hover {
   background: rgb(235 245 255 / 0.6);
 }
 .dark .hover\:bg-slate-50:hover,
 .dark .hover\:bg-slate-50\/80:hover {
-  background: rgb(255 255 255 / 0.04);
+  background: rgb(255 255 255 / 0.03);
 }
 
 /* Workbench grid canvas -> brand-tinted */

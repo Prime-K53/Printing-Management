@@ -176,7 +176,7 @@ export const InventoryOperationsView: React.FC = () => {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="data-table w-full text-left text-xs">
+              <table className="data-table data-table-compact">
                 <thead>
                   <tr>
                     <th>SKU</th>
@@ -385,7 +385,7 @@ export const InventoryOperationsView: React.FC = () => {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="data-table w-full text-left text-xs">
+              <table className="data-table">
                 <thead>
                   {tab === 'movements' && (
                     <tr>

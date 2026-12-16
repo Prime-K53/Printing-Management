@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { loadServerConfig } from './src/server/config.ts';
@@ -19,6 +20,8 @@ async function startServer() {
 
   const rootApp = express();
   rootApp.disable('x-powered-by');
+  const server = http.createServer(rootApp);
+  const disableHmr = process.env.DISABLE_HMR === 'true';
 
   const state: {
     app: express.Express | null;
@@ -56,7 +59,28 @@ async function startServer() {
       }),
       viteMod
         ? viteMod.createServer({
-            server: { middlewareMode: true },
+            plugins: disableHmr
+              ? [
+                  {
+                    name: 'disable-vite-client-ws-when-hmr-off',
+                    enforce: 'post' as const,
+                    transform(code, id) {
+                      if (id.endsWith('/vite/dist/client/client.mjs')) {
+                        return code.replace(
+                          'transport.connect(createHMRHandler(handleMessage));',
+                          '/* HMR disabled: skip WebSocket connect */'
+                        );
+                      }
+                    },
+                  },
+                ]
+              : [],
+            server: {
+              middlewareMode: true,
+              ws: disableHmr ? false : { server },
+              hmr: !disableHmr,
+              ...(disableHmr ? { watch: null } : {}),
+            },
             appType: 'spa',
           })
         : Promise.resolve(null),
@@ -107,7 +131,7 @@ async function startServer() {
     }
   });
 
-  const server = rootApp.listen(port, '0.0.0.0', () => {
+  server.listen(port, '0.0.0.0', () => {
     console.log(
       `[Printing Management System] Full-stack server listening on http://0.0.0.0:${port} (${config.nodeEnv})`
     );

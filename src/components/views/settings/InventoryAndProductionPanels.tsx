@@ -267,45 +267,47 @@ export const InventoryAndProductionPanels: React.FC<SettingsPanelProps> = ({
               </Button>
             </form>
           )}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-2xs uppercase text-slate-500 dark:border-white/10 dark:text-slate-400">
-                  <th className="py-2 pr-3 font-semibold">Code</th>
-                  <th className="py-2 pr-3 font-semibold">Name</th>
-                  <th className="py-2 pr-3 font-semibold">Category</th>
-                  <th className="py-2 pr-3 font-semibold">Base</th>
-                  <th className="py-2 pr-3 font-semibold">Conversion</th>
-                  {canEdit && <th className="py-2 text-right font-semibold">Action</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-                {payload.tables.unitsOfMeasure.map(u => (
-                  <tr key={u.id}>
-                    <td className="py-2 pr-3 font-mono font-semibold">{u.code}</td>
-                    <td className="py-2 pr-3">{u.name}</td>
-                    <td className="py-2 pr-3 uppercase text-2xs text-slate-500">{u.category}</td>
-                    <td className="py-2 pr-3 font-mono">{u.baseUnitCode || u.code}</td>
-                    <td className="py-2 pr-3 font-mono tabular-nums">{u.conversionFactor}</td>
-                    {canEdit && (
-                      <td className="py-2 text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={async () => {
-                            await settingsApi.deleteUom(u.id);
-                            await onRefresh();
-                          }}
-                          icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
-                        >
-                          Remove
-                        </Button>
-                      </td>
-                    )}
+          <div className="surface overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="data-table data-table-compact">
+                <thead>
+                  <tr>
+                    <th>Code</th>
+                    <th>Name</th>
+                    <th>Category</th>
+                    <th>Base</th>
+                    <th>Conversion</th>
+                    {canEdit && <th className="text-right">Action</th>}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {payload.tables.unitsOfMeasure.map(u => (
+                    <tr key={u.id}>
+                      <td className="font-mono font-semibold">{u.code}</td>
+                      <td>{u.name}</td>
+                      <td className="uppercase text-2xs text-slate-500">{u.category}</td>
+                      <td className="font-mono">{u.baseUnitCode || u.code}</td>
+                      <td className="font-mono tabular-nums">{u.conversionFactor}</td>
+                      {canEdit && (
+                        <td className="text-right">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={async () => {
+                              await settingsApi.deleteUom(u.id);
+                              await onRefresh();
+                            }}
+                            icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
+                          >
+                            Remove
+                          </Button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </SectionCard>
       </div>
@@ -445,55 +447,57 @@ export const InventoryAndProductionPanels: React.FC<SettingsPanelProps> = ({
               </div>
             </form>
           )}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-2xs uppercase text-slate-500 dark:border-white/10 dark:text-slate-400">
-                  <th className="py-2 pr-3 font-semibold">Code</th>
-                  <th className="py-2 pr-3 font-semibold">Name</th>
-                  <th className="py-2 pr-3 font-semibold">Site</th>
-                  <th className="py-2 pr-3 font-semibold">Type</th>
-                  <th className="py-2 pr-3 font-semibold">Status</th>
-                  {canEdit && <th className="py-2 text-right font-semibold">Action</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-                {payload.tables.warehouses.map(w => (
-                  <tr key={w.id}>
-                    <td className="py-2 pr-3 font-mono font-semibold">{w.code}</td>
-                    <td className="py-2 pr-3">{w.name}</td>
-                    <td className="py-2 pr-3 font-mono">{w.siteCode || 'HQ'}</td>
-                    <td className="py-2 pr-3 uppercase text-2xs text-slate-500">
-                      {w.locationType.replace('_', ' ')}
-                    </td>
-                    <td className="py-2 pr-3">
-                      <div className="flex items-center gap-1.5">
-                        <StatusBadge tone={w.isActive ? 'success' : 'neutral'}>
-                          {w.isActive ? 'Active' : 'Inactive'}
-                        </StatusBadge>
-                        {w.isDefault && <StatusBadge tone="info">Default</StatusBadge>}
-                      </div>
-                    </td>
-                    {canEdit && (
-                      <td className="py-2 text-right">
-                        {!w.isDefault && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={async () => {
-                              await settingsApi.updateWarehouse(w.id, { isDefault: true });
-                              await onRefresh();
-                            }}
-                          >
-                            Make Default
-                          </Button>
-                        )}
-                      </td>
-                    )}
+          <div className="surface overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="data-table data-table-compact">
+                <thead>
+                  <tr>
+                    <th>Code</th>
+                    <th>Name</th>
+                    <th>Site</th>
+                    <th>Type</th>
+                    <th>Status</th>
+                    {canEdit && <th className="text-right">Action</th>}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {payload.tables.warehouses.map(w => (
+                    <tr key={w.id}>
+                      <td className="font-mono font-semibold">{w.code}</td>
+                      <td>{w.name}</td>
+                      <td className="font-mono">{w.siteCode || 'HQ'}</td>
+                      <td className="uppercase text-2xs text-slate-500">
+                        {w.locationType.replace('_', ' ')}
+                      </td>
+                      <td>
+                        <div className="flex items-center gap-1.5">
+                          <StatusBadge tone={w.isActive ? 'success' : 'neutral'}>
+                            {w.isActive ? 'Active' : 'Inactive'}
+                          </StatusBadge>
+                          {w.isDefault && <StatusBadge tone="info">Default</StatusBadge>}
+                        </div>
+                      </td>
+                      {canEdit && (
+                        <td className="text-right">
+                          {!w.isDefault && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={async () => {
+                                await settingsApi.updateWarehouse(w.id, { isDefault: true });
+                                await onRefresh();
+                              }}
+                            >
+                              Make Default
+                            </Button>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </SectionCard>
       </div>
@@ -788,40 +792,42 @@ export const InventoryAndProductionPanels: React.FC<SettingsPanelProps> = ({
           </form>
         )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-2xs uppercase text-slate-500 dark:border-white/10 dark:text-slate-400">
-                <th className="py-2 pr-3 font-semibold">Code</th>
-                <th className="py-2 pr-3 font-semibold">Operation</th>
-                <th className="py-2 pr-3 font-semibold">Category</th>
-                <th className="py-2 pr-3 font-semibold">Basis</th>
-                <th className="py-2 pr-3 font-semibold">Default Price</th>
-                <th className="py-2 pr-3 font-semibold">Waste %</th>
-                <th className="py-2 font-semibold">QC Gate</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-              {payload.tables.finishingOptions.map(fo => (
-                <tr key={fo.id}>
-                  <td className="py-2 pr-3 font-mono font-semibold">{fo.code}</td>
-                  <td className="py-2 pr-3 font-medium">{fo.name}</td>
-                  <td className="py-2 pr-3 uppercase text-2xs text-slate-500">{fo.category}</td>
-                  <td className="py-2 pr-3 font-mono text-2xs">{fo.pricingBasis.replace('_', ' ')}</td>
-                  <td className="py-2 pr-3 font-mono tabular-nums">
-                    {currency}
-                    {fo.defaultPrice.toFixed(2)}
-                  </td>
-                  <td className="py-2 pr-3 font-mono tabular-nums">{fo.defaultWastePct}%</td>
-                  <td className="py-2">
-                    <StatusBadge tone={fo.requiresQc ? 'warning' : 'neutral'}>
-                      {fo.requiresQc ? 'QC Required' : 'Optional'}
-                    </StatusBadge>
-                  </td>
+        <div className="surface overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="data-table data-table-compact">
+              <thead>
+                <tr>
+                  <th>Code</th>
+                  <th>Operation</th>
+                  <th>Category</th>
+                  <th>Basis</th>
+                  <th>Default Price</th>
+                  <th>Waste %</th>
+                  <th>QC Gate</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {payload.tables.finishingOptions.map(fo => (
+                  <tr key={fo.id}>
+                    <td className="font-mono font-semibold">{fo.code}</td>
+                    <td className="font-medium">{fo.name}</td>
+                    <td className="uppercase text-2xs text-slate-500">{fo.category}</td>
+                    <td className="font-mono text-2xs">{fo.pricingBasis.replace('_', ' ')}</td>
+                    <td className="font-mono tabular-nums">
+                      {currency}
+                      {fo.defaultPrice.toFixed(2)}
+                    </td>
+                    <td className="font-mono tabular-nums">{fo.defaultWastePct}%</td>
+                    <td>
+                      <StatusBadge tone={fo.requiresQc ? 'warning' : 'neutral'}>
+                        {fo.requiresQc ? 'QC Required' : 'Optional'}
+                      </StatusBadge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </SectionCard>
     </div>

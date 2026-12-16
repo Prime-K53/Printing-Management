@@ -203,10 +203,10 @@ function InventoryTableInner<TRow extends { id: string | number }>({
         </div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800">
+          <table className="data-table">
+            <thead>
               <tr>
-                <th className="px-3 py-3 w-8">
+                <th className="w-8">
                   <input
                     type="checkbox"
                     aria-label="Select all items"
@@ -217,7 +217,7 @@ function InventoryTableInner<TRow extends { id: string | number }>({
                 {renderHeader()}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+            <tbody className="font-mono">
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={colSpan + 1} className="px-4 py-10 text-center text-slate-500 font-sans">
@@ -238,7 +238,7 @@ function InventoryTableInner<TRow extends { id: string | number }>({
                         e.preventDefault();
                         onRowContextMenu(row, { x: e.clientX, y: e.clientY });
                       }}
-                      className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-850/50 ${
+                      className={`cursor-pointer ${
                         isHighlighted
                           ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80'
                           : isSelected
@@ -248,7 +248,7 @@ function InventoryTableInner<TRow extends { id: string | number }>({
                           : ''
                       }`}
                     >
-                      <td className="px-3 py-3 align-top" onClick={(e) => e.stopPropagation()}>
+                      <td className="align-top" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           aria-label={`Select ${row.id}`}
@@ -1422,15 +1422,15 @@ export const InventoryView: React.FC = () => {
           }}
           renderHeader={() => (
             <>
-              <th className="px-4 py-3">SKU</th>
-              <th className="px-4 py-3">ITEM / CONVERSION / VARIANTS</th>
-              <th className="px-4 py-3 hidden min-[900px]:table-cell">CATEGORY</th>
-              <th className="px-4 py-3 text-right">COST PRICE</th>
-              <th className="px-4 py-3 text-right">SELLING PRICE</th>
-              <th className="px-4 py-3 text-right hidden min-[900px]:table-cell">UNIT PROFIT</th>
-              <th className="px-4 py-3 text-right">ON HAND</th>
-              <th className="px-4 py-3 text-center hidden min-[900px]:table-cell">STOCK / BILLING</th>
-              <th className="px-4 py-3 text-right">ACTIONS</th>
+              <th>SKU</th>
+              <th>ITEM / CONVERSION / VARIANTS</th>
+              <th className="hidden min-[900px]:table-cell">CATEGORY</th>
+              <th className="text-right">COST PRICE</th>
+              <th className="text-right">SELLING PRICE</th>
+              <th className="text-right hidden min-[900px]:table-cell">UNIT PROFIT</th>
+              <th className="text-right">ON HAND</th>
+              <th className="text-center hidden min-[900px]:table-cell">STOCK / BILLING</th>
+              <th className="text-right">ACTIONS</th>
             </>
           )}
           renderCells={(item) => {
@@ -1501,7 +1501,7 @@ export const InventoryView: React.FC = () => {
             ).length;
             return (
               <>
-                <td className="px-4 py-3 font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                <td className="font-bold text-slate-900 dark:text-white whitespace-nowrap">
                   <RecordNumberLink
                     number={item.sku}
                     title={`Open workspace for ${item.sku}`}
@@ -1511,7 +1511,7 @@ export const InventoryView: React.FC = () => {
                     }}
                   />
                 </td>
-                <td className="px-4 py-3 font-sans">
+                <td className="font-sans">
                   <div className="flex items-start gap-2.5">
                     {showInventoryPictures && (Boolean(item.imageUrl) || showPicturePlaceholder) && (
                       <ItemThumbnail
@@ -1558,8 +1558,8 @@ export const InventoryView: React.FC = () => {
                     <div className="mt-1 text-2xs text-slate-400">Standard</div>
                   )}
                 </td>
-                <td className="px-4 py-3 font-sans text-slate-700 dark:text-slate-300 text-2xs font-medium whitespace-nowrap hidden min-[900px]:table-cell">{ITEM_TYPE_LABELS[item.type]}</td>
-                <td className="px-4 py-3 text-right tabular-nums text-slate-600 dark:text-slate-400">
+                <td className="font-sans text-slate-700 dark:text-slate-300 text-2xs font-medium whitespace-nowrap hidden min-[900px]:table-cell">{ITEM_TYPE_LABELS[item.type]}</td>
+                <td className="text-right tabular-nums text-slate-600 dark:text-slate-400">
                   {item.type === 'raw_material' || isStationeryMultiUnit ? (
                     <div>
                       <div className="font-semibold text-slate-900 dark:text-white">
@@ -1580,7 +1580,7 @@ export const InventoryView: React.FC = () => {
                     <div>{formatCurrency(hasVariantEcon ? minVariantCost : liveUnitCost, currency)}</div>
                   )}
                 </td>
-                <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-900 dark:text-white">
+                <td className="text-right font-bold tabular-nums text-slate-900 dark:text-white">
                   {isInvoiceable ? (
                     hasVariantPriceRange ? (
                       <span className="inline-flex items-center justify-end gap-1">
@@ -1592,7 +1592,7 @@ export const InventoryView: React.FC = () => {
                     )
                   ) : '—'}
                 </td>
-                <td className="px-4 py-3 text-right tabular-nums hidden min-[900px]:table-cell">
+                <td className="text-right tabular-nums hidden min-[900px]:table-cell">
                   {isInvoiceable ? (
                     hasVariantProfitRange ? (
                       <div>
@@ -1613,7 +1613,7 @@ export const InventoryView: React.FC = () => {
                     )
                   ) : (<span className="text-slate-400">—</span>)}
                 </td>
-                <td className="px-4 py-3 text-right font-bold text-slate-900 dark:text-white tabular-nums">
+                <td className="text-right font-bold text-slate-900 dark:text-white tabular-nums">
                   {item.type === 'raw_material' || isStationeryMultiUnit ? (
                     <div>
                       <div>{Number(effectiveOnHand || 0).toLocaleString()} {item.usageUnit || (item.type === 'stationery' ? 'Pieces' : 'Units')}</div>
@@ -1623,7 +1623,7 @@ export const InventoryView: React.FC = () => {
                     </div>
                   ) : item.type === 'stationery' ? Number(effectiveOnHand || 0).toLocaleString() : 'No Stock'}
                 </td>
-                <td className="px-4 py-3 text-center font-sans text-2xs hidden min-[900px]:table-cell">
+                <td className="text-center font-sans text-2xs hidden min-[900px]:table-cell">
                   {item.type === 'raw_material' ? (
                     <div className="space-y-0.5">
                       <div className={isLow ? 'font-bold text-rose-600 dark:text-rose-400' : 'font-semibold text-emerald-700 dark:text-emerald-400'}>{isLow ? `Reorder (${item.reorderPoint} min)` : 'Stock OK'}</div>
@@ -1648,7 +1648,7 @@ export const InventoryView: React.FC = () => {
                     </div>
                   )}
                 </td>
-                <td className="px-4 py-3 text-right font-sans">{renderInventoryActions(item)}</td>
+                <td className="text-right font-sans">{renderInventoryActions(item)}</td>
               </>
             );
           }}
@@ -2456,21 +2456,21 @@ export const InventoryView: React.FC = () => {
                 </div>
               ) : (
               <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase text-2xs font-bold border-b border-slate-200 dark:border-slate-800">
+                <table className="data-table data-table-compact">
+                  <thead>
                     <tr>
-                      <th className="px-3 py-2">VARIANT NAME</th>
-                      <th className="px-3 py-2">SKU</th>
-                      <th className="px-3 py-2 text-right">UNIT COST</th>
-                      <th className="px-3 py-2 text-right">SELLING PRICE</th>
-                      <th className="px-3 py-2 text-right">PROFIT</th>
-                      <th className="px-3 py-2 text-right">
+                      <th>VARIANT NAME</th>
+                      <th>SKU</th>
+                      <th className="text-right">UNIT COST</th>
+                      <th className="text-right">SELLING PRICE</th>
+                      <th className="text-right">PROFIT</th>
+                      <th className="text-right">
                         {variantEditItem.type === 'printed_product' ? 'VARIANT BOM' : 'ON HAND'}
                       </th>
-                      <th className="px-3 py-2 text-right">ACTION</th>
+                      <th className="text-right">ACTION</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  <tbody>
                     {draftVariants.map((v, idx) => {
                       const vBomLines = v.bomLines || [];
                       const vCost =
@@ -2482,7 +2482,7 @@ export const InventoryView: React.FC = () => {
                       return (
                         <React.Fragment key={v.id}>
                           <tr>
-                            <td className="px-3 py-2">
+                            <td>
                               <input
                                 type="text"
                                 value={v.name}
@@ -2497,7 +2497,7 @@ export const InventoryView: React.FC = () => {
                                 required
                               />
                             </td>
-                            <td className="px-3 py-2">
+                            <td>
                               <input
                                 type="text"
                                 value={v.sku}
@@ -2512,7 +2512,7 @@ export const InventoryView: React.FC = () => {
                                 required
                               />
                             </td>
-                            <td className="px-3 py-2 text-right">
+                            <td className="text-right">
                               <input
                                 type="number"
                                 step="0.01"
@@ -2530,7 +2530,7 @@ export const InventoryView: React.FC = () => {
                                 className="w-20 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 text-xs font-mono text-right outline-none"
                               />
                             </td>
-                            <td className="px-3 py-2 text-right">
+                            <td className="text-right">
                               <input
                                 type="number"
                                 step="0.01"
@@ -2547,10 +2547,10 @@ export const InventoryView: React.FC = () => {
                                 className="w-20 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 text-xs font-mono font-bold text-right outline-none"
                               />
                             </td>
-                            <td className="px-3 py-2 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                            <td className="text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
                               {formatCurrency(vProfit, currency)}
                             </td>
-                            <td className="px-3 py-2 text-right">
+                            <td className="text-right">
                               {variantEditItem.type === 'stationery' ? (
                                 <input
                                   type="number"
@@ -2581,7 +2581,7 @@ export const InventoryView: React.FC = () => {
                                 </button>
                               )}
                             </td>
-                            <td className="px-3 py-2 text-right">
+                            <td className="text-right">
                               <button
                                 type="button"
                                 onClick={() => {

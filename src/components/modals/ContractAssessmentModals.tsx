@@ -591,33 +591,35 @@ export const ContractInfoModal: React.FC<{
                 );
               }
               return (
-                <div className="overflow-hidden rounded-lg border border-hairline">
-                  <table className="w-full text-left text-2xs">
-                    <thead className="bg-paper-subtle text-2xs font-bold uppercase text-ink-3 bg-paper-inset">
-                      <tr>
-                        <th className="px-3 py-2">Date</th>
-                        <th className="px-3 py-2">Details</th>
-                        <th className="px-3 py-2 text-right">Amount</th>
-                        <th className="px-3 py-2 text-right">Balance</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-hairline font-mono">
-                      {rowsWithBalance.map(({ t, isDeposit, balance }) => (
-                          <tr key={t.id}>
-                            <td className="whitespace-nowrap px-3 py-2">{t.date}</td>
-                            <td className="px-3 py-2 font-sans">
-                              <div className="font-semibold text-ink text-ink-2">{t.payee || t.memo || t.type}</div>
-                              {t.memo && <div className="text-2xs text-ink-3">{t.memo}</div>}
-                            </td>
-                            <td className={`px-3 py-2 text-right font-semibold ${isDeposit ? 'text-success text-success' : 'text-danger text-danger'}`}>
-                              {isDeposit ? '+' : '−'}
-                              {formatCurrency(Number(t.amount || 0), currency)}
-                            </td>
-                            <td className="px-3 py-2 text-right text-ink-2 dark:text-ink-2">{formatCurrency(balance, currency)}</td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
+                <div className="surface overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="data-table data-table-compact">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Details</th>
+                          <th className="text-right">Amount</th>
+                          <th className="text-right">Balance</th>
+                        </tr>
+                      </thead>
+                      <tbody className="font-mono">
+                        {rowsWithBalance.map(({ t, isDeposit, balance }) => (
+                            <tr key={t.id}>
+                              <td className="whitespace-nowrap">{t.date}</td>
+                              <td className="font-sans">
+                                <div className="font-semibold text-ink text-ink-2">{t.payee || t.memo || t.type}</div>
+                                {t.memo && <div className="text-2xs text-ink-3">{t.memo}</div>}
+                              </td>
+                              <td className={`text-right font-semibold ${isDeposit ? 'text-success' : 'text-danger'}`}>
+                                {isDeposit ? '+' : '−'}
+                                {formatCurrency(Number(t.amount || 0), currency)}
+                              </td>
+                              <td className="text-right text-ink-2">{formatCurrency(balance, currency)}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               );
             })()}
@@ -673,49 +675,51 @@ export const ContractInfoModal: React.FC<{
             })}
           </div>
         ) : (
-        <div className="overflow-hidden rounded-lg border border-hairline">
-          <table className="w-full text-left text-2xs">
-            <thead className="bg-paper-subtle text-2xs font-bold uppercase text-ink-3 bg-paper-inset">
-              <tr>
-                <th className="px-3 py-2">Assessment</th>
-                <th className="px-3 py-2 text-center">Jobs</th>
-                <th className="px-3 py-2 text-right">Sheets</th>
-                <th className="px-3 py-2 text-right">Impressions</th>
-                <th className="px-3 py-2 text-right">Cost</th>
-                <th className="px-3 py-2 text-center">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-hairline font-mono">
-              {(contract.assessments || []).map(a => {
-                const s = getAssessmentActualStats(contract.id, a.assessmentNumber);
-                return (
-                  <tr key={a.assessmentNumber}>
-                    <td className="px-3 py-2 font-sans">
-                      <div className="font-semibold text-ink text-ink-2">
-                        #{a.assessmentNumber} · {a.label}
-                      </div>
-                      <div className="text-2xs text-ink-3">Scheduled {a.scheduledDate}</div>
-                    </td>
-                    <td className="px-3 py-2 text-center">{s.papersCount}</td>
-                    <td className="px-3 py-2 text-right">{s.sheets.toLocaleString()}</td>
-                    <td className="px-3 py-2 text-right">{s.impressions.toLocaleString()}</td>
-                    <td className="px-3 py-2 text-right">{formatCurrency(s.totalCost, currency)}</td>
-                    <td className="px-3 py-2 text-center">
-                      {a.status === 'completed' ? (
-                        <span className="inline-flex items-center gap-1 font-semibold text-success">
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Deducted
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 font-semibold text-warning">
-                          <Clock className="h-3.5 w-3.5" /> Pending
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="surface overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="data-table data-table-compact">
+              <thead>
+                <tr>
+                  <th>Assessment</th>
+                  <th className="text-center">Jobs</th>
+                  <th className="text-right">Sheets</th>
+                  <th className="text-right">Impressions</th>
+                  <th className="text-right">Cost</th>
+                  <th className="text-center">Status</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono">
+                {(contract.assessments || []).map(a => {
+                  const s = getAssessmentActualStats(contract.id, a.assessmentNumber);
+                  return (
+                    <tr key={a.assessmentNumber}>
+                      <td className="font-sans">
+                        <div className="font-semibold text-ink text-ink-2">
+                          #{a.assessmentNumber} · {a.label}
+                        </div>
+                        <div className="text-2xs text-ink-3">Scheduled {a.scheduledDate}</div>
+                      </td>
+                      <td className="text-center">{s.papersCount}</td>
+                      <td className="text-right">{s.sheets.toLocaleString()}</td>
+                      <td className="text-right">{s.impressions.toLocaleString()}</td>
+                      <td className="text-right">{formatCurrency(s.totalCost, currency)}</td>
+                      <td className="text-center font-sans">
+                        {a.status === 'completed' ? (
+                          <span className="inline-flex items-center gap-1 font-semibold text-success">
+                            <CheckCircle2 className="h-3.5 w-3.5" /> Deducted
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-semibold text-warning">
+                            <Clock className="h-3.5 w-3.5" /> Pending
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
         )
       )}

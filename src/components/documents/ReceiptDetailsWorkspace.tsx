@@ -468,83 +468,85 @@ export const ReceiptDetailsWorkspace: React.FC<ReceiptDetailsWorkspaceProps> = (
                   description="This payment has not been allocated to any customer invoices yet."
                 />
               ) : (
-                <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                  <table className="w-full text-left text-xs">
-                    <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
-                      <tr>
-                        <th className="px-3">Invoice</th>
-                        <th className="px-3">Billing Account</th>
-                        <th className="px-3">Date</th>
-                        <th className="px-3">Status</th>
-                        <th className="px-3 text-right">Invoice Total</th>
-                        <th className="px-3 text-right">Allocated Here</th>
-                        <th className="px-3 text-right">Balance Due</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                      {allocations.map((a: any) => (
-                        <tr key={a.id} className="h-9 hover:bg-slate-50/80 dark:hover:bg-white/[0.02]">
-                          <td className="whitespace-nowrap px-3 font-mono">
-                            <RecordNumberLink
-                              number={a.invoiceNumber}
-                              onClick={() => {
-                                openInvoiceRecord({
-                                  invoiceId: a.invoiceId,
-                                  invoiceNumber: a.invoiceNumber,
-                                  mode: 'workspace',
-                                });
-                                setCurrentView('invoices');
-                              }}
-                            />
-                            {a.otherPaymentsCount > 0 && (
-                              <span className="ml-1.5 text-[10px] text-slate-400">
-                                (+{a.otherPaymentsCount} pmt)
-                              </span>
-                            )}
+                <div className="surface overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="data-table data-table-compact">
+                      <thead>
+                        <tr>
+                          <th>Invoice</th>
+                          <th>Billing Account</th>
+                          <th>Date</th>
+                          <th>Status</th>
+                          <th className="text-right">Invoice Total</th>
+                          <th className="text-right">Allocated Here</th>
+                          <th className="text-right">Balance Due</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {allocations.map((a: any) => (
+                          <tr key={a.id}>
+                            <td className="whitespace-nowrap font-mono">
+                              <RecordNumberLink
+                                number={a.invoiceNumber}
+                                onClick={() => {
+                                  openInvoiceRecord({
+                                    invoiceId: a.invoiceId,
+                                    invoiceNumber: a.invoiceNumber,
+                                    mode: 'workspace',
+                                  });
+                                  setCurrentView('invoices');
+                                }}
+                              />
+                              {a.otherPaymentsCount > 0 && (
+                                <span className="ml-1.5 text-[10px] text-slate-400">
+                                  (+{a.otherPaymentsCount} pmt)
+                                </span>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap text-slate-600 dark:text-slate-300">
+                              <span>{a.targetBranchName || 'Head Office'}</span>
+                              {a.isCrossBranch && (
+                                <span className="ml-1.5 inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                  Cross-branch{a.confirmedByUsername ? ` · ${a.confirmedByUsername}` : ''}
+                                </span>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap text-slate-500">{fmtDate(a.invoiceDate)}</td>
+                            <td className="whitespace-nowrap">
+                              <StatusBadge tone={docStatusTone(a.invoiceStatus)}>
+                                {humanizeStatus(a.invoiceStatus)}
+                              </StatusBadge>
+                            </td>
+                            <td className="whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                              {fmtMoney(a.invoiceTotal)}
+                            </td>
+                            <td className="whitespace-nowrap text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                              {fmtMoney(a.allocatedAmount)}
+                            </td>
+                            <td className="whitespace-nowrap text-right font-mono tabular-nums text-slate-800 dark:text-slate-100">
+                              {fmtMoney(a.invoiceBalanceDue)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr>
+                          <td colSpan={4} className="text-right text-slate-600 dark:text-slate-300">
+                            Totals
                           </td>
-                          <td className="whitespace-nowrap px-3 text-slate-600 dark:text-slate-300">
-                            <span>{a.targetBranchName || 'Head Office'}</span>
-                            {a.isCrossBranch && (
-                              <span className="ml-1.5 inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                                Cross-branch{a.confirmedByUsername ? ` · ${a.confirmedByUsername}` : ''}
-                              </span>
-                            )}
+                          <td className="whitespace-nowrap text-right font-mono tabular-nums">
+                            {fmtMoney(totals.linkedInvoicesTotal)}
                           </td>
-                          <td className="whitespace-nowrap px-3 text-slate-500">{fmtDate(a.invoiceDate)}</td>
-                          <td className="whitespace-nowrap px-3">
-                            <StatusBadge tone={docStatusTone(a.invoiceStatus)}>
-                              {humanizeStatus(a.invoiceStatus)}
-                            </StatusBadge>
+                          <td className="whitespace-nowrap text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                            {fmtMoney(totals.allocatedTotal)}
                           </td>
-                          <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
-                            {fmtMoney(a.invoiceTotal)}
-                          </td>
-                          <td className="whitespace-nowrap px-3 text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                            {fmtMoney(a.allocatedAmount)}
-                          </td>
-                          <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums text-slate-800 dark:text-slate-100">
-                            {fmtMoney(a.invoiceBalanceDue)}
+                          <td className="text-right text-[11px] font-normal text-slate-500">
+                            Unalloc: {fmtMoney(totals.unallocatedAmount)}
                           </td>
                         </tr>
-                      ))}
-                    </tbody>
-                    <tfoot className="h-9 border-t border-slate-200 bg-slate-50/80 font-semibold dark:border-white/[0.1] dark:bg-white/[0.04]">
-                      <tr>
-                        <td colSpan={4} className="px-3 text-right text-slate-600 dark:text-slate-300">
-                          Totals
-                        </td>
-                        <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums">
-                          {fmtMoney(totals.linkedInvoicesTotal)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                          {fmtMoney(totals.allocatedTotal)}
-                        </td>
-                        <td className="px-3 text-right text-[11px] font-normal text-slate-500">
-                          Unalloc: {fmtMoney(totals.unallocatedAmount)}
-                        </td>
-                      </tr>
-                    </tfoot>
-                  </table>
+                      </tfoot>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>

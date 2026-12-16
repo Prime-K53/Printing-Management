@@ -1575,9 +1575,9 @@ export const PrintingContractsView: React.FC = () => {
           </div>
 
           {/* Drawdown Progress Bar */}
-          <div className="px-4 py-3 min-[600px]:px-5 bg-paper-subtle bg-paper-inset border-b border-hairline">
+          <div className="px-4 py-1.5 min-[600px]:px-5 bg-paper-subtle bg-paper-inset border-b border-hairline">
             {selectedContract.creditBalance && (
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-1.5 text-xs text-warning">
                 <span>
                   All assessments completed but{' '}
                   <strong className="font-mono">
@@ -1605,7 +1605,7 @@ export const PrintingContractsView: React.FC = () => {
                 )}
               </div>
             )}
-            <div className="flex justify-between text-2xs font-medium text-ink-2 text-ink-3 mb-1.5">
+            <div className="flex justify-between text-2xs font-medium text-ink-2 text-ink-3 mb-1">
               <span>
                 Assessments Completed: {selectedContract.completedAssessments} of{' '}
                 {selectedContract.totalAssessments}
@@ -1620,7 +1620,7 @@ export const PrintingContractsView: React.FC = () => {
               </span>
             </div>
             <div
-              className="w-full h-2.5 bg-paper-inset rounded overflow-hidden"
+              className="w-full h-2 bg-paper-inset rounded overflow-hidden"
               role="progressbar"
               aria-label="Retainer consumed"
               aria-valuemin={0}
@@ -1778,7 +1778,6 @@ export const PrintingContractsView: React.FC = () => {
                   return (
                     <tr
                       key={milestone.assessmentNumber}
-                      className="hover:bg-paper-subtle hover:bg-paper-subtle"
                       onContextMenu={e => {
                         e.preventDefault();
                         setMilestoneContextMenu({ x: e.clientX, y: e.clientY, contract: selectedContract, milestone, profit });
@@ -1809,16 +1808,18 @@ export const PrintingContractsView: React.FC = () => {
                         )}
                       </td>
                       <td className="text-right tabular-nums text-warning">
-                        <div className="font-bold">{formatCurrency(usedCost, currency)}</div>
-                        <div className="text-2xs text-ink-3">
+                        <div className="flex items-baseline justify-end gap-1.5 whitespace-nowrap">
+                          {actuals.papersCount > 0 && (
+                            <span className="text-2xs font-medium text-brand-600 dark:text-brand-400 font-sans">
+                              Actual from {actuals.papersCount} linked exam job(s) ·
+                            </span>
+                          )}
+                          <span className="font-bold">{formatCurrency(usedCost, currency)}</span>
+                        </div>
+                        <div className="text-2xs text-ink-3 whitespace-nowrap">
                           {usedSheets.toLocaleString()} shts ({formatCurrency(usedPaperCost, currency)}) ·{' '}
                           {usedImps.toLocaleString()} imp ({formatCurrency(usedTonerCost, currency)})
                         </div>
-                        {actuals.papersCount > 0 && (
-                          <div className="text-2xs text-brand-600 text-brand-400 font-sans">
-                            Actual from {actuals.papersCount} linked exam job(s)
-                          </div>
-                        )}
                       </td>
                       <td className="text-right font-bold tabular-nums text-ink-heading">
                         {formatCurrency(milestone.agreedAmount, currency)}

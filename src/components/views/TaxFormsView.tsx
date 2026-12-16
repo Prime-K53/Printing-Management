@@ -5,18 +5,21 @@ import { ACCOUNTING_UPDATED_EVENT, accountingApi, ApiAccount } from '../../servi
 import { commercialApi } from '../../services/commercialApi';
 import { formatCurrency } from '../../utils/currency';
 import {
+  FileText,
   Printer,
   Loader2,
   Percent,
   Save,
+  Search,
 } from 'lucide-react';
 import { appDialog } from '../../design-system';
+import { complianceApi, ComplianceVendor1099Row } from '../../services/complianceApi';
 import { validateComplianceConfig } from '../../shared/complianceValidation';
-import { Button, InlineAlert, MetricTile, MobileRecordCard, PageHeader, PageShell, StatusBadge, Tabs } from '../common/ui';
+import { Button, InlineAlert, LoadingState, MetricTile, MobileRecordCard, PageHeader, PageShell, StatusBadge, Tabs } from '../common/ui';
 import { printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
-type TaxForm = 'salesTax' | 'payeQuarter' | 'payeAnnual' | 'p45' | 'contractor';
+type TaxForm = 'salesTax' | 'payeQuarter' | 'payeAnnual' | 'p45' | 'contractor' | 'vendor1099';
 
 /**
  * Statutory tax summaries.
@@ -90,19 +93,42 @@ export const TaxFormsView: React.FC = () => {
     }
   }, [startDate, endDate, activeCompany?.id]);
 
+  const [vendor1099Year, setVendor1099Year] = useState(() => new Date().getFullYear());
+  const [vendor1099Loading, setVendor1099Loading] = useState(false);
+  const [vendor1099Error, setVendor1099Error] = useState<string | null>(null);
+  const [vendor1099, setVendor1099] = useState<ComplianceVendor1099Row[] | null>(null);
+  const [vendor1099Search, setVendor1099Search] = useState('');
+  const [vendor1099Sort, setVendor1099Sort] = useState<'total_desc' | 'total_asc' | 'name_asc' | 'payments_desc'>('total_desc');
+
+  const loadVendor1099 = useCallback(async () => {
+    setVendor1099Loading(true);
+    setVendor1099Error(null);
+    try {
+      const summary = await complianceApi.vendor1099Summary(Number(vendor1099Year));
+      setVendor1099(summary.vendors);
+    } catch (err: any) {
+      setVendor1099Error(err?.message || 'Failed to load vendor 1099 summary');
+    } finally {
+      setVendor1099Loading(false);
+    }
+  }, [vendor1099Year, activeCompany?.id]);
+
   useEffect(() => {
     if (activeForm === 'salesTax') {
       loadSalesTax();
+    } else if (activeForm === 'vendor1099') {
+      loadVendor1099();
     }
-  }, [activeForm, loadSalesTax]);
+  }, [activeForm, loadSalesTax, loadVendor1099]);
 
   useEffect(() => {
     const handler = () => {
       if (activeForm === 'salesTax') loadSalesTax();
+      else if (activeForm === 'vendor1099') loadVendor1099();
     };
     window.addEventListener(ACCOUNTING_UPDATED_EVENT, handler);
     return () => window.removeEventListener(ACCOUNTING_UPDATED_EVENT, handler);
-  }, [activeForm, loadSalesTax]);
+  }, [activeForm, loadSalesTax, loadVendor1099]);
 
   const handleSaveTaxMapping = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -267,6 +293,7 @@ export const TaxFormsView: React.FC = () => {
           { id: 'payeAnnual', label: 'Annual PAYE Reconciliation' },
           { id: 'p45', label: 'Employee P45 (Draft)' },
           { id: 'contractor', label: 'Contractor Statement (Draft)' },
+          { id: 'vendor1099', label: 'Vendor 1099 Summary' },
         ]}
       />
 
@@ -384,7 +411,7 @@ export const TaxFormsView: React.FC = () => {
                     )}
                   </div>
                 ) : (
-                  <table className="data-table w-full text-left text-xs">
+                  <table className="data-table">
                     <thead>
                       <tr>
                         <th>Account Code</th>
@@ -489,12 +516,35 @@ export const TaxFormsView: React.FC = () => {
                 )}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs"><thead className="text-2xs uppercase text-slate-500"><tr><th className="py-1">Jurisdiction</th><th>Period</th><th>Status</th><th>Due</th><th className="text-right">Action</th></tr></thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">{filingPeriods.length === 0 ? <tr><td colSpan={5} className="py-3 text-slate-400">No filing periods.</td></tr> : filingPeriods.map((p: any) => (
-                    <tr key={p.id}><td className="py-1">{p.jurisdiction}</td><td className="font-mono">{p.period_start || p.periodStart} → {p.period_end || p.periodEnd}</td><td>{p.status}</td><td className="font-mono">{p.due_date || p.dueDate || '-'}</td><td className="text-right">{p.status !== 'filed' && <button type="button" className="text-2xs text-brand underline" onClick={async () => { await commercialApi.fileTaxFilingPeriod(Number(p.id), `FILE-${p.id}`); setFilingPeriods(await commercialApi.listTaxFilingPeriods().catch(() => [])); }}>Mark Filed</button>}</td></tr>
-                  ))}</tbody>
-                </table>
+              <div className="surface overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="data-table data-table-compact">
+                    <thead>
+                      <tr>
+                        <th>Jurisdiction</th>
+                        <th>Period</th>
+                        <th>Status</th>
+                        <th>Due</th>
+                        <th className="text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filingPeriods.length === 0 ? (
+                        <tr><td colSpan={5} className="py-4 text-center text-slate-400">No filing periods.</td></tr>
+                      ) : (
+                        filingPeriods.map((p: any) => (
+                          <tr key={p.id}>
+                            <td>{p.jurisdiction}</td>
+                            <td className="font-mono">{p.period_start || p.periodStart} → {p.period_end || p.periodEnd}</td>
+                            <td>{p.status}</td>
+                            <td className="font-mono">{p.due_date || p.dueDate || '-'}</td>
+                            <td className="text-right">{p.status !== 'filed' && <button type="button" className="text-2xs text-brand underline" onClick={async () => { await commercialApi.fileTaxFilingPeriod(Number(p.id), `FILE-${p.id}`); setFilingPeriods(await commercialApi.listTaxFilingPeriods().catch(() => [])); }}>Mark Filed</button>}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
             <div className="text-2xs text-slate-500">Account mappings configured: {taxMappings.length}</div>
@@ -752,6 +802,146 @@ export const TaxFormsView: React.FC = () => {
               <span className="font-mono">Review before submission</span>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* LIVE VENDOR 1099-STYLE SUMMARY */}
+      {activeForm === 'vendor1099' && (
+        <div className="surface p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Vendor 1099-Style Disbursement Summary
+              </h3>
+              <p className="text-2xs text-slate-500 dark:text-slate-400">
+                Calendar-year vendor payments and withholding totals computed live from bill payments.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="block">
+                <span className="app-label">Calendar Year</span>
+                <input
+                  type="number"
+                  min="2000"
+                  max="2100"
+                  value={vendor1099Year}
+                  onChange={e => setVendor1099Year(Number(e.target.value))}
+                  className="app-input app-input-mono w-28"
+                />
+              </label>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void loadVendor1099()}
+                loading={vendor1099Loading}
+                loadingLabel="Loading…"
+                icon={<FileText className="h-3.5 w-3.5" />}
+              >
+                Load
+              </Button>
+            </div>
+          </div>
+
+          {vendor1099Error && (
+            <InlineAlert tone="error" onDismiss={() => setVendor1099Error(null)}>
+              {vendor1099Error}
+            </InlineAlert>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-64 min-w-44">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+              <input
+                type="text"
+                value={vendor1099Search}
+                onChange={e => setVendor1099Search(e.target.value)}
+                placeholder="Search vendor or TIN..."
+                aria-label="Search vendors"
+                className="app-input pl-8"
+              />
+            </div>
+            <div className="w-48 min-w-28">
+              <select
+                aria-label="Sort vendors"
+                value={vendor1099Sort}
+                onChange={e => setVendor1099Sort(e.target.value as typeof vendor1099Sort)}
+                className="app-input"
+              >
+                <option value="total_desc">Total Paid (High–Low)</option>
+                <option value="total_asc">Total Paid (Low–High)</option>
+                <option value="name_asc">Vendor (A–Z)</option>
+                <option value="payments_desc">Payments (High–Low)</option>
+              </select>
+            </div>
+          </div>
+
+          {vendor1099Loading && !vendor1099 ? (
+            <LoadingState label="Loading vendor 1099 summary…" rows={3} />
+          ) : (() => {
+            const filtered = (vendor1099 || [])
+              .filter(v => {
+                const q = vendor1099Search.trim().toLowerCase();
+                if (!q) return true;
+                return [v.companyName, v.vendorName, v.tin].some(x => String(x || '').toLowerCase().includes(q));
+              })
+              .sort((a, b) => {
+                if (vendor1099Sort === 'total_asc') return Number(a.totalPaid || 0) - Number(b.totalPaid || 0);
+                if (vendor1099Sort === 'name_asc') return String(a.companyName || '').localeCompare(String(b.companyName || ''));
+                if (vendor1099Sort === 'payments_desc') return Number(b.paymentCount || 0) - Number(a.paymentCount || 0);
+                return Number(b.totalPaid || 0) - Number(a.totalPaid || 0);
+              });
+            return (
+              <div className="surface overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Vendor</th>
+                        <th className="numeric-cell">Payments</th>
+                        <th className="numeric-cell">TIN</th>
+                        <th className="numeric-cell">Total Paid</th>
+                        <th className="text-center">1099-Eligible</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filtered.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-10 text-center text-slate-500">
+                            {!vendor1099 || vendor1099.length === 0 ? 'No vendor disbursements in this year.' : 'No vendors match your search.'}
+                          </td>
+                        </tr>
+                      ) : (
+                        filtered.map(v => (
+                          <tr key={v.vendorId}>
+                            <td className="font-medium">{v.companyName || v.vendorName}</td>
+                            <td className="numeric-cell font-mono">{v.paymentCount}</td>
+                            <td className="numeric-cell font-mono">{v.tin || '—'}</td>
+                            <td className="numeric-cell font-mono font-semibold">{formatCurrency(v.totalPaid, currency)}</td>
+                            <td className="text-center">
+                              <StatusBadge tone={v.is1099Eligible ? 'success' : 'neutral'}>
+                                {v.is1099Eligible ? 'Yes' : 'No'}
+                              </StatusBadge>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                    {filtered.length > 0 && (
+                      <tfoot>
+                        <tr>
+                          <td>Total</td>
+                          <td className="numeric-cell"></td>
+                          <td className="numeric-cell"></td>
+                          <td className="numeric-cell font-mono">{formatCurrency(filtered.reduce((s, v) => s + v.totalPaid, 0), currency)}</td>
+                          <td className="numeric-cell"></td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
     </PageShell>

@@ -345,57 +345,59 @@ export const WorkOrderDetailsWorkspace: React.FC<WorkOrderDetailsWorkspaceProps>
                 description="Material requirements linked to the printing job will appear here."
               />
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                <table className="w-full text-left text-xs">
-                  <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                    <tr>
-                      <th className="px-3">Material</th>
-                      <th className="px-3">Role</th>
-                      <th className="px-3 text-right">Planned</th>
-                      <th className="px-3 text-right">Reserved</th>
-                      <th className="px-3 text-right">Issued</th>
-                      <th className="px-3 text-right">On Hand</th>
-                      {permissions.canReadCosts && (
-                        <>
-                          <th className="px-3 text-right">Est. Unit Cost</th>
-                          <th className="px-3 text-right">Est. Total</th>
-                        </>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                    {materials.map((m: any) => (
-                      <tr key={m.id} className="h-9">
-                        <td className="px-3 py-1.5">
-                          <div className="font-medium text-slate-900 dark:text-white">{m.itemName}</div>
-                          {m.itemSku && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                openInventoryRecord({ recordId: m.itemId, recordNumber: m.itemSku });
-                                setCurrentView('inventory');
-                              }}
-                              className="font-mono text-[11px] text-blue-700 hover:underline dark:text-blue-400"
-                            >
-                              {m.itemSku}
-                            </button>
-                          )}
-                        </td>
-                        <td className="px-3 text-slate-600 dark:text-slate-300">{humanizeStatus(m.role)}</td>
-                        <td className="px-3 text-right font-mono tabular-nums">{fmtQty(m.plannedQty)} {m.unit}</td>
-                        <td className="px-3 text-right font-mono tabular-nums">{fmtQty(m.reservedQty)}</td>
-                        <td className="px-3 text-right font-mono tabular-nums">{fmtQty(m.issuedQty)}</td>
-                        <td className="px-3 text-right font-mono tabular-nums">{fmtQty(m.currentStock)}</td>
+              <div className="surface overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="data-table data-table-compact">
+                    <thead>
+                      <tr>
+                        <th>Material</th>
+                        <th>Role</th>
+                        <th className="text-right">Planned</th>
+                        <th className="text-right">Reserved</th>
+                        <th className="text-right">Issued</th>
+                        <th className="text-right">On Hand</th>
                         {permissions.canReadCosts && (
                           <>
-                            <td className="px-3 text-right font-mono tabular-nums">{fmtMoney(m.plannedUnitCost)}</td>
-                            <td className="px-3 text-right font-mono font-semibold tabular-nums">{fmtMoney(m.plannedTotalCost)}</td>
+                            <th className="text-right">Est. Unit Cost</th>
+                            <th className="text-right">Est. Total</th>
                           </>
                         )}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {materials.map((m: any) => (
+                        <tr key={m.id}>
+                          <td>
+                            <div className="font-medium text-slate-900 dark:text-white">{m.itemName}</div>
+                            {m.itemSku && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  openInventoryRecord({ recordId: m.itemId, recordNumber: m.itemSku });
+                                  setCurrentView('inventory');
+                                }}
+                                className="font-mono text-[11px] text-blue-700 hover:underline dark:text-blue-400"
+                              >
+                                {m.itemSku}
+                              </button>
+                            )}
+                          </td>
+                          <td className="text-slate-600 dark:text-slate-300">{humanizeStatus(m.role)}</td>
+                          <td className="text-right font-mono tabular-nums">{fmtQty(m.plannedQty)} {m.unit}</td>
+                          <td className="text-right font-mono tabular-nums">{fmtQty(m.reservedQty)}</td>
+                          <td className="text-right font-mono tabular-nums">{fmtQty(m.issuedQty)}</td>
+                          <td className="text-right font-mono tabular-nums">{fmtQty(m.currentStock)}</td>
+                          {permissions.canReadCosts && (
+                            <>
+                              <td className="text-right font-mono tabular-nums">{fmtMoney(m.plannedUnitCost)}</td>
+                              <td className="text-right font-mono font-semibold tabular-nums">{fmtMoney(m.plannedTotalCost)}</td>
+                            </>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )
           )}
@@ -408,30 +410,32 @@ export const WorkOrderDetailsWorkspace: React.FC<WorkOrderDetailsWorkspaceProps>
                 description="Frozen Bill of Materials components appear here when captured at order confirmation."
               />
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                <table className="w-full text-left text-xs">
-                  <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                    <tr>
-                      <th className="px-3">#</th>
-                      <th className="px-3">Component</th>
-                      <th className="px-3 text-right">Qty</th>
-                      <th className="px-3 text-right">Wastage %</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                    {bomSnapshot.map((c: any) => (
-                      <tr key={c.index} className="h-9">
-                        <td className="px-3 font-mono text-slate-500">{c.index}</td>
-                        <td className="px-3 font-medium text-slate-900 dark:text-white">
-                          {c.sku ? <span className="mr-1.5 font-mono text-slate-500">{c.sku}</span> : null}
-                          {c.name}
-                        </td>
-                        <td className="px-3 text-right font-mono tabular-nums">{fmtQty(c.quantity)} {c.unit}</td>
-                        <td className="px-3 text-right font-mono tabular-nums">{c.wastagePct != null ? `${c.wastagePct}%` : '—'}</td>
+              <div className="surface overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="data-table data-table-compact">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>Component</th>
+                        <th className="text-right">Qty</th>
+                        <th className="text-right">Wastage %</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {bomSnapshot.map((c: any) => (
+                        <tr key={c.index}>
+                          <td className="font-mono text-slate-500">{c.index}</td>
+                          <td className="font-medium text-slate-900 dark:text-white">
+                            {c.sku ? <span className="mr-1.5 font-mono text-slate-500">{c.sku}</span> : null}
+                            {c.name}
+                          </td>
+                          <td className="text-right font-mono tabular-nums">{fmtQty(c.quantity)} {c.unit}</td>
+                          <td className="text-right font-mono tabular-nums">{c.wastagePct != null ? `${c.wastagePct}%` : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )
           )}
@@ -444,37 +448,39 @@ export const WorkOrderDetailsWorkspace: React.FC<WorkOrderDetailsWorkspaceProps>
                 description="Quality control inspection checks for the linked printing job appear here."
               />
             ) : (
-              <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                <table className="w-full text-left text-xs">
-                  <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                    <tr>
-                      <th className="px-3">Inspected</th>
-                      <th className="px-3">Inspector</th>
-                      <th className="px-3 text-right">Sample</th>
-                      <th className="px-3 text-right">Defects</th>
-                      <th className="px-3">Checks</th>
-                      <th className="px-3">Disposition</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                    {qcInspections.map((q: any) => (
-                      <tr key={q.id} className="h-9">
-                        <td className="px-3">{fmtDateTime(q.inspectedAt)}</td>
-                        <td className="px-3">{q.inspector}</td>
-                        <td className="px-3 text-right font-mono tabular-nums">{q.sampleSize}</td>
-                        <td className="px-3 text-right font-mono tabular-nums">{q.defectCount}</td>
-                        <td className="px-3 text-[11px] text-slate-600 dark:text-slate-300">
-                          Reg: {q.registrationOk ? 'OK' : 'Fail'} · Density: {q.printDensityOk ? 'OK' : 'Fail'} · Bind: {q.bindingOk ? 'OK' : 'Fail'}
-                        </td>
-                        <td className="px-3">
-                          <StatusBadge tone={q.disposition === 'pass' ? 'success' : q.disposition === 'rework' ? 'warning' : 'danger'}>
-                            {humanizeStatus(q.disposition)}
-                          </StatusBadge>
-                        </td>
+              <div className="surface overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="data-table data-table-compact">
+                    <thead>
+                      <tr>
+                        <th>Inspected</th>
+                        <th>Inspector</th>
+                        <th className="text-right">Sample</th>
+                        <th className="text-right">Defects</th>
+                        <th>Checks</th>
+                        <th>Disposition</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {qcInspections.map((q: any) => (
+                        <tr key={q.id}>
+                          <td>{fmtDateTime(q.inspectedAt)}</td>
+                          <td>{q.inspector}</td>
+                          <td className="text-right font-mono tabular-nums">{q.sampleSize}</td>
+                          <td className="text-right font-mono tabular-nums">{q.defectCount}</td>
+                          <td className="text-[11px] text-slate-600 dark:text-slate-300">
+                            Reg: {q.registrationOk ? 'OK' : 'Fail'} · Density: {q.printDensityOk ? 'OK' : 'Fail'} · Bind: {q.bindingOk ? 'OK' : 'Fail'}
+                          </td>
+                          <td>
+                            <StatusBadge tone={q.disposition === 'pass' ? 'success' : q.disposition === 'rework' ? 'warning' : 'danger'}>
+                              {humanizeStatus(q.disposition)}
+                            </StatusBadge>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )
           )}

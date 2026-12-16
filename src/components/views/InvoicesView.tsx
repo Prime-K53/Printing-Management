@@ -181,17 +181,17 @@ function buildPaymentSections(
       title: 'Linked invoices & allocations',
       content:
         p.allocations && p.allocations.length > 0 ? (
-          <table className="w-full text-left text-2xs">
-            <thead className="text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-700">
+          <table className="data-table data-table-compact">
+            <thead>
               <tr>
-                <th className="py-1.5 pr-2">Invoice</th>
-                <th className="py-1.5 pl-2 text-right">Allocated</th>
+                <th>Invoice</th>
+                <th className="text-right">Allocated</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+            <tbody className="font-mono">
               {p.allocations.map((a, i) => (
                 <tr key={`${a.invoiceNumber}-${i}`}>
-                  <td className="py-1.5 pr-2 font-sans">
+                  <td className="font-sans">
                     {onOpenInvoice ? (
                       <RecordNumberLink
                         number={a.invoiceNumber}
@@ -201,7 +201,7 @@ function buildPaymentSections(
                       a.invoiceNumber
                     )}
                   </td>
-                  <td className="py-1.5 pl-2 text-right tabular-nums">{formatCurrency(Number(a.amount || 0), currency)}</td>
+                  <td className="text-right tabular-nums">{formatCurrency(Number(a.amount || 0), currency)}</td>
                 </tr>
               ))}
             </tbody>
@@ -338,26 +338,26 @@ function buildInvoiceSections(
       title: 'Linked payments',
       content:
         linked.length > 0 ? (
-          <table className="w-full text-left text-2xs">
-            <thead className="text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-700">
+          <table className="data-table data-table-compact">
+            <thead>
               <tr>
-                <th className="py-1.5 pr-2">Payment</th>
-                <th className="py-1.5 px-2">Date</th>
-                <th className="py-1.5 pl-2 text-right">Allocated</th>
+                <th>Payment</th>
+                <th>Date</th>
+                <th className="text-right">Allocated</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+            <tbody className="font-mono">
               {linked.map((p) => (
                 <tr key={p.id}>
-                  <td className="py-1.5 pr-2 font-sans">
+                  <td className="font-sans">
                     {onOpenPayment ? (
                       <RecordNumberLink number={p.paymentNumber} onClick={() => onOpenPayment(p)} />
                     ) : (
                       p.paymentNumber
                     )}
                   </td>
-                  <td className="py-1.5 px-2">{p.paymentDate}</td>
-                  <td className="py-1.5 pl-2 text-right tabular-nums">
+                  <td>{p.paymentDate}</td>
+                  <td className="text-right tabular-nums">
                     {formatCurrency((p.allocations || []).filter((a) => a.invoiceNumber === inv.invoiceNumber).reduce((s, a) => s + Number(a.amount || 0), 0), currency)}
                   </td>
                 </tr>
@@ -602,10 +602,10 @@ function CustomerPaymentsInner({
         </div>
         {!isCompactCardLayout && (
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+          <table className="data-table">
+            <thead>
               <tr>
-                <th className="px-3 py-3 w-8">
+                <th className="w-8">
                   <input
                     type="checkbox"
                     aria-label="Select all payments"
@@ -613,17 +613,17 @@ function CustomerPaymentsInner({
                     onChange={() => (allSelected ? selection.clear() : selection.selectAll(filteredPayments.map((p) => p.id)))}
                   />
                 </th>
-                <th className="px-4 py-3">PAYMENT #</th>
-                <th className="px-4 py-3">CUSTOMER</th>
-                <th className="px-4 py-3">DATE</th>
-                <th className="hidden min-[900px]:table-cell px-4 py-3">METHOD / DEPOSIT ACCT</th>
-                <th className="hidden min-[900px]:table-cell px-4 py-3">APPLIED INVOICES</th>
-                <th className="px-4 py-3 text-right">AMOUNT</th>
-                <th className="px-4 py-3 text-center">STATUS</th>
-                <th className="px-4 py-3 text-right">ACTIONS</th>
+                <th>PAYMENT #</th>
+                <th>CUSTOMER</th>
+                <th>DATE</th>
+                <th className="hidden min-[900px]:table-cell">METHOD / DEPOSIT ACCT</th>
+                <th className="hidden min-[900px]:table-cell">APPLIED INVOICES</th>
+                <th className="text-right">AMOUNT</th>
+                <th className="text-center">STATUS</th>
+                <th className="text-right">ACTIONS</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+            <tbody className="font-mono">
               {filteredPayments.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-4 py-10 text-center text-slate-500 font-sans">{payments.length === 0 ? 'No payments posted yet.' : 'No payments match your search.'}</td>
@@ -648,7 +648,7 @@ function CustomerPaymentsInner({
                         p.isVoided ? 'opacity-60' : ''
                       } ${isHighlighted ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80' : isSelected ? 'bg-blue-50/70 dark:bg-blue-900/20' : ''}`}
                     >
-                      <td className="px-3 py-3 align-top" onClick={(e) => e.stopPropagation()}>
+                      <td className="align-top" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           aria-label={`Select ${p.paymentNumber}`}
@@ -656,19 +656,19 @@ function CustomerPaymentsInner({
                           onChange={(e) => selection.toggle(p.id, { shiftKey: (e.nativeEvent as MouseEvent).shiftKey })}
                         />
                       </td>
-                      <td className="px-4 py-3 align-top whitespace-nowrap">
+                      <td className="align-top whitespace-nowrap">
                         <RecordNumberLink
                           number={p.paymentNumber}
                           title={`Inspect payment ${p.paymentNumber}`}
                           onClick={() => (onOpenWorkspace ? onOpenWorkspace(p.id) : setDetail(p))}
                         />
                       </td>
-                      <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white align-top">{p.customerName}</td>
-                      <td className="px-4 py-3 text-slate-500 align-top whitespace-nowrap">{p.paymentDate}</td>
-                      <td className="hidden min-[900px]:table-cell px-4 py-3 font-sans text-slate-600 dark:text-slate-300 align-top">
+                      <td className="font-sans font-semibold text-slate-900 dark:text-white align-top">{p.customerName}</td>
+                      <td className="text-slate-500 align-top whitespace-nowrap">{p.paymentDate}</td>
+                      <td className="hidden min-[900px]:table-cell font-sans text-slate-600 dark:text-slate-300 align-top">
                         {p.paymentMethod} · {p.depositAccountName || '—'}
                       </td>
-                      <td className="hidden min-[900px]:table-cell px-4 py-3 font-sans text-slate-600 dark:text-slate-300 align-top">
+                      <td className="hidden min-[900px]:table-cell font-sans text-slate-600 dark:text-slate-300 align-top">
                         {(p.allocations || []).length === 0 ? (
                           'Unapplied / Prepayment'
                         ) : (
@@ -689,15 +689,15 @@ function CustomerPaymentsInner({
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400 align-top">
+                      <td className="text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400 align-top">
                         {formatCurrency(p.amount, currency)}
                       </td>
-                      <td className="px-4 py-3 text-center font-sans align-top">
+                      <td className="text-center font-sans align-top">
                         <StatusBadge tone={p.isVoided ? 'neutral' : 'success'}>
                           {p.isVoided ? 'Voided' : 'Posted'}
                         </StatusBadge>
                       </td>
-                      <td className="px-4 py-3 text-right font-sans align-top" onClick={(e) => e.stopPropagation()}>
+                      <td className="text-right font-sans align-top" onClick={(e) => e.stopPropagation()}>
                         {resolved.length > 0 && (
                           <TransactionActionMenu
                             label={`Actions for ${p.paymentNumber}`}
@@ -1007,10 +1007,10 @@ function InvoicesTableInner({
       <div className="surface overflow-hidden">
         {toolbar}
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+          <table className="data-table">
+            <thead>
               <tr>
-                <th className="px-3 py-3 w-8">
+                <th className="w-8">
                   <input
                     type="checkbox"
                     aria-label="Select all invoices"
@@ -1021,7 +1021,7 @@ function InvoicesTableInner({
                 {renderHeader()}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+            <tbody className="font-mono">
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={colSpan + 1} className="px-4 py-10 text-center text-slate-500 font-sans">
@@ -1043,7 +1043,7 @@ function InvoicesTableInner({
                         e.preventDefault();
                         onRowContextMenu(inv, { x: e.clientX, y: e.clientY });
                       }}
-                      className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50 ${
+                      className={`cursor-pointer ${
                         inv.status === 'voided' ? 'opacity-60' : ''
                       } ${
                         isHighlighted
@@ -1055,7 +1055,7 @@ function InvoicesTableInner({
                           : ''
                       }`}
                     >
-                      <td className="px-3 py-3 align-top" onClick={(e) => e.stopPropagation()}>
+                      <td className="align-top" onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           aria-label={`Select ${inv.invoiceNumber}`}
@@ -2598,7 +2598,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     ];
   };
 
-  const renderInvoiceActions = (inv: ApiInvoice, triggerVariant: 'bordered' | 'ghost' = 'bordered') => {
+  const renderInvoiceActions = (inv: ApiInvoice, triggerVariant: 'bordered' | 'ghost' = 'ghost') => {
     const defs = buildInvoiceActionDefinitions(inv);
     const ctx = buildInvoiceActionContext(inv, pendingActionId === `invoice:${inv.id}` ? pendingActionId : null);
     const resolved = resolveActions(defs, ctx);
@@ -2647,7 +2647,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     );
   };
 
-  const renderEstimateActions = (est: any, triggerVariant: 'bordered' | 'ghost' = 'bordered') => {
+  const renderEstimateActions = (est: any, triggerVariant: 'bordered' | 'ghost' = 'ghost') => {
     const defs = buildEstimateActionDefinitions(est);
     const ctx = buildEstimateActionContext(est, pendingActionId === `estimate:${est.id}` ? pendingActionId : null);
     const resolved = resolveActions(defs, ctx);
@@ -2938,28 +2938,28 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 }}
                 renderHeader={() => (
                   <>
-                    <th className="px-4 py-3">
+                    <th>
                       <button type="button" onClick={() => toggleSort('invoiceNumber')} className="inline-flex items-center gap-1">
                         <span>DOC #</span> <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="px-4 py-3">CUSTOMER</th>
-                    <th className="px-4 py-3">DEPARTMENT</th>
-                    <th className="px-4 py-3">
+                    <th>CUSTOMER</th>
+                    <th>DEPARTMENT</th>
+                    <th>
                       <button type="button" onClick={() => toggleSort('date')} className="inline-flex items-center gap-1">
                         <span>DATE</span> <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="px-4 py-3 text-right">
+                    <th className="text-right">
                       <button type="button" onClick={() => toggleSort('total')} className="inline-flex items-center gap-1 ml-auto">
                         <span>TOTAL</span> <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
-                    <th className="hidden min-[900px]:table-cell px-4 py-3 text-right">COST</th>
-                    <th className="hidden min-[900px]:table-cell px-4 py-3 text-right">GROSS PROFIT</th>
-                    <th className="px-4 py-3 text-right">BALANCE DUE</th>
-                    <th className="px-4 py-3 text-center">STATUS</th>
-                    <th className="px-4 py-3 text-right">ACTIONS</th>
+                    <th className="hidden min-[900px]:table-cell text-right">COST</th>
+                    <th className="hidden min-[900px]:table-cell text-right">GROSS PROFIT</th>
+                    <th className="text-right">BALANCE DUE</th>
+                    <th className="text-center">STATUS</th>
+                    <th className="text-right">ACTIONS</th>
                   </>
                 )}
                 renderMobileCard={(inv, selectionState) => {
@@ -3046,7 +3046,9 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                   );
                 }}
                 renderCells={(inv) => {
-                  const cellPad = tableDensity === 'compact' ? 'px-4 py-2' : 'px-4 py-3';
+                  // Moderate row height: compact ~44px, comfortable ~48px (32px row-action button + cell padding).
+                  // align-middle + nowrap/truncated cells below keep every row single-line.
+                  const cellPad = tableDensity === 'compact' ? 'px-4 py-1.5 align-middle' : 'px-4 py-2 align-middle';
                   const party = resolveInvoicePartyDisplay(inv, customers);
                   return (
                     <>
@@ -3067,11 +3069,13 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                         )}
                       </td>
                       <td className={`${cellPad} font-sans font-semibold text-slate-900 dark:text-white`}>
-                        {party.parentCustomer}
+                        <span className="block max-w-[280px] truncate" title={party.parentCustomer}>
+                          {party.parentCustomer}
+                        </span>
                       </td>
                       <td className={`${cellPad} font-sans`}>
                         {party.departmentBranch ? (
-                          <div className="font-medium text-slate-800 dark:text-slate-200">
+                          <div className="max-w-[220px] truncate font-medium text-slate-800 dark:text-slate-200" title={party.departmentBranch}>
                             {party.departmentBranch}
                           </div>
                         ) : (
@@ -3079,18 +3083,18 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                         )}
                       </td>
                       <td className={`${cellPad} text-slate-500 whitespace-nowrap`}>{inv.invoiceDate}</td>
-                      <td className={`${cellPad} text-right font-bold text-slate-900 dark:text-white tabular-nums`}>
+                      <td className={`${cellPad} text-right font-bold tabular-nums whitespace-nowrap text-slate-900 dark:text-white`}>
                         {formatCurrency(inv.total, currency)}
                       </td>
-                      <td className={`${cellPad} hidden min-[900px]:table-cell text-right text-slate-500 tabular-nums`}>
+                      <td className={`${cellPad} hidden min-[900px]:table-cell text-right text-slate-500 tabular-nums whitespace-nowrap`}>
                         {formatCurrency(inv.totalCost, currency)}
                       </td>
-                      <td className={`${cellPad} hidden min-[900px]:table-cell text-right font-bold tabular-nums`}>
+                      <td className={`${cellPad} hidden min-[900px]:table-cell text-right font-bold tabular-nums whitespace-nowrap`}>
                         <span className={inv.grossProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
                           {formatCurrency(inv.grossProfit, currency)}
                         </span>
                       </td>
-                      <td className={`${cellPad} text-right font-bold text-brand-600 dark:text-brand-400 tabular-nums`}>
+                      <td className={`${cellPad} text-right font-bold text-brand-600 tabular-nums whitespace-nowrap dark:text-brand-400`}>
                         {formatCurrency(inv.balanceDue, currency)}
                       </td>
                       <td className={`${cellPad} text-center font-sans`}>{getStatusBadge(inv)}</td>
@@ -3195,19 +3199,19 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 </div>
                 {!isCompactCardLayout && (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                  <table className="data-table">
+                    <thead>
                       <tr>
-                        <th className="px-4 py-3">CREDIT #</th>
-                        <th className="px-4 py-3">CUSTOMER</th>
-                        <th className="hidden min-[900px]:table-cell px-4 py-3">DATE</th>
-                        <th className="px-4 py-3 text-right">TOTAL CREDIT</th>
-                        <th className="px-4 py-3 text-right">REMAINING</th>
-                        <th className="px-4 py-3 text-center">STATUS</th>
-                        <th className="px-4 py-3 text-right">ACTIONS</th>
+                        <th>CREDIT #</th>
+                        <th>CUSTOMER</th>
+                        <th className="hidden min-[900px]:table-cell">DATE</th>
+                        <th className="text-right">TOTAL CREDIT</th>
+                        <th className="text-right">REMAINING</th>
+                        <th className="text-center">STATUS</th>
+                        <th className="text-right">ACTIONS</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                    <tbody className="font-mono">
                       {filteredCreditMemos.length === 0 ? (
                         <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-500 font-sans">{creditMemos.length === 0 ? 'No credit memos issued.' : 'No credit memos match your search.'}</td></tr>
                       ) : (
@@ -3219,25 +3223,25 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                             data-record-id={`cm-${cm.id}`}
                             data-highlighted={isHighlighted ? 'true' : undefined}
                             onClick={() => void openCreditMemoWorkspace(cm.id)}
-                            className={`cursor-pointer transition-colors ${isHighlighted ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80' : 'hover:bg-slate-50 dark:hover:bg-slate-850/50'}`}
+                            className={`cursor-pointer ${isHighlighted ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80' : ''}`}
                           >
-                            <td className="px-4 py-3">
+                            <td>
                               <RecordNumberLink
                                 number={cm.creditNumber}
                                 title={`Open ${cm.creditNumber} workspace`}
                                 onClick={() => void openCreditMemoWorkspace(cm.id)}
                               />
                             </td>
-                            <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white">{cm.customerName}</td>
-                            <td className="hidden min-[900px]:table-cell px-4 py-3 text-slate-500">{cm.creditDate}</td>
-                            <td className="px-4 py-3 text-right font-bold tabular-nums">{formatCurrency(cm.total, currency)}</td>
-                            <td className="px-4 py-3 text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{formatCurrency(cm.remainingCredit, currency)}</td>
-                            <td className="px-4 py-3 text-center font-sans">
+                            <td className="font-sans font-semibold text-slate-900 dark:text-white">{cm.customerName}</td>
+                            <td className="hidden min-[900px]:table-cell text-slate-500">{cm.creditDate}</td>
+                            <td className="text-right font-bold tabular-nums">{formatCurrency(cm.total, currency)}</td>
+                            <td className="text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{formatCurrency(cm.remainingCredit, currency)}</td>
+                            <td className="text-center font-sans">
                               <StatusBadge tone={cm.status === 'voided' ? 'neutral' : cm.status === 'open' ? 'info' : 'success'}>
                                 {cm.status}
                               </StatusBadge>
                             </td>
-                            <td className="px-4 py-3 text-right font-sans" onClick={(e) => e.stopPropagation()}>
+                            <td className="text-right font-sans" onClick={(e) => e.stopPropagation()}>
                               <div className="inline-flex items-center gap-1.5">
                                 <Button
                                   variant="secondary"
@@ -3392,21 +3396,21 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 </div>
                 {!isCompactCardLayout && (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                  <table className="data-table">
+                    <thead>
                       <tr>
-                        <th className="px-4 py-3">ESTIMATE #</th>
-                        <th className="px-4 py-3">CUSTOMER</th>
-                        <th className="px-4 py-3">DATE</th>
-                        <th className="hidden min-[900px]:table-cell px-4 py-3">EXPIRY</th>
-                        <th className="px-4 py-3 text-right">TOTAL</th>
-                        {costDetailsIncluded && <th className="hidden min-[900px]:table-cell px-4 py-3 text-right">EST. COST</th>}
-                        {costDetailsIncluded && <th className="hidden min-[900px]:table-cell px-4 py-3 text-right">EST. PROFIT</th>}
-                        <th className="px-4 py-3 text-center">STATUS</th>
-                        <th className="px-4 py-3 text-right">ACTIONS</th>
+                        <th>ESTIMATE #</th>
+                        <th>CUSTOMER</th>
+                        <th>DATE</th>
+                        <th className="hidden min-[900px]:table-cell">EXPIRY</th>
+                        <th className="text-right">TOTAL</th>
+                        {costDetailsIncluded && <th className="hidden min-[900px]:table-cell text-right">EST. COST</th>}
+                        {costDetailsIncluded && <th className="hidden min-[900px]:table-cell text-right">EST. PROFIT</th>}
+                        <th className="text-center">STATUS</th>
+                        <th className="text-right">ACTIONS</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                    <tbody className="font-mono">
                       {filteredEstimates.length === 0 ? (
                         <tr>
                           <td colSpan={costDetailsIncluded ? 9 : 7} className="px-4 py-10 text-center text-slate-500 font-sans">
@@ -3419,35 +3423,35 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                             key={est.id}
                             onClick={() => setSelectedEstimateId(est.id)}
                             onContextMenu={(e) => { e.preventDefault(); setSelectedEstimateId(est.id); setRowContextMenu({ x: e.clientX, y: e.clientY, type: 'estimate', record: est }); }}
-                            className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50 ${selectedEstimateId === est.id ? 'bg-blue-50/70 dark:bg-blue-900/20 ring-1 ring-inset ring-blue-200 dark:ring-blue-800' : ''}`}
+                            className={`cursor-pointer ${selectedEstimateId === est.id ? 'bg-blue-50/70 dark:bg-blue-900/20 ring-1 ring-inset ring-blue-200 dark:ring-blue-800' : ''}`}
                           >
-                            <td className="px-4 py-3">
+                            <td>
                               <RecordNumberLink
                                 number={est.estimateNumber}
                                 title={`Preview ${est.estimateNumber}`}
                                 onClick={() => handleOpenPreview('estimate', est.id)}
                               />
                             </td>
-                            <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white">{est.customerName}</td>
-                            <td className="px-4 py-3 text-slate-500">{est.estimateDate}</td>
-                            <td className="hidden min-[900px]:table-cell px-4 py-3 text-slate-500">{est.expiryDate}</td>
-                            <td className="px-4 py-3 text-right font-bold tabular-nums">{formatCurrency(Number(est.totalNum ?? est.total), currency)}</td>
+                            <td className="font-sans font-semibold text-slate-900 dark:text-white">{est.customerName}</td>
+                            <td className="text-slate-500">{est.estimateDate}</td>
+                            <td className="hidden min-[900px]:table-cell text-slate-500">{est.expiryDate}</td>
+                            <td className="text-right font-bold tabular-nums">{formatCurrency(Number(est.totalNum ?? est.total), currency)}</td>
                             {costDetailsIncluded && (
-                              <td className="hidden min-[900px]:table-cell px-4 py-3 text-right text-slate-500 tabular-nums">
+                              <td className="hidden min-[900px]:table-cell text-right text-slate-500 tabular-nums">
                                 {formatCurrency(Number(est.totalCostNum ?? est.totalCost ?? 0), currency)}
                               </td>
                             )}
                             {costDetailsIncluded && (
-                              <td className="hidden min-[900px]:table-cell px-4 py-3 text-right font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                              <td className="hidden min-[900px]:table-cell text-right font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
                                 {formatCurrency(Number(est.estimatedProfitNum ?? est.estimatedProfit ?? 0), currency)}
                               </td>
                             )}
-                            <td className="px-4 py-3 text-center font-sans">
+                            <td className="text-center font-sans">
                               <StatusBadge tone={est.status === 'invoiced' || est.status === 'approved' ? 'success' : est.status === 'rejected' ? 'danger' : 'purple'}>
                                 {est.status}
                               </StatusBadge>
                             </td>
-                            <td className="px-4 py-3 text-right font-sans">
+                            <td className="text-right font-sans">
                               {renderEstimateActions(est)}
                             </td>
                           </tr>
@@ -3584,29 +3588,29 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 </div>
                 {!isCompactCardLayout && (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                  <table className="data-table">
+                    <thead>
                       <tr>
-                        <th className="px-4 py-3">CUSTOMER</th>
-                        <th className="px-4 py-3">FREQUENCY</th>
-                        <th className="px-4 py-3">NEXT DUE DATE</th>
-                        <th className="hidden min-[900px]:table-cell px-4 py-3">LAST GENERATED</th>
-                        <th className="px-4 py-3 text-right">GENERATED</th>
-                        <th className="px-4 py-3">STATUS</th>
+                        <th>CUSTOMER</th>
+                        <th>FREQUENCY</th>
+                        <th>NEXT DUE DATE</th>
+                        <th className="hidden min-[900px]:table-cell">LAST GENERATED</th>
+                        <th className="text-right">GENERATED</th>
+                        <th>STATUS</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                    <tbody className="font-mono">
                       {filteredRecurring.length === 0 ? (
                         <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500 font-sans">{recurringList.length === 0 ? 'No recurring invoice schedules configured.' : 'No recurring schedules match your search.'}</td></tr>
                       ) : (
                         filteredRecurring.map(r => (
-                          <tr key={r.id} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                            <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white">{r.customerName}</td>
-                            <td className="px-4 py-3 capitalize">{r.frequency}</td>
-                            <td className="px-4 py-3 text-brand-600 font-bold dark:text-brand-400">{r.nextDue}</td>
-                            <td className="hidden min-[900px]:table-cell px-4 py-3 text-slate-500">{r.lastGeneratedDate || '—'}</td>
-                            <td className="px-4 py-3 text-right tabular-nums">{r.generatedCount}</td>
-                            <td className="px-4 py-3 font-sans">
+                          <tr key={r.id}>
+                            <td className="font-sans font-semibold text-slate-900 dark:text-white">{r.customerName}</td>
+                            <td className="capitalize">{r.frequency}</td>
+                            <td className="text-brand-600 font-bold dark:text-brand-400">{r.nextDue}</td>
+                            <td className="hidden min-[900px]:table-cell text-slate-500">{r.lastGeneratedDate || '—'}</td>
+                            <td className="text-right tabular-nums">{r.generatedCount}</td>
+                            <td className="font-sans">
                               <StatusBadge tone={r.isActive ? 'success' : 'neutral'}>
                                 {r.isActive ? 'Active' : 'Completed'}
                               </StatusBadge>

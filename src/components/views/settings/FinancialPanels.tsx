@@ -410,120 +410,122 @@ export const FinancialPanels: React.FC<SettingsPanelProps> = ({
             </div>
           )}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-2xs uppercase text-slate-500 dark:border-white/10 dark:text-slate-400">
-                  <th className="py-2 pr-3 font-semibold">Year</th>
-                  <th className="py-2 pr-3 font-semibold">Code</th>
-                  <th className="py-2 pr-3 font-semibold">Date Range</th>
-                  <th className="py-2 pr-3 font-semibold">Activity</th>
-                  <th className="py-2 pr-3 font-semibold">Status</th>
-                  <th className="py-2 text-right font-semibold">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-                {financialYears.length === 0 ? (
+          <div className="surface overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="data-table data-table-compact">
+                <thead>
                   <tr>
-                    <td colSpan={6} className="py-4 text-center text-slate-400">
-                      No financial years defined yet. Create Year 1 or Year 2 above.
-                    </td>
+                    <th>Year</th>
+                    <th>Code</th>
+                    <th>Date Range</th>
+                    <th>Activity</th>
+                    <th>Status</th>
+                    <th className="text-right">Actions</th>
                   </tr>
-                ) : (
-                  financialYears.map(fy => {
-                    const isViewing = activeFinancialYearId !== 'all' && activeFinancialYear?.id === fy.id;
-                    const busy = fyBusyId === fy.id;
-                    return (
-                      <tr key={fy.id}>
-                        <td className="py-2.5 pr-3">
-                          <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
-                            <span>{fy.label}</span>
-                            {fy.isCurrent && <StatusBadge tone="success">Current</StatusBadge>}
-                            {isViewing && <StatusBadge tone="info">Viewing</StatusBadge>}
-                          </div>
-                          {fy.notes && (
-                            <div className="text-2xs text-slate-500 dark:text-slate-400">{fy.notes}</div>
-                          )}
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono font-semibold text-slate-700 dark:text-slate-200">
-                          {fy.code}
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                          {fy.startDate} → {fy.endDate}
-                        </td>
-                        <td className="py-2.5 pr-3 tabular-nums text-slate-600 dark:text-slate-300">
-                          {fy.stats.invoiceCount} inv · {fy.stats.billCount} bills · {fy.stats.journalCount} JEs
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          <StatusBadge
-                            tone={
-                              fy.status === 'closed'
-                                ? 'danger'
-                                : fy.status === 'soft_closed'
-                                  ? 'warning'
-                                  : 'success'
-                            }
-                            showIcon
-                          >
-                            {fy.status === 'soft_closed' ? 'Soft-Closed' : fy.status}
-                          </StatusBadge>
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <div className="inline-flex flex-wrap items-center justify-end gap-1">
-                            {!isViewing && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={busy}
-                                onClick={() => {
-                                  setActiveFinancialYearId(fy.id);
-                                  triggerShortcutNotice(`Switched workspace to ${fy.label}`, 'info');
-                                }}
-                              >
-                                View
-                              </Button>
+                </thead>
+                <tbody>
+                  {financialYears.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-4 text-center text-slate-400">
+                        No financial years defined yet. Create Year 1 or Year 2 above.
+                      </td>
+                    </tr>
+                  ) : (
+                    financialYears.map(fy => {
+                      const isViewing = activeFinancialYearId !== 'all' && activeFinancialYear?.id === fy.id;
+                      const busy = fyBusyId === fy.id;
+                      return (
+                        <tr key={fy.id}>
+                          <td>
+                            <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                              <span>{fy.label}</span>
+                              {fy.isCurrent && <StatusBadge tone="success">Current</StatusBadge>}
+                              {isViewing && <StatusBadge tone="info">Viewing</StatusBadge>}
+                            </div>
+                            {fy.notes && (
+                              <div className="text-2xs text-slate-500 dark:text-slate-400">{fy.notes}</div>
                             )}
-                            {canManageYears && !fy.isCurrent && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={busy}
-                                icon={<Star className="h-3 w-3" />}
-                                onClick={() => void handleSetCurrent(fy)}
-                              >
-                                Set Current
-                              </Button>
-                            )}
-                            {canManageYears && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={busy}
-                                icon={<Pencil className="h-3 w-3" />}
-                                onClick={() => openEditYearModal(fy)}
-                              >
-                                Edit
-                              </Button>
-                            )}
-                            {canManageYears && (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                disabled={busy}
-                                icon={<Trash2 className="h-3 w-3 text-rose-500" />}
-                                onClick={() => void handleDeleteYear(fy)}
-                              >
-                                Delete
-                              </Button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                          </td>
+                          <td className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                            {fy.code}
+                          </td>
+                          <td className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                            {fy.startDate} → {fy.endDate}
+                          </td>
+                          <td className="tabular-nums text-slate-600 dark:text-slate-300">
+                            {fy.stats.invoiceCount} inv · {fy.stats.billCount} bills · {fy.stats.journalCount} JEs
+                          </td>
+                          <td>
+                            <StatusBadge
+                              tone={
+                                fy.status === 'closed'
+                                  ? 'danger'
+                                  : fy.status === 'soft_closed'
+                                    ? 'warning'
+                                    : 'success'
+                              }
+                              showIcon
+                            >
+                              {fy.status === 'soft_closed' ? 'Soft-Closed' : fy.status}
+                            </StatusBadge>
+                          </td>
+                          <td className="text-right">
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1">
+                              {!isViewing && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setActiveFinancialYearId(fy.id);
+                                    triggerShortcutNotice(`Switched workspace to ${fy.label}`, 'info');
+                                  }}
+                                >
+                                  View
+                                </Button>
+                              )}
+                              {canManageYears && !fy.isCurrent && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  icon={<Star className="h-3 w-3" />}
+                                  onClick={() => void handleSetCurrent(fy)}
+                                >
+                                  Set Current
+                                </Button>
+                              )}
+                              {canManageYears && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  icon={<Pencil className="h-3 w-3" />}
+                                  onClick={() => openEditYearModal(fy)}
+                                >
+                                  Edit
+                                </Button>
+                              )}
+                              {canManageYears && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={busy}
+                                  icon={<Trash2 className="h-3 w-3 text-rose-500" />}
+                                  onClick={() => void handleDeleteYear(fy)}
+                                >
+                                  Delete
+                                </Button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </SectionCard>
 
@@ -610,40 +612,42 @@ export const FinancialPanels: React.FC<SettingsPanelProps> = ({
           {periods.length === 0 ? (
             <p className="text-xs text-slate-500">No accounting periods loaded yet.</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-2xs uppercase text-slate-500 dark:border-white/10 dark:text-slate-400">
-                    <th className="py-2 pr-3 font-semibold">Period</th>
-                    <th className="py-2 pr-3 font-semibold">Opening Date</th>
-                    <th className="py-2 pr-3 font-semibold">Closing Date</th>
-                    <th className="py-2 font-semibold">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-                  {periods.map(p => (
-                    <tr key={p.id}>
-                      <td className="py-2 pr-3 font-semibold text-slate-800 dark:text-slate-100">
-                        {p.period_name}
-                      </td>
-                      <td className="py-2 pr-3 font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                        {String(p.start_date).slice(0, 10)}
-                      </td>
-                      <td className="py-2 pr-3 font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                        {String(p.end_date).slice(0, 10)}
-                      </td>
-                      <td className="py-2">
-                        <StatusBadge
-                          tone={p.status === 'closed' ? 'warning' : 'success'}
-                          showIcon
-                        >
-                          {p.status}
-                        </StatusBadge>
-                      </td>
+            <div className="surface overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="data-table data-table-compact">
+                  <thead>
+                    <tr>
+                      <th>Period</th>
+                      <th>Opening Date</th>
+                      <th>Closing Date</th>
+                      <th>Status</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {periods.map(p => (
+                      <tr key={p.id}>
+                        <td className="font-semibold text-slate-800 dark:text-slate-100">
+                          {p.period_name}
+                        </td>
+                        <td className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                          {String(p.start_date).slice(0, 10)}
+                        </td>
+                        <td className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                          {String(p.end_date).slice(0, 10)}
+                        </td>
+                        <td>
+                          <StatusBadge
+                            tone={p.status === 'closed' ? 'warning' : 'success'}
+                            showIcon
+                          >
+                            {p.status}
+                          </StatusBadge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </SectionCard>
@@ -1007,41 +1011,43 @@ export const FinancialPanels: React.FC<SettingsPanelProps> = ({
               </Button>
             </form>
           )}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-2xs uppercase text-slate-500 dark:border-white/10 dark:text-slate-400">
-                  <th className="py-2 pr-3 font-semibold">Pair</th>
-                  <th className="py-2 pr-3 font-semibold">Effective Date</th>
-                  <th className="py-2 pr-3 font-semibold">Rate</th>
-                  <th className="py-2 font-semibold">Source</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-                {fxRates.length === 0 ? (
+          <div className="surface overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="data-table data-table-compact">
+                <thead>
                   <tr>
-                    <td colSpan={4} className="py-4 text-center text-slate-400">
-                      No foreign exchange rates configured yet.
-                    </td>
+                    <th>Pair</th>
+                    <th>Effective Date</th>
+                    <th>Rate</th>
+                    <th>Source</th>
                   </tr>
-                ) : (
-                  fxRates.map((r: any) => (
-                    <tr key={r.id}>
-                      <td className="py-2 pr-3 font-mono font-semibold text-slate-800 dark:text-slate-100">
-                        {r.from_currency || r.fromCurrency} → {r.to_currency || r.toCurrency}
+                </thead>
+                <tbody>
+                  {fxRates.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-4 text-center text-slate-400">
+                        No foreign exchange rates configured yet.
                       </td>
-                      <td className="py-2 pr-3 font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                        {String(r.rate_date || r.rateDate).slice(0, 10)}
-                      </td>
-                      <td className="py-2 pr-3 font-mono tabular-nums text-slate-800 dark:text-slate-100">
-                        {Number(r.rate).toFixed(4)}
-                      </td>
-                      <td className="py-2 text-slate-500">{r.source || 'manual'}</td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    fxRates.map((r: any) => (
+                      <tr key={r.id}>
+                        <td className="font-mono font-semibold text-slate-800 dark:text-slate-100">
+                          {r.from_currency || r.fromCurrency} → {r.to_currency || r.toCurrency}
+                        </td>
+                        <td className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                          {String(r.rate_date || r.rateDate).slice(0, 10)}
+                        </td>
+                        <td className="font-mono tabular-nums text-slate-800 dark:text-slate-100">
+                          {Number(r.rate).toFixed(4)}
+                        </td>
+                        <td className="text-slate-500">{r.source || 'manual'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </SectionCard>
       </div>
@@ -1330,82 +1336,84 @@ export const FinancialPanels: React.FC<SettingsPanelProps> = ({
           </form>
         )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-2xs uppercase text-slate-500 dark:border-white/10 dark:text-slate-400">
-                <th className="py-2 pr-3 font-semibold">Kind</th>
-                <th className="py-2 pr-3 font-semibold">Provider</th>
-                <th className="py-2 pr-3 font-semibold">Account Name</th>
-                <th className="py-2 pr-3 font-semibold">Number</th>
-                <th className="py-2 pr-3 font-semibold">Currency</th>
-                <th className="py-2 pr-3 font-semibold">Status</th>
-                {canEdit && <th className="py-2 text-right font-semibold">Actions</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-              {payload.tables.paymentAccounts.length === 0 ? (
+        <div className="surface overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="data-table data-table-compact">
+              <thead>
                 <tr>
-                  <td colSpan={7} className="py-4 text-center text-slate-400">
-                    No bank or mobile money accounts configured yet.
-                  </td>
+                  <th>Kind</th>
+                  <th>Provider</th>
+                  <th>Account Name</th>
+                  <th>Number</th>
+                  <th>Currency</th>
+                  <th>Status</th>
+                  {canEdit && <th className="text-right">Actions</th>}
                 </tr>
-              ) : (
-                payload.tables.paymentAccounts.map(pa => (
-                  <tr key={pa.id}>
-                    <td className="py-2 pr-3 font-mono uppercase text-2xs text-slate-600 dark:text-slate-300">
-                      {pa.accountKind.replace('_', ' ')}
+              </thead>
+              <tbody>
+                {payload.tables.paymentAccounts.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-4 text-center text-slate-400">
+                      No bank or mobile money accounts configured yet.
                     </td>
-                    <td className="py-2 pr-3 font-semibold text-slate-900 dark:text-slate-100">
-                      {pa.providerName}
-                    </td>
-                    <td className="py-2 pr-3 text-slate-700 dark:text-slate-300">{pa.accountName}</td>
-                    <td className="py-2 pr-3 font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                      {pa.accountNumber}
-                    </td>
-                    <td className="py-2 pr-3 font-mono">{pa.currencyCode}</td>
-                    <td className="py-2 pr-3">
-                      <div className="flex items-center gap-1.5">
-                        <StatusBadge tone={pa.isActive ? 'success' : 'neutral'}>
-                          {pa.isActive ? 'Active' : 'Inactive'}
-                        </StatusBadge>
-                        {pa.isDefault && <StatusBadge tone="info">Default</StatusBadge>}
-                      </div>
-                    </td>
-                    {canEdit && (
-                      <td className="py-2 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          {!pa.isDefault && (
+                  </tr>
+                ) : (
+                  payload.tables.paymentAccounts.map(pa => (
+                    <tr key={pa.id}>
+                      <td className="font-mono uppercase text-2xs text-slate-600 dark:text-slate-300">
+                        {pa.accountKind.replace('_', ' ')}
+                      </td>
+                      <td className="font-semibold text-slate-900 dark:text-slate-100">
+                        {pa.providerName}
+                      </td>
+                      <td className="text-slate-700 dark:text-slate-300">{pa.accountName}</td>
+                      <td className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                        {pa.accountNumber}
+                      </td>
+                      <td className="font-mono">{pa.currencyCode}</td>
+                      <td>
+                        <div className="flex items-center gap-1.5">
+                          <StatusBadge tone={pa.isActive ? 'success' : 'neutral'}>
+                            {pa.isActive ? 'Active' : 'Inactive'}
+                          </StatusBadge>
+                          {pa.isDefault && <StatusBadge tone="info">Default</StatusBadge>}
+                        </div>
+                      </td>
+                      {canEdit && (
+                        <td className="text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {!pa.isDefault && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={async () => {
+                                  await settingsApi.updatePaymentAccount(pa.id, { isDefault: true });
+                                  await onRefresh();
+                                }}
+                              >
+                                Set Default
+                              </Button>
+                            )}
                             <Button
                               variant="ghost"
                               size="sm"
                               onClick={async () => {
-                                await settingsApi.updatePaymentAccount(pa.id, { isDefault: true });
+                                await settingsApi.deletePaymentAccount(pa.id);
                                 await onRefresh();
                               }}
+                              icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
                             >
-                              Set Default
+                              Remove
                             </Button>
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={async () => {
-                              await settingsApi.deletePaymentAccount(pa.id);
-                              await onRefresh();
-                            }}
-                            icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
-                          >
-                            Remove
-                          </Button>
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </SectionCard>
     </div>

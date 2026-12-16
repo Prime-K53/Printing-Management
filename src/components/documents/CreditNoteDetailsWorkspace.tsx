@@ -227,47 +227,49 @@ export const CreditNoteDetailsWorkspace: React.FC<CreditNoteDetailsWorkspaceProp
             </div>
             <div className="p-4">
               {activeTab === 'items' && (
-                <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                  <table className="w-full text-left text-xs">
-                    <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                      <tr>
-                        <th className="px-3">Description</th>
-                        <th className="px-3 text-right">Qty</th>
-                        <th className="px-3 text-right">Rate</th>
-                        <th className="px-3 text-right">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                      {lines.map((l: any) => (
-                        <tr key={l.id} className="h-9">
-                          <td className="px-3 py-1.5">
-                            <div className="font-medium text-slate-900 dark:text-white">{l.description}</div>
-                            {l.itemId && l.itemSku && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  openInventoryRecord({ recordId: l.itemId, recordNumber: l.itemSku });
-                                  setCurrentView('inventory');
-                                }}
-                                className="font-mono text-[11px] text-blue-700 hover:underline dark:text-blue-400"
-                              >
-                                {l.itemSku}
-                              </button>
-                            )}
-                          </td>
-                          <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums">{fmtQty(l.quantity)}</td>
-                          <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums">{fmtMoney(l.rate)}</td>
-                          <td className="whitespace-nowrap px-3 text-right font-mono font-semibold tabular-nums">{fmtMoney(l.amount)}</td>
+                <div className="surface overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="data-table data-table-compact">
+                      <thead>
+                        <tr>
+                          <th>Description</th>
+                          <th className="text-right">Qty</th>
+                          <th className="text-right">Rate</th>
+                          <th className="text-right">Amount</th>
                         </tr>
-                      ))}
-                    </tbody>
-                    <tfoot className="h-9 border-t border-slate-200 bg-slate-50/80 font-semibold dark:border-white/[0.1] dark:bg-white/[0.04]">
-                      <tr>
-                        <td colSpan={3} className="px-3 text-right text-slate-600 dark:text-slate-300">Total Credit</td>
-                        <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums">{fmtMoney(totals.total)}</td>
-                      </tr>
-                    </tfoot>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {lines.map((l: any) => (
+                          <tr key={l.id}>
+                            <td>
+                              <div className="font-medium text-slate-900 dark:text-white">{l.description}</div>
+                              {l.itemId && l.itemSku && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    openInventoryRecord({ recordId: l.itemId, recordNumber: l.itemSku });
+                                    setCurrentView('inventory');
+                                  }}
+                                  className="font-mono text-[11px] text-blue-700 hover:underline dark:text-blue-400"
+                                >
+                                  {l.itemSku}
+                                </button>
+                              )}
+                            </td>
+                            <td className="whitespace-nowrap text-right font-mono tabular-nums">{fmtQty(l.quantity)}</td>
+                            <td className="whitespace-nowrap text-right font-mono tabular-nums">{fmtMoney(l.rate)}</td>
+                            <td className="whitespace-nowrap text-right font-mono font-semibold tabular-nums">{fmtMoney(l.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr>
+                          <td colSpan={3} className="text-right text-slate-600 dark:text-slate-300">Total Credit</td>
+                          <td className="whitespace-nowrap text-right font-mono tabular-nums">{fmtMoney(totals.total)}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
                 </div>
               )}
 
@@ -279,44 +281,46 @@ export const CreditNoteDetailsWorkspace: React.FC<CreditNoteDetailsWorkspaceProp
                     description="Use Apply to Invoice to offset open receivables for this customer."
                   />
                 ) : (
-                  <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
-                    <table className="w-full text-left text-xs">
-                      <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03]">
-                        <tr>
-                          <th className="px-3">Invoice</th>
-                          <th className="px-3">Applied Date</th>
-                          <th className="px-3">Invoice Status</th>
-                          <th className="px-3 text-right">Invoice Total</th>
-                          <th className="px-3 text-right">Applied Amount</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                        {applications.map((a: any) => (
-                          <tr key={a.id} className="h-9">
-                            <td className="px-3 font-mono font-semibold">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  openInvoiceRecord({ invoiceId: a.invoiceId, invoiceNumber: a.invoiceNumber, mode: 'workspace' });
-                                  setCurrentView('invoices');
-                                }}
-                                className="text-blue-700 hover:underline dark:text-blue-400"
-                              >
-                                {a.invoiceNumber}
-                              </button>
-                            </td>
-                            <td className="px-3">{fmtDate(a.appliedDate)}</td>
-                            <td className="px-3">
-                              <StatusBadge tone={docStatusTone(a.invoiceStatus)}>{humanizeStatus(a.invoiceStatus)}</StatusBadge>
-                            </td>
-                            <td className="px-3 text-right font-mono tabular-nums">{fmtMoney(a.invoiceTotal)}</td>
-                            <td className="px-3 text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                              {fmtMoney(a.amount)}
-                            </td>
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Invoice</th>
+                            <th>Applied Date</th>
+                            <th>Invoice Status</th>
+                            <th className="text-right">Invoice Total</th>
+                            <th className="text-right">Applied Amount</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {applications.map((a: any) => (
+                            <tr key={a.id}>
+                              <td className="font-mono font-semibold">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    openInvoiceRecord({ invoiceId: a.invoiceId, invoiceNumber: a.invoiceNumber, mode: 'workspace' });
+                                    setCurrentView('invoices');
+                                  }}
+                                  className="text-blue-700 hover:underline dark:text-blue-400"
+                                >
+                                  {a.invoiceNumber}
+                                </button>
+                              </td>
+                              <td>{fmtDate(a.appliedDate)}</td>
+                              <td>
+                                <StatusBadge tone={docStatusTone(a.invoiceStatus)}>{humanizeStatus(a.invoiceStatus)}</StatusBadge>
+                              </td>
+                              <td className="text-right font-mono tabular-nums">{fmtMoney(a.invoiceTotal)}</td>
+                              <td className="text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                {fmtMoney(a.amount)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )
               )}

@@ -1544,20 +1544,20 @@ export const ExaminationView: React.FC = () => {
           </div>
         ) : (
         <div className="overflow-x-auto">
-              <table className="min-w-full text-body">
-                <thead className="bg-slate-50 text-2xs uppercase tracking-wider text-slate-500 dark:bg-white/[0.02] dark:text-slate-400">
+              <table className="data-table">
+                <thead>
                   <tr>
-                    <th className="px-4 py-2.5 text-left font-semibold">School / Assessment</th>
-                    <th className="px-4 py-2.5 text-left font-semibold">Classes</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Subjects / Papers</th>
-                    <th className="hidden min-[900px]:table-cell px-4 py-2.5 text-right font-semibold">Learners</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Billing</th>
-                    <th className="hidden min-[900px]:table-cell px-4 py-2.5 text-right font-semibold">Material</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">Profit</th>
-                    <th className="px-4 py-2.5 text-right font-semibold"> </th>
+                    <th className="text-left">School / Assessment</th>
+                    <th className="text-left">Classes</th>
+                    <th className="text-right">Subjects / Papers</th>
+                    <th className="hidden min-[900px]:table-cell text-right">Learners</th>
+                    <th className="text-right">Billing</th>
+                    <th className="hidden min-[900px]:table-cell text-right">Material</th>
+                    <th className="text-right">Profit</th>
+                    <th className="text-right"> </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                <tbody>
                   {schoolBatchSummaries.map(batch => {
                     const margin = batch.totalBilling > 0 ? (batch.totalProfit / batch.totalBilling) * 100 : 0;
                     return (
@@ -1580,11 +1580,11 @@ export const ExaminationView: React.FC = () => {
                         }}
                         className="cursor-pointer transition hover:bg-slate-50/80 focus:outline-none focus-visible:bg-slate-50 dark:hover:bg-white/[0.03] dark:focus-visible:bg-white/[0.04]"
                       >
-                        <td className="px-4 py-3 align-top">
+                        <td className="align-top">
                           <div className="font-semibold text-slate-900 dark:text-white">{batch.schoolName}</div>
                           <div className="mt-0.5 text-2xs text-slate-500 dark:text-slate-400">{batch.assessmentName}</div>
                         </td>
-                        <td className="px-4 py-3 align-top">
+                        <td className="align-top">
                           <div className="flex flex-wrap items-center gap-1">
                             <span className="rounded-md bg-brand-50 px-2 py-0.5 font-mono text-2xs font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
                               {batch.classes.length} class{batch.classes.length === 1 ? '' : 'es'}
@@ -1594,7 +1594,7 @@ export const ExaminationView: React.FC = () => {
                             </span>
                           </div>
                         </td>
-                        <td className="px-4 py-3 align-top text-right whitespace-nowrap">
+                        <td className="align-top text-right whitespace-nowrap">
                           <div className="font-mono text-xs font-medium text-slate-800 dark:text-slate-100">
                             {batch.papers.length} subject{batch.papers.length === 1 ? '' : 's'}
                           </div>
@@ -1602,23 +1602,23 @@ export const ExaminationView: React.FC = () => {
                             {batch.totalPages.toLocaleString()} pp · {batch.totalSheets.toLocaleString()} shts
                           </div>
                         </td>
-                        <td className="hidden min-[900px]:table-cell px-4 py-3 align-top text-right font-mono text-xs text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                        <td className="hidden min-[900px]:table-cell align-top text-right font-mono text-xs text-slate-700 dark:text-slate-200 whitespace-nowrap">
                           {batch.totalLearners.toLocaleString()}
                         </td>
-                        <td className="px-4 py-3 align-top text-right font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                        <td className="align-top text-right font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">
                           {formatCurrency(batch.totalBilling, currency)}
                         </td>
-                        <td className="hidden min-[900px]:table-cell px-4 py-3 align-top text-right whitespace-nowrap">
+                        <td className="hidden min-[900px]:table-cell align-top text-right whitespace-nowrap">
                           <div className="font-mono text-xs text-amber-700 dark:text-amber-300">{formatCurrency(batch.totalMaterialCost, currency)}</div>
                           <div className="mt-0.5 text-2xs text-slate-400">P:{formatCurrency(batch.totalPaperCost, currency)} · T:{formatCurrency(batch.totalTonerCost, currency)}</div>
                         </td>
-                        <td className="px-4 py-3 align-top text-right whitespace-nowrap">
+                        <td className="align-top text-right whitespace-nowrap">
                           <div className={`font-mono font-semibold ${batch.totalProfit >= 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}`}>
                             {formatCurrency(batch.totalProfit, currency)}
                           </div>
                           <div className="mt-0.5 text-2xs text-slate-400">{margin.toFixed(1)}%</div>
                         </td>
-                        <td className="px-4 py-3 align-middle text-right text-slate-400">
+                        <td className="align-middle text-right text-slate-400">
                           <ChevronRight className="inline-block h-4 w-4" />
                         </td>
                       </tr>
@@ -1914,19 +1914,19 @@ export const ExaminationView: React.FC = () => {
                       </div>
                     ) : (
                     <div className="overflow-x-auto">
-                      <table className="min-w-full text-body">
-                        <thead className="bg-slate-50 text-2xs uppercase tracking-wider text-slate-500 dark:bg-white/[0.02] dark:text-slate-400">
+                      <table className="data-table">
+                        <thead>
                           <tr>
-                            <th className="px-3 py-2.5 text-center font-semibold">Sel</th>
-                            <th className="px-3 py-2.5 text-left font-semibold">Subject</th>
-                            <th className="px-3 py-2.5 text-right font-semibold">Pages</th>
-                            <th className="px-3 py-2.5 text-right font-semibold">Copies / Sheets</th>
-                            <th className="px-3 py-2.5 text-right font-semibold">Cost</th>
-                            <th className="px-3 py-2.5 text-left font-semibold">Status</th>
-                            <th className="px-3 py-2.5 text-right font-semibold"> </th>
+                            <th className="text-center">Sel</th>
+                            <th className="text-left">Subject</th>
+                            <th className="text-right">Pages</th>
+                            <th className="text-right">Copies / Sheets</th>
+                            <th className="text-right">Cost</th>
+                            <th className="text-left">Status</th>
+                            <th className="text-right"> </th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                        <tbody>
                           {activeClassPapers.map(paper => {
                             const isSelected = selectedPaperIds.includes(paper.id);
                             const canSelect = paper.status === 'delivered';
@@ -1948,7 +1948,7 @@ export const ExaminationView: React.FC = () => {
                                     : ''
                                 }`}
                               >
-                                <td className="px-3 py-2.5 text-center" onClick={e => e.stopPropagation()}>
+                                <td className="text-center" onClick={e => e.stopPropagation()}>
                                   <input
                                     type="checkbox"
                                     checked={isSelected}
@@ -1958,7 +1958,7 @@ export const ExaminationView: React.FC = () => {
                                     title={canSelect ? 'Select for consolidated school invoice' : 'Delivered papers only can be invoiced'}
                                   />
                                 </td>
-                                <td className="px-3 py-2.5">
+                                <td>
                                   <div className="font-semibold text-slate-900 dark:text-white">{paper.subjectName}</div>
                                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs text-slate-400">
                                     <span onClick={e => e.stopPropagation()}>
@@ -1975,20 +1975,20 @@ export const ExaminationView: React.FC = () => {
                                     <span>{paper.paperSize} · {paper.printSide}</span>
                                   </div>
                                 </td>
-                                <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                                <td className="text-right whitespace-nowrap">
                                   <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-bold tabular-nums text-slate-900 dark:bg-white/10 dark:text-white">
                                     {paper.pages} {paper.pages === 1 ? 'page' : 'pages'}
                                   </span>
                                 </td>
-                                <td className="px-3 py-2.5 text-right font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                <td className="text-right font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
                                   <div>{paper.copies} copies</div>
                                   <div className="text-2xs text-slate-400">{paper.sheetsUsed.toLocaleString()} shts · {paper.impressionsUsed.toLocaleString()} imp</div>
                                 </td>
-                                <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                                <td className="text-right font-mono text-xs font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
                                   {formatCurrency(paper.materialCost, currency)}
                                 </td>
-                                <td className="px-3 py-2.5">{paperStatusPill(paper)}</td>
-                                <td className="px-3 py-2.5 text-right" onClick={e => e.stopPropagation()}>
+                                <td>{paperStatusPill(paper)}</td>
+                                <td className="text-right" onClick={e => e.stopPropagation()}>
                                   {renderPaperActions(paper)}
                                 </td>
                               </tr>
@@ -2284,17 +2284,17 @@ export const ExaminationView: React.FC = () => {
                       </div>
                     ) : (
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[740px] table-fixed border-collapse text-left">
+                      <table className="data-table data-table-compact min-w-[740px] table-fixed">
                         <thead>
-                          <tr className="border-b border-slate-200 bg-slate-50 text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-400">
-                            <th className="px-3 py-2.5 w-[26%]">Class</th>
-                            <th className="px-2 py-2.5 text-right w-[10%]">Learners</th>
-                            <th className="px-2 py-2.5 text-right w-[13%]">Rate / Lrnr ({currencySymbol})</th>
-                            <th className="px-2 py-2.5 text-right w-[12%]">Sheets / Lrnr</th>
-                            <th className="px-2 py-2.5 text-right w-[13%]">Printed Pgs / Lrnr</th>
-                            <th className="px-2 py-2.5 text-right w-[11%]" title="Auto-calculated Cost Per Sheet (Total material cost ÷ Total sheets)">CPS</th>
-                            <th className="px-2 py-2.5 text-right w-[11%]">Cost</th>
-                            <th className="w-[4%] pr-2" />
+                          <tr>
+                            <th className="w-[26%]">Class</th>
+                            <th className="text-right w-[10%]">Learners</th>
+                            <th className="text-right w-[13%]">Rate / Lrnr ({currencySymbol})</th>
+                            <th className="text-right w-[12%]">Sheets / Lrnr</th>
+                            <th className="text-right w-[13%]">Printed Pgs / Lrnr</th>
+                            <th className="text-right w-[11%]" title="Auto-calculated Cost Per Sheet (Total material cost ÷ Total sheets)">CPS</th>
+                            <th className="text-right w-[11%]">Cost</th>
+                            <th className="w-[4%]" />
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
@@ -2309,7 +2309,7 @@ export const ExaminationView: React.FC = () => {
                             const isDuplicate = duplicateClassNames.has(row.className.trim().toLowerCase());
                             return (
                               <tr key={idx} className={isDuplicate ? 'bg-amber-50/50 dark:bg-amber-500/5' : ''}>
-                                <td className="px-3 py-2">
+                                <td>
                                   <input
                                     type="text"
                                     value={row.className}
@@ -2320,7 +2320,7 @@ export const ExaminationView: React.FC = () => {
                                     required
                                   />
                                 </td>
-                                <td className="px-2 py-2">
+                                <td>
                                   <input
                                     type="number"
                                     min="1"
@@ -2332,7 +2332,7 @@ export const ExaminationView: React.FC = () => {
                                     required
                                   />
                                 </td>
-                                <td className="px-2 py-2">
+                                <td>
                                   <input
                                     type="number"
                                     step="0.01"
@@ -2344,7 +2344,7 @@ export const ExaminationView: React.FC = () => {
                                     required
                                   />
                                 </td>
-                                <td className="px-2 py-2">
+                                <td>
                                   <input
                                     type="number"
                                     min="1"
@@ -2356,7 +2356,7 @@ export const ExaminationView: React.FC = () => {
                                     required
                                   />
                                 </td>
-                                <td className="px-2 py-2">
+                                <td>
                                   <input
                                     type="number"
                                     min="1"
@@ -2368,7 +2368,7 @@ export const ExaminationView: React.FC = () => {
                                     required
                                   />
                                 </td>
-                                <td className="px-2 py-2 text-right font-mono text-xs tabular-nums">
+                                <td className="text-right font-mono text-xs tabular-nums">
                                   <div className="font-semibold text-slate-900 dark:text-slate-100" title="Cost per sheet">
                                     {currencySymbol}{rowCps.toFixed(4)}
                                   </div>
@@ -2376,10 +2376,10 @@ export const ExaminationView: React.FC = () => {
                                     {totalRowSheets.toLocaleString()} sh
                                   </div>
                                 </td>
-                                <td className="px-2 py-2 text-right font-mono text-xs font-semibold tabular-nums text-amber-700 dark:text-amber-300">
+                                <td className="text-right font-mono text-xs font-semibold tabular-nums text-amber-700 dark:text-amber-300">
                                   {formatCurrency(rowMatCost, currency)}
                                 </td>
-                                <td className="py-2 pr-2 text-right">
+                                <td className="text-right">
                                   {batchRows.length > 1 && (
                                     <button
                                       type="button"
@@ -2603,16 +2603,16 @@ export const ExaminationView: React.FC = () => {
                       </div>
                     ) : (
                       <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 dark:border-white/10">
-                        <table className="w-full text-sm">
-                          <thead className="bg-slate-50 text-2xs uppercase tracking-[0.12em] text-slate-500 dark:bg-white/[0.02] dark:text-slate-400">
-                            <tr><th className="px-3 py-2 text-left font-semibold">Class</th><th className="px-3 py-2 text-left font-semibold">Learners × Rate</th><th className="px-3 py-2 text-right font-semibold">Amount</th></tr>
+                        <table className="data-table">
+                          <thead>
+                            <tr><th className="text-left">Class</th><th className="text-left">Learners × Rate</th><th className="text-right">Amount</th></tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                          <tbody>
                             {selectedClassBillingGroups.map((grp, idx) => (
                               <tr key={idx}>
-                                <td className="px-3 py-2.5"><div className="font-medium text-slate-900 dark:text-white">{grp.className}</div><div className="text-xs text-slate-500 dark:text-slate-400">{grp.papers.map(p => `${p.subjectName} (${p.pages}pp)`).join(', ')}</div></td>
-                                <td className="px-3 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">{grp.learnersCount} × {formatCurrency(grp.pricePerLearner, currency)}</td>
-                                <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{formatCurrency(grp.classAmount, currency)}</td>
+                                <td><div className="font-medium text-slate-900 dark:text-white">{grp.className}</div><div className="text-xs text-slate-500 dark:text-slate-400">{grp.papers.map(p => `${p.subjectName} (${p.pages}pp)`).join(', ')}</div></td>
+                                <td className="font-mono text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">{grp.learnersCount} × {formatCurrency(grp.pricePerLearner, currency)}</td>
+                                <td className="text-right font-mono font-semibold text-slate-900 dark:text-white whitespace-nowrap">{formatCurrency(grp.classAmount, currency)}</td>
                               </tr>
                             ))}
                           </tbody>

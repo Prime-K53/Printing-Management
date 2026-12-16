@@ -861,20 +861,20 @@ export const NewContractModal: React.FC<{
                       </div>
                     ) : (
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[740px] table-fixed border-collapse text-left">
+                      <table className="data-table data-table-compact min-w-[740px] table-fixed">
                         <thead>
-                          <tr className="border-b border-hairline bg-paper-subtle text-2xs font-semibold uppercase tracking-wider text-ink-3 dark:border-white/10 dark:bg-paper/[0.03]">
-                            <th className="px-3 py-2.5 w-[26%]">Assessment</th>
-                            <th className="px-2 py-2.5 text-right w-[10%]" title="Derived from Expected candidates in Candidature">Learners</th>
-                            <th className="px-2 py-2.5 text-right w-[13%]">Rate / Lrnr ({currencySymbol})</th>
-                            <th className="px-2 py-2.5 text-right w-[12%]">Sheets / Lrnr</th>
-                            <th className="px-2 py-2.5 text-right w-[13%]">Printed Pgs / Lrnr</th>
-                            <th className="px-2 py-2.5 text-right w-[11%]" title="Auto-calculated Cost Per Sheet (Total material cost ÷ Total sheets)">CPS</th>
-                            <th className="px-2 py-2.5 text-right w-[11%]">Cost</th>
-                            <th className="w-[4%] pr-2" />
+                          <tr>
+                            <th className="w-[26%]">Assessment</th>
+                            <th className="text-right w-[10%]" title="Derived from Expected candidates in Candidature">Learners</th>
+                            <th className="text-right w-[13%]">Rate / Lrnr ({currencySymbol})</th>
+                            <th className="text-right w-[12%]">Sheets / Lrnr</th>
+                            <th className="text-right w-[13%]">Printed Pgs / Lrnr</th>
+                            <th className="text-right w-[11%]" title="Auto-calculated Cost Per Sheet (Total material cost ÷ Total sheets)">CPS</th>
+                            <th className="text-right w-[11%]">Cost</th>
+                            <th className="w-[4%]" />
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-hairline dark:divide-white/[0.06]">
+                        <tbody>
                           {assessmentRows.map((row, idx) => {
                             const sheetsPerLrnr = Math.max(1, Math.trunc(Number(row.sheetsPerLearner) || 1));
                             const pagesPerLrnr = Math.max(1, Math.trunc(Number(row.printedPagesPerLearner) || 1));
@@ -884,7 +884,7 @@ export const NewContractModal: React.FC<{
                             const rowCps = totalRowSheets > 0 ? rowMatCost / totalRowSheets : 0;
                             return (
                               <tr key={row.id}>
-                                <td className="px-3 py-2">
+                                <td>
                                   <input
                                     type="text"
                                     value={row.className}
@@ -901,7 +901,7 @@ export const NewContractModal: React.FC<{
                                 >
                                   {learnersPerAssessment.toLocaleString()}
                                 </td>
-                                <td className="px-2 py-2">
+                                <td>
                                   <input
                                     type="number"
                                     step="0.01"
@@ -913,7 +913,7 @@ export const NewContractModal: React.FC<{
                                     required
                                   />
                                 </td>
-                                <td className="px-2 py-2">
+                                <td>
                                   <input
                                     type="number"
                                     min="1"
@@ -925,7 +925,7 @@ export const NewContractModal: React.FC<{
                                     required
                                   />
                                 </td>
-                                <td className="px-2 py-2">
+                                <td>
                                   <input
                                     type="number"
                                     min="1"
@@ -937,7 +937,7 @@ export const NewContractModal: React.FC<{
                                     required
                                   />
                                 </td>
-                                <td className="px-2 py-2 text-right font-mono text-xs tabular-nums">
+                                <td className="text-right font-mono text-xs tabular-nums">
                                   <div className="font-semibold text-ink-heading text-ink" title="Cost per sheet">
                                     {currencySymbol}{rowCps.toFixed(4)}
                                   </div>
@@ -945,10 +945,10 @@ export const NewContractModal: React.FC<{
                                     {totalRowSheets.toLocaleString()} sh
                                   </div>
                                 </td>
-                                <td className="px-2 py-2 text-right font-mono text-xs font-semibold tabular-nums text-warning">
+                                <td className="text-right font-mono text-xs font-semibold tabular-nums text-warning">
                                   {formatCurrency(rowMatCost, currency)}
                                 </td>
-                                <td className="py-2 pr-2 text-right">
+                                <td className="text-right">
                                   <button
                                     type="button"
                                     onClick={() => setAssessmentRows(prev => prev.filter(x => x.id !== row.id))}

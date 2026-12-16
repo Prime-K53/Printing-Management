@@ -220,55 +220,57 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
             </form>
           )}
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-2xs uppercase text-slate-500 dark:border-white/10 dark:text-slate-400">
-                  <th className="py-2 pr-3 font-semibold">Rule</th>
-                  <th className="py-2 pr-3 font-semibold">Scope</th>
-                  <th className="py-2 pr-3 font-semibold">Method</th>
-                  <th className="py-2 pr-3 font-semibold">Markup %</th>
-                  <th className="py-2 pr-3 font-semibold">Min Margin</th>
-                  {canEdit && <th className="py-2 text-right font-semibold">Action</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-                {payload.tables.profitMarkupRules.length === 0 ? (
+          <div className="surface overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="data-table data-table-compact">
+                <thead>
                   <tr>
-                    <td colSpan={6} className="py-4 text-center text-slate-400">
-                      No custom markup overrides added. Global markup applies.
-                    </td>
+                    <th>Rule</th>
+                    <th>Scope</th>
+                    <th>Method</th>
+                    <th>Markup %</th>
+                    <th>Min Margin</th>
+                    {canEdit && <th className="text-right">Action</th>}
                   </tr>
-                ) : (
-                  payload.tables.profitMarkupRules.map(r => (
-                    <tr key={r.id}>
-                      <td className="py-2 pr-3 font-medium">{r.name}</td>
-                      <td className="py-2 pr-3 uppercase text-2xs text-slate-500">
-                        {r.scope} {r.categoryName ? `· ${r.categoryName}` : ''}
+                </thead>
+                <tbody>
+                  {payload.tables.profitMarkupRules.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-4 text-center text-slate-400">
+                        No custom markup overrides added. Global markup applies.
                       </td>
-                      <td className="py-2 pr-3">{r.calculationMethod.replace('_', ' ')}</td>
-                      <td className="py-2 pr-3 font-mono tabular-nums">{r.markupPercent}%</td>
-                      <td className="py-2 pr-3 font-mono tabular-nums">{r.minMarginPercent}%</td>
-                      {canEdit && (
-                        <td className="py-2 text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={async () => {
-                              await settingsApi.deleteProfitMarkup(r.id);
-                              await onRefresh();
-                            }}
-                            icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
-                          >
-                            Delete
-                          </Button>
-                        </td>
-                      )}
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    payload.tables.profitMarkupRules.map(r => (
+                      <tr key={r.id}>
+                        <td className="font-medium">{r.name}</td>
+                        <td className="uppercase text-2xs text-slate-500">
+                          {r.scope} {r.categoryName ? `· ${r.categoryName}` : ''}
+                        </td>
+                        <td>{r.calculationMethod.replace('_', ' ')}</td>
+                        <td className="font-mono tabular-nums">{r.markupPercent}%</td>
+                        <td className="font-mono tabular-nums">{r.minMarginPercent}%</td>
+                        {canEdit && (
+                          <td className="text-right">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={async () => {
+                                await settingsApi.deleteProfitMarkup(r.id);
+                                await onRefresh();
+                              }}
+                              icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
+                            >
+                              Delete
+                            </Button>
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </SectionCard>
       </div>
@@ -451,53 +453,55 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
               </div>
             </form>
           )}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-2xs uppercase text-slate-500 dark:border-white/10 dark:text-slate-400">
-                  <th className="py-2 pr-3 font-semibold">Rule</th>
-                  <th className="py-2 pr-3 font-semibold">Type</th>
-                  <th className="py-2 pr-3 font-semibold">Target</th>
-                  <th className="py-2 pr-3 font-semibold">Mode</th>
-                  <th className="py-2 pr-3 font-semibold">Value</th>
-                  {canEdit && <th className="py-2 text-right font-semibold">Action</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-                {payload.tables.pricingRules.length === 0 ? (
+          <div className="surface overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="data-table data-table-compact">
+                <thead>
                   <tr>
-                    <td colSpan={6} className="py-4 text-center text-slate-400">
-                      No pricing rules registered yet.
-                    </td>
+                    <th>Rule</th>
+                    <th>Type</th>
+                    <th>Target</th>
+                    <th>Mode</th>
+                    <th>Value</th>
+                    {canEdit && <th className="text-right">Action</th>}
                   </tr>
-                ) : (
-                  payload.tables.pricingRules.map(r => (
-                    <tr key={r.id}>
-                      <td className="py-2 pr-3 font-medium">{r.name}</td>
-                      <td className="py-2 pr-3 text-2xs uppercase text-slate-500">{r.ruleType.replace('_', ' ')}</td>
-                      <td className="py-2 pr-3 text-2xs">{r.customerTier || (r.customerId ? `Customer #${r.customerId}` : 'All')}</td>
-                      <td className="py-2 pr-3 text-2xs">{r.priceMode.replace('_', ' ')}</td>
-                      <td className="py-2 pr-3 font-mono tabular-nums">{r.ruleValue}</td>
-                      {canEdit && (
-                        <td className="py-2 text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={async () => {
-                              await settingsApi.deletePricingRule(r.id);
-                              await onRefresh();
-                            }}
-                            icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
-                          >
-                            Delete
-                          </Button>
-                        </td>
-                      )}
+                </thead>
+                <tbody>
+                  {payload.tables.pricingRules.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-4 text-center text-slate-400">
+                        No pricing rules registered yet.
+                      </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    payload.tables.pricingRules.map(r => (
+                      <tr key={r.id}>
+                        <td className="font-medium">{r.name}</td>
+                        <td className="text-2xs uppercase text-slate-500">{r.ruleType.replace('_', ' ')}</td>
+                        <td className="text-2xs">{r.customerTier || (r.customerId ? `Customer #${r.customerId}` : 'All')}</td>
+                        <td className="text-2xs">{r.priceMode.replace('_', ' ')}</td>
+                        <td className="font-mono tabular-nums">{r.ruleValue}</td>
+                        {canEdit && (
+                          <td className="text-right">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={async () => {
+                                await settingsApi.deletePricingRule(r.id);
+                                await onRefresh();
+                              }}
+                              icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
+                            >
+                              Delete
+                            </Button>
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </SectionCard>
       </div>
@@ -657,63 +661,65 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
           </form>
         )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-2xs uppercase text-slate-500 dark:border-white/10 dark:text-slate-400">
-                <th className="py-2 pr-3 font-semibold">Name</th>
-                <th className="py-2 pr-3 font-semibold">Method</th>
-                <th className="py-2 pr-3 font-semibold">Zone</th>
-                <th className="py-2 pr-3 font-semibold">Rate</th>
-                <th className="py-2 pr-3 font-semibold">Effective From</th>
-                <th className="py-2 pr-3 font-semibold">Status</th>
-                {canEdit && <th className="py-2 text-right font-semibold">Action</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-              {payload.tables.transportCostRates.length === 0 ? (
+        <div className="surface overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="data-table data-table-compact">
+              <thead>
                 <tr>
-                  <td colSpan={7} className="py-4 text-center text-slate-400">
-                    No scheduled transport rates configured yet.
-                  </td>
+                  <th>Name</th>
+                  <th>Method</th>
+                  <th>Zone</th>
+                  <th>Rate</th>
+                  <th>Effective From</th>
+                  <th>Status</th>
+                  {canEdit && <th className="text-right">Action</th>}
                 </tr>
-              ) : (
-                payload.tables.transportCostRates.map(r => (
-                  <tr key={r.id}>
-                    <td className="py-2 pr-3 font-medium">{r.name}</td>
-                    <td className="py-2 pr-3 text-2xs uppercase text-slate-500">{r.allocationMethod.replace('_', ' ')}</td>
-                    <td className="py-2 pr-3">{r.zoneName || 'All Zones'}</td>
-                    <td className="py-2 pr-3 font-mono tabular-nums">
-                      {r.allocationMethod === 'percent_of_subtotal'
-                        ? `${r.rateAmount}%`
-                        : `${currency}${r.rateAmount.toFixed(2)}`}
+              </thead>
+              <tbody>
+                {payload.tables.transportCostRates.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-4 text-center text-slate-400">
+                      No scheduled transport rates configured yet.
                     </td>
-                    <td className="py-2 pr-3 font-mono tabular-nums">{r.effectiveFrom}</td>
-                    <td className="py-2 pr-3">
-                      <StatusBadge tone={r.isActive ? 'success' : 'neutral'}>
-                        {r.isActive ? 'Active' : 'Inactive'}
-                      </StatusBadge>
-                    </td>
-                    {canEdit && (
-                      <td className="py-2 text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={async () => {
-                            await settingsApi.deleteTransportRate(r.id);
-                            await onRefresh();
-                          }}
-                          icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
-                        >
-                          Remove
-                        </Button>
-                      </td>
-                    )}
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  payload.tables.transportCostRates.map(r => (
+                    <tr key={r.id}>
+                      <td className="font-medium">{r.name}</td>
+                      <td className="text-2xs uppercase text-slate-500">{r.allocationMethod.replace('_', ' ')}</td>
+                      <td>{r.zoneName || 'All Zones'}</td>
+                      <td className="font-mono tabular-nums">
+                        {r.allocationMethod === 'percent_of_subtotal'
+                          ? `${r.rateAmount}%`
+                          : `${currency}${r.rateAmount.toFixed(2)}`}
+                      </td>
+                      <td className="font-mono tabular-nums">{r.effectiveFrom}</td>
+                      <td>
+                        <StatusBadge tone={r.isActive ? 'success' : 'neutral'}>
+                          {r.isActive ? 'Active' : 'Inactive'}
+                        </StatusBadge>
+                      </td>
+                      {canEdit && (
+                        <td className="text-right">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={async () => {
+                              await settingsApi.deleteTransportRate(r.id);
+                              await onRefresh();
+                            }}
+                            icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
+                          >
+                            Remove
+                          </Button>
+                        </td>
+                      )}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </SectionCard>
     </div>

@@ -576,39 +576,39 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                <table className="data-table">
+                  <thead>
                     <tr>
-                      <th className="px-4 py-3">SO #</th>
-                      <th className="px-4 py-3">Customer</th>
-                      <th className="px-4 py-3">Date</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3 numeric-cell">Total</th>
-                      <th className="px-4 py-3 text-right">Actions</th>
+                      <th>SO #</th>
+                      <th>Customer</th>
+                      <th>Date</th>
+                      <th>Status</th>
+                      <th className="numeric-cell">Total</th>
+                      <th className="text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                  <tbody>
                     {visibleRows.map(r => (
                       <tr
                         key={r.id}
                         data-testid={`sales-order-row-${r.id}`}
                         onClick={() => void openOrder(Number(r.id))}
-                        className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50"
+                        className="cursor-pointer"
                       >
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td className="whitespace-nowrap">
                           <RecordNumberLink
                             number={r.sales_order_number}
                             title={`Open sales order ${r.sales_order_number}`}
                             onClick={() => void openOrder(Number(r.id))}
                           />
                         </td>
-                        <td className="px-4 py-3 font-medium">
+                        <td className="font-semibold text-slate-900 dark:text-white">
                           {r.customer_name || `Customer #${r.customer_id}`}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-slate-500 dark:text-slate-400">
+                        <td className="font-mono text-xs whitespace-nowrap text-slate-500 dark:text-slate-400">
                           {r.order_date ? String(r.order_date).slice(0, 10) : '—'}
                         </td>
-                        <td className="px-4 py-3">
+                        <td>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <StatusBadge
                               tone={
@@ -631,10 +631,10 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
                             )}
                           </div>
                         </td>
-                        <td className="px-4 py-3 numeric-cell font-mono font-semibold tabular-nums">
+                        <td className="numeric-cell font-mono font-semibold tabular-nums">
                           {fmt(Number(r.total || 0))}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-right">
+                        <td className="whitespace-nowrap text-right">
                           <div
                             className="inline-flex items-center justify-end gap-1.5"
                             onClick={e => e.stopPropagation()}

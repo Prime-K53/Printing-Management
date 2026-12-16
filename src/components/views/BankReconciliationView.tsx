@@ -446,7 +446,7 @@ export const BankReconciliationView: React.FC = () => {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="data-table w-full text-left text-xs">
+            <table className="data-table data-table-compact">
               <thead><tr><th>Name</th><th>Field</th><th>Pattern</th><th>Active</th></tr></thead>
               <tbody>{reconRules.length === 0 ? <tr><td colSpan={4} className="px-4 py-4 text-center text-slate-400">No recon rules.</td></tr> : reconRules.map((r: any) => (
                 <tr key={r.id}><td>{r.rule_name || r.ruleName}</td><td>{r.match_field || r.matchField}</td><td className="font-mono">{r.match_pattern || r.matchPattern}</td><td>{String(r.is_active ?? r.isActive)}</td></tr>
@@ -504,7 +504,7 @@ export const BankReconciliationView: React.FC = () => {
           )
         ) : (
           <div className="overflow-x-auto">
-            <table className="data-table w-full text-left text-xs">
+            <table className="data-table">
               <thead>
                 <tr>
                   <th>Statement Date</th>
@@ -516,7 +516,7 @@ export const BankReconciliationView: React.FC = () => {
                   <th className="text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="font-mono">
+              <tbody>
                 {history.length === 0 ? (
                   <tr><td colSpan={7} className="px-4 py-6 text-center font-sans text-slate-400">No reconciliations recorded yet for this account.</td></tr>
                 ) : (
