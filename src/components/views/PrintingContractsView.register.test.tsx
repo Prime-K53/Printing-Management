@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { makeContract, makeCustomer } from '../../test/fixtures/contracts';
 
@@ -165,6 +165,13 @@ describe('PrintingContractsView register', () => {
     const table = assessmentInput.closest('table');
     expect(table?.className).toContain('table-fixed');
     expect(within(table!).getAllByText('100')).toHaveLength(2);
+
+    // Deposit payment method must be chosen explicitly (Save stays disabled until then).
+    await user.selectOptions(screen.getByLabelText('Payment Method'), 'bank-1');
+    // Pin the end date so the test does not depend on the wall clock.
+    // (The label has no htmlFor association, so query within its field wrapper.)
+    const endDateInput = screen.getByText(/End date \(may cross FY\)/).parentElement?.querySelector('input');
+    fireEvent.change(endDateInput!, { target: { value: '2027-12-15' } });
 
     // 100 learners * (12 + 14) sheets = 2,600 sh; 100 * (22 + 26) imp = 4,800 imp
     // Assessment 1 & 2 at rate 12 each => 100*12 + 100*12 = 2,400 total

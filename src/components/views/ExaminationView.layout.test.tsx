@@ -70,6 +70,23 @@ vi.mock('../../context/AuthContext', () => ({
   }),
 }));
 
+// This suite exercises the desktop Batch Planner <table>; jsdom defaults to
+// 1024px (compact-card branch), so pin the desktop width.
+vi.mock('../../hooks/useResponsiveHeader', () => ({
+  useResponsiveHeader: () => ({
+    width: 1280,
+    height: 900,
+    tier: 'medium',
+    band: 'desktop',
+    deviceClass: 'desktop',
+    isLandscape: true,
+    isPhone: false,
+    isTablet: false,
+    isDesktop: true,
+    isNarrow: false,
+  }),
+}));
+
 vi.mock('../../services/printingApi', () => ({
   printingApi: {
     getExamBatchGroup: vi.fn().mockResolvedValue(null),

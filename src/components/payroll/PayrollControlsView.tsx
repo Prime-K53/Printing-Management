@@ -23,7 +23,7 @@ export const PayrollControlsView: React.FC = () => {
   const { employees, companyProfile, triggerShortcutNotice } = useAccounting();
   const currency = companyProfile.currency || 'K';
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
 
   const [structures, setStructures] = useState<SalaryStructure[]>([]);
   const [loans, setLoans] = useState<EmployeeLoan[]>([]);

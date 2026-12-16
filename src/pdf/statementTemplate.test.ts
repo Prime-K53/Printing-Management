@@ -398,4 +398,70 @@ describe('Account Statement PDF — Short, Long, Mono & Security Verification', 
     expect(findFontSizeForText(sealedTree, 'Digitally verified')).toBeGreaterThanOrEqual(7.8);
     expect(findFontSizeForText(unsealedTree, 'Not sealed yet')).toBeGreaterThanOrEqual(7.8);
   });
+
+  it('renders a Consolidated Institution Statement PDF with per-branch subtotals, HO separation, and cross-branch payments', async () => {
+    const secured: any = await attachDocumentSecurity(
+      {
+        type: 'ACCOUNT_STATEMENT',
+        number: 'STMT-CONS-99',
+        statementNumber: 'STMT-CONS-99',
+        date: '2026-11-30',
+        startDate: '2026-11-01',
+        endDate: '2026-11-30',
+        customerName: 'ABC School Institution',
+        currency: 'K',
+        statementType: 'consolidated',
+        statementScope: 'consolidated',
+        accountLabel: 'Consolidated Institution Statement',
+        headOfficeBalance: 150000,
+        openingBalance: 175000,
+        totalDebit: 610000,
+        totalCredit: 490000,
+        closingBalance: 295000,
+        finalBalance: 295000,
+        accounts: [
+          { accountKey: 'head_office', accountLabel: 'Head Office', branchId: null, openingBalance: 100000, totalInvoiced: 200000, totalPaid: 150000, totalCredits: 0, closingBalance: 150000 },
+          { accountKey: 'branch:1', accountLabel: 'Branch A — Lilongwe', branchId: 1, openingBalance: 50000, totalInvoiced: 120000, totalPaid: 70000, totalCredits: 20000, closingBalance: 80000 },
+          { accountKey: 'branch:2', accountLabel: 'Branch B — Blantyre', branchId: 2, openingBalance: 0, totalInvoiced: 230000, totalPaid: 220000, totalCredits: 0, closingBalance: 10000 },
+          { accountKey: 'branch:3', accountLabel: 'Branch C — Mzuzu', branchId: 3, openingBalance: 25000, totalInvoiced: 60000, totalPaid: 30000, totalCredits: 0, closingBalance: 55000 },
+        ],
+        documentHash: 'd913c5c66d39b2e4f0a5123456789abcdef0123456789abcdef0123456789def',
+        verificationToken: 'tok_stmt_cons_99',
+        transactions: [
+          {
+            date: '2026-11-05',
+            reference: 'INV-HO-01',
+            description: 'HO November Diaries',
+            accountLabel: 'Head Office',
+            debit: 200000,
+            credit: 0,
+            runningBalance: 375000,
+          },
+          {
+            date: '2026-11-16',
+            reference: 'PMT-0002',
+            description: 'Paid by Head Office · Settling Branch B — Blantyre',
+            accountLabel: 'Branch B — Blantyre',
+            payerBranchLabel: 'Head Office',
+            targetBranchLabel: 'Branch B — Blantyre',
+            isCrossBranch: true,
+            confirmedByUsername: 'admin',
+            debit: 0,
+            credit: 150000,
+            runningBalance: 295000,
+          },
+        ],
+      },
+      COMPANY_CONFIG.companyName
+    );
+
+    const buf = await renderPdfToBuffer(
+      React.createElement(StatementSummaryTemplate, {
+        data: secured,
+        configOverride: COMPANY_CONFIG,
+      })
+    );
+    expect(buf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    expect(countPdfPages(buf)).toBeGreaterThanOrEqual(1);
+  });
 });

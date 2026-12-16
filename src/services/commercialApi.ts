@@ -607,8 +607,18 @@ export const commercialApi = {
     if (d.approvalRequired) return { approvalRequired: true, approvalRequest: d.approvalRequest, message: d.message } as any;
     return d.customer;
   },
-  async getCustomerStatement(id: number, params: { periodStart?: string; periodEnd?: string; saveSnapshot?: boolean } = {}) {
-    const d = await requestJson<{ statement: any }>(`/api/customers/${id}/statement${buildQuery(params)}`);
+  async getCustomerStatement(
+    id: number,
+    params: {
+      periodStart?: string;
+      periodEnd?: string;
+      saveSnapshot?: boolean;
+      statementType?: 'individual' | 'consolidated';
+      scope?: 'individual' | 'head_office' | 'branch' | 'consolidated';
+      branchId?: number | null;
+    } = {}
+  ) {
+    const d = await requestJson<{ statement: any }>(`/api/customers/${id}/statement${buildQuery(params as any)}`);
     return d.statement;
   },
   async getCustomerCreditProfile(id: number) {
@@ -619,7 +629,10 @@ export const commercialApi = {
     const d = await requestJson<{ payments: any[] }>(`/api/customers/${id}/unapplied-payments`);
     return d.payments;
   },
-  async applyUnappliedPayment(paymentId: number, payload: { invoiceId: number; amount?: string | number | null }) {
+  async applyUnappliedPayment(
+    paymentId: number,
+    payload: { invoiceId: number; amount?: string | number | null; confirmCrossBranchAllocation?: boolean }
+  ) {
     const d = await requestJson<any>(`/api/payments/${paymentId}/allocate`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -633,7 +646,17 @@ export const commercialApi = {
     );
     return d.statements;
   },
-  async sendCustomerStatement(id: number, payload: { periodStart?: string; periodEnd?: string; recipient?: string }) {
+  async sendCustomerStatement(
+    id: number,
+    payload: {
+      periodStart?: string;
+      periodEnd?: string;
+      recipient?: string;
+      statementType?: 'individual' | 'consolidated';
+      scope?: 'individual' | 'head_office' | 'branch' | 'consolidated';
+      branchId?: number | null;
+    }
+  ) {
     const d = await requestJson<any>(`/api/customers/${id}/statement/send`, {
       method: 'POST',
       body: JSON.stringify(payload),

@@ -408,6 +408,18 @@ export const ReceiptDetailsWorkspace: React.FC<ReceiptDetailsWorkspaceProps> = (
                 <WorkspaceSpecRow label="Receipt Ref" value={receipt.referenceNumber} mono />
               )}
               <WorkspaceSpecRow label="Received By" value={receipt.receivedBy || '—'} />
+              {receipt.branchName && (
+                <WorkspaceSpecRow label="Paying Billing Account" value={receipt.branchName} />
+              )}
+              {receipt.targetBranchName && (
+                <WorkspaceSpecRow label="Receiving Billing Account" value={receipt.targetBranchName} />
+              )}
+              {receipt.crossBranchConfirmed && (
+                <WorkspaceSpecRow
+                  label="Cross-Branch Confirmed"
+                  value={receipt.allocationConfirmedByUsername ? `Confirmed by ${receipt.allocationConfirmedByUsername}` : 'Yes'}
+                />
+              )}
               <WorkspaceSpecRow label="Currency" value={receipt.currencyCode} mono />
               {receipt.memo && <WorkspaceSpecRow label="Memo" value={receipt.memo} />}
               {receipt.discountOverride && (
@@ -461,6 +473,7 @@ export const ReceiptDetailsWorkspace: React.FC<ReceiptDetailsWorkspaceProps> = (
                     <thead className="h-8 bg-slate-50 text-[11px] font-semibold text-slate-500 dark:bg-white/[0.03] dark:text-slate-400">
                       <tr>
                         <th className="px-3">Invoice</th>
+                        <th className="px-3">Billing Account</th>
                         <th className="px-3">Date</th>
                         <th className="px-3">Status</th>
                         <th className="px-3 text-right">Invoice Total</th>
@@ -489,6 +502,14 @@ export const ReceiptDetailsWorkspace: React.FC<ReceiptDetailsWorkspaceProps> = (
                               </span>
                             )}
                           </td>
+                          <td className="whitespace-nowrap px-3 text-slate-600 dark:text-slate-300">
+                            <span>{a.targetBranchName || 'Head Office'}</span>
+                            {a.isCrossBranch && (
+                              <span className="ml-1.5 inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                Cross-branch{a.confirmedByUsername ? ` · ${a.confirmedByUsername}` : ''}
+                              </span>
+                            )}
+                          </td>
                           <td className="whitespace-nowrap px-3 text-slate-500">{fmtDate(a.invoiceDate)}</td>
                           <td className="whitespace-nowrap px-3">
                             <StatusBadge tone={docStatusTone(a.invoiceStatus)}>
@@ -509,7 +530,7 @@ export const ReceiptDetailsWorkspace: React.FC<ReceiptDetailsWorkspaceProps> = (
                     </tbody>
                     <tfoot className="h-9 border-t border-slate-200 bg-slate-50/80 font-semibold dark:border-white/[0.1] dark:bg-white/[0.04]">
                       <tr>
-                        <td colSpan={3} className="px-3 text-right text-slate-600 dark:text-slate-300">
+                        <td colSpan={4} className="px-3 text-right text-slate-600 dark:text-slate-300">
                           Totals
                         </td>
                         <td className="whitespace-nowrap px-3 text-right font-mono tabular-nums">

@@ -87,8 +87,8 @@ describe('PrintingContractsView register states', () => {
     render(<PrintingContractsView />);
     await user.type(screen.getByLabelText(/Search contracts/i), 'zzz-no-match');
     expect(await screen.findByText(/No contracts match the current filters/i)).toBeInTheDocument();
-    const emptyCell = screen.getByText(/No contracts match the current filters/i).closest('td')!;
-    await user.click(within(emptyCell).getByRole('button', { name: 'Clear filters' }));
+    const emptyRegion = screen.getByText(/No contracts match the current filters/i).closest('div, td')! as HTMLElement;
+    await user.click(within(emptyRegion).getByRole('button', { name: 'Clear filters' }));
     expect(await screen.findByText('PC-0001')).toBeInTheDocument();
   });
 
@@ -116,11 +116,17 @@ describe('PrintingContractsView register states', () => {
 
   it('opens the detail workspace from the keyboard on a focused row', async () => {
     const user = userEvent.setup();
-    render(<PrintingContractsView />);
-    const row = screen.getByText('PC-0001').closest('tr')!;
-    row.focus();
-    await user.keyboard('{Enter}');
-    expect(await screen.findByText(/Dated Assessment & Profit Schedule/i)).toBeInTheDocument();
+    // Table-only behaviour: pin desktop width so the focusable <tr> renders.
+    Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
+    try {
+      render(<PrintingContractsView />);
+      const row = screen.getByText('PC-0001').closest('tr')!;
+      row.focus();
+      await user.keyboard('{Enter}');
+      expect(await screen.findByText(/Dated Assessment & Profit Schedule/i)).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true });
+    }
   });
 
   it('hides manage actions from the row menu without the contracts:manage permission', async () => {

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useAccounting } from '../../context/AccountingContext';
 import { downloadSafeCsv } from '../../utils/csv';
 import { useAuth } from '../../context/AuthContext';
@@ -33,7 +34,12 @@ import {
   FormField,
   InlineAlert,
   LoadingState,
-  MobileRecordCard,
+  CompactEntityCard,
+  CompactEntityContactActions,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
+  formatCompactTxnDate,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -118,7 +124,7 @@ export const CustomersView: React.FC = () => {
   } = useAccounting();
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
   const { width: viewportWidth } = useResponsiveHeader();
-  const isMobileView = viewportWidth < 768;
+  const isMobileView = viewportWidth < 1200;
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('customers:write');
   const canChangeCredit = hasPermission('customers:change_credit_limit');
@@ -144,6 +150,8 @@ export const CustomersView: React.FC = () => {
   const hoverTimerRef = useRef<number | null>(null);
   const hoverRafRef = useRef<number | null>(null);
   const hoveredCustomerIdRef = useRef<number | null>(null);
+  const hoverCursorRef = useRef<{ x: number; y: number } | null>(null);
+  const hoverCardRef = useRef<HTMLDivElement | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -199,6 +207,8 @@ export const CustomersView: React.FC = () => {
   // Live Statement Modal
   const [statementData, setStatementData] = useState<any | null>(null);
   const [statementPeriod, setStatementPeriod] = useState({ start: '', end: '' });
+  const [statementType, setStatementType] = useState<'individual' | 'consolidated'>('individual');
+  const [statementBranchId, setStatementBranchId] = useState<number | null>(null);
   const [sendStatementDoc, setSendStatementDoc] = useState<SendDocumentPayload | null>(null);
 
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
@@ -477,14 +487,14 @@ export const CustomersView: React.FC = () => {
 
   // Hover card anchors to the mouse cursor (offset so it never covers the
   // pointer), flipping to the left/above near viewport edges and clamped
-  // inside the viewport. Width matches the card's w-[348px]; height is the
-  // card's full height including the optional billing-address row.
-  const placeHoverCardAtCursor = (x: number, y: number) => {
+  // inside the viewport. Width matches the card's w-[348px]; height uses the
+  // rendered card height when available so it always stays fully on-screen.
+  const placeHoverCardAtCursor = useCallback((x: number, y: number) => {
     const cardW = 348;
-    const cardH = 290;
-    const margin = 8;
-    const offsetX = 16;
-    const offsetY = 18;
+    const cardH = hoverCardRef.current?.offsetHeight || 280;
+    const margin = 10;
+    const offsetX = 14;
+    const offsetY = 14;
     let left = x + offsetX;
     if (left + cardW > window.innerWidth - margin) left = x - cardW - offsetX;
     let top = y + offsetY;
@@ -493,7 +503,31 @@ export const CustomersView: React.FC = () => {
       left: Math.max(margin, Math.min(left, window.innerWidth - cardW - margin)),
       top: Math.max(margin, Math.min(top, window.innerHeight - cardH - margin)),
     };
-  };
+  }, []);
+
+  const handleRowHoverEnd = useCallback(() => {
+    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    if (hoverRafRef.current !== null) window.cancelAnimationFrame(hoverRafRef.current);
+    hoverTimerRef.current = null;
+    hoverRafRef.current = null;
+    hoverCursorRef.current = null;
+    hoveredCustomerIdRef.current = null;
+    setHoveredCustomer(null);
+  }, []);
+
+  useEffect(() => {
+    if (!hoveredCustomer) return;
+    const dismissOnScroll = () => handleRowHoverEnd();
+    window.addEventListener('scroll', dismissOnScroll, true);
+    return () => window.removeEventListener('scroll', dismissOnScroll, true);
+  }, [hoveredCustomer, handleRowHoverEnd]);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+      if (hoverRafRef.current !== null) window.cancelAnimationFrame(hoverRafRef.current);
+    };
+  }, []);
 
   const handleRowHoverStart = (
     cust: ApiCustomer,
@@ -501,50 +535,44 @@ export const CustomersView: React.FC = () => {
     clientX?: number,
     clientY?: number
   ) => {
-    if (viewportWidth < 900) return;
+    if (isMobileView) return;
     if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
-    // Mouse: appear where the cursor is. Keyboard focus (no cursor coords):
-    // anchor below the row's start instead.
-    const pos =
-      clientX !== undefined && clientY !== undefined
-        ? placeHoverCardAtCursor(clientX, clientY)
-        : (() => {
-            const rect = el.getBoundingClientRect();
-            return placeHoverCardAtCursor(rect.left, rect.bottom);
-          })();
+    if (clientX !== undefined && clientY !== undefined) {
+      hoverCursorRef.current = { x: clientX, y: clientY };
+    } else {
+      const rect = el.getBoundingClientRect();
+      hoverCursorRef.current = { x: rect.left + 80, y: rect.bottom };
+    }
     hoverTimerRef.current = window.setTimeout(() => {
       hoveredCustomerIdRef.current = cust.id;
-      setHoverPos(pos);
+      const anchor = hoverCursorRef.current ?? { x: 24, y: 24 };
+      setHoverPos(placeHoverCardAtCursor(anchor.x, anchor.y));
       setHoveredCustomer(cust);
     }, 110);
   };
 
-  // While the card is visible it follows the mouse across the row
+  // While waiting or visible, track the mouse cursor across the row
   // (rAF-throttled so mousemove does not re-render the view per event).
   const handleRowHoverMove = (e: React.MouseEvent<HTMLElement>) => {
-    if (hoveredCustomerIdRef.current === null) return;
     const { clientX, clientY } = e;
+    hoverCursorRef.current = { x: clientX, y: clientY };
+    if (hoveredCustomerIdRef.current === null) return;
     if (hoverRafRef.current !== null) return;
     hoverRafRef.current = window.requestAnimationFrame(() => {
       hoverRafRef.current = null;
-      if (hoveredCustomerIdRef.current !== null) {
-        setHoverPos(placeHoverCardAtCursor(clientX, clientY));
+      if (hoveredCustomerIdRef.current !== null && hoverCursorRef.current) {
+        setHoverPos(placeHoverCardAtCursor(hoverCursorRef.current.x, hoverCursorRef.current.y));
       }
     });
-  };
-
-  const handleRowHoverEnd = () => {
-    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
-    if (hoverRafRef.current !== null) window.cancelAnimationFrame(hoverRafRef.current);
-    hoverRafRef.current = null;
-    hoveredCustomerIdRef.current = null;
-    setHoveredCustomer(null);
   };
 
   const openCustomerProfile = (custId: number) => {
     handleRowHoverEnd();
     setSelectedCustomerId(custId);
     setDetailTab('invoices');
+    setStatementType('individual');
+    setStatementBranchId(null);
+    setStatementData(null);
     setEditingCust(false);
     setActionsMenuOpen(false);
     setViewMode('detail');
@@ -553,14 +581,35 @@ export const CustomersView: React.FC = () => {
   const handleOpenStatement = async (
     customerId: number,
     periodStart?: string,
-    periodEnd?: string
+    periodEnd?: string,
+    opts?: { statementType?: 'individual' | 'consolidated'; branchId?: number | null }
   ) => {
+    const nextType = opts?.statementType ?? statementType;
+    const nextBranchId =
+      nextType === 'consolidated'
+        ? null
+        : opts && 'branchId' in opts
+          ? (opts.branchId ?? null)
+          : statementBranchId;
+    const nextScope =
+      nextType === 'consolidated'
+        ? 'consolidated'
+        : customerBranches.length > 0
+          ? nextBranchId != null
+            ? 'branch'
+            : 'head_office'
+          : 'individual';
     try {
       const stmt = await commercialApi.getCustomerStatement(customerId, {
         saveSnapshot: true,
         periodStart,
         periodEnd,
+        statementType: nextType,
+        scope: nextScope,
+        branchId: nextBranchId,
       });
+      setStatementType(stmt.statementType === 'consolidated' ? 'consolidated' : 'individual');
+      setStatementBranchId(stmt.statementType === 'consolidated' ? null : (stmt.branchId ?? null));
       setStatementData(stmt);
       setStatementPeriod({ start: stmt.periodStart, end: stmt.periodEnd });
       setStatements(await commercialApi.listCustomerStatements(customerId).catch(() => statements));
@@ -569,32 +618,65 @@ export const CustomersView: React.FC = () => {
     }
   };
 
-  const handleEmailStatement = async (customerId: number) => {
+  const handleEmailStatement = async (
+    customerId: number,
+    opts?: { statementType?: 'individual' | 'consolidated'; branchId?: number | null }
+  ) => {
     if (!canSendStatements) {
       setErrorMsg('You do not have permission to send statements.');
       return;
     }
+    const targetType = opts?.statementType ?? statementType;
+    const targetBranchId =
+      targetType === 'consolidated'
+        ? null
+        : opts && 'branchId' in opts
+          ? (opts.branchId ?? null)
+          : statementBranchId;
+    const targetScope =
+      targetType === 'consolidated'
+        ? 'consolidated'
+        : customerBranches.length > 0
+          ? targetBranchId != null
+            ? 'branch'
+            : 'head_office'
+          : 'individual';
     try {
       setBusy(true);
       const cust = customers.find(c => c.id === customerId) || selectedCustomer;
-      const pStart = statementData?.customerId === customerId ? statementData.periodStart : statementPeriod.start || undefined;
-      const pEnd = statementData?.customerId === customerId ? statementData.periodEnd : statementPeriod.end || undefined;
-      const stmt =
-        statementData && statementData.customerId === customerId
-          ? statementData
-          : await commercialApi.getCustomerStatement(customerId, {
-              saveSnapshot: true,
-              periodStart: pStart,
-              periodEnd: pEnd,
-            });
+      const canReuse =
+        statementData &&
+        statementData.customerId === customerId &&
+        statementData.statementType === targetType &&
+        (targetType === 'consolidated' || (statementData.branchId ?? null) === targetBranchId);
+      const pStart = canReuse ? statementData.periodStart : statementPeriod.start || undefined;
+      const pEnd = canReuse ? statementData.periodEnd : statementPeriod.end || undefined;
+      const stmt = canReuse
+        ? statementData
+        : await commercialApi.getCustomerStatement(customerId, {
+            saveSnapshot: true,
+            periodStart: pStart,
+            periodEnd: pEnd,
+            statementType: targetType,
+            scope: targetScope,
+            branchId: targetBranchId,
+          });
       const stmtCur = stmt.currencyCode || currency;
       const stmtLines = Array.isArray(stmt.lines) ? stmt.lines : [];
       const totalDebit = stmtLines.reduce((s: number, l: any) => s + (Number(l.charge) || 0), 0);
       const totalCredit = stmtLines.reduce((s: number, l: any) => s + (Number(l.credit) || 0), 0);
+      const scopeLabel =
+        stmt.accountLabel ||
+        (stmt.statementType === 'consolidated'
+          ? 'Consolidated Institution Statement'
+          : stmt.branchName || 'Head Office');
       setSendStatementDoc({
-        documentType: 'Customer Statement',
+        documentType:
+          stmt.statementType === 'consolidated'
+            ? 'Consolidated Institution Statement'
+            : 'Customer Statement',
         documentNumber: `STMT-${cust?.customerCode || customerId}`,
-        title: `${stmt.periodStart} to ${stmt.periodEnd}`,
+        title: `${scopeLabel} · ${stmt.periodStart} to ${stmt.periodEnd}`,
         documentKind: 'customer_statement',
         documentId: customerId,
         customerId,
@@ -603,14 +685,21 @@ export const CustomersView: React.FC = () => {
         sourceModule: 'customers_statement',
         recipientName: cust?.companyName || stmt.customerName || undefined,
         recipientEmail: cust?.email || undefined,
-        recipientPhone: cust?.phone || undefined,
+        recipientPhone: stmt.customerPhone || cust?.phone || undefined,
         amountLabel: formatCurrency(Number(stmt.closingBalance) || 0, stmtCur),
         dateLabel: `${stmt.periodStart} to ${stmt.periodEnd}`,
-        summaryText: `Opening Balance: ${formatCurrency(Number(stmt.openingBalance) || 0, stmtCur)}\nClosing Balance: ${formatCurrency(Number(stmt.closingBalance) || 0, stmtCur)}`,
+        summaryText: [
+          `Scope: ${scopeLabel}`,
+          `Opening Balance: ${formatCurrency(Number(stmt.openingBalance) || 0, stmtCur)}`,
+          ...(stmt.statementType === 'consolidated' && stmt.headOfficeBalance !== undefined
+            ? [`Head Office Balance: ${formatCurrency(Number(stmt.headOfficeBalance) || 0, stmtCur)}`]
+            : []),
+          `Closing Balance: ${formatCurrency(Number(stmt.closingBalance) || 0, stmtCur)}`,
+        ].join('\n'),
         resolvePdfFile: async () =>
           generatePdfFileFromPrimeDoc({
             type: 'ACCOUNT_STATEMENT',
-            fileName: `statement-${cust?.customerCode || customerId}-${stmt.periodEnd}.pdf`,
+            fileName: `statement-${cust?.customerCode || customerId}-${stmt.statementType === 'consolidated' ? 'consolidated' : stmt.branchCode || 'ho'}-${stmt.periodEnd}.pdf`,
             companyName: companyProfile.name,
             data: {
               type: 'ACCOUNT_STATEMENT',
@@ -619,23 +708,52 @@ export const CustomersView: React.FC = () => {
               date: stmt.periodEnd,
               clientName: stmt.customerName || cust?.companyName || '',
               customerName: stmt.customerName || cust?.companyName || '',
-              address: cust?.billingAddress || companyProfile.address || '',
-              phone: cust?.phone || companyProfile.phone || '',
+              customerCode: stmt.customerCode || cust?.customerCode || undefined,
+              address: stmt.billingAddress || cust?.billingAddress || companyProfile.address || '',
+              phone: stmt.customerPhone || cust?.phone || companyProfile.phone || '',
+              email: stmt.customerEmail || cust?.email || undefined,
+              statementType: stmt.statementType,
+              statementScope: stmt.scope,
+              accountLabel: stmt.accountLabel,
+              headOfficeBalance: stmt.headOfficeBalance,
+              accounts: Array.isArray(stmt.accounts) ? stmt.accounts : undefined,
+              branchLabel:
+                stmt.statementType === 'consolidated'
+                  ? 'Consolidated Institution'
+                  : stmt.scope === 'head_office'
+                    ? 'Head Office'
+                    : stmt.branchName || undefined,
+              branchName: stmt.branchName || undefined,
+              branchAccountCode: stmt.branchCode || undefined,
+              branchAddress: stmt.branchAddress || undefined,
+              branchPhone: stmt.branchPhone || undefined,
               openingBalance: Number(stmt.openingBalance) || 0,
               closingBalance: Number(stmt.closingBalance) || 0,
               finalBalance: Number(stmt.closingBalance) || 0,
               startDate: stmt.periodStart,
               endDate: stmt.periodEnd,
+              totalInvoiced: Number(stmt.totalInvoiced ?? totalDebit) || 0,
+              totalReceived:
+                Number(stmt.totalPaid ?? 0) + Number(stmt.totalCredits ?? 0) || totalCredit,
               totalDebit,
               totalCredit,
               currency: stmtCur,
               transactions: stmtLines.map((l: any) => ({
                 date: l.date,
                 reference: l.number,
-                description: l.type,
+                description: l.description || l.type,
                 debit: Number(l.charge) || 0,
                 credit: Number(l.credit) || 0,
-                balance: Number(l.runningBalance) || 0,
+                runningBalance: Number(l.runningBalance) || 0,
+                accountKey: l.accountKey,
+                accountLabel: l.accountLabel,
+                branchId: l.branchId ?? null,
+                branchName: l.branchName ?? null,
+                branchCode: l.branchCode ?? null,
+                payerBranchLabel: l.payerBranchLabel ?? null,
+                targetBranchLabel: l.targetBranchLabel ?? null,
+                isCrossBranch: Boolean(l.isCrossBranch),
+                confirmedByUsername: l.confirmedByUsername ?? null,
               })),
             } as any,
           }),
@@ -703,12 +821,51 @@ export const CustomersView: React.FC = () => {
   const handleAllocate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCustomer || !allocation.paymentId || !allocation.invoiceId) return;
+    const selectedPayment = unappliedPayments.find(p => String(p.paymentId) === String(allocation.paymentId));
+    const selectedInvoice = customerInvoices.find(i => String(i.id) === String(allocation.invoiceId));
+    const sourceBranchId = selectedPayment ? (selectedPayment.effectiveBranchId ?? selectedPayment.branchId ?? null) : null;
+    const targetBranchId = selectedInvoice ? (selectedInvoice.branchId ?? null) : null;
+    const isCrossBranch = customerBranches.length > 0 && (sourceBranchId ?? null) !== (targetBranchId ?? null);
+
+    let confirmCrossBranch = false;
+    if (isCrossBranch) {
+      const srcLabel = selectedPayment?.effectiveBranchName || selectedPayment?.branchName || 'Head Office';
+      const dstLabel = selectedInvoice?.branchName || 'Head Office';
+      const ok = await appDialog.confirm({
+        title: 'Confirm Cross-Branch Payment Allocation',
+        message: `Receipt ${selectedPayment?.paymentNumber || ''} belongs to ${srcLabel}, while invoice ${selectedInvoice?.invoiceNumber || ''} is billed to ${dstLabel}. Confirm applying this payment to settle ${dstLabel}?`,
+        confirmLabel: `Settle ${dstLabel}`,
+      });
+      if (!ok) return;
+      confirmCrossBranch = true;
+    }
+
     try {
       setBusy(true);
-      const result = await commercialApi.applyUnappliedPayment(Number(allocation.paymentId), {
-        invoiceId: Number(allocation.invoiceId),
-        amount: allocation.amount || null,
-      });
+      let result: any;
+      try {
+        result = await commercialApi.applyUnappliedPayment(Number(allocation.paymentId), {
+          invoiceId: Number(allocation.invoiceId),
+          amount: allocation.amount || null,
+          confirmCrossBranchAllocation: confirmCrossBranch,
+        });
+      } catch (err: any) {
+        if (err?.code === 'CROSS_BRANCH_CONFIRMATION_REQUIRED' || String(err?.message || '').includes('Confirm')) {
+          const ok = await appDialog.confirm({
+            title: 'Confirm Cross-Branch Payment Allocation',
+            message: err?.message || 'Confirm applying this receipt to settle another branch billing account?',
+            confirmLabel: 'Confirm Settlement',
+          });
+          if (!ok) return;
+          result = await commercialApi.applyUnappliedPayment(Number(allocation.paymentId), {
+            invoiceId: Number(allocation.invoiceId),
+            amount: allocation.amount || null,
+            confirmCrossBranchAllocation: true,
+          });
+        } else {
+          throw err;
+        }
+      }
       triggerShortcutNotice(`Applied ${formatCurrency(result.amount, currency)} to ${result.invoiceNumber}`);
       await loadData();
       await loadCustomerDetail(selectedCustomer.id);
@@ -1075,42 +1232,44 @@ export const CustomersView: React.FC = () => {
           ) : (
             <>
               {isMobileView ? (
-                <div className="record-card-list">
+                <div className="compact-txn-list p-3">
                   {pagedCustomers.map(cust => {
                     const stats = invoiceCountsByCustomer.get(cust.id);
+                    const statusLower = (cust.customerStatus || '').toLowerCase();
+                    const invoiceTotal = stats?.total ?? 0;
                     return (
-                      <MobileRecordCard
+                      <CompactEntityCard
                         key={cust.id}
                         recordId={`customer-${cust.id}`}
                         onClick={() => openCustomerProfile(cust.id)}
+                        muted={statusLower === 'blocked'}
                         title={cust.companyName}
-                        subtitle={`${cust.customerCode}${cust.name ? ` · ${cust.name}` : ''}`}
+                        subtitle={`${cust.customerCode}${cust.name && cust.name !== cust.companyName ? ` · ${cust.name}` : ''}`}
                         badge={
-                          <StatusBadge tone={customerStatusTone(cust.customerStatus)}>
-                            {cust.customerStatus}
-                          </StatusBadge>
+                          statusLower && statusLower !== 'active' ? (
+                            <CompactStatusPill tone={statusLower === 'blocked' ? 'danger' : 'neutral'}>
+                              {cust.customerStatus}
+                            </CompactStatusPill>
+                          ) : undefined
                         }
+                        currencyTag={cust.currencyCode && cust.currencyCode !== currency ? cust.currencyCode : null}
                         amount={formatCurrency(cust.balance, cust.currencyCode || currency)}
-                        amountLabel="Balance due"
-                        fields={[
-                          { label: 'Phone', value: cust.phone || '—', mono: true },
-                          { label: 'Terms', value: cust.terms || 'Net 30' },
-                          { label: 'Email', value: cust.email || '—', fullWidth: true },
-                        ]}
-                        footerMeta={
-                          stats && stats.total > 0 ? (
-                            <span>
-                              {stats.total} invoice{stats.total === 1 ? '' : 's'}
-                              {stats.overdue > 0 ? ` · ${stats.overdue} overdue` : ''}
-                            </span>
-                          ) : (
-                            <span>No active invoices</span>
-                          )
+                        amountTone={cust.balance > 0 ? 'open' : 'paid'}
+                        meta={
+                          <CompactTxnMeta
+                            items={[
+                              `${invoiceTotal} invoice${invoiceTotal === 1 ? '' : 's'}`,
+                              stats && stats.overdue > 0 ? `${stats.overdue} overdue` : null,
+                              cust.terms || 'Net 30',
+                            ]}
+                          />
                         }
                         actions={
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
-                            Open <ChevronRight className="h-3.5 w-3.5" />
-                          </span>
+                          <CompactEntityContactActions
+                            phone={cust.phone}
+                            email={cust.email}
+                            name={cust.companyName}
+                          />
                         }
                       />
                     );
@@ -1248,87 +1407,90 @@ export const CustomersView: React.FC = () => {
           )}
         </div>
 
-        {/* Hover Quick-Detail Card */}
-        {hoveredCustomer && (
-          <div
-            role="tooltip"
-            style={{ top: hoverPos.top, left: hoverPos.left }}
-            className="pointer-events-none fixed z-40 w-[348px] surface shadow-xl p-4 space-y-3 border-slate-200 dark:border-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md"
-          >
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-xs font-bold text-white">
-                  {initialsFor(hoveredCustomer.companyName)}
-                </span>
-                <div className="min-w-0">
-                  <div className="font-bold text-sm text-slate-900 dark:text-white truncate">
-                    {hoveredCustomer.companyName}
-                  </div>
-                  <div className="text-2xs font-mono text-slate-500 dark:text-slate-400">
-                    {hoveredCustomer.customerCode} · {hoveredCustomer.name}
+        {/* Hover Quick-Detail Card (portaled to body so position: fixed always anchors to viewport cursor) */}
+        {hoveredCustomer && typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              ref={hoverCardRef}
+              role="tooltip"
+              style={{ position: 'fixed', top: hoverPos.top, left: hoverPos.left }}
+              className="pointer-events-none fixed z-50 w-[348px] max-w-[calc(100vw-20px)] rounded-xl border border-slate-200 bg-white/95 p-4 space-y-3 shadow-xl backdrop-blur-md dark:border-white/15 dark:bg-slate-900/95"
+            >
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-xs font-bold text-white">
+                    {initialsFor(hoveredCustomer.companyName)}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm text-slate-900 dark:text-white truncate">
+                      {hoveredCustomer.companyName}
+                    </div>
+                    <div className="text-2xs font-mono text-slate-500 dark:text-slate-400">
+                      {hoveredCustomer.customerCode} · {hoveredCustomer.name}
+                    </div>
                   </div>
                 </div>
+                <StatusBadge tone={customerStatusTone(hoveredCustomer.customerStatus)}>
+                  {hoveredCustomer.customerStatus}
+                </StatusBadge>
               </div>
-              <StatusBadge tone={customerStatusTone(hoveredCustomer.customerStatus)}>
-                {hoveredCustomer.customerStatus}
-              </StatusBadge>
-            </div>
 
-            <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-y border-slate-100 py-2.5 text-2xs dark:border-white/[0.08]">
-              <div>
-                <div className="text-slate-400 font-semibold">Email</div>
-                <div className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                  {hoveredCustomer.email || 'None on file'}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-400 font-semibold">Phone</div>
-                <div className="font-mono font-medium text-slate-800 dark:text-slate-200 truncate">
-                  {hoveredCustomer.phone || 'None on file'}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-400 font-semibold">Terms &amp; Limit</div>
-                <div className="font-mono font-medium text-slate-800 dark:text-slate-200">
-                  {hoveredCustomer.terms}
-                  {hoveredCustomer.creditLimit !== null
-                    ? ` · ${formatCurrency(hoveredCustomer.creditLimit, hoveredCustomer.currencyCode || currency)}`
-                    : ''}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-400 font-semibold">Tax / Exemption</div>
-                <div className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                  {hoveredCustomer.isTaxExempt
-                    ? hoveredCustomer.taxExemptionValid
-                      ? 'Tax Exempt'
-                      : 'Permit Expired'
-                    : hoveredCustomer.taxRegistrationNumber || 'Standard'}
-                </div>
-              </div>
-              {hoveredCustomer.billingAddress && (
-                <div className="col-span-2">
-                  <div className="text-slate-400 font-semibold">Billing Address</div>
-                  <div className="text-slate-700 dark:text-slate-300 truncate">
-                    {hoveredCustomer.billingAddress}
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-y border-slate-100 py-2.5 text-2xs dark:border-white/[0.08]">
+                <div>
+                  <div className="text-slate-400 font-semibold">Email</div>
+                  <div className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                    {hoveredCustomer.email || 'None on file'}
                   </div>
                 </div>
-              )}
-            </div>
+                <div>
+                  <div className="text-slate-400 font-semibold">Phone</div>
+                  <div className="font-mono font-medium text-slate-800 dark:text-slate-200 truncate">
+                    {hoveredCustomer.phone || 'None on file'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-400 font-semibold">Terms &amp; Limit</div>
+                  <div className="font-mono font-medium text-slate-800 dark:text-slate-200">
+                    {hoveredCustomer.terms}
+                    {hoveredCustomer.creditLimit !== null
+                      ? ` · ${formatCurrency(hoveredCustomer.creditLimit, hoveredCustomer.currencyCode || currency)}`
+                      : ''}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-400 font-semibold">Tax / Exemption</div>
+                  <div className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                    {hoveredCustomer.isTaxExempt
+                      ? hoveredCustomer.taxExemptionValid
+                        ? 'Tax Exempt'
+                        : 'Permit Expired'
+                      : hoveredCustomer.taxRegistrationNumber || 'Standard'}
+                  </div>
+                </div>
+                {hoveredCustomer.billingAddress && (
+                  <div className="col-span-2">
+                    <div className="text-slate-400 font-semibold">Billing Address</div>
+                    <div className="text-slate-700 dark:text-slate-300 truncate">
+                      {hoveredCustomer.billingAddress}
+                    </div>
+                  </div>
+                )}
+              </div>
 
-            <div className="flex items-center justify-between text-2xs">
-              <div className="text-slate-500 dark:text-slate-400">
-                <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                  {hoveredStats?.total ?? 0}
-                </span>{' '}
-                invoices ({hoveredStats?.open ?? 0} open)
+              <div className="flex items-center justify-between text-2xs">
+                <div className="text-slate-500 dark:text-slate-400">
+                  <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                    {hoveredStats?.total ?? 0}
+                  </span>{' '}
+                  invoices ({hoveredStats?.open ?? 0} open)
+                </div>
+                <div className="font-mono font-bold text-brand-700 dark:text-brand-300 tabular-nums">
+                  Bal: {formatCurrency(hoveredCustomer.balance, hoveredCustomer.currencyCode || currency)}
+                </div>
               </div>
-              <div className="font-mono font-bold text-brand-700 dark:text-brand-300 tabular-nums">
-                Bal: {formatCurrency(hoveredCustomer.balance, hoveredCustomer.currencyCode || currency)}
-              </div>
-            </div>
-          </div>
-        )}
+            </div>,
+            document.body
+          )}
         <ExcelImportModal
           open={importExcelOpen}
           onClose={() => setImportExcelOpen(false)}
@@ -2054,36 +2216,54 @@ export const CustomersView: React.FC = () => {
                         : 'No active invoices posted for this customer.'}
                     </div>
                   ) : (
-                    <div className="record-card-list">
+                    <div className="compact-txn-list">
                       {pagedDetailInvoices.map(inv => {
                         const pStatus = invoicePaymentTone(inv, todayStr);
                         const previewKind: DocumentPreviewKind = inv.isSalesReceipt ? 'sales_receipt' : 'invoice';
                         return (
-                          <MobileRecordCard
+                          <CompactTransactionCard
                             key={inv.id}
-                            title={
-                              <RecordNumberLink
-                                number={inv.invoiceNumber}
-                                title={`Open & highlight ${inv.invoiceNumber} in Invoices`}
-                                onClick={() => {
-                                  openInvoiceRecord({
-                                    invoiceId: inv.id,
-                                    invoiceNumber: inv.invoiceNumber,
-                                    tab: 'invoices',
-                                    mode: 'highlight',
-                                  });
-                                  setCurrentView('invoices');
-                                }}
+                            muted={inv.status === 'voided'}
+                            onClick={() => {
+                              openInvoiceRecord({
+                                invoiceId: inv.id,
+                                invoiceNumber: inv.invoiceNumber,
+                                tab: 'invoices',
+                                mode: 'highlight',
+                              });
+                              setCurrentView('invoices');
+                            }}
+                            primaryId={inv.invoiceNumber}
+                            subtitle={inv.customerName || selectedCustomer?.companyName || ''}
+                            badge={
+                              <CompactStatusPill
+                                tone={
+                                  pStatus.tone === 'success'
+                                    ? 'paid'
+                                    : pStatus.tone === 'danger'
+                                      ? 'danger'
+                                      : pStatus.label === 'Partial'
+                                        ? 'partial'
+                                        : pStatus.tone === 'warning'
+                                          ? 'open'
+                                          : 'neutral'
+                                }
+                              >
+                                {pStatus.label}
+                              </CompactStatusPill>
+                            }
+                            currencyTag={inv.currencyCode && inv.currencyCode !== currency ? inv.currencyCode : null}
+                            amount={formatCurrency(inv.balanceDue, custCurrency)}
+                            amountTone={inv.balanceDue > 0 ? 'open' : 'paid'}
+                            meta={
+                              <CompactTxnMeta
+                                items={[
+                                  formatCompactTxnDate(inv.invoiceDate),
+                                  `Total ${formatCurrency(inv.total, custCurrency)}`,
+                                  `Paid ${formatCurrency(inv.amountPaid, custCurrency)}`,
+                                ]}
                               />
                             }
-                            subtitle={inv.invoiceDate}
-                            badge={<StatusBadge tone={pStatus.tone}>{pStatus.label}</StatusBadge>}
-                            amount={formatCurrency(inv.balanceDue, custCurrency)}
-                            amountLabel="Balance due"
-                            fields={[
-                              { label: 'Total', value: formatCurrency(inv.total, custCurrency), mono: true },
-                              { label: 'Paid', value: formatCurrency(inv.amountPaid, custCurrency), mono: true },
-                            ]}
                             actions={
                               <div className="flex items-center gap-1.5">
                                 <button
@@ -2213,27 +2393,90 @@ export const CustomersView: React.FC = () => {
 
             {detailTab === 'statements' && (
               <div className="p-4 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
-                  <div className="text-xs text-slate-600 dark:text-slate-300">
-                    Generate an up-to-date Account Statement or review archived snapshots.
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button variant="secondary" size="sm" onClick={() => handleOpenStatement(selectedCustomer.id)}>
-                      <FileText className="h-3.5 w-3.5" />
-                      Generate Statement
-                    </Button>
-                    {canSendStatements && (
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => handleEmailStatement(selectedCustomer.id)}
-                      >
-                        <Mail className="h-3.5 w-3.5" />
-                        Email Statement
+                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      Generate an independent billing-account statement or a consolidated institution view.
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button variant="secondary" size="sm" onClick={() => handleOpenStatement(selectedCustomer.id)}>
+                        <FileText className="h-3.5 w-3.5" />
+                        Generate Statement
                       </Button>
-                    )}
+                      {canSendStatements && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => handleEmailStatement(selectedCustomer.id)}
+                        >
+                          <Mail className="h-3.5 w-3.5" />
+                          Email Statement
+                        </Button>
+                      )}
+                    </div>
                   </div>
+
+                  {customerBranches.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-3 border-t border-slate-200/80 pt-3 dark:border-white/[0.06]">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-2xs font-semibold uppercase tracking-wider text-slate-500 mr-1">
+                          Statement Type:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setStatementType('individual')}
+                          className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                            statementType === 'individual'
+                              ? 'bg-brand-600 text-white'
+                              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          Individual Account Statement
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStatementType('consolidated')}
+                          className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                            statementType === 'consolidated'
+                              ? 'bg-brand-600 text-white'
+                              : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          Consolidated Institution Statement
+                        </button>
+                      </div>
+
+                      {statementType === 'individual' && (
+                        <div className="flex items-center gap-2">
+                          <label htmlFor="cust-center-branch-scope" className="text-2xs font-semibold uppercase tracking-wider text-slate-500">
+                            Billing Account:
+                          </label>
+                          <select
+                            id="cust-center-branch-scope"
+                            value={statementBranchId != null ? String(statementBranchId) : ''}
+                            onChange={e => setStatementBranchId(e.target.value ? Number(e.target.value) : null)}
+                            className="app-input min-w-[210px]"
+                          >
+                            <option value="">Head Office (Main Account Only)</option>
+                            {customerBranches.map(b => (
+                              <option key={b.id} value={String(b.id)}>
+                                {b.branchName}{b.branchCode ? ` (${b.branchCode})` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      <StatusBadge tone={statementType === 'consolidated' ? 'info' : statementBranchId != null ? 'warning' : 'neutral'}>
+                        {statementType === 'consolidated'
+                          ? 'Scope: Consolidated Institution (All Accounts)'
+                          : statementBranchId != null
+                            ? `Scope: ${customerBranches.find(b => b.id === statementBranchId)?.branchName || 'Branch'}`
+                            : 'Scope: Head Office Only'}
+                      </StatusBadge>
+                    </div>
+                  )}
                 </div>
 
                 {/* Statement Archive */}
@@ -2254,6 +2497,7 @@ export const CustomersView: React.FC = () => {
                         <thead>
                           <tr>
                             <th>Statement Date</th>
+                            <th>Account / Scope</th>
                             <th>Period</th>
                             <th className="numeric-cell">Closing Balance</th>
                             <th>Status</th>
@@ -2261,9 +2505,21 @@ export const CustomersView: React.FC = () => {
                           </tr>
                         </thead>
                         <tbody>
-                          {statements.map(s => (
+                          {statements.map(s => {
+                            const scopeBadge =
+                              s.statementScope === 'consolidated'
+                                ? 'Consolidated Institution'
+                                : s.statementScope === 'head_office'
+                                  ? 'Head Office'
+                                  : s.branchName || 'Individual';
+                            return (
                             <tr key={s.statementId}>
                               <td className="font-mono font-bold">{s.statementDate}</td>
+                              <td>
+                                <StatusBadge tone={s.statementScope === 'consolidated' ? 'info' : s.branchId ? 'warning' : 'neutral'}>
+                                  {scopeBadge}
+                                </StatusBadge>
+                              </td>
                               <td className="font-mono text-slate-500">
                                 {s.periodStart} → {s.periodEnd}
                               </td>
@@ -2279,13 +2535,19 @@ export const CustomersView: React.FC = () => {
                                 <Button
                                   variant="secondary"
                                   size="sm"
-                                  onClick={() => handleOpenStatement(selectedCustomer.id, s.periodStart, s.periodEnd)}
+                                  onClick={() =>
+                                    handleOpenStatement(selectedCustomer.id, s.periodStart, s.periodEnd, {
+                                      statementType: s.statementScope === 'consolidated' ? 'consolidated' : 'individual',
+                                      branchId: s.branchId ?? null,
+                                    })
+                                  }
                                 >
                                   View
                                 </Button>
                               </td>
                             </tr>
-                          ))}
+                          );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -2309,6 +2571,7 @@ export const CustomersView: React.FC = () => {
                           <thead>
                             <tr>
                               <th>Payment #</th>
+                              <th>Billing Account</th>
                               <th>Date</th>
                               <th>Method</th>
                               <th className="numeric-cell">Unapplied</th>
@@ -2332,6 +2595,9 @@ export const CustomersView: React.FC = () => {
                                     }}
                                   />
                                 </td>
+                                <td className="font-sans text-xs text-slate-700 dark:text-slate-300">
+                                  {p.effectiveBranchName || p.branchName || (customerBranches.length > 0 ? 'Head Office' : 'Main Account')}
+                                </td>
                                 <td className="text-slate-500">{p.paymentDate}</td>
                                 <td className="font-sans text-slate-500">{p.paymentMethod}</td>
                                 <td className="numeric-cell font-bold text-amber-600 dark:text-amber-400">
@@ -2350,12 +2616,12 @@ export const CustomersView: React.FC = () => {
                             <select
                               value={allocation.paymentId}
                               onChange={e => setAllocation(p => ({ ...p, paymentId: e.target.value }))}
-                              className="app-input min-w-[160px]"
+                              className="app-input min-w-[180px]"
                             >
                               <option value="">Select receipt…</option>
                               {unappliedPayments.map(p => (
                                 <option key={p.paymentId} value={p.paymentId}>
-                                  {p.paymentNumber} · {formatCurrency(p.unapplied, p.currencyCode || currency)}
+                                  {p.paymentNumber} ({p.effectiveBranchName || p.branchName || 'Head Office'}) · {formatCurrency(p.unapplied, p.currencyCode || currency)}
                                 </option>
                               ))}
                             </select>
@@ -2365,14 +2631,14 @@ export const CustomersView: React.FC = () => {
                             <select
                               value={allocation.invoiceId}
                               onChange={e => setAllocation(p => ({ ...p, invoiceId: e.target.value }))}
-                              className="app-input min-w-[180px]"
+                              className="app-input min-w-[200px]"
                             >
                               <option value="">Select invoice…</option>
                               {customerInvoices
                                 .filter(i => i.balanceDue > 0)
                                 .map(i => (
                                   <option key={i.id} value={i.id}>
-                                    {i.invoiceNumber} · {formatCurrency(i.balanceDue, currency)} due
+                                    {i.invoiceNumber} ({i.branchName || (customerBranches.length > 0 ? 'Head Office' : 'Main')}) · {formatCurrency(i.balanceDue, currency)} due
                                   </option>
                                 ))}
                             </select>
@@ -2648,7 +2914,7 @@ export const CustomersView: React.FC = () => {
       {/* Statement Preview Modal */}
       <ModalShell open={Boolean(statementData)} onClose={() => setStatementData(null)} size="3xl">
         <ModalHeader
-          title={`Customer Statement — ${statementData?.customerName ?? ''}`}
+          title={`${statementData?.statementType === 'consolidated' ? 'Consolidated Institution Statement' : 'Customer Statement'} — ${statementData?.customerName ?? ''}`}
           icon={<FileText className="h-4 w-4" />}
           onClose={() => setStatementData(null)}
         />
@@ -2656,6 +2922,52 @@ export const CustomersView: React.FC = () => {
           <>
             <ModalBody className="space-y-4">
               <div className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-white/[0.08] dark:bg-white/[0.03]">
+                {(statementData.hasBranches || customerBranches.length > 0) && (
+                  <>
+                    <div>
+                      <label className="app-label">Statement Type</label>
+                      <select
+                        value={statementType}
+                        onChange={e => {
+                          const next = e.target.value === 'consolidated' ? 'consolidated' : 'individual';
+                          setStatementType(next);
+                          void handleOpenStatement(statementData.customerId, statementPeriod.start, statementPeriod.end, {
+                            statementType: next,
+                            branchId: next === 'consolidated' ? null : statementBranchId,
+                          });
+                        }}
+                        className="app-input"
+                      >
+                        <option value="individual">Individual Account Statement</option>
+                        <option value="consolidated">Consolidated Institution Statement</option>
+                      </select>
+                    </div>
+                    {statementType === 'individual' && (
+                      <div>
+                        <label className="app-label">Billing Account</label>
+                        <select
+                          value={statementBranchId != null ? String(statementBranchId) : ''}
+                          onChange={e => {
+                            const nextB = e.target.value ? Number(e.target.value) : null;
+                            setStatementBranchId(nextB);
+                            void handleOpenStatement(statementData.customerId, statementPeriod.start, statementPeriod.end, {
+                              statementType: 'individual',
+                              branchId: nextB,
+                            });
+                          }}
+                          className="app-input"
+                        >
+                          <option value="">Head Office (Main Account Only)</option>
+                          {(statementData.branches || customerBranches).map((b: any) => (
+                            <option key={b.id} value={String(b.id)}>
+                              {b.branchName}{b.branchCode ? ` (${b.branchCode})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </>
+                )}
                 <div>
                   <label className="app-label">From</label>
                   <input
@@ -2689,30 +3001,97 @@ export const CustomersView: React.FC = () => {
                     variant="primary"
                     size="sm"
                     disabled={busy}
-                    onClick={() => statementData && handleEmailStatement(statementData.customerId)}
+                    onClick={() =>
+                      statementData &&
+                      handleEmailStatement(statementData.customerId, {
+                        statementType: statementData.statementType === 'consolidated' ? 'consolidated' : 'individual',
+                        branchId: statementData.branchId ?? null,
+                      })
+                    }
                   >
                     {busy ? 'Queueing…' : 'Email Statement'}
                   </Button>
                 )}
               </div>
-              <div className="flex justify-between font-mono border-b border-slate-200 dark:border-white/[0.08] pb-3 text-xs">
+
+              <div className="flex flex-wrap justify-between gap-3 font-mono border-b border-slate-200 dark:border-white/[0.08] pb-3 text-xs">
                 <div>
-                  <div className="font-bold text-sm font-sans text-slate-900 dark:text-white">
-                    {statementData.customerName}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-sm font-sans text-slate-900 dark:text-white">
+                      {statementData.customerName}
+                    </span>
+                    <StatusBadge
+                      tone={
+                        statementData.statementType === 'consolidated'
+                          ? 'info'
+                          : statementData.branchId
+                            ? 'warning'
+                            : 'neutral'
+                      }
+                    >
+                      {statementData.accountLabel ||
+                        (statementData.statementType === 'consolidated'
+                          ? 'Consolidated Institution'
+                          : statementData.branchName || 'Head Office')}
+                    </StatusBadge>
                   </div>
-                  <div className="text-slate-500">
+                  <div className="text-slate-500 mt-1">
                     Period: {statementData.periodStart} to {statementData.periodEnd}
                   </div>
                 </div>
-                <div className="text-right">
+                <div className="text-right space-y-0.5">
                   <div className="text-slate-600 dark:text-slate-300">
-                    Opening Balance: {formatCurrency(statementData.openingBalance, currency)}
+                    Opening Balance: {formatCurrency(statementData.openingBalance, statementData.currencyCode || currency)}
                   </div>
+                  {statementData.statementType === 'consolidated' && statementData.headOfficeBalance !== undefined && (
+                    <div className="text-slate-600 dark:text-slate-300">
+                      Head Office Balance: {formatCurrency(statementData.headOfficeBalance, statementData.currencyCode || currency)}
+                    </div>
+                  )}
                   <div className="font-bold text-sm text-brand-600 dark:text-brand-400">
-                    Closing Balance: {formatCurrency(statementData.closingBalance, currency)}
+                    {statementData.statementType === 'consolidated' ? 'Institution Total Outstanding: ' : 'Closing Balance: '}
+                    {formatCurrency(statementData.closingBalance, statementData.currencyCode || currency)}
                   </div>
                 </div>
               </div>
+
+              {statementData.statementType === 'consolidated' && Array.isArray(statementData.accounts) && statementData.accounts.length > 0 && (
+                <div className="surface overflow-hidden">
+                  <div className="px-3 py-2 border-b border-slate-200 dark:border-white/[0.08] text-2xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Billing Account Subtotals (Reporting View)
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="data-table font-mono text-xs">
+                      <thead>
+                        <tr>
+                          <th>Billing Account</th>
+                          <th className="numeric-cell">Opening</th>
+                          <th className="numeric-cell">Charges</th>
+                          <th className="numeric-cell">Credits/Pmts</th>
+                          <th className="numeric-cell">Outstanding</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {statementData.accounts.map((acct: any) => (
+                          <tr key={acct.accountKey || acct.accountLabel}>
+                            <td className="font-sans font-semibold">
+                              {acct.accountLabel}
+                              {acct.branchCode ? ` (${acct.branchCode})` : ''}
+                            </td>
+                            <td className="numeric-cell">{formatCurrency(acct.openingBalance, statementData.currencyCode || currency)}</td>
+                            <td className="numeric-cell">{formatCurrency(acct.totalInvoiced, statementData.currencyCode || currency)}</td>
+                            <td className="numeric-cell text-emerald-600 dark:text-emerald-400">
+                              -{formatCurrency(Number(acct.totalPaid || 0) + Number(acct.totalCredits || 0), statementData.currencyCode || currency)}
+                            </td>
+                            <td className="numeric-cell font-bold">{formatCurrency(acct.closingBalance, statementData.currencyCode || currency)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
               {statementData.aging && (
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-mono text-2xs">
                   {[
@@ -2731,11 +3110,12 @@ export const CustomersView: React.FC = () => {
                   ))}
                 </div>
               )}
-              <div className="surface overflow-hidden">
+              <div className="surface overflow-x-auto">
                 <table className="data-table font-mono">
                   <thead>
                     <tr>
                       <th>Date</th>
+                      {statementData.statementType === 'consolidated' && <th>Billing Account</th>}
                       <th>Type</th>
                       <th>Doc #</th>
                       <th className="numeric-cell">Charges</th>
@@ -2747,7 +3127,20 @@ export const CustomersView: React.FC = () => {
                     {statementData.lines.map((l: any, idx: number) => (
                       <tr key={idx}>
                         <td>{l.date}</td>
-                        <td className="font-sans">{l.type}</td>
+                        {statementData.statementType === 'consolidated' && (
+                          <td className="font-sans text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            {l.accountLabel || l.branchName || 'Head Office'}
+                          </td>
+                        )}
+                        <td className="font-sans">
+                          <div>{l.type}</div>
+                          {l.isCrossBranch && l.payerBranchLabel && l.targetBranchLabel && (
+                            <div className="text-[10px] text-amber-700 dark:text-amber-300">
+                              Paid by {l.payerBranchLabel} → Settled {l.targetBranchLabel}
+                              {l.confirmedByUsername ? ` (${l.confirmedByUsername})` : ''}
+                            </div>
+                          )}
+                        </td>
                         <td>
                           <RecordNumberLink
                             number={l.number}
@@ -2764,11 +3157,11 @@ export const CustomersView: React.FC = () => {
                             }}
                           />
                         </td>
-                        <td className="numeric-cell">{l.charge > 0 ? formatCurrency(l.charge, currency) : '—'}</td>
+                        <td className="numeric-cell">{l.charge > 0 ? formatCurrency(l.charge, statementData.currencyCode || currency) : '—'}</td>
                         <td className="numeric-cell text-emerald-600 dark:text-emerald-400">
-                          {l.credit > 0 ? `-${formatCurrency(l.credit, currency)}` : '—'}
+                          {l.credit > 0 ? `-${formatCurrency(l.credit, statementData.currencyCode || currency)}` : '—'}
                         </td>
-                        <td className="numeric-cell font-bold">{formatCurrency(l.runningBalance, currency)}</td>
+                        <td className="numeric-cell font-bold">{formatCurrency(l.runningBalance, statementData.currencyCode || currency)}</td>
                       </tr>
                     ))}
                   </tbody>

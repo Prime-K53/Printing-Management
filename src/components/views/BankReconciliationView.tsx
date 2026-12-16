@@ -16,6 +16,9 @@ import {
 } from 'lucide-react';
 import {
   Button,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
   FormField,
   InlineAlert,
   ModalBody,
@@ -26,6 +29,7 @@ import {
   PageHeader,
   PageShell,
   StatusBadge,
+  type CompactStatusTone,
 } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
@@ -35,7 +39,7 @@ import {
 
 export const BankReconciliationView: React.FC = () => {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isCompactCardLayout = width < 1200;
   const { companyProfile, triggerShortcutNotice } = useAccounting();
   const { activeCompany, hasPermission } = useAuth();
   const currency = companyProfile.currency || 'K';
@@ -418,7 +422,7 @@ export const BankReconciliationView: React.FC = () => {
             Add Rule
           </Button>
         </div>
-        {isMobileLayout ? (
+        {isCompactCardLayout ? (
           <div className="p-3 space-y-2.5">
             {reconRules.length === 0 ? (
               <div className="px-4 py-4 text-center text-xs text-slate-400">No recon rules.</div>
@@ -455,45 +459,49 @@ export const BankReconciliationView: React.FC = () => {
       {/* History */}
       <div className="surface overflow-hidden">
         <div className="surface-header font-semibold text-xs text-slate-900 dark:text-white">Reconciliation History &amp; Audit Locks</div>
-        {isMobileLayout ? (
-          <div className="p-3 space-y-2.5">
-            {history.length === 0 ? (
-              <div className="px-4 py-6 text-center text-xs text-slate-400">
-                No reconciliations recorded yet for this account.
-              </div>
-            ) : (
-              history.map(h => (
-                <MobileRecordCard
-                  key={h.id}
-                  title={h.statementDate}
-                  subtitle={h.reversalReason || 'Locked'}
-                  badge={
-                    <StatusBadge tone={h.status === 'completed' ? 'success' : 'neutral'}>
-                      {h.status}
-                    </StatusBadge>
-                  }
-                  amount={formatCurrency(h.statementEndingBalance, currency)}
-                  amountLabel="Ending Balance"
-                  fields={[
-                    { label: 'Beginning', value: formatCurrency(h.beginningBalance, currency), mono: true },
-                    { label: 'Cleared Net', value: formatCurrency(h.clearedTotal, currency), mono: true },
-                  ]}
-                  actions={
-                    canReconcile && h.status === 'completed' ? (
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        onClick={() => setReverseTarget(h)}
-                        icon={<RotateCcw className="w-3 h-3" />}
-                      >
-                        Reverse
-                      </Button>
-                    ) : undefined
-                  }
-                />
-              ))
-            )}
-          </div>
+        {isCompactCardLayout ? (
+          history.length === 0 ? (
+            <div className="px-4 py-6 text-center text-xs text-slate-400">
+              No reconciliations recorded yet for this account.
+            </div>
+          ) : (
+            <div className="compact-txn-list p-3">
+              {history.map(h => {
+                const statusTone: CompactStatusTone = h.status === 'completed' ? 'paid' : 'neutral';
+                return (
+                  <CompactTransactionCard
+                    key={h.id}
+                    recordId={`reconciliation-${h.id}`}
+                    primaryId={h.statementDate}
+                    badge={<CompactStatusPill tone={statusTone}>{h.status}</CompactStatusPill>}
+                    amount={formatCurrency(h.statementEndingBalance, currency)}
+                    amountTone={h.status === 'completed' ? 'paid' : 'neutral'}
+                    subtitle={h.reversalReason || 'Locked'}
+                    meta={
+                      <CompactTxnMeta
+                        items={[
+                          `Beginning ${formatCurrency(h.beginningBalance, currency)}`,
+                          `Cleared Net ${formatCurrency(h.clearedTotal, currency)}`,
+                        ]}
+                      />
+                    }
+                    actions={
+                      canReconcile && h.status === 'completed' ? (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => setReverseTarget(h)}
+                          icon={<RotateCcw className="w-3 h-3" />}
+                        >
+                          Reverse
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                );
+              })}
+            </div>
+          )
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table w-full text-left text-xs">

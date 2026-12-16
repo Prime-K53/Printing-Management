@@ -42,6 +42,23 @@ vi.mock('../../hooks/useFxRates', () => ({
   useFxRates: () => ({ options: [], baseCurrency: 'MWK', rateFor: () => 1 }),
 }));
 
+// This suite exercises the desktop invoices table + toolbar card; jsdom defaults
+// to 1024px (compact-card branch, where there is no 'DOC #' header), so pin desktop.
+vi.mock('../../hooks/useResponsiveHeader', () => ({
+  useResponsiveHeader: () => ({
+    width: 1280,
+    height: 900,
+    tier: 'medium',
+    band: 'desktop',
+    deviceClass: 'desktop',
+    isLandscape: true,
+    isPhone: false,
+    isTablet: false,
+    isDesktop: true,
+    isNarrow: false,
+  }),
+}));
+
 import { InvoicesView } from './InvoicesView';
 import { commercialApi } from '../../services/commercialApi';
 import { accountingApi } from '../../services/accountingApi';
@@ -115,7 +132,7 @@ describe('InvoicesView locked credit memos table', () => {
     ]);
     const { container } = render(<InvoicesView lockedTab="creditMemos" />);
     const rowIds = () =>
-      Array.from(container.querySelectorAll('tr[data-record-id]')).map((r) => r.getAttribute('data-record-id'));
+      Array.from(container.querySelectorAll('[data-record-id]')).map((r) => r.getAttribute('data-record-id'));
 
     expect(await screen.findByText('CM-001')).toBeInTheDocument();
     expect(rowIds()).toEqual(['cm-1', 'cm-2']);

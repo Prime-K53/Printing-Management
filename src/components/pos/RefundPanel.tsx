@@ -5,7 +5,7 @@ import { smartOpsApi, type ApiPosCatalog } from '../../services/smartOpsApi';
 import { emitAccountingUpdated } from '../../services/accountingApi';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
-import { EmptyState, InlineAlert, MobileRecordCard, Panel, StatusBadge } from '../common/ui';
+import { CompactStatusPill, CompactTransactionCard, CompactTxnMeta, EmptyState, InlineAlert, Panel, StatusBadge } from '../common/ui';
 import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
@@ -19,7 +19,7 @@ import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 export const RefundPanel: React.FC = () => {
   const { companyProfile, triggerShortcutNotice } = useAccounting();
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
   const currency = companyProfile.currency || 'K';
 
   const [orders, setOrders] = useState<any[]>([]);
@@ -226,20 +226,20 @@ export const RefundPanel: React.FC = () => {
           {refunds.length === 0 ? (
             <EmptyState title="No refunds recorded" description="Refunds appear here once recorded." />
           ) : isMobileLayout ? (
-            <div className="record-card-list">
+            <div className="compact-txn-list">
               {refunds.map(r => (
-                <MobileRecordCard
+                <CompactTransactionCard
                   key={r.id}
-                  title={`Order #${r.posOrderId}`}
+                  primaryId={`Order #${r.posOrderId}`}
                   subtitle={new Date(r.createdAt).toLocaleString()}
                   badge={
-                    <StatusBadge tone={r.status === 'completed' ? 'success' : 'neutral'}>
+                    <CompactStatusPill tone={r.status === 'completed' ? 'paid' : 'neutral'}>
                       {r.status}
-                    </StatusBadge>
+                    </CompactStatusPill>
                   }
                   amount={formatCurrency(Number(r.amount), currency)}
-                  amountLabel="Refund"
-                  fields={[{ label: 'Reason', value: r.reason || '—' }]}
+                  amountTone="danger"
+                  meta={<CompactTxnMeta items={[r.reason || '—']} />}
                 />
               ))}
             </div>

@@ -32,7 +32,22 @@ import {
   Send,
   ShoppingCart,
 } from 'lucide-react';
-import { Button, EmptyState, InlineAlert, LoadingState, MobileRecordCard, PageHeader, PageShell, StatusBadge } from '../common/ui';
+import {
+  Button,
+  CompactSelectAllBar,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
+  EmptyState,
+  InlineAlert,
+  LoadingState,
+  PageHeader,
+  PageShell,
+  StatusBadge,
+  formatCompactTxnDate,
+  type CompactAmountTone,
+  type CompactStatusTone,
+} from '../common/ui';
 import { RowActionMenu, RowActionItem } from '../common/RowActionMenu';
 import { TableSelectionBar } from '../common/TableSelectionBar';
 import { NewInvoiceModal } from '../modals/NewInvoiceModal';
@@ -47,11 +62,38 @@ import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
  * sorting survive a trip there and back); the ⋯ menu carries contextual
  * actions; the existing editor is reached through Edit.
  */
+const quoteCompactStatusTone = (status: string): CompactStatusTone => {
+  switch (status) {
+    case 'sent':
+    case 'converted_to_sales_order':
+      return 'info';
+    case 'accepted':
+    case 'converted':
+      return 'paid';
+    case 'declined':
+      return 'danger';
+    default:
+      return 'open';
+  }
+};
+
+const quoteCompactAmountTone = (status: string): CompactAmountTone => {
+  switch (status) {
+    case 'accepted':
+    case 'converted':
+    case 'converted_to_sales_order':
+    case 'declined':
+      return 'paid';
+    default:
+      return 'open';
+  }
+};
+
 export const QuotesView: React.FC = () => {
   const { companyProfile, triggerShortcutNotice, openPrimePreview, setCurrentView } = useAccounting();
   const { hasPermission } = useAuth();
   const { width: viewportWidth } = useResponsiveHeader();
-  const isMobileView = viewportWidth < 768;
+  const isCompactCardLayout = viewportWidth < 1200;
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('estimates:write');
   const canConvertInvoice = hasPermission('invoices:write');
@@ -121,7 +163,7 @@ export const QuotesView: React.FC = () => {
       window.requestAnimationFrame(() => {
         window.setTimeout(() => {
           document
-            .querySelector<HTMLElement>(`tr[data-record-id="quote-${match.id}"]`)
+            .querySelector<HTMLElement>(`[data-record-id="quote-${match.id}"]`)
             ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }, 60);
       });
@@ -425,6 +467,9 @@ export const QuotesView: React.FC = () => {
     });
   }, [quotes, search, statusFilter, mixFilter, sortKey, sortDir]);
 
+  const allVisibleQuotesSelected =
+    visibleQuotes.length > 0 && visibleQuotes.every(q => selectedIds[q.id]);
+
   return (
     <PageShell>
       <PageHeader title="Quotations" subtitle="Versioned commercial quotations (quotation → job)." icon={<FileText className="h-5 w-5" />} actions={
@@ -557,64 +602,74 @@ export const QuotesView: React.FC = () => {
             icon={<FileText className="h-5 w-5" />}
             action={<Button type="button" variant="secondary" size="sm" onClick={() => { setSearch(''); setStatusFilter('all'); setMixFilter('all'); }}>Reset filters</Button>}
           />
-      ) : isMobileView ? (
-          <div className="record-card-list">
+      ) : isCompactCardLayout ? (
+          <>
+            <CompactSelectAllBar
+              checked={allVisibleQuotesSelected}
+              onToggle={() => {
+                const on = !allVisibleQuotesSelected;
+                setSelectedIds(prev => {
+                  const n = { ...prev };
+                  visibleQuotes.forEach(q => { n[q.id] = on; });
+                  return n;
+                });
+              }}
+              label="Select all quotes"
+            />
+            <div className="compact-txn-list p-3">
             {visibleQuotes.map(q => {
               const isHighlighted = highlightedQuoteId === q.id;
               const mixLabel = [q.has_stock ? 'stock' : null, q.has_custom_print ? 'custom' : null, q.has_deposit ? 'deposit' : null]
                 .filter(Boolean)
                 .join(', ') || '—';
+              const dateRaw = q.created_at ? String(q.created_at) : (q.valid_until || '');
               return (
-                <div
+                <CompactTransactionCard
                   key={q.id}
-                  data-record-id={`quote-${q.id}`}
-                  data-highlighted={isHighlighted ? 'true' : undefined}
-                  data-testid={`quote-row-${q.id}`}
-                >
-                  <MobileRecordCard
-                    selected={!!selectedIds[q.id]}
-                    onToggleSelect={() => setSelectedIds(p => ({ ...p, [q.id]: !p[q.id] }))}
-                    selectLabel={`Select ${q.quote_number}`}
-                    className={isHighlighted ? 'ring-2 ring-brand-500/80' : ''}
-                    onClick={() => {
-                      setHighlightedQuoteId(null);
-                      void openQuote(q.id);
-                    }}
-                    title={
-                      <RecordNumberLink
-                        number={q.quote_number}
-                        title={`Open quotation ${q.quote_number}`}
-                        onClick={() => {
-                          setHighlightedQuoteId(null);
-                          void openQuote(q.id);
-                        }}
-                      />
-                    }
-                    subtitle={q.customer_name || '—'}
-                    badge={
-                      <span className={`rounded-full px-2 py-0.5 text-2xs font-bold capitalize ${STATUS_TONE[q.status] || ''}`}>
-                        {statusLabel(q.status)}
-                      </span>
-                    }
-                    amount={formatCurrency(Number(q.total), currency)}
-                    fields={[
-                      { label: 'Date', value: q.created_at ? String(q.created_at).slice(0, 10) : (q.valid_until || '—'), mono: true },
-                      { label: 'Line Mix', value: mixLabel },
-                    ]}
-                    actions={
-                      <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
-                        <button type="button" onClick={() => void openQuote(q.id)} className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 text-2xs font-semibold">View</button>
-                        {canWrite && q.status === 'draft' && <button type="button" disabled={rowBusyId === q.id} onClick={() => setSendTarget(q)} className="px-2.5 py-1.5 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-2xs font-semibold">Send</button>}
-                        {canWrite && q.status === 'sent' && <button type="button" disabled={rowBusyId === q.id} onClick={() => setSendTarget(q)} className="px-2.5 py-1.5 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-2xs font-semibold">Resend</button>}
-                        {canWrite && ['sent', 'accepted'].includes(q.status) && canConvertInvoice && <button type="button" disabled={rowBusyId === q.id} onClick={() => void rowConvertToInvoice(q.id)} className="px-2.5 py-1.5 rounded bg-violet-50 text-violet-700 dark:bg-violet-900/20 dark:text-violet-300 text-2xs font-semibold">To Invoice</button>}
-                        <RowActionMenu items={rowMenuItems(q)} label={`Actions for ${q.quote_number}`} />
-                      </div>
-                    }
-                  />
-                </div>
+                  recordId={`quote-${q.id}`}
+                  highlighted={isHighlighted}
+                  selected={!!selectedIds[q.id]}
+                  onToggleSelect={() => setSelectedIds(p => ({ ...p, [q.id]: !p[q.id] }))}
+                  selectLabel={`Select ${q.quote_number}`}
+                  muted={q.status === 'declined'}
+                  onClick={() => {
+                    setHighlightedQuoteId(null);
+                    void openQuote(q.id);
+                  }}
+                  primaryId={q.quote_number}
+                  badge={
+                    <CompactStatusPill tone={quoteCompactStatusTone(q.status)} className="capitalize">
+                      {statusLabel(q.status)}
+                    </CompactStatusPill>
+                  }
+                  amount={formatCurrency(Number(q.total), currency)}
+                  amountTone={quoteCompactAmountTone(q.status)}
+                  subtitle={q.customer_name || '—'}
+                  meta={
+                    <CompactTxnMeta
+                      items={[
+                        formatCompactTxnDate(dateRaw),
+                        mixLabel !== '—' ? `Mix ${mixLabel}` : null,
+                      ]}
+                    />
+                  }
+                  actions={
+                    <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
+                      <button type="button" onClick={() => void openQuote(q.id)} className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-2xs font-semibold">View</button>
+                      {canWrite && q.status === 'draft' && <button type="button" disabled={rowBusyId === q.id} onClick={() => setSendTarget(q)} className="px-2 py-1 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-2xs font-semibold">Send</button>}
+                      {canWrite && q.status === 'sent' && <button type="button" disabled={rowBusyId === q.id} onClick={() => setSendTarget(q)} className="px-2 py-1 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-2xs font-semibold">Resend</button>}
+                      {canWrite && ['sent', 'accepted'].includes(q.status) && canConvertInvoice && <button type="button" disabled={rowBusyId === q.id} onClick={() => void rowConvertToInvoice(q.id)} className="px-2 py-1 rounded bg-violet-50 text-violet-700 dark:bg-violet-900/20 dark:text-violet-300 text-2xs font-semibold">Convert to Invoice</button>}
+                      {canWrite && ['sent', 'accepted'].includes(q.status) && <button type="button" title="Convert to Sales Order" disabled={rowBusyId === q.id} onClick={() => void rowConvertToSalesOrder(q.id)} className="px-2 py-1 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300 text-2xs font-semibold">Convert to SO</button>}
+                      {q.status === 'converted_to_sales_order' && <button type="button" onClick={() => setCurrentView('sales-orders')} className="px-2 py-1 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300 text-2xs font-semibold">Open SO</button>}
+                      {canWrite && ['draft', 'sent', 'declined', 'expired'].includes(q.status) && <button type="button" onClick={() => void handleDelete(q.id).catch(() => undefined)} className="px-2 py-1 rounded text-rose-600 text-2xs font-semibold">Delete</button>}
+                      <RowActionMenu items={rowMenuItems(q)} label={`Actions for ${q.quote_number}`} />
+                    </div>
+                  }
+                />
               );
             })}
-          </div>
+            </div>
+          </>
       ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">

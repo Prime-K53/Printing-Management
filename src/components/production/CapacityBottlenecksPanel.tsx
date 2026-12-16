@@ -29,7 +29,7 @@ export const CapacityBottlenecksPanel: React.FC<CapacityBottlenecksPanelProps> =
   onOpenScheduleModal,
 }) => {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200; // card breakpoint matches invoice lists
   const slotById = new Map(overview.slots.map(s => [s.id, s]));
 
   return (

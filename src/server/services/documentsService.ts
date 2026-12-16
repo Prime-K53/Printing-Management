@@ -2583,27 +2583,42 @@ export async function getDocumentPreviewPayload(
 
   if (kind === 'customer_statement') {
     const res = await tx.query<any>(
-      `SELECT cs.*, c.company_name AS customer_name, c.customer_code
+      `SELECT cs.*, c.company_name AS customer_name, c.customer_code,
+              cb.branch_name, cb.branch_code
          FROM customer_statements cs
          JOIN customers c ON c.company_id = cs.company_id AND c.id = cs.customer_id
+         LEFT JOIN customer_branches cb ON cb.company_id = cs.company_id AND cb.id = cs.branch_id
         WHERE cs.company_id = $1 AND cs.id = $2 LIMIT 1`,
       [companyId, id]
     );
     if (res.rows.length === 0) throw new AccountingError(404, 'Customer statement not found', 'NOT_FOUND');
     const cs = res.rows[0];
+    const scopeLabel =
+      cs.statement_scope === 'consolidated'
+        ? 'Consolidated Institution Statement'
+        : cs.statement_scope === 'head_office'
+          ? 'Head Office'
+          : cs.branch_name || undefined;
     return {
       kind: 'customer_statement' as const,
       id: Number(cs.id),
       documentNumber: `STMT-${cs.customer_id}-${String(cs.period_end).slice(0, 10)}`,
-      title: 'CUSTOMER ACCOUNT STATEMENT',
+      title: cs.statement_scope === 'consolidated' ? 'CONSOLIDATED INSTITUTION STATEMENT' : 'CUSTOMER ACCOUNT STATEMENT',
       status: 'issued',
       documentDate: String(cs.statement_date).slice(0, 10),
       currencyCode: cs.currency_code || baseCurrency,
       company: companyMeta,
-      counterparty: { roleLabel: 'Customer', name: cs.customer_name, accountCode: cs.customer_code || undefined },
+      counterparty: {
+        roleLabel: 'Customer',
+        name: cs.customer_name,
+        accountCode: cs.customer_code || undefined,
+        branchId: cs.branch_id != null ? Number(cs.branch_id) : undefined,
+        branchName: scopeLabel,
+        branchCode: cs.branch_code || undefined,
+      },
       lines: [
         {
-          description: `Account Activity (${String(cs.period_start).slice(0, 10)} to ${String(cs.period_end).slice(0, 10)})`,
+          description: `${scopeLabel ? `${scopeLabel} · ` : ''}Account Activity (${String(cs.period_start).slice(0, 10)} to ${String(cs.period_end).slice(0, 10)})`,
           quantity: 1,
           rate: toMoneyNumber(parseDecimal4(cs.closing_balance)),
           amount: toMoneyNumber(parseDecimal4(cs.closing_balance)),
@@ -2614,7 +2629,7 @@ export async function getDocumentPreviewPayload(
         taxAmount: 0,
         total: toMoneyNumber(parseDecimal4(cs.closing_balance)),
       },
-      notes: '',
+      notes: scopeLabel ? `Billing Scope: ${scopeLabel}` : '',
       attachments: [],
     };
   }

@@ -1,7 +1,8 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import React from 'react';
-import { pdf } from '@react-pdf/renderer';
+import path from 'node:path';
+import { pdf, Font } from '@react-pdf/renderer';
 import {
   resolveIssuerIdentity,
   buildConfiguredFooterContactLine,
@@ -17,10 +18,29 @@ import {
   ensureBackendDocumentSecurity,
 } from './documentSecurity';
 import { mapPreviewModelToPrimeDoc } from './previewModelMapper';
-import { PrimeDocument } from './PrimeDocument';
-import { StatementTemplate } from './StatementTemplate';
-import { StatementSummaryTemplate } from './StatementSummaryTemplate';
 import type { CompanyConfig } from './stubs/types';
+
+// templateSettings registers PrimeMono (browser URL src
+// '/fonts/JetBrainsMono-Regular.ttf') at module load, and @react-pdf/font
+// resolves the FIRST registered source for a family. In Node that URL path
+// resolves against the filesystem root and fails. Register the real file
+// path first, then dynamically import the templates so their later
+// registration appends after this one instead of shadowing it
+// (same pattern as companyLogo.test.tsx).
+Font.register({
+  family: 'PrimeMono',
+  fonts: [{ src: path.join(process.cwd(), 'public', 'fonts', 'JetBrainsMono-Regular.ttf') }],
+});
+
+let PrimeDocument!: typeof import('./PrimeDocument').PrimeDocument;
+let StatementTemplate!: typeof import('./StatementTemplate').StatementTemplate;
+let StatementSummaryTemplate!: typeof import('./StatementSummaryTemplate').StatementSummaryTemplate;
+
+beforeAll(async () => {
+  PrimeDocument = (await import('./PrimeDocument')).PrimeDocument;
+  StatementTemplate = (await import('./StatementTemplate')).StatementTemplate;
+  StatementSummaryTemplate = (await import('./StatementSummaryTemplate')).StatementSummaryTemplate;
+});
 
 const CUSTOM_COMPANY: CompanyConfig = {
   companyName: 'Copperbelt Academic Press Ltd',

@@ -57,7 +57,7 @@ export const FiniteScheduleTimelinePanel: React.FC<FiniteScheduleTimelinePanelPr
   onGoToBottlenecks,
 }) => {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200; // card breakpoint matches invoice lists
   const [machineFilter, setMachineFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
 

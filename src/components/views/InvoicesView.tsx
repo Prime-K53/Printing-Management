@@ -30,10 +30,12 @@ import { TableSelectionBar } from '../common/TableSelectionBar';
 import { FinancialAccountSelector, useFinancialAccounts, type FinancialCategoryKey } from '../common/FinancialAccountSelector';
 import {
   Button,
+  CompactSelectAllBar,
+  CompactStatusPill,
+  CompactTransactionCard,
   FormField,
   InlineAlert,
   MetricTile,
-  MobileRecordCard,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -42,6 +44,8 @@ import {
   PageShell,
   StatusBadge,
   Tabs,
+  formatCompactTxnDate,
+  type CompactAmountTone,
 } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { AdvancedActionsMenu } from '../actions/AdvancedActionsMenu';
@@ -386,7 +390,7 @@ function CustomerPaymentsInner({
   notify,
 }: CustomerPaymentsTableProps) {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isCompactCardLayout = width < 1200;
   const selection = useTransactionSelection();
   const [paymentSearch, setPaymentSearch] = useState('');
   const [paymentSort, setPaymentSort] = useState<'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc' | 'number_asc'>('date_desc');
@@ -564,7 +568,7 @@ function CustomerPaymentsInner({
         className="mx-1"
       />
 
-      <div className="surface overflow-hidden">
+      <div className={`surface overflow-hidden ${isCompactCardLayout ? 'mb-3' : ''}`}>
         <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
           <span className="section-title min-w-0 truncate whitespace-nowrap">Customer Payments &amp; Allocations</span>
           <div className="flex min-w-0 flex-nowrap items-center gap-2">
@@ -596,95 +600,7 @@ function CustomerPaymentsInner({
             {headerAction}
           </div>
         </div>
-        {isMobileLayout ? (
-          <div className="record-card-list">
-            {filteredPayments.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-500">
-                {payments.length === 0 ? 'No payments posted yet.' : 'No payments match your search.'}
-              </div>
-            ) : (
-              filteredPayments.map((p) => {
-                const ctx = ctxFor(p);
-                const resolved = resolveActions(buildActions(p), ctx);
-                const isSelected = selection.isSelected(p.id);
-                const isHighlighted = highlightedId === p.id;
-                return (
-                  <MobileRecordCard
-                    key={p.id}
-                    recordId={`payment-${p.id}`}
-                    selected={isSelected}
-                    onToggleSelect={() => selection.toggle(p.id)}
-                    selectLabel={`Select ${p.paymentNumber}`}
-                    onClick={() => (onOpenWorkspace ? onOpenWorkspace(p.id) : setDetail(p))}
-                    className={`${p.isVoided ? 'opacity-65' : ''} ${
-                      isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
-                    }`}
-                    title={
-                      <RecordNumberLink
-                        number={p.paymentNumber}
-                        title={`Inspect payment ${p.paymentNumber}`}
-                        onClick={() => (onOpenWorkspace ? onOpenWorkspace(p.id) : setDetail(p))}
-                      />
-                    }
-                    subtitle={p.customerName}
-                    badge={
-                      <StatusBadge tone={p.isVoided ? 'neutral' : 'success'}>
-                        {p.isVoided ? 'Voided' : 'Posted'}
-                      </StatusBadge>
-                    }
-                    amount={
-                      <span className="text-emerald-600 dark:text-emerald-400">
-                        {formatCurrency(p.amount, currency)}
-                      </span>
-                    }
-                    amountLabel="Amount"
-                    fields={[
-                      { label: 'Date', value: p.paymentDate, mono: true },
-                      { label: 'Method', value: `${p.paymentMethod} · ${p.depositAccountName || '—'}` },
-                      {
-                        label: 'Applied Invoices',
-                        fullWidth: true,
-                        value:
-                          (p.allocations || []).length === 0 ? (
-                            'Unapplied / Prepayment'
-                          ) : (
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                              {(p.allocations || []).map((a, idx) => (
-                                <span key={`${a.invoiceNumber}-${idx}`} className="inline-flex items-center gap-1">
-                                  {onOpenInvoiceNumber ? (
-                                    <RecordNumberLink
-                                      number={a.invoiceNumber}
-                                      onClick={() =>
-                                        onOpenInvoiceNumber({ invoiceId: a.invoiceId, invoiceNumber: a.invoiceNumber })
-                                      }
-                                    />
-                                  ) : (
-                                    <span className="font-mono font-semibold">{a.invoiceNumber}</span>
-                                  )}
-                                  <span className="text-slate-400">({formatCurrency(a.amount, currency)})</span>
-                                </span>
-                              ))}
-                            </div>
-                          ),
-                      },
-                    ]}
-                    actions={
-                      resolved.length > 0 ? (
-                        <TransactionActionMenu
-                          label={`Actions for ${p.paymentNumber}`}
-                          actions={resolved}
-                          executionContext={ctx}
-                          idempotencyRecordKey={p.id}
-                          notify={notify}
-                        />
-                      ) : undefined
-                    }
-                  />
-                );
-              })
-            )}
-          </div>
-        ) : (
+        {!isCompactCardLayout && (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
@@ -801,6 +717,79 @@ function CustomerPaymentsInner({
         </div>
         )}
       </div>
+
+      {isCompactCardLayout && (
+        filteredPayments.length === 0 ? (
+          <div className="surface py-10 text-center text-xs text-slate-500">
+            {payments.length === 0 ? 'No payments posted yet.' : 'No payments match your search.'}
+          </div>
+        ) : (
+          <>
+            <CompactSelectAllBar
+              checked={allSelected}
+              onToggle={() => (allSelected ? selection.clear() : selection.selectAll(filteredPayments.map((p) => p.id)))}
+              label="Select all payments"
+            />
+            <div className="compact-txn-list">
+            {filteredPayments.map((p) => {
+              const ctx = ctxFor(p);
+              const resolved = resolveActions(buildActions(p), ctx);
+              const isSelected = selection.isSelected(p.id);
+              const isHighlighted = highlightedId === p.id;
+              const allocatedList = p.allocations || [];
+              const allocationSummary =
+                allocatedList.length === 0
+                  ? 'Unapplied prepayment'
+                  : `Applied ${allocatedList.map((a) => a.invoiceNumber).join(', ')}`;
+              return (
+                <CompactTransactionCard
+                  key={p.id}
+                  recordId={`payment-${p.id}`}
+                  selected={isSelected}
+                  highlighted={isHighlighted}
+                  onToggleSelect={() => selection.toggle(p.id)}
+                  selectLabel={`Select ${p.paymentNumber}`}
+                  muted={Boolean(p.isVoided)}
+                  onClick={() => (onOpenWorkspace ? onOpenWorkspace(p.id) : setDetail(p))}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setContextMenu({ point: { x: e.clientX, y: e.clientY }, payment: p, resolved, ctx });
+                  }}
+                  primaryId={p.paymentNumber}
+                  badge={
+                    <CompactStatusPill tone={p.isVoided ? 'neutral' : 'paid'}>
+                      {p.isVoided ? 'Voided' : 'Posted'}
+                    </CompactStatusPill>
+                  }
+                  amount={formatCurrency(p.amount, currency)}
+                  amountTone={p.isVoided ? 'paid' : 'positive'}
+                  subtitle={`${p.customerName} · ${p.paymentMethod}${p.depositAccountName ? ` (${p.depositAccountName})` : ''}`}
+                  meta={
+                    <>
+                      <span>{formatCompactTxnDate(p.paymentDate)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">{allocationSummary}</span>
+                    </>
+                  }
+                  actions={
+                    resolved.length > 0 ? (
+                      <TransactionActionMenu
+                        label={`Actions for ${p.paymentNumber}`}
+                        actions={resolved}
+                        executionContext={ctx}
+                        idempotencyRecordKey={p.id}
+                        notify={notify}
+                        triggerVariant="ghost"
+                      />
+                    ) : undefined
+                  }
+                />
+              );
+            })}
+            </div>
+          </>
+        )
+      )}
 
       <TransactionDetailDrawer
         open={Boolean(detail)}
@@ -951,7 +940,7 @@ function InvoicesTableInner({
   notify,
 }: InvoicesTableProps) {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isCompactCardLayout = width < 1200;
   const selection = useTransactionSelection();
   useEffect(() => {
     selection.setOrderedIds(rows.map((r) => r.id));
@@ -981,6 +970,8 @@ function InvoicesTableInner({
     notify(`Exported ${selectedRows.length} document(s)`);
   };
 
+  const renderCardList = isCompactCardLayout && Boolean(renderMobileCard);
+
   return (
     <>
       <TableSelectionBar
@@ -988,22 +979,33 @@ function InvoicesTableInner({
         onExportCsv={exportSelected}
         onClear={() => selection.clear()}
       />
+      {renderCardList ? (
+        <>
+          {toolbar && <div className="surface overflow-hidden mb-3">{toolbar}</div>}
+          {rows.length === 0 ? (
+            <div className="surface py-10 text-center text-xs text-slate-500">{emptyMessage}</div>
+          ) : (
+            <>
+              <CompactSelectAllBar
+                checked={allSelected}
+                onToggle={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
+                label="Select all invoices"
+              />
+              <div className="compact-txn-list">
+                {rows.map((inv) =>
+                  renderMobileCard!(inv, {
+                    selected: selection.isSelected(inv.id),
+                    onToggle: () => selection.toggle(inv.id),
+                  })
+                )}
+              </div>
+            </>
+          )}
+          {footer && <div className="surface overflow-hidden mt-3">{footer}</div>}
+        </>
+      ) : (
       <div className="surface overflow-hidden">
         {toolbar}
-        {isMobileLayout && renderMobileCard ? (
-          <div className="record-card-list">
-            {rows.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-500">{emptyMessage}</div>
-            ) : (
-              rows.map((inv) =>
-                renderMobileCard(inv, {
-                  selected: selection.isSelected(inv.id),
-                  onToggle: () => selection.toggle(inv.id),
-                })
-              )
-            )}
-          </div>
-        ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
@@ -1069,9 +1071,9 @@ function InvoicesTableInner({
             </tbody>
           </table>
         </div>
-        )}
         {footer}
       </div>
+      )}
     </>
   );
 }
@@ -1110,7 +1112,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   } = useAccounting();
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isCompactCardLayout = width < 1200;
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('invoices:write');
   const { options: fxOptions, baseCurrency, rateFor: fxRateFor } = useFxRates();
@@ -1473,7 +1475,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
           );
           if (!cm) return false;
           setHighlightedCreditMemoId(cm.id);
-          scrollRowIntoView(`tr[data-record-id="cm-${cm.id}"]`);
+          scrollRowIntoView(`[data-record-id="cm-${cm.id}"]`);
           return true;
         }
         return false;
@@ -1523,7 +1525,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
       setHighlightedPaymentId(null);
       setHighlightedCreditMemoId(null);
       setHighlightedInvoiceId(inv.id);
-      scrollRowIntoView(`tr[data-record-id="invoice-${inv.id}"]`);
+      scrollRowIntoView(`[data-record-id="invoice-${inv.id}"]`);
       return true;
     },
     [
@@ -2596,7 +2598,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     ];
   };
 
-  const renderInvoiceActions = (inv: ApiInvoice) => {
+  const renderInvoiceActions = (inv: ApiInvoice, triggerVariant: 'bordered' | 'ghost' = 'bordered') => {
     const defs = buildInvoiceActionDefinitions(inv);
     const ctx = buildInvoiceActionContext(inv, pendingActionId === `invoice:${inv.id}` ? pendingActionId : null);
     const resolved = resolveActions(defs, ctx);
@@ -2608,6 +2610,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
         pendingActionId={pendingActionId}
         executionContext={buildInvoiceActionContext(inv, pendingActionId)}
         idempotencyRecordKey={inv.id}
+        triggerVariant={triggerVariant}
         notify={(msg, tone) => triggerShortcutNotice(msg, tone)}
         onExecuteAction={async (action) => {
           const actionKey = `invoice:${inv.id}:${action.definition.id}`;
@@ -2644,7 +2647,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     );
   };
 
-  const renderEstimateActions = (est: any) => {
+  const renderEstimateActions = (est: any, triggerVariant: 'bordered' | 'ghost' = 'bordered') => {
     const defs = buildEstimateActionDefinitions(est);
     const ctx = buildEstimateActionContext(est, pendingActionId === `estimate:${est.id}` ? pendingActionId : null);
     const resolved = resolveActions(defs, ctx);
@@ -2656,6 +2659,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
         pendingActionId={pendingActionId}
         executionContext={buildEstimateActionContext(est, pendingActionId)}
         idempotencyRecordKey={est.id}
+        triggerVariant={triggerVariant}
         notify={(msg, tone) => triggerShortcutNotice(msg, tone)}
         onExecuteAction={async (action) => {
           const actionKey = `estimate:${est.id}:${action.definition.id}`;
@@ -2961,70 +2965,83 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 renderMobileCard={(inv, selectionState) => {
                   const isHighlighted = highlightedInvoiceId === inv.id;
                   const party = resolveInvoicePartyDisplay(inv, customers);
+                  const isVoided = inv.status === 'voided';
+                  const isWriteOff = Boolean((inv as any).writeOffAmount && Number((inv as any).writeOffAmount) > 0);
+                  const isDisputed = Boolean((inv as any).disputedAt);
+                  const isSettled = isVoided || isWriteOff || inv.isSalesReceipt || inv.status === 'paid' || inv.balanceDue === 0;
+                  const displayAmount = isSettled ? inv.total : (inv.balanceDue > 0 ? inv.balanceDue : inv.total);
+                  const amountTone: CompactAmountTone = isSettled ? 'paid' : 'open';
+
+                  const compactBadge = isVoided ? (
+                    <CompactStatusPill tone="neutral">Voided</CompactStatusPill>
+                  ) : isWriteOff ? (
+                    <CompactStatusPill tone="neutral">Written Off</CompactStatusPill>
+                  ) : isDisputed ? (
+                    <CompactStatusPill tone="danger">Disputed</CompactStatusPill>
+                  ) : inv.isSalesReceipt || inv.status === 'paid' || inv.balanceDue === 0 ? (
+                    <CompactStatusPill tone="paid">{inv.isSalesReceipt ? 'Receipt' : 'Paid'}</CompactStatusPill>
+                  ) : inv.status === 'partial' ? (
+                    <CompactStatusPill tone="partial">Partial</CompactStatusPill>
+                  ) : (
+                    <CompactStatusPill tone="open">Open</CompactStatusPill>
+                  );
+
+                  const profitFormatted =
+                    inv.grossProfit >= 0
+                      ? `+${formatCurrency(inv.grossProfit, currency)}`
+                      : `-${formatCurrency(Math.abs(inv.grossProfit), currency)}`;
+
                   return (
-                    <MobileRecordCard
+                    <CompactTransactionCard
                       key={inv.id}
                       recordId={`invoice-${inv.id}`}
                       selected={selectionState.selected}
+                      highlighted={isHighlighted}
                       onToggleSelect={selectionState.onToggle}
                       selectLabel={`Select ${inv.invoiceNumber}`}
-                      className={`${inv.status === 'voided' ? 'opacity-65' : ''} ${
-                        isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
-                      }`}
+                      muted={isVoided}
                       onClick={() => {
                         setHighlightedInvoiceId(null);
                         setSelectedInvoiceId(inv.id);
                         void openWorkspace(inv.id);
                       }}
-                      title={
-                        <span className="inline-flex flex-wrap items-center gap-1.5">
-                          <RecordNumberLink
-                            number={inv.invoiceNumber}
-                            title={`Open ${inv.invoiceNumber}`}
-                            onClick={() => {
-                              setHighlightedInvoiceId(null);
-                              setSelectedInvoiceId(inv.id);
-                              void openWorkspace(inv.id);
-                            }}
-                          />
-                          {inv.currencyCode && inv.currencyCode !== baseCurrency && (
-                            <span className="text-2xs px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                              {inv.currencyCode}
-                            </span>
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setSelectedInvoiceId(inv.id);
+                        setRowContextMenu({ x: e.clientX, y: e.clientY, type: 'invoice', record: inv });
+                      }}
+                      primaryId={inv.invoiceNumber}
+                      badge={compactBadge}
+                      currencyTag={inv.currencyCode && inv.currencyCode !== baseCurrency ? inv.currencyCode : null}
+                      amount={formatCurrency(displayAmount, currency)}
+                      amountTone={amountTone}
+                      subtitle={
+                        party.departmentBranch
+                          ? `${party.parentCustomer} · ${party.departmentBranch}`
+                          : party.parentCustomer
+                      }
+                      meta={
+                        <>
+                          <span>{formatCompactTxnDate(inv.invoiceDate)}</span>
+                          {costDetailsIncluded && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Cost {formatCurrency(inv.totalCost, currency)}</span>
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className={
+                                  inv.grossProfit >= 0
+                                    ? 'font-medium text-[#186b43] dark:text-emerald-400'
+                                    : 'font-medium text-rose-600 dark:text-rose-400'
+                                }
+                              >
+                                {profitFormatted}
+                              </span>
+                            </>
                           )}
-                        </span>
+                        </>
                       }
-                      subtitle={party.parentCustomer}
-                      badge={getStatusBadge(inv)}
-                      amount={
-                        <span className="text-brand-600 dark:text-brand-400">
-                          {formatCurrency(inv.balanceDue, currency)}
-                        </span>
-                      }
-                      amountLabel="Balance Due"
-                      fields={[
-                        ...(party.departmentBranch
-                          ? [
-                              {
-                                label: 'Department',
-                                value: party.departmentBranch,
-                              },
-                            ]
-                          : []),
-                        { label: 'Total', value: formatCurrency(inv.total, currency), mono: true },
-                        { label: 'Date', value: inv.invoiceDate, mono: true },
-                        { label: 'Cost', value: formatCurrency(inv.totalCost, currency), mono: true },
-                        {
-                          label: 'Gross Profit',
-                          mono: true,
-                          value: (
-                            <span className={inv.grossProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
-                              {formatCurrency(inv.grossProfit, currency)}
-                            </span>
-                          ),
-                        },
-                      ]}
-                      actions={renderInvoiceActions(inv)}
+                      actions={renderInvoiceActions(inv, 'ghost')}
                     />
                   );
                 }}
@@ -3134,92 +3151,179 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
           )}
 
           {activeTab === 'creditMemos' && (
-            <div className="surface overflow-hidden">
-              <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
-                <span className="section-title min-w-0 truncate whitespace-nowrap">Customer Credit Memos</span>
-                <div className="flex min-w-0 flex-nowrap items-center gap-2">
-                  <div className="relative w-64 min-w-44">
-                    <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
-                    <input
-                      type="text"
-                      value={creditMemoSearch}
-                      onChange={(e) => setCreditMemoSearch(e.target.value)}
-                      placeholder="Search credit #, customer or status..."
-                      aria-label="Search credit memos"
-                      className="app-input pl-9"
-                    />
-                  </div>
-                  <div className="w-44 min-w-28">
-                    <select
-                      aria-label="Sort credit memos"
-                      value={creditMemoSort}
-                      onChange={(e) => setCreditMemoSort(e.target.value as typeof creditMemoSort)}
-                      className="app-input"
-                    >
-                      <option value="date_desc">Date (Newest)</option>
-                      <option value="date_asc">Date (Oldest)</option>
-                      <option value="total_desc">Total Credit (High–Low)</option>
-                      <option value="total_asc">Total Credit (Low–High)</option>
-                    </select>
-                  </div>
-                  {canWrite && (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      className="shrink-0"
-                      onClick={() => setIsCreditMemoOpen(true)}
-                      icon={<Plus className="w-3.5 h-3.5" />}
-                    >
-                      Issue Credit Memo
-                    </Button>
-                  )}
-                </div>
-              </div>
-              {isMobileLayout ? (
-                <div className="record-card-list">
-                  {filteredCreditMemos.length === 0 ? (
-                    <div className="py-10 text-center text-xs text-slate-500">
-                      {creditMemos.length === 0 ? 'No credit memos issued.' : 'No credit memos match your search.'}
+            <>
+              <div className={`surface overflow-hidden ${isCompactCardLayout ? 'mb-3' : ''}`}>
+                <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
+                  <span className="section-title min-w-0 truncate whitespace-nowrap">Customer Credit Memos</span>
+                  <div className="flex min-w-0 flex-nowrap items-center gap-2">
+                    <div className="relative w-64 min-w-44">
+                      <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
+                      <input
+                        type="text"
+                        value={creditMemoSearch}
+                        onChange={(e) => setCreditMemoSearch(e.target.value)}
+                        placeholder="Search credit #, customer or status..."
+                        aria-label="Search credit memos"
+                        className="app-input pl-9"
+                      />
                     </div>
-                  ) : (
-                    filteredCreditMemos.map(cm => {
+                    <div className="w-44 min-w-28">
+                      <select
+                        aria-label="Sort credit memos"
+                        value={creditMemoSort}
+                        onChange={(e) => setCreditMemoSort(e.target.value as typeof creditMemoSort)}
+                        className="app-input"
+                      >
+                        <option value="date_desc">Date (Newest)</option>
+                        <option value="date_asc">Date (Oldest)</option>
+                        <option value="total_desc">Total Credit (High–Low)</option>
+                        <option value="total_asc">Total Credit (Low–High)</option>
+                      </select>
+                    </div>
+                    {canWrite && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        className="shrink-0"
+                        onClick={() => setIsCreditMemoOpen(true)}
+                        icon={<Plus className="w-3.5 h-3.5" />}
+                      >
+                        Issue Credit Memo
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                {!isCompactCardLayout && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                      <tr>
+                        <th className="px-4 py-3">CREDIT #</th>
+                        <th className="px-4 py-3">CUSTOMER</th>
+                        <th className="hidden min-[900px]:table-cell px-4 py-3">DATE</th>
+                        <th className="px-4 py-3 text-right">TOTAL CREDIT</th>
+                        <th className="px-4 py-3 text-right">REMAINING</th>
+                        <th className="px-4 py-3 text-center">STATUS</th>
+                        <th className="px-4 py-3 text-right">ACTIONS</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                      {filteredCreditMemos.length === 0 ? (
+                        <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-500 font-sans">{creditMemos.length === 0 ? 'No credit memos issued.' : 'No credit memos match your search.'}</td></tr>
+                      ) : (
+                        filteredCreditMemos.map(cm => {
+                          const isHighlighted = highlightedCreditMemoId === cm.id;
+                          return (
+                          <tr
+                            key={cm.id}
+                            data-record-id={`cm-${cm.id}`}
+                            data-highlighted={isHighlighted ? 'true' : undefined}
+                            onClick={() => void openCreditMemoWorkspace(cm.id)}
+                            className={`cursor-pointer transition-colors ${isHighlighted ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80' : 'hover:bg-slate-50 dark:hover:bg-slate-850/50'}`}
+                          >
+                            <td className="px-4 py-3">
+                              <RecordNumberLink
+                                number={cm.creditNumber}
+                                title={`Open ${cm.creditNumber} workspace`}
+                                onClick={() => void openCreditMemoWorkspace(cm.id)}
+                              />
+                            </td>
+                            <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white">{cm.customerName}</td>
+                            <td className="hidden min-[900px]:table-cell px-4 py-3 text-slate-500">{cm.creditDate}</td>
+                            <td className="px-4 py-3 text-right font-bold tabular-nums">{formatCurrency(cm.total, currency)}</td>
+                            <td className="px-4 py-3 text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{formatCurrency(cm.remainingCredit, currency)}</td>
+                            <td className="px-4 py-3 text-center font-sans">
+                              <StatusBadge tone={cm.status === 'voided' ? 'neutral' : cm.status === 'open' ? 'info' : 'success'}>
+                                {cm.status}
+                              </StatusBadge>
+                            </td>
+                            <td className="px-4 py-3 text-right font-sans" onClick={(e) => e.stopPropagation()}>
+                              <div className="inline-flex items-center gap-1.5">
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => handleOpenPreview('credit_memo', cm.id)}
+                                  icon={<Printer className="w-3 h-3" />}
+                                >
+                                  Preview
+                                </Button>
+                                {canWrite && cm.status === 'open' && cm.remainingCredit > 0 && (
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    onClick={() => {
+                                      const custOpen = invoices.filter(i => i.customerId === cm.customerId && i.status !== 'voided' && i.balanceDue > 0);
+                                      setApplyCmTarget(cm);
+                                      setApplyCmInvoiceId(custOpen[0]?.id || 0);
+                                      setApplyCmAmount(String(Math.min(cm.remainingCredit, custOpen[0]?.balanceDue || cm.remainingCredit)));
+                                    }}
+                                  >
+                                    Apply to Invoice
+                                  </Button>
+                                )}
+                                {canWrite && cm.status !== 'voided' && (
+                                  <Button
+                                    variant="danger"
+                                    size="sm"
+                                    onClick={() => void handleVoidCreditMemo(cm)}
+                                    icon={<Ban className="w-3 h-3" />}
+                                  >
+                                    Void
+                                  </Button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                )}
+              </div>
+              {isCompactCardLayout && (
+                filteredCreditMemos.length === 0 ? (
+                  <div className="surface py-10 text-center text-xs text-slate-500">
+                    {creditMemos.length === 0 ? 'No credit memos issued.' : 'No credit memos match your search.'}
+                  </div>
+                ) : (
+                  <div className="compact-txn-list">
+                    {filteredCreditMemos.map(cm => {
                       const isHighlighted = highlightedCreditMemoId === cm.id;
+                      const cmTone = cm.status === 'voided' ? 'neutral' : cm.status === 'open' ? 'open' : 'paid';
                       return (
-                        <MobileRecordCard
+                        <CompactTransactionCard
                           key={cm.id}
                           recordId={`cm-${cm.id}`}
-                          className={isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''}
+                          highlighted={isHighlighted}
+                          muted={cm.status === 'voided'}
                           onClick={() => void openCreditMemoWorkspace(cm.id)}
-                          title={
-                            <RecordNumberLink
-                              number={cm.creditNumber}
-                              title={`Open ${cm.creditNumber} workspace`}
-                              onClick={() => void openCreditMemoWorkspace(cm.id)}
-                            />
-                          }
-                          subtitle={cm.customerName}
+                          primaryId={cm.creditNumber}
                           badge={
-                            <StatusBadge tone={cm.status === 'voided' ? 'neutral' : cm.status === 'open' ? 'info' : 'success'}>
+                            <CompactStatusPill tone={cmTone} className="capitalize">
                               {cm.status}
-                            </StatusBadge>
+                            </CompactStatusPill>
                           }
-                          amount={
-                            <span className="text-emerald-600 dark:text-emerald-400">
-                              {formatCurrency(cm.remainingCredit, currency)}
-                            </span>
+                          amount={formatCurrency(cm.remainingCredit > 0 ? cm.remainingCredit : cm.total, currency)}
+                          amountTone={cm.status === 'voided' ? 'paid' : cm.remainingCredit > 0 ? 'positive' : 'paid'}
+                          subtitle={cm.customerName}
+                          meta={
+                            <>
+                              <span>{formatCompactTxnDate(cm.creditDate)}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>Total {formatCurrency(cm.total, currency)}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>Rem {formatCurrency(cm.remainingCredit, currency)}</span>
+                            </>
                           }
-                          amountLabel="Remaining"
-                          fields={[
-                            { label: 'Credit Date', value: cm.creditDate, mono: true },
-                            { label: 'Total Credit', value: formatCurrency(cm.total, currency), mono: true },
-                          ]}
                           actions={
-                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <div className="inline-flex items-center gap-1">
                               <Button
-                                variant="secondary"
+                                variant="ghost"
                                 size="sm"
                                 onClick={() => handleOpenPreview('credit_memo', cm.id)}
-                                icon={<Printer className="w-3 h-3" />}
+                                icon={<Printer className="w-3.5 h-3.5" />}
                               >
                                 Preview
                               </Button>
@@ -3234,7 +3338,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                                     setApplyCmAmount(String(Math.min(cm.remainingCredit, custOpen[0]?.balanceDue || cm.remainingCredit)));
                                   }}
                                 >
-                                  Apply to Invoice
+                                  Apply
                                 </Button>
                               )}
                               {canWrite && cm.status !== 'voided' && (
@@ -3251,98 +3355,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                           }
                         />
                       );
-                    })
-                  )}
-                </div>
-              ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
-                    <tr>
-                      <th className="px-4 py-3">CREDIT #</th>
-                      <th className="px-4 py-3">CUSTOMER</th>
-                      <th className="hidden min-[900px]:table-cell px-4 py-3">DATE</th>
-                      <th className="px-4 py-3 text-right">TOTAL CREDIT</th>
-                      <th className="px-4 py-3 text-right">REMAINING</th>
-                      <th className="px-4 py-3 text-center">STATUS</th>
-                      <th className="px-4 py-3 text-right">ACTIONS</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-                    {filteredCreditMemos.length === 0 ? (
-                      <tr><td colSpan={7} className="px-4 py-10 text-center text-slate-500 font-sans">{creditMemos.length === 0 ? 'No credit memos issued.' : 'No credit memos match your search.'}</td></tr>
-                    ) : (
-                      filteredCreditMemos.map(cm => {
-                        const isHighlighted = highlightedCreditMemoId === cm.id;
-                        return (
-                        <tr
-                          key={cm.id}
-                          data-record-id={`cm-${cm.id}`}
-                          data-highlighted={isHighlighted ? 'true' : undefined}
-                          onClick={() => void openCreditMemoWorkspace(cm.id)}
-                          className={`cursor-pointer transition-colors ${isHighlighted ? 'bg-brand-50/95 dark:bg-brand-900/35 ring-2 ring-inset ring-brand-500/80 dark:ring-brand-400/80' : 'hover:bg-slate-50 dark:hover:bg-slate-850/50'}`}
-                        >
-                          <td className="px-4 py-3">
-                            <RecordNumberLink
-                              number={cm.creditNumber}
-                              title={`Open ${cm.creditNumber} workspace`}
-                              onClick={() => void openCreditMemoWorkspace(cm.id)}
-                            />
-                          </td>
-                          <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white">{cm.customerName}</td>
-                          <td className="hidden min-[900px]:table-cell px-4 py-3 text-slate-500">{cm.creditDate}</td>
-                          <td className="px-4 py-3 text-right font-bold tabular-nums">{formatCurrency(cm.total, currency)}</td>
-                          <td className="px-4 py-3 text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{formatCurrency(cm.remainingCredit, currency)}</td>
-                          <td className="px-4 py-3 text-center font-sans">
-                            <StatusBadge tone={cm.status === 'voided' ? 'neutral' : cm.status === 'open' ? 'info' : 'success'}>
-                              {cm.status}
-                            </StatusBadge>
-                          </td>
-                          <td className="px-4 py-3 text-right font-sans" onClick={(e) => e.stopPropagation()}>
-                            <div className="inline-flex items-center gap-1.5">
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => handleOpenPreview('credit_memo', cm.id)}
-                                icon={<Printer className="w-3 h-3" />}
-                              >
-                                Preview
-                              </Button>
-                              {canWrite && cm.status === 'open' && cm.remainingCredit > 0 && (
-                                <Button
-                                  variant="primary"
-                                  size="sm"
-                                  onClick={() => {
-                                    const custOpen = invoices.filter(i => i.customerId === cm.customerId && i.status !== 'voided' && i.balanceDue > 0);
-                                    setApplyCmTarget(cm);
-                                    setApplyCmInvoiceId(custOpen[0]?.id || 0);
-                                    setApplyCmAmount(String(Math.min(cm.remainingCredit, custOpen[0]?.balanceDue || cm.remainingCredit)));
-                                  }}
-                                >
-                                  Apply to Invoice
-                                </Button>
-                              )}
-                              {canWrite && cm.status !== 'voided' && (
-                                <Button
-                                  variant="danger"
-                                  size="sm"
-                                  onClick={() => void handleVoidCreditMemo(cm)}
-                                  icon={<Ban className="w-3 h-3" />}
-                                >
-                                  Void
-                                </Button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                    })}
+                  </div>
+                )
               )}
-            </div>
+            </>
           )}
 
           {activeTab === 'estimates' && (
@@ -3373,55 +3390,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                     </select>
                   </div>
                 </div>
-                {isMobileLayout ? (
-                  <div className="record-card-list">
-                    {filteredEstimates.length === 0 ? (
-                      <div className="py-10 text-center text-xs text-slate-500">
-                        {estimates.length === 0 ? 'No estimates or quotes created yet.' : 'No estimates match your search.'}
-                      </div>
-                    ) : (
-                      filteredEstimates.map(est => (
-                        <MobileRecordCard
-                          key={est.id}
-                          onClick={() => setSelectedEstimateId(est.id)}
-                          title={
-                            <RecordNumberLink
-                              number={est.estimateNumber}
-                              title={`Preview ${est.estimateNumber}`}
-                              onClick={() => handleOpenPreview('estimate', est.id)}
-                            />
-                          }
-                          subtitle={est.customerName}
-                          badge={
-                            <StatusBadge tone={est.status === 'invoiced' || est.status === 'approved' ? 'success' : est.status === 'rejected' ? 'danger' : 'purple'}>
-                              {est.status}
-                            </StatusBadge>
-                          }
-                          amount={formatCurrency(Number(est.totalNum ?? est.total), currency)}
-                          amountLabel="Total"
-                          fields={[
-                            { label: 'Date / Expiry', value: `${est.estimateDate} · ${est.expiryDate || '—'}`, mono: true },
-                            ...(costDetailsIncluded
-                              ? [
-                                  { label: 'Est. Cost', value: formatCurrency(Number(est.totalCostNum ?? est.totalCost ?? 0), currency), mono: true },
-                                  {
-                                    label: 'Est. Profit',
-                                    mono: true,
-                                    value: (
-                                      <span className="text-emerald-600 dark:text-emerald-400">
-                                        {formatCurrency(Number(est.estimatedProfitNum ?? est.estimatedProfit ?? 0), currency)}
-                                      </span>
-                                    ),
-                                  },
-                                ]
-                              : []),
-                          ]}
-                          actions={renderEstimateActions(est)}
-                        />
-                      ))
-                    )}
-                  </div>
-                ) : (
+                {!isCompactCardLayout && (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
@@ -3489,135 +3458,200 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 </div>
                 )}
               </div>
+              {isCompactCardLayout && (
+                filteredEstimates.length === 0 ? (
+                  <div className="surface py-10 text-center text-xs text-slate-500">
+                    {estimates.length === 0 ? 'No estimates or quotes created yet.' : 'No estimates match your search.'}
+                  </div>
+                ) : (
+                  <div className="compact-txn-list">
+                    {filteredEstimates.map(est => {
+                      const estCost = Number(est.totalCostNum ?? est.totalCost ?? 0);
+                      const estProfit = Number(est.estimatedProfitNum ?? est.estimatedProfit ?? 0);
+                      const estTone =
+                        est.status === 'invoiced' || est.status === 'approved'
+                          ? 'paid'
+                          : est.status === 'rejected'
+                          ? 'danger'
+                          : 'partial';
+                      return (
+                        <CompactTransactionCard
+                          key={est.id}
+                          recordId={`estimate-${est.id}`}
+                          selected={selectedEstimateId === est.id}
+                          onClick={() => setSelectedEstimateId(est.id)}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            setSelectedEstimateId(est.id);
+                            setRowContextMenu({ x: e.clientX, y: e.clientY, type: 'estimate', record: est });
+                          }}
+                          primaryId={est.estimateNumber}
+                          badge={
+                            <CompactStatusPill tone={estTone} className="capitalize">
+                              {est.status}
+                            </CompactStatusPill>
+                          }
+                          amount={formatCurrency(Number(est.totalNum ?? est.total), currency)}
+                          amountTone={est.status === 'invoiced' ? 'paid' : 'open'}
+                          subtitle={est.customerName}
+                          meta={
+                            <>
+                              <span>{formatCompactTxnDate(est.estimateDate)}</span>
+                              {costDetailsIncluded && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span>Cost {formatCurrency(estCost, currency)}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-medium text-[#186b43] dark:text-emerald-400">
+                                    +{formatCurrency(estProfit, currency)}
+                                  </span>
+                                </>
+                              )}
+                            </>
+                          }
+                          actions={renderEstimateActions(est, 'ghost')}
+                        />
+                      );
+                    })}
+                  </div>
+                )
+              )}
             </div>
           )}
 
           {activeTab === 'recurring' && (
-            <div className="surface overflow-hidden">
-              <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
-                <span className="section-title flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-                  <Repeat className="w-4 h-4 text-brand-600 dark:text-brand-400" strokeWidth={1.75} />
-                  <span>Recurring Invoice Schedules</span>
-                </span>
-                <div className="flex min-w-0 flex-wrap min-[900px]:flex-nowrap items-center gap-2">
-                  <div className="relative w-64 min-w-44">
-                    <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
-                    <input
-                      type="text"
-                      value={recurringSearch}
-                      onChange={(e) => setRecurringSearch(e.target.value)}
-                      placeholder="Search customer, frequency or next due..."
-                      aria-label="Search recurring schedules"
-                      className="app-input pl-9"
-                    />
-                  </div>
-                  <div className="w-44 min-w-28">
-                    <select
-                      aria-label="Sort recurring schedules"
-                      value={recurringSort}
-                      onChange={(e) => setRecurringSort(e.target.value as typeof recurringSort)}
-                      className="app-input"
-                    >
-                      <option value="nextdue_asc">Next Due (Soonest)</option>
-                      <option value="nextdue_desc">Next Due (Latest)</option>
-                      <option value="customer_asc">Customer (A–Z)</option>
-                      <option value="generated_desc">Generated (High–Low)</option>
-                    </select>
-                  </div>
-                {canWrite && (
-                  <div className="flex flex-wrap shrink-0 items-center gap-2">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={async () => {
-                        try {
-                          const res = await commercialApi.runDueRecurringInvoices();
-                          triggerShortcutNotice(`Generated ${res.generatedCount} due recurring invoice(s)`);
-                          await loadData();
-                        } catch (err: any) {
-                          setErrorMsg(err?.message);
-                        }
-                      }}
-                      icon={<Play className="w-3.5 h-3.5" />}
-                    >
-                      Run Due Schedules Now
-                    </Button>
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => setIsRecurringModalOpen(true)}
-                      icon={<Plus className="w-3.5 h-3.5" />}
-                    >
-                      New Schedule
-                    </Button>
-                  </div>
-                )}
-                </div>
-              </div>
-              {isMobileLayout ? (
-                <div className="record-card-list">
-                  {filteredRecurring.length === 0 ? (
-                    <div className="py-10 text-center text-xs text-slate-500">
-                      {recurringList.length === 0 ? 'No recurring invoice schedules configured.' : 'No recurring schedules match your search.'}
-                    </div>
-                  ) : (
-                    filteredRecurring.map(r => (
-                      <MobileRecordCard
-                        key={r.id}
-                        title={r.customerName}
-                        subtitle={<span className="capitalize">{r.frequency}</span>}
-                        badge={
-                          <StatusBadge tone={r.isActive ? 'success' : 'neutral'}>
-                            {r.isActive ? 'Active' : 'Completed'}
-                          </StatusBadge>
-                        }
-                        amount={r.generatedCount}
-                        amountLabel="Generated"
-                        fields={[
-                          { label: 'Next Due', value: r.nextDue, mono: true },
-                          { label: 'Last Generated', value: r.lastGeneratedDate || '—', mono: true },
-                        ]}
+            <>
+              <div className={`surface overflow-hidden ${isCompactCardLayout ? 'mb-3' : ''}`}>
+                <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
+                  <span className="section-title flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+                    <Repeat className="w-4 h-4 text-brand-600 dark:text-brand-400" strokeWidth={1.75} />
+                    <span>Recurring Invoice Schedules</span>
+                  </span>
+                  <div className="flex min-w-0 flex-wrap min-[900px]:flex-nowrap items-center gap-2">
+                    <div className="relative w-64 min-w-44">
+                      <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" strokeWidth={1.75} aria-hidden="true" />
+                      <input
+                        type="text"
+                        value={recurringSearch}
+                        onChange={(e) => setRecurringSearch(e.target.value)}
+                        placeholder="Search customer, frequency or next due..."
+                        aria-label="Search recurring schedules"
+                        className="app-input pl-9"
                       />
-                    ))
+                    </div>
+                    <div className="w-44 min-w-28">
+                      <select
+                        aria-label="Sort recurring schedules"
+                        value={recurringSort}
+                        onChange={(e) => setRecurringSort(e.target.value as typeof recurringSort)}
+                        className="app-input"
+                      >
+                        <option value="nextdue_asc">Next Due (Soonest)</option>
+                        <option value="nextdue_desc">Next Due (Latest)</option>
+                        <option value="customer_asc">Customer (A–Z)</option>
+                        <option value="generated_desc">Generated (High–Low)</option>
+                      </select>
+                    </div>
+                  {canWrite && (
+                    <div className="flex flex-wrap shrink-0 items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={async () => {
+                          try {
+                            const res = await commercialApi.runDueRecurringInvoices();
+                            triggerShortcutNotice(`Generated ${res.generatedCount} due recurring invoice(s)`);
+                            await loadData();
+                          } catch (err: any) {
+                            setErrorMsg(err?.message);
+                          }
+                        }}
+                        icon={<Play className="w-3.5 h-3.5" />}
+                      >
+                        Run Due Schedules Now
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setIsRecurringModalOpen(true)}
+                        icon={<Plus className="w-3.5 h-3.5" />}
+                      >
+                        New Schedule
+                      </Button>
+                    </div>
                   )}
+                  </div>
                 </div>
-              ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
-                    <tr>
-                      <th className="px-4 py-3">CUSTOMER</th>
-                      <th className="px-4 py-3">FREQUENCY</th>
-                      <th className="px-4 py-3">NEXT DUE DATE</th>
-                      <th className="hidden min-[900px]:table-cell px-4 py-3">LAST GENERATED</th>
-                      <th className="px-4 py-3 text-right">GENERATED</th>
-                      <th className="px-4 py-3">STATUS</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
-                    {filteredRecurring.length === 0 ? (
-                      <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500 font-sans">{recurringList.length === 0 ? 'No recurring invoice schedules configured.' : 'No recurring schedules match your search.'}</td></tr>
-                    ) : (
-                      filteredRecurring.map(r => (
-                        <tr key={r.id} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50">
-                          <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white">{r.customerName}</td>
-                          <td className="px-4 py-3 capitalize">{r.frequency}</td>
-                          <td className="px-4 py-3 text-brand-600 font-bold dark:text-brand-400">{r.nextDue}</td>
-                          <td className="hidden min-[900px]:table-cell px-4 py-3 text-slate-500">{r.lastGeneratedDate || '—'}</td>
-                          <td className="px-4 py-3 text-right tabular-nums">{r.generatedCount}</td>
-                          <td className="px-4 py-3 font-sans">
-                            <StatusBadge tone={r.isActive ? 'success' : 'neutral'}>
-                              {r.isActive ? 'Active' : 'Completed'}
-                            </StatusBadge>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                {!isCompactCardLayout && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 uppercase tracking-wider font-bold text-2xs border-b border-slate-200 dark:border-slate-800 select-none">
+                      <tr>
+                        <th className="px-4 py-3">CUSTOMER</th>
+                        <th className="px-4 py-3">FREQUENCY</th>
+                        <th className="px-4 py-3">NEXT DUE DATE</th>
+                        <th className="hidden min-[900px]:table-cell px-4 py-3">LAST GENERATED</th>
+                        <th className="px-4 py-3 text-right">GENERATED</th>
+                        <th className="px-4 py-3">STATUS</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-mono">
+                      {filteredRecurring.length === 0 ? (
+                        <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500 font-sans">{recurringList.length === 0 ? 'No recurring invoice schedules configured.' : 'No recurring schedules match your search.'}</td></tr>
+                      ) : (
+                        filteredRecurring.map(r => (
+                          <tr key={r.id} className="transition-colors hover:bg-slate-50 dark:hover:bg-slate-850/50">
+                            <td className="px-4 py-3 font-sans font-semibold text-slate-900 dark:text-white">{r.customerName}</td>
+                            <td className="px-4 py-3 capitalize">{r.frequency}</td>
+                            <td className="px-4 py-3 text-brand-600 font-bold dark:text-brand-400">{r.nextDue}</td>
+                            <td className="hidden min-[900px]:table-cell px-4 py-3 text-slate-500">{r.lastGeneratedDate || '—'}</td>
+                            <td className="px-4 py-3 text-right tabular-nums">{r.generatedCount}</td>
+                            <td className="px-4 py-3 font-sans">
+                              <StatusBadge tone={r.isActive ? 'success' : 'neutral'}>
+                                {r.isActive ? 'Active' : 'Completed'}
+                              </StatusBadge>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                )}
               </div>
+              {isCompactCardLayout && (
+                filteredRecurring.length === 0 ? (
+                  <div className="surface py-10 text-center text-xs text-slate-500">
+                    {recurringList.length === 0 ? 'No recurring invoice schedules configured.' : 'No recurring schedules match your search.'}
+                  </div>
+                ) : (
+                  <div className="compact-txn-list">
+                    {filteredRecurring.map(r => (
+                      <CompactTransactionCard
+                        key={r.id}
+                        recordId={`recurring-${r.id}`}
+                        primaryId={r.customerName}
+                        badge={
+                          <CompactStatusPill tone={r.isActive ? 'paid' : 'neutral'}>
+                            {r.isActive ? 'Active' : 'Completed'}
+                          </CompactStatusPill>
+                        }
+                        amount={`${r.generatedCount} runs`}
+                        amountTone={r.isActive ? 'open' : 'paid'}
+                        subtitle={<span className="capitalize">{r.frequency} schedule</span>}
+                        meta={
+                          <>
+                            <span>Next {formatCompactTxnDate(r.nextDue)}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>Last {r.lastGeneratedDate ? formatCompactTxnDate(r.lastGeneratedDate) : '—'}</span>
+                          </>
+                        }
+                      />
+                    ))}
+                  </div>
+                )
               )}
-            </div>
+            </>
           )}
 
           {activeTab === 'collections' && (

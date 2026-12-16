@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useAccounting } from '../../context/AccountingContext';
 import { downloadSafeCsv } from '../../utils/csv';
 import { useAuth } from '../../context/AuthContext';
@@ -28,7 +29,12 @@ import {
   InlineAlert,
   LoadingState,
   MetricTile,
-  MobileRecordCard,
+  CompactEntityCard,
+  CompactEntityContactActions,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
+  formatCompactTxnDate,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -155,7 +161,7 @@ export const VendorsView: React.FC = () => {
   } = useAccounting();
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('vendors:write');
   const canSendStatements = hasPermission('statements:send');
@@ -174,6 +180,10 @@ export const VendorsView: React.FC = () => {
   const [hoveredVendor, setHoveredVendor] = useState<ApiVendor | null>(null);
   const [hoverPos, setHoverPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const hoverTimerRef = useRef<number | null>(null);
+  const hoverRafRef = useRef<number | null>(null);
+  const hoveredVendorIdRef = useRef<number | null>(null);
+  const hoverCursorRef = useRef<{ x: number; y: number } | null>(null);
+  const hoverCardRef = useRef<HTMLDivElement | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [profileLoading, setProfileLoading] = useState(false);
@@ -464,23 +474,79 @@ export const VendorsView: React.FC = () => {
     [vendors]
   );
 
-  const handleRowHoverStart = (v: ApiVendor, el: HTMLElement) => {
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) return;
-    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
-    const rect = el.getBoundingClientRect();
+  const placeHoverCardAtCursor = useCallback((x: number, y: number) => {
     const cardW = 348;
-    const cardH = 264;
-    const left = Math.min(window.innerWidth - cardW - 16, Math.max(16, rect.left + 220));
-    const top = Math.min(window.innerHeight - cardH - 16, Math.max(16, rect.top - 10));
+    const cardH = hoverCardRef.current?.offsetHeight || 272;
+    const margin = 10;
+    const offsetX = 14;
+    const offsetY = 14;
+    let left = x + offsetX;
+    if (left + cardW > window.innerWidth - margin) left = x - cardW - offsetX;
+    let top = y + offsetY;
+    if (top + cardH > window.innerHeight - margin) top = y - cardH - offsetY;
+    return {
+      left: Math.max(margin, Math.min(left, window.innerWidth - cardW - margin)),
+      top: Math.max(margin, Math.min(top, window.innerHeight - cardH - margin)),
+    };
+  }, []);
+
+  const handleRowHoverEnd = useCallback(() => {
+    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    if (hoverRafRef.current !== null) window.cancelAnimationFrame(hoverRafRef.current);
+    hoverTimerRef.current = null;
+    hoverRafRef.current = null;
+    hoverCursorRef.current = null;
+    hoveredVendorIdRef.current = null;
+    setHoveredVendor(null);
+  }, []);
+
+  useEffect(() => {
+    if (!hoveredVendor) return;
+    const dismissOnScroll = () => handleRowHoverEnd();
+    window.addEventListener('scroll', dismissOnScroll, true);
+    return () => window.removeEventListener('scroll', dismissOnScroll, true);
+  }, [hoveredVendor, handleRowHoverEnd]);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+      if (hoverRafRef.current !== null) window.cancelAnimationFrame(hoverRafRef.current);
+    };
+  }, []);
+
+  const handleRowHoverStart = (
+    v: ApiVendor,
+    el: HTMLElement,
+    clientX?: number,
+    clientY?: number
+  ) => {
+    if (isMobileLayout) return;
+    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    if (clientX !== undefined && clientY !== undefined) {
+      hoverCursorRef.current = { x: clientX, y: clientY };
+    } else {
+      const rect = el.getBoundingClientRect();
+      hoverCursorRef.current = { x: rect.left + 80, y: rect.bottom };
+    }
     hoverTimerRef.current = window.setTimeout(() => {
-      setHoverPos({ top, left });
+      hoveredVendorIdRef.current = v.id;
+      const anchor = hoverCursorRef.current ?? { x: 24, y: 24 };
+      setHoverPos(placeHoverCardAtCursor(anchor.x, anchor.y));
       setHoveredVendor(v);
     }, 110);
   };
 
-  const handleRowHoverEnd = () => {
-    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
-    setHoveredVendor(null);
+  const handleRowHoverMove = (e: React.MouseEvent<HTMLElement>) => {
+    const { clientX, clientY } = e;
+    hoverCursorRef.current = { x: clientX, y: clientY };
+    if (hoveredVendorIdRef.current === null) return;
+    if (hoverRafRef.current !== null) return;
+    hoverRafRef.current = window.requestAnimationFrame(() => {
+      hoverRafRef.current = null;
+      if (hoveredVendorIdRef.current !== null && hoverCursorRef.current) {
+        setHoverPos(placeHoverCardAtCursor(hoverCursorRef.current.x, hoverCursorRef.current.y));
+      }
+    });
   };
 
   const openVendorProfile = (vendorId: number) => {
@@ -906,46 +972,61 @@ export const VendorsView: React.FC = () => {
           ) : (
             <>
               {isMobileLayout ? (
-                <div className="record-card-list p-3">
+                <div className="compact-txn-list p-3">
                   {pagedVendors.map(v => {
                     const meta = STATUS_META[(v.status || 'active') as VendorStatus] || STATUS_META.active;
                     const stats = billCountsByVendor.get(v.id);
+                    const billTotal = stats?.total ?? 0;
+                    const statusLower = (v.status || 'active').toLowerCase();
+                    const categoryLabel = v.vendorCategory
+                      ? `${v.vendorCategory.charAt(0).toUpperCase()}${v.vendorCategory.slice(1)}`
+                      : '';
                     return (
-                      <MobileRecordCard
+                      <CompactEntityCard
                         key={v.id}
                         recordId={`vendor-${v.id}`}
-                        title={
-                          <span className="inline-flex items-center gap-1.5">
-                            <span>{v.companyName}</span>
-                            {v.isPreferred && (
-                              <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
-                            )}
-                          </span>
+                        muted={statusLower === 'blocked'}
+                        title={v.companyName}
+                        titleAccessory={
+                          v.isPreferred ? (
+                            <span role="img" aria-label="Preferred supplier" className="inline-flex shrink-0">
+                              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden="true" />
+                            </span>
+                          ) : undefined
                         }
-                        subtitle={`${v.vendorCode}${v.vendorCategory ? ` · ${v.vendorCategory}` : ''}`}
-                        badge={<StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>}
-                        amount={
-                          <span className={v.balance > 0 ? 'text-rose-600 dark:text-rose-400' : ''}>
-                            {formatCurrency(v.balance, v.currencyCode || currency)}
-                          </span>
+                        subtitle={`${v.vendorCode}${
+                          v.name && v.name !== v.companyName
+                            ? ` · ${v.name}`
+                            : categoryLabel
+                              ? ` · ${categoryLabel}`
+                              : ''
+                        }`}
+                        badge={
+                          statusLower !== 'active' ? (
+                            <CompactStatusPill
+                              tone={
+                                meta.tone === 'warning' ? 'open' : meta.tone === 'danger' ? 'danger' : 'neutral'
+                              }
+                            >
+                              {meta.label}
+                            </CompactStatusPill>
+                          ) : undefined
                         }
-                        amountLabel="Balance due"
+                        currencyTag={v.currencyCode && v.currencyCode !== currency ? v.currencyCode : null}
+                        amount={formatCurrency(v.balance, v.currencyCode || currency)}
+                        amountTone={v.balance > 0 ? 'open' : 'paid'}
                         onClick={() => openVendorProfile(v.id)}
-                        fields={[
-                          { label: 'Email', value: v.email || '—' },
-                          { label: 'Phone', value: v.phone || '—', mono: true },
-                          { label: 'Terms', value: v.terms || 'Net 30', mono: true },
-                          {
-                            label: 'Activity',
-                            value: stats && stats.total > 0
-                              ? `${stats.total} bill${stats.total === 1 ? '' : 's'}${stats.overdue > 0 ? ` · ${stats.overdue} overdue` : ''}`
-                              : 'No bills',
-                          },
-                        ]}
+                        meta={
+                          <CompactTxnMeta
+                            items={[
+                              `${billTotal} bill${billTotal === 1 ? '' : 's'}`,
+                              stats && stats.overdue > 0 ? `${stats.overdue} overdue` : null,
+                              v.terms || 'Net 30',
+                            ]}
+                          />
+                        }
                         actions={
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 dark:text-brand-300">
-                            Open <ChevronRight className="h-3.5 w-3.5" />
-                          </span>
+                          <CompactEntityContactActions phone={v.phone} email={v.email} name={v.companyName} />
                         }
                       />
                     );
@@ -975,7 +1056,8 @@ export const VendorsView: React.FC = () => {
                             key={v.id}
                             tabIndex={0}
                             onClick={() => openVendorProfile(v.id)}
-                            onMouseEnter={e => handleRowHoverStart(v, e.currentTarget)}
+                            onMouseEnter={e => handleRowHoverStart(v, e.currentTarget, e.clientX, e.clientY)}
+                            onMouseMove={handleRowHoverMove}
                             onMouseLeave={handleRowHoverEnd}
                             onFocus={e => handleRowHoverStart(v, e.currentTarget)}
                             onBlur={handleRowHoverEnd}
@@ -1080,81 +1162,84 @@ export const VendorsView: React.FC = () => {
           )}
         </div>
 
-        {/* Hover Quick-Detail Card */}
-        {hoveredVendor && (
-          <div
-            role="tooltip"
-            style={{ top: hoverPos.top, left: hoverPos.left }}
-            className="pointer-events-none fixed z-40 hidden min-[1024px]:block w-[348px] surface shadow-xl p-4 space-y-3 border-slate-200 dark:border-white/15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md"
-          >
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-xs font-bold text-slate-950">
-                  {initialsFor(hoveredVendor.companyName)}
-                </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white truncate">
-                    <span className="truncate">{hoveredVendor.companyName}</span>
-                    {hoveredVendor.isPreferred && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />}
-                  </div>
-                  <div className="text-2xs font-mono text-slate-500 dark:text-slate-400">
-                    {hoveredVendor.vendorCode} · {hoveredVendor.name}
+        {/* Hover Quick-Detail Card (portaled to body so position: fixed always anchors to viewport cursor) */}
+        {hoveredVendor && typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              ref={hoverCardRef}
+              role="tooltip"
+              style={{ position: 'fixed', top: hoverPos.top, left: hoverPos.left }}
+              className="pointer-events-none fixed z-50 w-[348px] max-w-[calc(100vw-20px)] rounded-xl border border-slate-200 bg-white/95 p-4 space-y-3 shadow-xl backdrop-blur-md dark:border-white/15 dark:bg-slate-900/95"
+            >
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-xs font-bold text-slate-950">
+                    {initialsFor(hoveredVendor.companyName)}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white truncate">
+                      <span className="truncate">{hoveredVendor.companyName}</span>
+                      {hoveredVendor.isPreferred && <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />}
+                    </div>
+                    <div className="text-2xs font-mono text-slate-500 dark:text-slate-400">
+                      {hoveredVendor.vendorCode} · {hoveredVendor.name}
+                    </div>
                   </div>
                 </div>
+                <StatusBadge tone={(STATUS_META[hoveredVendor.status] || STATUS_META.active).tone}>
+                  {(STATUS_META[hoveredVendor.status] || STATUS_META.active).label}
+                </StatusBadge>
               </div>
-              <StatusBadge tone={(STATUS_META[hoveredVendor.status] || STATUS_META.active).tone}>
-                {(STATUS_META[hoveredVendor.status] || STATUS_META.active).label}
-              </StatusBadge>
-            </div>
 
-            <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-y border-slate-100 py-2.5 text-2xs dark:border-white/[0.08]">
-              <div>
-                <div className="text-slate-400 font-semibold">Email</div>
-                <div className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                  {hoveredVendor.email || 'None on file'}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-400 font-semibold">Phone</div>
-                <div className="font-mono font-medium text-slate-800 dark:text-slate-200 truncate">
-                  {hoveredVendor.phone || 'None on file'}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-400 font-semibold">Tax ID / TPIN</div>
-                <div className="font-mono font-medium text-slate-800 dark:text-slate-200 truncate">
-                  {hoveredVendor.taxId || 'None on file'}
-                </div>
-              </div>
-              <div>
-                <div className="text-slate-400 font-semibold">Category &amp; Terms</div>
-                <div className="font-medium capitalize text-slate-800 dark:text-slate-200">
-                  {hoveredVendor.vendorCategory} · {hoveredVendor.terms}
-                </div>
-              </div>
-              {hoveredVendor.bankAccountNumber && (
-                <div className="col-span-2">
-                  <div className="text-slate-400 font-semibold">Bank Account</div>
-                  <div className="font-mono text-slate-700 dark:text-slate-300 truncate">
-                    {hoveredVendor.bankName || 'Bank'} · {hoveredVendor.bankAccountNumber}
+              <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-y border-slate-100 py-2.5 text-2xs dark:border-white/[0.08]">
+                <div>
+                  <div className="text-slate-400 font-semibold">Email</div>
+                  <div className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                    {hoveredVendor.email || 'None on file'}
                   </div>
                 </div>
-              )}
-            </div>
+                <div>
+                  <div className="text-slate-400 font-semibold">Phone</div>
+                  <div className="font-mono font-medium text-slate-800 dark:text-slate-200 truncate">
+                    {hoveredVendor.phone || 'None on file'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-400 font-semibold">Tax ID / TPIN</div>
+                  <div className="font-mono font-medium text-slate-800 dark:text-slate-200 truncate">
+                    {hoveredVendor.taxId || 'None on file'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-slate-400 font-semibold">Category &amp; Terms</div>
+                  <div className="font-medium capitalize text-slate-800 dark:text-slate-200">
+                    {hoveredVendor.vendorCategory} · {hoveredVendor.terms}
+                  </div>
+                </div>
+                {hoveredVendor.bankAccountNumber && (
+                  <div className="col-span-2">
+                    <div className="text-slate-400 font-semibold">Bank Account</div>
+                    <div className="font-mono text-slate-700 dark:text-slate-300 truncate">
+                      {hoveredVendor.bankName || 'Bank'} · {hoveredVendor.bankAccountNumber}
+                    </div>
+                  </div>
+                )}
+              </div>
 
-            <div className="flex items-center justify-between text-2xs">
-              <div className="text-slate-500 dark:text-slate-400">
-                <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                  {hoveredStats?.total ?? 0}
-                </span>{' '}
-                bills ({hoveredStats?.open ?? 0} open)
+              <div className="flex items-center justify-between text-2xs">
+                <div className="text-slate-500 dark:text-slate-400">
+                  <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                    {hoveredStats?.total ?? 0}
+                  </span>{' '}
+                  bills ({hoveredStats?.open ?? 0} open)
+                </div>
+                <div className="font-mono font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                  Bal: {formatCurrency(hoveredVendor.balance, hoveredVendor.currencyCode || currency)}
+                </div>
               </div>
-              <div className="font-mono font-bold text-rose-600 dark:text-rose-400 tabular-nums">
-                Bal: {formatCurrency(hoveredVendor.balance, hoveredVendor.currencyCode || currency)}
-              </div>
-            </div>
-          </div>
-        )}
+            </div>,
+            document.body
+          )}
         <ExcelImportModal
           open={importExcelOpen}
           onClose={() => setImportExcelOpen(false)}
@@ -1937,36 +2022,50 @@ export const VendorsView: React.FC = () => {
                         : 'No bills recorded for this supplier.'}
                     </div>
                   ) : (
-                    <div className="record-card-list p-3">
+                    <div className="compact-txn-list p-3">
                       {pagedDetailBills.map(b => {
                         const pStatus = billPaymentTone(b, todayStr);
                         return (
-                          <MobileRecordCard
+                          <CompactTransactionCard
                             key={b.id}
                             recordId={`vendor-bill-${b.id}`}
-                            title={
-                              <RecordNumberLink
-                                number={b.billNumber}
-                                showIcon
-                                title={`Open & highlight ${b.billNumber} in Bills`}
-                                onClick={() => {
-                                  openBillRecord({ billId: b.id, billNumber: b.billNumber, tab: 'bills' });
-                                  setCurrentView('bills');
-                                }}
+                            muted={b.status === 'voided'}
+                            onClick={() => {
+                              openBillRecord({ billId: b.id, billNumber: b.billNumber, tab: 'bills' });
+                              setCurrentView('bills');
+                            }}
+                            primaryId={b.billNumber}
+                            subtitle={b.vendorName || selectedVendor?.companyName || ''}
+                            badge={
+                              <CompactStatusPill
+                                tone={
+                                  pStatus.tone === 'success'
+                                    ? 'paid'
+                                    : pStatus.tone === 'danger'
+                                      ? 'danger'
+                                      : pStatus.label === 'Partial'
+                                        ? 'partial'
+                                        : pStatus.tone === 'warning'
+                                          ? 'open'
+                                          : 'neutral'
+                                }
+                              >
+                                {pStatus.label}
+                              </CompactStatusPill>
+                            }
+                            currencyTag={b.currencyCode && b.currencyCode !== currency ? b.currencyCode : null}
+                            amount={formatCurrency(b.balanceDue, vendorCurrency)}
+                            amountTone={b.balanceDue > 0 ? 'open' : 'paid'}
+                            meta={
+                              <CompactTxnMeta
+                                items={[
+                                  formatCompactTxnDate(b.billDate),
+                                  `Total ${formatCurrency(b.total, vendorCurrency)}`,
+                                  `Paid ${formatCurrency(b.amountPaid, vendorCurrency)}`,
+                                  `Due ${formatCompactTxnDate(b.dueDate)}`,
+                                ]}
                               />
                             }
-                            subtitle={`Date ${b.billDate} · Due ${b.dueDate}`}
-                            badge={<StatusBadge tone={pStatus.tone}>{pStatus.label}</StatusBadge>}
-                            amount={
-                              <span className="text-rose-600 dark:text-rose-400">
-                                {formatCurrency(b.balanceDue, vendorCurrency)}
-                              </span>
-                            }
-                            amountLabel="Balance due"
-                            fields={[
-                              { label: 'Total', value: formatCurrency(b.total, vendorCurrency), mono: true },
-                              { label: 'Paid', value: formatCurrency(b.amountPaid, vendorCurrency), mono: true },
-                            ]}
                             actions={renderVendorBillActions(b)}
                           />
                         );
@@ -2100,42 +2199,39 @@ export const VendorsView: React.FC = () => {
                         No aged AP for this supplier.
                       </div>
                     ) : (
-                      <div className="record-card-list p-3">
+                      <div className="compact-txn-list p-3">
                         {profile!.aging.bills.map(b => (
-                          <MobileRecordCard
+                          <CompactTransactionCard
                             key={b.billId}
                             recordId={`vendor-aging-${b.billId}`}
-                            title={
-                              <RecordNumberLink
-                                number={b.billNumber}
-                                showIcon
-                                title={`Open & highlight ${b.billNumber} in Bills`}
-                                onClick={() => {
-                                  openBillRecord({ billId: b.billId, billNumber: b.billNumber, tab: 'bills' });
-                                  setCurrentView('bills');
-                                }}
-                              />
-                            }
-                            subtitle={`Bill ${b.billDate} · Due ${b.dueDate}`}
+                            onClick={() => {
+                              openBillRecord({ billId: b.billId, billNumber: b.billNumber, tab: 'bills' });
+                              setCurrentView('bills');
+                            }}
+                            primaryId={b.billNumber}
+                            subtitle={selectedVendor?.companyName || ''}
                             badge={
                               b.daysPastDue > 0 ? (
-                                <StatusBadge tone="danger">{b.daysPastDue}d past due</StatusBadge>
+                                <CompactStatusPill tone="danger">{b.daysPastDue}d past due</CompactStatusPill>
                               ) : (
-                                <StatusBadge tone="neutral">Current</StatusBadge>
+                                <CompactStatusPill tone="neutral">Current</CompactStatusPill>
                               )
                             }
-                            amount={
-                              <span className="text-rose-600 dark:text-rose-400">{money(b.balanceDue)}</span>
+                            amount={money(b.balanceDue)}
+                            amountTone={b.balanceDue > 0 ? 'open' : 'paid'}
+                            meta={
+                              <CompactTxnMeta
+                                items={[
+                                  formatCompactTxnDate(b.billDate),
+                                  `Due ${formatCompactTxnDate(b.dueDate)}`,
+                                  `${b.daysPastDue}d past due`,
+                                  `Original ${money(b.originalBalance)}`,
+                                  b.appliedUnapplied > 0
+                                    ? `Credits / Pmts -${money(b.appliedUnapplied)}`
+                                    : null,
+                                ]}
+                              />
                             }
-                            amountLabel="Open"
-                            fields={[
-                              { label: 'Original', value: money(b.originalBalance), mono: true },
-                              {
-                                label: 'Credits / Pmts',
-                                value: b.appliedUnapplied > 0 ? `-${money(b.appliedUnapplied)}` : '—',
-                                mono: true,
-                              },
-                            ]}
                           />
                         ))}
                       </div>
@@ -2311,41 +2407,42 @@ export const VendorsView: React.FC = () => {
               </div>
               <div className="surface overflow-hidden">
                 {isMobileLayout ? (
-                  <div className="record-card-list p-3">
+                  <div className="compact-txn-list p-3">
                     {(statementData.lines || []).map((l: any, idx: number) => (
-                      <MobileRecordCard
+                      <CompactTransactionCard
                         key={idx}
-                        title={
-                          <RecordNumberLink
-                            number={l.number}
-                            showIcon
-                            title={`Open & highlight ${l.number}`}
-                            onClick={() => {
-                              setStatementData(null);
-                              navigateByRecordReference({
-                                number: l.number,
-                                recordId: l.recordId,
-                                recordType: l.recordType || l.type,
-                                setCurrentView,
-                              });
-                            }}
+                        onClick={() => {
+                          setStatementData(null);
+                          navigateByRecordReference({
+                            number: l.number,
+                            recordId: l.recordId,
+                            recordType: l.recordType || l.type,
+                            setCurrentView,
+                          });
+                        }}
+                        primaryId={l.number}
+                        subtitle={l.type}
+                        currencyTag={
+                          statementData.currencyCode && statementData.currencyCode !== currency
+                            ? statementData.currencyCode
+                            : null
+                        }
+                        amount={formatCurrency(l.runningBalance, statementData.currencyCode || currency)}
+                        amountTone={l.runningBalance > 0 ? 'open' : 'paid'}
+                        meta={
+                          <CompactTxnMeta
+                            items={[
+                              formatCompactTxnDate(l.date),
+                              l.type,
+                              l.charge > 0
+                                ? `Bills ${formatCurrency(l.charge, statementData.currencyCode || currency)}`
+                                : null,
+                              l.credit > 0
+                                ? `Payments / Credits -${formatCurrency(l.credit, statementData.currencyCode || currency)}`
+                                : null,
+                            ]}
                           />
                         }
-                        subtitle={`${l.date} · ${l.type}`}
-                        amount={formatCurrency(l.runningBalance, statementData.currencyCode || currency)}
-                        amountLabel="Running balance"
-                        fields={[
-                          {
-                            label: 'Bills',
-                            value: l.charge > 0 ? formatCurrency(l.charge, statementData.currencyCode || currency) : '—',
-                            mono: true,
-                          },
-                          {
-                            label: 'Payments / Credits',
-                            value: l.credit > 0 ? `-${formatCurrency(l.credit, statementData.currencyCode || currency)}` : '—',
-                            mono: true,
-                          },
-                        ]}
                       />
                     ))}
                   </div>

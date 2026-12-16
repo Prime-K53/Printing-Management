@@ -35,7 +35,7 @@ export const MachineCalendarsPanel: React.FC<MachineCalendarsPanelProps> = ({
   onRefresh,
 }) => {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200; // card breakpoint matches invoice lists
   const [selectedMachineId, setSelectedMachineId] = useState<number>(
     overview.machines[0]?.machineId ?? 0
   );

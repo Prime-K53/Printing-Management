@@ -187,7 +187,12 @@ export async function getReceiptWorkspace(
   const id = toPositiveId(paymentId, 'payment receipt id');
 
   const res = await tx.query<any>(
-    `SELECT p.id, p.payment_number, p.customer_id, p.payment_date::text AS payment_date,
+    `SELECT p.id, p.payment_number, p.customer_id, p.branch_id, p.target_branch_id,
+            p.cross_branch_confirmed, p.allocation_confirmed_by_user_id, p.allocation_confirmed_at::text,
+            cb.branch_name AS payer_branch_name, cb.branch_code AS payer_branch_code,
+            tcb.branch_name AS target_branch_name, tcb.branch_code AS target_branch_code,
+            acu.username AS allocation_confirmed_by_username,
+            p.payment_date::text AS payment_date,
             p.amount::text AS amount, p.payment_method, p.reference_number,
             p.deposit_to_account_id, p.is_voided, p.journal_txn_id, p.memo,
             p.currency_code,
@@ -209,6 +214,9 @@ export async function getReceiptWorkspace(
        FROM payments p
        JOIN customers c ON c.company_id = p.company_id AND c.id = p.customer_id
        LEFT JOIN customers pc ON pc.company_id = c.company_id AND pc.id = c.parent_customer_id
+       LEFT JOIN customer_branches cb ON cb.company_id = p.company_id AND cb.id = p.branch_id
+       LEFT JOIN customer_branches tcb ON tcb.company_id = p.company_id AND tcb.id = p.target_branch_id
+       LEFT JOIN users acu ON acu.id = p.allocation_confirmed_by_user_id
        LEFT JOIN accounts da ON da.company_id = p.company_id AND da.id = p.deposit_to_account_id
       WHERE p.company_id = $1 AND p.id = $2`,
     [companyId, id]
@@ -223,6 +231,10 @@ export async function getReceiptWorkspace(
 
   const allocRes = await tx.query<any>(
     `SELECT pa.id, pa.invoice_id, pa.amount::text AS allocated_amount, pa.from_remainder,
+            pa.payer_branch_id, pcb.branch_name AS payer_branch_name, pcb.branch_code AS payer_branch_code,
+            COALESCE(pa.target_branch_id, i.branch_id) AS target_branch_id,
+            tcb.branch_name AS target_branch_name, tcb.branch_code AS target_branch_code,
+            pa.confirmed_by_user_id, cu.username AS confirmed_by_username, pa.confirmed_at::text,
             i.invoice_number, i.invoice_date::text AS invoice_date, i.due_date::text AS due_date,
             i.status AS invoice_status, i.total::text AS invoice_total,
             i.amount_paid::text AS invoice_amount_paid, i.balance_due::text AS invoice_balance_due,
@@ -235,6 +247,9 @@ export async function getReceiptWorkspace(
                 AND p2.is_voided = FALSE) AS other_payments_count
        FROM payment_allocations pa
        JOIN invoices i ON i.company_id = pa.company_id AND i.id = pa.invoice_id
+       LEFT JOIN customer_branches pcb ON pcb.company_id = pa.company_id AND pcb.id = pa.payer_branch_id
+       LEFT JOIN customer_branches tcb ON tcb.company_id = pa.company_id AND tcb.id = COALESCE(pa.target_branch_id, i.branch_id)
+       LEFT JOIN users cu ON cu.id = pa.confirmed_by_user_id
       WHERE pa.company_id = $1 AND pa.payment_id = $2
       ORDER BY i.invoice_date ASC, pa.id ASC`,
     [companyId, id]
@@ -263,6 +278,14 @@ export async function getReceiptWorkspace(
       fromRemainder: Boolean(a.from_remainder),
       isPartialAllocation: invBal4 > 0n,
       otherPaymentsCount: Number(a.other_payments_count || 0),
+      payerBranchId: a.payer_branch_id !== null ? Number(a.payer_branch_id) : null,
+      payerBranchName: a.payer_branch_name || null,
+      payerBranchCode: a.payer_branch_code || null,
+      targetBranchId: a.target_branch_id !== null ? Number(a.target_branch_id) : null,
+      targetBranchName: a.target_branch_name || null,
+      targetBranchCode: a.target_branch_code || null,
+      confirmedByUsername: a.confirmed_by_username || null,
+      confirmedAt: a.confirmed_at || null,
     };
   });
 
@@ -312,6 +335,15 @@ export async function getReceiptWorkspace(
       depositedBankTxnId: p.deposited_bank_txn_id ? Number(p.deposited_bank_txn_id) : null,
       discountOverride: Boolean(p.discount_override),
       discountOverrideNote: p.discount_override_note || null,
+      payerBranchId: p.branch_id !== null ? Number(p.branch_id) : null,
+      payerBranchName: p.payer_branch_name || null,
+      payerBranchCode: p.payer_branch_code || null,
+      targetBranchId: p.target_branch_id !== null ? Number(p.target_branch_id) : null,
+      targetBranchName: p.target_branch_name || null,
+      targetBranchCode: p.target_branch_code || null,
+      crossBranchConfirmed: Boolean(p.cross_branch_confirmed),
+      allocationConfirmedByUsername: p.allocation_confirmed_by_username || null,
+      allocationConfirmedAt: p.allocation_confirmed_at || null,
       receivedBy: p.created_by_username || null,
       createdAt: p.created_at || null,
     },

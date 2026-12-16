@@ -3,11 +3,13 @@ import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import {
   Button,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
   EmptyState,
   InlineAlert,
   LoadingState,
   MetricTile,
-  MobileRecordCard,
   PageHeader,
   PageShell,
   StatusBadge,
@@ -23,7 +25,7 @@ import { Plus, PlayCircle, Archive, CheckCircle2, Layers, TrendingDown } from 'l
  */
 export const FixedAssetsView: React.FC = () => {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isCompactCardLayout = width < 1200;
   const { accounts, companyProfile, triggerShortcutNotice } = useAccounting();
   const currency = companyProfile.currency || 'K';
 
@@ -368,28 +370,31 @@ export const FixedAssetsView: React.FC = () => {
             description="Create an asset type and register capitalised equipment to track depreciation."
             icon={<Archive className="h-5 w-5" />}
           />
-        ) : isMobileLayout ? (
-          <div className="p-3 space-y-2.5">
+        ) : isCompactCardLayout ? (
+          <div className="compact-txn-list p-3">
             {assets.map(a => (
-              <MobileRecordCard
+              <CompactTransactionCard
                 key={a.id}
-                title={a.name}
-                subtitle={`${a.asset_number} · ${a.asset_type_name}`}
+                muted={a.status === 'disposed'}
+                primaryId={a.asset_number}
                 badge={
                   a.status === 'disposed' ? (
-                    <StatusBadge tone="neutral" icon={<CheckCircle2 className="h-3 w-3" />}>
-                      Disposed
-                    </StatusBadge>
+                    <CompactStatusPill tone="neutral">Disposed</CompactStatusPill>
                   ) : (
-                    <StatusBadge tone="success">Active</StatusBadge>
+                    <CompactStatusPill tone="paid">Active</CompactStatusPill>
                   )
                 }
                 amount={formatCurrency(Number(a.net_book_value), currency)}
-                amountLabel="Net Book Value"
-                fields={[
-                  { label: 'Cost', value: formatCurrency(Number(a.purchase_price), currency), mono: true },
-                  { label: 'Accum. Dep.', value: formatCurrency(Number(a.accumulated_depreciation), currency), mono: true },
-                ]}
+                amountTone="paid"
+                subtitle={`${a.name} · ${a.asset_type_name}`}
+                meta={
+                  <CompactTxnMeta
+                    items={[
+                      `Cost ${formatCurrency(Number(a.purchase_price), currency)}`,
+                      `Accum. Dep. ${formatCurrency(Number(a.accumulated_depreciation), currency)}`,
+                    ]}
+                  />
+                }
                 actions={
                   a.status === 'registered' ? (
                     <Button variant="danger" size="sm" onClick={() => handleDispose(a)} disabled={busy}>

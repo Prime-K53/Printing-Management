@@ -30,6 +30,8 @@ vi.mock('../../services/commercialApi', () => ({
 }));
 
 vi.mock('../../services/accountingApi', () => ({
+  // FinancialAccountSelector (rendered by the modal) subscribes to this event.
+  ACCOUNTING_UPDATED_EVENT: 'pms:accounting-updated',
   accountingApi: { listAccounts: vi.fn() },
 }));
 

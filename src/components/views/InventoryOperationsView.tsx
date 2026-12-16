@@ -27,7 +27,7 @@ export const InventoryOperationsView: React.FC = () => {
   const { inventoryItems, companyProfile, triggerShortcutNotice, openSettingsDestination } = useAccounting();
   const currency = companyProfile.currency || 'K';
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
 
   const [selectedId, setSelectedId] = useState<string>(() => (inventoryItems[0] ? String(inventoryItems[0].id) : ''));
   const [tab, setTab] = useState<Tab>('movements');

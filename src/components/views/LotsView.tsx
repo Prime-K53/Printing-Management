@@ -7,7 +7,10 @@ import {
   FormField,
   InlineAlert,
   LoadingState,
-  MobileRecordCard,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
+  formatCompactTxnDate,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -40,7 +43,7 @@ export const LotsView: React.FC = () => {
   const { triggerShortcutNotice, companyProfile } = useAccounting();
   const currency = companyProfile.currency || 'ZMW';
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
 
   const [lots, setLots] = useState<any[]>([]);
   const [items, setItems] = useState<any[]>([]);
@@ -253,29 +256,49 @@ export const LotsView: React.FC = () => {
             {lots.length === 0 ? 'No lots yet. Create one above.' : 'No lots match your search.'}
           </div>
         ) : isMobileLayout ? (
-          <div className="record-card-list p-3">
+          <div className="compact-txn-list p-3">
             {filteredLots.map(l => {
               const status = getLotStatus(l);
               const remaining = Number(l.remaining_qty_base ?? l.remainingQtyBase ?? l.quantity_on_hand ?? 0);
               const orig = Number(l.original_qty_base ?? l.originalQtyBase ?? remaining);
               const reserved = Number(l.reserved_qty_base ?? l.reservedQtyBase ?? 0);
               const unitCost = l.landed_unit_cost_base ?? l.landedUnitCostBase;
+              const receivedDate = String(l.receipt_date || l.receiptDate || '').slice(0, 10);
+              const expiryDate = String(l.expiry_date || l.expiryDate || '').slice(0, 10);
               return (
-                <MobileRecordCard
+                <CompactTransactionCard
                   key={l.id}
-                  title={l.lot_number || l.lotNumber}
+                  primaryId={l.lot_number || l.lotNumber}
                   subtitle={`${l.item_name || itemName(l.item_id)} · #${l.receipt_seq ?? l.receiptSeq ?? l.id}`}
-                  badge={<StatusBadge tone={status.tone}>{status.label}</StatusBadge>}
+                  badge={
+                    <CompactStatusPill
+                      tone={
+                        status.tone === 'success'
+                          ? 'paid'
+                          : status.tone === 'warning'
+                            ? 'open'
+                            : status.tone === 'danger'
+                              ? 'danger'
+                              : 'neutral'
+                      }
+                    >
+                      {status.label}
+                    </CompactStatusPill>
+                  }
                   amount={remaining}
-                  amountLabel="Remaining"
-                  fields={[
-                    { label: 'Location', value: l.location || 'Main' },
-                    { label: 'Orig Qty', value: orig, mono: true },
-                    { label: 'Reserved', value: reserved > 0 ? reserved : '—', mono: true },
-                    { label: 'Landed Cost', value: unitCost != null ? `${currency} ${Number(unitCost).toFixed(4)}` : '—', mono: true },
-                    { label: 'Received', value: String(l.receipt_date || l.receiptDate || '').slice(0, 10) || '—', mono: true },
-                    { label: 'Expires', value: String(l.expiry_date || l.expiryDate || '').slice(0, 10) || '—', mono: true },
-                  ]}
+                  amountTone="neutral"
+                  meta={
+                    <CompactTxnMeta
+                      items={[
+                        receivedDate ? formatCompactTxnDate(receivedDate) : null,
+                        expiryDate ? `Expires ${formatCompactTxnDate(expiryDate)}` : null,
+                        l.location || 'Main',
+                        `Orig Qty ${orig}`,
+                        reserved > 0 ? `Reserved ${reserved}` : null,
+                        unitCost != null ? `${currency} ${Number(unitCost).toFixed(4)}` : null,
+                      ]}
+                    />
+                  }
                   actions={
                     <>
                       <button

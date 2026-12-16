@@ -60,6 +60,23 @@ vi.mock('../../services/commercialApi', () => ({
   },
 }));
 
+// This suite exercises the desktop board + finite-schedule tables; jsdom defaults
+// to 1024px (card branch below 1200px), so pin the desktop width.
+vi.mock('../../hooks/useResponsiveHeader', () => ({
+  useResponsiveHeader: () => ({
+    width: 1280,
+    height: 900,
+    tier: 'medium',
+    band: 'desktop',
+    deviceClass: 'desktop',
+    isLandscape: true,
+    isPhone: false,
+    isTablet: false,
+    isDesktop: true,
+    isNarrow: false,
+  }),
+}));
+
 import { ProductionScheduleView } from './ProductionScheduleView';
 import { openJobRecord } from '../../services/recordNavigation';
 

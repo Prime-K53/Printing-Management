@@ -136,7 +136,7 @@ describe('CustomerPaymentsTable — reversal safeguards', () => {
 
 describe('CustomerPaymentsTable — search and sort', () => {
   const rowIds = (container: HTMLElement) =>
-    Array.from(container.querySelectorAll('tr[data-record-id]')).map((r) => r.getAttribute('data-record-id'));
+    Array.from(container.querySelectorAll('[data-record-id]')).map((r) => r.getAttribute('data-record-id'));
 
   it('filters rows by search text and reorders by sort selection', () => {
     const second = payment({

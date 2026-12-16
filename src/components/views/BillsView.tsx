@@ -28,6 +28,9 @@ import { RecordNumberLink } from '../common/RecordNumberLink';
 import { TableSelectionBar } from '../common/TableSelectionBar';
 import {
   Button,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
   FormField,
   InlineAlert,
   MetricTile,
@@ -39,6 +42,9 @@ import {
   PageHeader,
   PageShell,
   StatusBadge,
+  formatCompactTxnDate,
+  type CompactAmountTone,
+  type CompactStatusTone,
 } from '../common/ui';
 import { AdvancedActionsMenu } from '../actions/AdvancedActionsMenu';
 import { resolveActions } from '../../actions/evaluateActions';
@@ -168,7 +174,7 @@ function BillsTableInner<TRow extends { id: number }>({
   exportHeader,
 }: BillsTableProps<TRow>) {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isCompactCardLayout = width < 1200;
   const selection = useTransactionSelection();
   useEffect(() => {
     selection.setOrderedIds(rows.map((r) => r.id));
@@ -190,7 +196,7 @@ function BillsTableInner<TRow extends { id: number }>({
       />
       <div className="surface overflow-hidden">
         {toolbar}
-        {isMobileLayout && renderMobileCard ? (
+        {isCompactCardLayout && renderMobileCard ? (
           rows.length === 0 ? (
             <div className="px-4 py-10 text-center text-xs text-slate-500">
               {emptyMessage}
@@ -206,7 +212,7 @@ function BillsTableInner<TRow extends { id: number }>({
                 />
                 Select all on page ({rows.length})
               </label>
-              <div className="record-card-list">
+              <div className="compact-txn-list">
                 {rows.map((row) => {
                   const isSelected = selection.isSelected(row.id);
                   const isHighlighted = highlightedId === row.id;
@@ -2146,50 +2152,71 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                   <th className="px-4 py-3 text-right">ACTIONS</th>
                 </>
               )}
-              renderMobileCard={(bill, { selected, onToggleSelect, isHighlighted, voided }) => (
-                <MobileRecordCard
-                  key={bill.id}
-                  recordId={`bill-${bill.id}`}
-                  selected={selected}
-                  onToggleSelect={onToggleSelect}
-                  selectLabel={`Select row ${bill.id}`}
-                  className={`${voided ? 'opacity-60' : ''} ${
-                    isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
-                  }`}
-                  onClick={() => {
-                    setHighlightedBillId(null);
-                    void openProcWorkspace('bill', bill.id);
-                  }}
-                  title={
-                    <span className="inline-flex items-center gap-1.5">
-                      <RecordNumberLink
-                        number={bill.billNumber}
-                        title={`Inspect bill ${bill.billNumber}`}
-                        onClick={() => {
-                          setHighlightedBillId(null);
-                          void openProcWorkspace('bill', bill.id);
-                        }}
+              renderMobileCard={(bill, { selected, onToggleSelect, isHighlighted, voided }) => {
+                const billStatusTone: CompactStatusTone =
+                  bill.status === 'voided'
+                    ? 'neutral'
+                    : bill.status === 'paid' || bill.balanceDue === 0
+                      ? 'paid'
+                      : bill.status === 'partial'
+                        ? 'partial'
+                        : 'info';
+                const billStatusLabel =
+                  bill.status === 'voided'
+                    ? 'Voided'
+                    : bill.status === 'paid' || bill.balanceDue === 0
+                      ? 'Paid'
+                      : bill.status === 'partial'
+                        ? 'Partial'
+                        : 'Open';
+                const billAmountTone: CompactAmountTone = voided
+                  ? 'paid'
+                  : bill.status === 'paid' || bill.balanceDue === 0
+                    ? 'paid'
+                    : 'open';
+                return (
+                  <CompactTransactionCard
+                    key={bill.id}
+                    recordId={`bill-${bill.id}`}
+                    selected={selected}
+                    highlighted={isHighlighted}
+                    muted={voided}
+                    onToggleSelect={onToggleSelect}
+                    selectLabel={`Select row ${bill.id}`}
+                    onClick={() => {
+                      setHighlightedBillId(null);
+                      void openProcWorkspace('bill', bill.id);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setBillContextMenu({
+                        point: { x: e.clientX, y: e.clientY },
+                        kind: 'bill',
+                        record: bill,
+                        resolved: resolveActions(buildBillActionDefinitions(bill), buildBillActionContext(bill, null)),
+                        ctx: buildBillActionContext(bill, null),
+                      });
+                    }}
+                    primaryId={bill.billNumber}
+                    badge={<CompactStatusPill tone={billStatusTone}>{billStatusLabel}</CompactStatusPill>}
+                    currencyTag={bill.currencyCode !== baseCurrency ? bill.currencyCode : null}
+                    amount={formatCurrency(bill.balanceDue, currency)}
+                    amountTone={billAmountTone}
+                    subtitle={bill.vendorName}
+                    meta={
+                      <CompactTxnMeta
+                        items={[
+                          formatCompactTxnDate(bill.billDate),
+                          bill.dueDate ? `Due ${formatCompactTxnDate(bill.dueDate)}` : null,
+                          `Total ${formatCurrency(bill.total, currency)}`,
+                          `Paid ${formatCurrency(bill.amountPaid, currency)}`,
+                        ]}
                       />
-                      {bill.currencyCode !== baseCurrency && (
-                        <span className="text-2xs px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono">
-                          {bill.currencyCode}
-                        </span>
-                      )}
-                    </span>
-                  }
-                  subtitle={bill.vendorName}
-                  badge={getBillStatusBadge(bill)}
-                  amount={formatCurrency(bill.balanceDue, currency)}
-                  amountLabel="Balance Due"
-                  fields={[
-                    { label: 'Bill Date', value: bill.billDate, mono: true },
-                    { label: 'Due Date', value: bill.dueDate, mono: true },
-                    { label: 'Total', value: formatCurrency(bill.total, currency), mono: true },
-                    { label: 'Paid', value: formatCurrency(bill.amountPaid, currency), mono: true },
-                  ]}
-                  actions={renderBillActions(bill)}
-                />
-              )}
+                    }
+                    actions={renderBillActions(bill) || undefined}
+                  />
+                );
+              }}
               renderCells={(bill) => (
                 <>
                   <td className={`${cellPad} whitespace-nowrap`}>
@@ -2334,38 +2361,61 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                   <th className="px-4 py-3 text-right">ACTIONS</th>
                 </>
               )}
-              renderMobileCard={(po, { selected, onToggleSelect, isHighlighted, voided }) => (
-                <MobileRecordCard
-                  key={po.id}
-                  recordId={`po-${po.id}`}
-                  selected={selected}
-                  onToggleSelect={onToggleSelect}
-                  selectLabel={`Select row ${po.id}`}
-                  className={`${voided ? 'opacity-60' : ''} ${
-                    isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
-                  }`}
-                  onClick={() => {
-                    setHighlightedPoId(null);
-                    void openPoWorkspace(po.id);
-                  }}
-                  title={
-                    <RecordNumberLink
-                      number={po.poNumber}
-                      title={`Open purchase order ${po.poNumber}`}
-                      onClick={() => {
-                        setHighlightedPoId(null);
-                        void openPoWorkspace(po.id);
-                      }}
-                    />
-                  }
-                  subtitle={po.vendorName}
-                  badge={getPoStatusBadge(po.status)}
-                  amount={formatCurrency(po.total, currency)}
-                  amountLabel="Order Total"
-                  fields={[
-                    { label: 'PO Date', value: po.poDate, mono: true },
-                    { label: 'Expected', value: po.expectedDate || '—', mono: true },
-                  ]}
+              renderMobileCard={(po, { selected, onToggleSelect, isHighlighted, voided }) => {
+                const poStatus = String(po.status || '').toLowerCase();
+                const poStatusTone: CompactStatusTone =
+                  poStatus === 'cancelled'
+                    ? 'neutral'
+                    : poStatus === 'received' || poStatus === 'billed' || poStatus === 'closed'
+                      ? 'paid'
+                      : poStatus === 'partial'
+                        ? 'partial'
+                        : poStatus === 'draft'
+                          ? 'neutral'
+                          : 'info';
+                const poStatusLabel =
+                  poStatus === 'cancelled'
+                    ? 'Cancelled'
+                    : poStatus === 'received' || poStatus === 'billed' || poStatus === 'closed'
+                      ? po.status
+                      : poStatus === 'partial'
+                        ? 'Partial'
+                        : poStatus === 'draft'
+                          ? 'Draft'
+                          : po.status || 'Open';
+                const poAmountTone: CompactAmountTone = voided
+                  ? 'paid'
+                  : poStatus === 'received' || poStatus === 'billed' || poStatus === 'closed'
+                    ? 'paid'
+                    : poStatus === 'draft' || poStatus === 'partial' || poStatus === 'open'
+                      ? 'open'
+                      : 'neutral';
+                return (
+                  <CompactTransactionCard
+                    key={po.id}
+                    recordId={`po-${po.id}`}
+                    selected={selected}
+                    highlighted={isHighlighted}
+                    muted={voided}
+                    onToggleSelect={onToggleSelect}
+                    selectLabel={`Select row ${po.id}`}
+                    onClick={() => {
+                      setHighlightedPoId(null);
+                      void openPoWorkspace(po.id);
+                    }}
+                    primaryId={po.poNumber}
+                    badge={<CompactStatusPill tone={poStatusTone}>{poStatusLabel}</CompactStatusPill>}
+                    amount={formatCurrency(po.total, currency)}
+                    amountTone={poAmountTone}
+                    subtitle={po.vendorName}
+                    meta={
+                      <CompactTxnMeta
+                        items={[
+                          formatCompactTxnDate(po.poDate),
+                          po.expectedDate ? `Expected ${formatCompactTxnDate(po.expectedDate)}` : null,
+                        ]}
+                      />
+                    }
                   actions={
                     canWrite ? (
                       <>
@@ -2446,8 +2496,9 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                       </>
                     ) : undefined
                   }
-                />
-              )}
+                  />
+                );
+              }}
               renderCells={(po) => (
                 <>
                   <td className={`${cellPad} whitespace-nowrap`}>
@@ -2732,43 +2783,55 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                 );
                 const canApprove = ['draft', 'submitted'].includes(String(req.status));
                 const canConvert = String(req.status) === 'approved';
+                const reqStatus = String(req.status || '').toLowerCase();
+                const reqStatusTone: CompactStatusTone =
+                  reqStatus === 'approved'
+                    ? 'paid'
+                    : reqStatus === 'converted'
+                      ? 'info'
+                      : reqStatus === 'rejected' || reqStatus === 'cancelled'
+                        ? 'danger'
+                        : 'open';
+                const reqStatusLabel =
+                  reqStatus === 'approved'
+                    ? 'Approved'
+                    : reqStatus === 'converted'
+                      ? 'Converted'
+                      : reqStatus === 'rejected' || reqStatus === 'cancelled'
+                        ? req.status
+                        : req.status || 'Pending';
+                const reqAmountTone: CompactAmountTone = voided
+                  ? 'paid'
+                  : reqStatus === 'approved' || reqStatus === 'converted'
+                    ? 'paid'
+                    : 'open';
                 return (
-                  <MobileRecordCard
+                  <CompactTransactionCard
                     key={req.id}
                     recordId={`req-${req.id}`}
                     selected={selected}
+                    highlighted={isHighlighted}
+                    muted={voided}
                     onToggleSelect={onToggleSelect}
                     selectLabel={`Select row ${req.id}`}
-                    className={`${voided ? 'opacity-60' : ''} ${
-                      isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
-                    }`}
                     onClick={() => {
                       setHighlightedReqId(null);
                       void openProcWorkspace('requisition', Number(req.id));
                     }}
-                    title={
-                      <RecordNumberLink
-                        number={req.requisitionNumber}
-                        title={`Open requisition ${req.requisitionNumber}`}
-                        onClick={() => {
-                          setHighlightedReqId(null);
-                          void openProcWorkspace('requisition', Number(req.id));
-                        }}
+                    primaryId={req.requisitionNumber}
+                    badge={<CompactStatusPill tone={reqStatusTone}>{reqStatusLabel}</CompactStatusPill>}
+                    amount={formatCurrency(estValue, currency)}
+                    amountTone={reqAmountTone}
+                    subtitle={String(req.demandSource || 'manual').replace('_', ' ')}
+                    meta={
+                      <CompactTxnMeta
+                        items={[
+                          formatCompactTxnDate(req.reqDate),
+                          req.neededByDate ? `Needed ${formatCompactTxnDate(req.neededByDate)}` : null,
+                          `${(req.lines || []).length} line(s)`,
+                        ]}
                       />
                     }
-                    subtitle={String(req.demandSource || 'manual').replace('_', ' ')}
-                    badge={getReqStatusBadge(req.status)}
-                    amount={formatCurrency(estValue, currency)}
-                    amountLabel="Est. Value"
-                    fields={[
-                      { label: 'Date', value: req.reqDate, mono: true },
-                      { label: 'Needed By', value: req.neededByDate || '—', mono: true },
-                      {
-                        label: 'Lines',
-                        value: `${(req.lines || []).length} line(s)${(req.lines || [])[0] ? ` · ${(req.lines || [])[0].description}` : ''}`,
-                        fullWidth: true,
-                      },
-                    ]}
                     actions={
                       canWrite && (canApprove || canConvert) ? (
                         <>
@@ -2976,42 +3039,27 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                 </>
               )}
               renderMobileCard={(gr: any, { selected, onToggleSelect, isHighlighted }) => (
-                <MobileRecordCard
+                <CompactTransactionCard
                   key={gr.id}
                   recordId={`grn-${gr.id}`}
                   selected={selected}
+                  highlighted={isHighlighted}
                   onToggleSelect={onToggleSelect}
                   selectLabel={`Select row ${gr.id}`}
-                  className={isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''}
                   onClick={() => {
                     setHighlightedGrnId(null);
                     void openProcWorkspace('grn', Number(gr.id));
                   }}
-                  title={
-                    <RecordNumberLink
-                      number={gr.receiptNumber}
-                      title={`Open goods receipt ${gr.receiptNumber}`}
-                      onClick={() => {
-                        setHighlightedGrnId(null);
-                        void openProcWorkspace('grn', Number(gr.id));
-                      }}
+                  primaryId={gr.receiptNumber}
+                  badge={<CompactStatusPill tone="paid">{gr.status || 'received'}</CompactStatusPill>}
+                  amount={`${(gr.lines || []).length} lines`}
+                  amountTone="neutral"
+                  subtitle={gr.vendorName}
+                  meta={
+                    <CompactTxnMeta
+                      items={[gr.poNumber || null, formatCompactTxnDate(gr.receiptDate)]}
                     />
                   }
-                  subtitle={gr.vendorName}
-                  badge={
-                    <StatusBadge tone="success" icon={<CheckCircle2 className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />}>
-                      {gr.status || 'received'}
-                    </StatusBadge>
-                  }
-                  fields={[
-                    { label: 'Purchase Order', value: gr.poNumber || '—', mono: true },
-                    { label: 'Receipt Date', value: gr.receiptDate, mono: true },
-                    {
-                      label: 'Lines',
-                      value: `${(gr.lines || []).length} line(s)${(gr.lines || [])[0] ? ` · ${(gr.lines || [])[0].description} (${Number((gr.lines || [])[0].quantityReceived || 0)})` : ''}`,
-                      fullWidth: true,
-                    },
-                  ]}
                 />
               )}
               renderCells={(gr: any) => (
@@ -3160,46 +3208,47 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                 </>
               )}
               renderMobileCard={(bp, { selected, onToggleSelect, isHighlighted, voided }) => (
-                <MobileRecordCard
+                <CompactTransactionCard
                   key={bp.id}
                   recordId={`bill-payment-${bp.id}`}
                   selected={selected}
+                  highlighted={isHighlighted}
+                  muted={voided}
                   onToggleSelect={onToggleSelect}
                   selectLabel={`Select row ${bp.id}`}
-                  className={`${voided ? 'opacity-60' : ''} ${
-                    isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
-                  }`}
                   onClick={() => {
                     setHighlightedBillPaymentId(null);
                     void openProcWorkspace('payment', bp.id);
                   }}
-                  title={
-                    <RecordNumberLink
-                      number={bp.paymentNumber}
-                      title={`Inspect ${bp.paymentNumber}`}
-                      onClick={() => {
-                        setHighlightedBillPaymentId(null);
-                        void openProcWorkspace('payment', bp.id);
-                      }}
-                    />
-                  }
-                  subtitle={bp.vendorName}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setBillContextMenu({
+                      point: { x: e.clientX, y: e.clientY },
+                      kind: 'billPayment',
+                      record: bp,
+                      resolved: resolveActions(buildBillPaymentActions(bp), buildBillPaymentContext(bp)),
+                      ctx: buildBillPaymentContext(bp),
+                    });
+                  }}
+                  primaryId={bp.paymentNumber}
                   badge={
-                    <StatusBadge tone={bp.isVoided ? 'neutral' : 'success'}>
+                    <CompactStatusPill tone={bp.isVoided ? 'neutral' : 'paid'}>
                       {bp.isVoided ? 'Voided' : 'Posted'}
-                    </StatusBadge>
+                    </CompactStatusPill>
                   }
                   amount={formatCurrency(bp.amount, currency)}
-                  amountLabel="Paid"
-                  fields={[
-                    { label: 'Date', value: bp.paymentDate, mono: true },
-                    {
-                      label: 'Method',
-                      value: `${bp.paymentMethod || (bp.checkNumber ? 'Check' : 'Bank Transfer')}${bp.referenceNumber || bp.checkNumber ? ` · ${bp.referenceNumber || bp.checkNumber}` : ''}`,
-                    },
-                    { label: 'Account', value: bp.bankAccountName || '—', fullWidth: true },
-                  ]}
-                  actions={renderBillPaymentActions(bp)}
+                  amountTone={bp.isVoided ? 'paid' : 'positive'}
+                  subtitle={bp.vendorName}
+                  meta={
+                    <CompactTxnMeta
+                      items={[
+                        formatCompactTxnDate(bp.paymentDate),
+                        `${bp.paymentMethod || (bp.checkNumber ? 'Check' : 'Bank Transfer')}${bp.referenceNumber || bp.checkNumber ? ` · ${bp.referenceNumber || bp.checkNumber}` : ''}`,
+                        bp.bankAccountName || null,
+                      ]}
+                    />
+                  }
+                  actions={renderBillPaymentActions(bp) || undefined}
                 />
               )}
               renderCells={(bp) => (
@@ -3329,38 +3378,39 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                   <th className="px-4 py-3 text-right">ACTIONS</th>
                 </>
               )}
-              renderMobileCard={(vc, { selected, onToggleSelect, isHighlighted, voided }) => (
-                <MobileRecordCard
-                  key={vc.id}
-                  recordId={`vc-${vc.id}`}
-                  selected={selected}
-                  onToggleSelect={onToggleSelect}
-                  selectLabel={`Select row ${vc.id}`}
-                  className={`${voided ? 'opacity-60' : ''} ${
-                    isHighlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
-                  }`}
-                  onClick={() => {
-                    setHighlightedVcId(null);
-                    void openProcWorkspace('vendorCredit', vc.id);
-                  }}
-                  title={
-                    <RecordNumberLink
-                      number={vc.creditNumber}
-                      title={`Open ${vc.creditNumber} workspace`}
-                      onClick={() => {
-                        setHighlightedVcId(null);
-                        void openProcWorkspace('vendorCredit', vc.id);
-                      }}
-                    />
-                  }
-                  subtitle={vc.vendorName}
-                  badge={getVcStatusBadge(vc)}
-                  amount={formatCurrency(vc.remainingCredit, currency)}
-                  amountLabel="Remaining"
-                  fields={[
-                    { label: 'Credit Date', value: vc.creditDate, mono: true },
-                    { label: 'Total Credit', value: formatCurrency(vc.total, currency), mono: true },
-                  ]}
+              renderMobileCard={(vc, { selected, onToggleSelect, isHighlighted, voided }) => {
+                const vcStatus = String(vc.status || '').toLowerCase();
+                const vcStatusTone: CompactStatusTone =
+                  vcStatus === 'voided' ? 'neutral' : vcStatus === 'open' ? 'info' : 'paid';
+                const vcStatusLabel = vcStatus === 'voided' ? 'Voided' : vcStatus === 'open' ? 'Open' : vc.status;
+                const vcAmountTone: CompactAmountTone =
+                  vcStatus === 'open' && vc.remainingCredit > 0 ? 'positive' : 'paid';
+                return (
+                  <CompactTransactionCard
+                    key={vc.id}
+                    recordId={`vc-${vc.id}`}
+                    selected={selected}
+                    highlighted={isHighlighted}
+                    muted={voided}
+                    onToggleSelect={onToggleSelect}
+                    selectLabel={`Select row ${vc.id}`}
+                    onClick={() => {
+                      setHighlightedVcId(null);
+                      void openProcWorkspace('vendorCredit', vc.id);
+                    }}
+                    primaryId={vc.creditNumber}
+                    badge={<CompactStatusPill tone={vcStatusTone}>{vcStatusLabel}</CompactStatusPill>}
+                    amount={formatCurrency(vc.remainingCredit, currency)}
+                    amountTone={vcAmountTone}
+                    subtitle={vc.vendorName}
+                    meta={
+                      <CompactTxnMeta
+                        items={[
+                          formatCompactTxnDate(vc.creditDate),
+                          `Total Credit ${formatCurrency(vc.total, currency)}`,
+                        ]}
+                      />
+                    }
                   actions={
                     canWrite && vc.status === 'open' && vc.remainingCredit > 0 ? (
                       <Button
@@ -3377,8 +3427,9 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                       </Button>
                     ) : undefined
                   }
-                />
-              )}
+                  />
+                );
+              }}
               renderCells={(vc) => (
                 <>
                   <td className={`${cellPad} whitespace-nowrap`}>

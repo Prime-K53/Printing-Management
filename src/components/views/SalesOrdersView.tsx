@@ -10,7 +10,19 @@ import {
   Truck,
   XCircle,
 } from 'lucide-react';
-import { Button, EmptyState, LoadingState, MobileRecordCard, PageHeader, PageShell } from '../common/ui';
+import {
+  Button,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
+  EmptyState,
+  LoadingState,
+  PageHeader,
+  PageShell,
+  formatCompactTxnDate,
+  type CompactAmountTone,
+  type CompactStatusTone,
+} from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { SalesOrderDetailsWorkspace } from '../documents/SalesOrderDetailsWorkspace';
 import { RecordNumberLink } from '../common/RecordNumberLink';
@@ -29,12 +41,39 @@ function prettyStatus(status: string): string {
   return String(status || 'draft').replace(/_/g, ' ');
 }
 
+function salesOrderCompactStatusTone(status: string): CompactStatusTone {
+  switch (status) {
+    case 'confirmed':
+      return 'info';
+    case 'partially_fulfilled':
+      return 'partial';
+    case 'fulfilled':
+    case 'closed':
+      return 'paid';
+    case 'cancelled':
+      return 'neutral';
+    default:
+      return 'open';
+  }
+}
+
+function salesOrderCompactAmountTone(status: string): CompactAmountTone {
+  switch (status) {
+    case 'fulfilled':
+    case 'closed':
+    case 'cancelled':
+      return 'paid';
+    default:
+      return 'open';
+  }
+}
+
 export const SalesOrdersView: React.FC = () => {
   const { companyProfile, customers, triggerShortcutNotice } = useAccounting();
 const openDocumentPreviewFor = useBackendDocumentPreview();
   const { hasPermission } = useAuth();
   const { width: viewportWidth } = useResponsiveHeader();
-  const isMobileView = viewportWidth < 768;
+  const isCompactCardLayout = viewportWidth < 1200;
   const currency = companyProfile.currency || 'K';
   const fmt = (n: number) => formatCurrency(Number.isFinite(n) ? n : 0, currency);
 
@@ -446,53 +485,46 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
                   </Button>
                 }
               />
-            ) : isMobileView ? (
-              <div className="record-card-list">
-                {visibleRows.map(r => (
-                  <div key={r.id} data-testid={`sales-order-row-${r.id}`}>
-                    <MobileRecordCard
+            ) : isCompactCardLayout ? (
+              <div className="compact-txn-list p-3">
+                {visibleRows.map(r => {
+                  const invoicingLabel =
+                    r.invoicing_status === 'invoiced'
+                      ? 'Invoiced'
+                      : r.invoicing_status === 'partially_invoiced'
+                        ? 'Part-Invoiced'
+                        : null;
+                  const soCurrency = r.currency_code || r.currencyCode;
+                  return (
+                    <CompactTransactionCard
+                      key={r.id}
+                      recordId={`sales-order-${r.id}`}
+                      muted={r.status === 'cancelled'}
                       onClick={() => void openOrder(Number(r.id))}
-                      title={
-                        <RecordNumberLink
-                          number={r.sales_order_number}
-                          title={`Open sales order ${r.sales_order_number}`}
-                          onClick={() => void openOrder(Number(r.id))}
+                      primaryId={r.sales_order_number}
+                      badge={
+                        <CompactStatusPill tone={salesOrderCompactStatusTone(r.status)} className="capitalize">
+                          {prettyStatus(r.status)}
+                        </CompactStatusPill>
+                      }
+                      currencyTag={soCurrency && soCurrency !== currency ? soCurrency : null}
+                      amount={fmt(Number(r.total || 0))}
+                      amountTone={salesOrderCompactAmountTone(r.status)}
+                      subtitle={r.customer_name || `Customer #${r.customer_id}`}
+                      meta={
+                        <CompactTxnMeta
+                          items={[
+                            formatCompactTxnDate(r.order_date ? String(r.order_date) : ''),
+                            invoicingLabel ? `Invoicing: ${invoicingLabel}` : null,
+                          ]}
                         />
                       }
-                      subtitle={r.customer_name || `Customer #${r.customer_id}`}
-                      badge={
-                        <div className="flex flex-wrap items-center gap-1">
-                          <StatusBadge
-                            tone={
-                              r.status === 'confirmed'
-                                ? 'info'
-                                : r.status === 'fulfilled'
-                                  ? 'success'
-                                  : r.status === 'cancelled'
-                                    ? 'neutral'
-                                    : 'warning'
-                            }
-                          >
-                            {prettyStatus(r.status)}
-                          </StatusBadge>
-                          {r.invoicing_status === 'invoiced' && (
-                            <StatusBadge tone="success">Invoiced</StatusBadge>
-                          )}
-                          {r.invoicing_status === 'partially_invoiced' && (
-                            <StatusBadge tone="warning">Part-Invoiced</StatusBadge>
-                          )}
-                        </div>
-                      }
-                      amount={fmt(Number(r.total || 0))}
-                      fields={[
-                        { label: 'Order Date', value: r.order_date ? String(r.order_date).slice(0, 10) : '—', mono: true },
-                      ]}
                       actions={
                         <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
                           <button
                             type="button"
                             onClick={() => void openOrder(Number(r.id))}
-                            className="rounded border border-slate-200 px-2.5 py-1.5 text-2xs font-semibold dark:border-slate-700"
+                            className="rounded border border-slate-200 px-2 py-1 text-2xs font-semibold dark:border-slate-700"
                           >
                             View
                           </button>
@@ -500,11 +532,22 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
                             <button
                               type="button"
                               onClick={() => void confirmOrder(Number(r.id))}
-                              className="rounded bg-brand-50 px-2.5 py-1.5 text-2xs font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
+                              className="rounded bg-brand-50 px-2 py-1 text-2xs font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
                             >
                               Confirm
                             </button>
                           )}
+                          {canWrite &&
+                            Boolean(r.can_deliver) &&
+                            ['confirmed', 'partially_fulfilled'].includes(r.status) && (
+                              <button
+                                type="button"
+                                onClick={() => void createDeliveryNoteFromSO(Number(r.id))}
+                                className="rounded bg-teal-50 px-2 py-1 text-2xs font-semibold text-teal-700 dark:bg-teal-900/20 dark:text-teal-300"
+                              >
+                                Create DN
+                              </button>
+                            )}
                           {canInvoice &&
                             Boolean(r.can_invoice) &&
                             !['cancelled', 'closed'].includes(r.status) && (
@@ -516,9 +559,9 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
                                     workspace: null,
                                   })
                                 }
-                                className="rounded bg-emerald-50 px-2.5 py-1.5 text-2xs font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                className="rounded bg-emerald-50 px-2 py-1 text-2xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
                               >
-                                Invoice
+                                Create Invoice
                               </button>
                             )}
                           <RowActionMenu
@@ -528,8 +571,8 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
                         </div>
                       }
                     />
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="overflow-x-auto">

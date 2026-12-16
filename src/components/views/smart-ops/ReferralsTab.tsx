@@ -24,7 +24,19 @@ import {
 } from '../../../services/smartOpsApi';
 import { useAccounting } from '../../../context/AccountingContext';
 import { formatCurrency } from '../../../utils/currency';
-import { EmptyState, FormField, InlineAlert, Panel, StatCard } from '../../common/ui';
+import {
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
+  EmptyState,
+  FormField,
+  InlineAlert,
+  Panel,
+  StatCard,
+  formatCompactTxnDate,
+  type CompactStatusTone,
+} from '../../common/ui';
+import { useResponsiveHeader } from '../../../hooks/useResponsiveHeader';
 import { appDialog } from '../../../design-system';
 import { buildWhatsAppConversationUrl } from '../../../shared/whatsapp';
 import { openWhatsAppConversation } from '../../../services/whatsappDelivery';
@@ -65,6 +77,8 @@ const emptyCampaignForm: CampaignFormState = {
 
 export const ReferralsTab: React.FC<ReferralsTabProps> = ({ onDataChanged }) => {
   const { accounts, customers, companyProfile, triggerShortcutNotice, openSettingsDestination } = useAccounting();
+  const { width } = useResponsiveHeader();
+  const isCompactCardLayout = width < 1200;
   const currency = companyProfile.currency || 'K';
 
   const [workspace, setWorkspace] = useState<ApiReferralWorkspace | null>(null);
@@ -596,6 +610,62 @@ export const ReferralsTab: React.FC<ReferralsTabProps> = ({ onDataChanged }) => 
   const codes = workspace?.codes || [];
   const events = workspace?.events || [];
 
+  const renderEventAction = (ev: ApiReferralWorkspace['events'][number]) => {
+    const attributed = ev.attributionId != null;
+    if (attributed) {
+      return (
+        <div className="inline-flex items-center gap-1.5">
+          {ev.status === 'pending' && (
+            <button
+              type="button"
+              disabled={busyKey === `qual-${ev.id}`}
+              onClick={() => handleQualify(ev.id)}
+              className="btn btn-primary py-1.5 text-xs"
+            >
+              Qualify
+            </button>
+          )}
+          {ev.status === 'approved' && (
+            <button
+              type="button"
+              disabled={busyKey === `cred-${ev.id}`}
+              onClick={() => handleCredit(ev.id)}
+              className="btn btn-emerald py-1.5 text-xs"
+            >
+              Credit Wallet
+            </button>
+          )}
+          {ev.status === 'credited' && (
+            <button
+              type="button"
+              disabled={busyKey === `rev-${ev.id}`}
+              onClick={() => handleReverse(ev.id)}
+              className="btn btn-secondary py-1.5 text-xs"
+            >
+              Reverse
+            </button>
+          )}
+          {(ev.status === 'paid' || ev.status === 'voided' || ev.status === 'reversed') && (
+            <span className="text-xs capitalize text-slate-400">{ev.status}</span>
+          )}
+        </div>
+      );
+    }
+    if (ev.status === 'pending' || ev.status === 'approved') {
+      return (
+        <button
+          type="button"
+          disabled={busyKey === `pay-${ev.id}`}
+          onClick={() => handleSettleReward(ev.id)}
+          className="btn btn-emerald py-1.5 text-xs"
+        >
+          Settle (legacy)
+        </button>
+      );
+    }
+    return <span className="text-xs capitalize text-slate-400">{ev.status}</span>;
+  };
+
   return (
     <div className="space-y-6">
       {error && (
@@ -761,6 +831,49 @@ export const ReferralsTab: React.FC<ReferralsTabProps> = ({ onDataChanged }) => 
               description="Issue an advocate code and apply it at POS checkout, or record a conversion above."
               icon={<Gift className="h-6 w-6" />}
             />
+          ) : isCompactCardLayout ? (
+            <div className="compact-txn-list">
+              {events.map(ev => {
+                const walletLabel = ev.walletTxnId
+                  ? `Wallet Tx #${ev.walletTxnId}`
+                  : ev.payoutJournalTxnId
+                    ? `Payout JE #${ev.payoutJournalTxnId}`
+                    : '';
+                const statusTone: CompactStatusTone = ev.fraudHold
+                  ? 'danger'
+                  : ev.status === 'credited' || ev.status === 'paid' || ev.status === 'approved'
+                    ? 'paid'
+                    : ev.status === 'pending'
+                      ? 'open'
+                      : 'neutral';
+                return (
+                  <CompactTransactionCard
+                    key={ev.id}
+                    recordId={`referral-event-${ev.id}`}
+                    primaryId={ev.receiptNumber || `CONV-${ev.id}`}
+                    badge={
+                      <CompactStatusPill tone={statusTone} className="capitalize">
+                        {`${ev.status}${ev.fraudHold ? ' · hold' : ''}`}
+                      </CompactStatusPill>
+                    }
+                    amount={formatCurrency(ev.rewardAmount, currency)}
+                    amountTone={ev.status === 'credited' || ev.status === 'paid' ? 'paid' : 'neutral'}
+                    subtitle={`${ev.referrerName} · ${ev.referralCode} · ${ev.programName}`}
+                    meta={
+                      <CompactTxnMeta
+                        items={[
+                          formatCompactTxnDate(ev.createdAt),
+                          `Referred Customer: ${ev.refereeName}`,
+                          `Order Value: ${formatCurrency(ev.qualifyingAmount, currency)}`,
+                          walletLabel,
+                        ]}
+                      />
+                    }
+                    actions={renderEventAction(ev)}
+                  />
+                );
+              })}
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="data-table">
@@ -777,7 +890,6 @@ export const ReferralsTab: React.FC<ReferralsTabProps> = ({ onDataChanged }) => 
                 </thead>
                 <tbody>
                   {events.map(ev => {
-                    const attributed = ev.attributionId != null;
                     return (
                       <tr key={ev.id}>
                         <td>
@@ -806,56 +918,7 @@ export const ReferralsTab: React.FC<ReferralsTabProps> = ({ onDataChanged }) => 
                             {ev.walletTxnId ? `Wallet Tx #${ev.walletTxnId}` : ev.payoutJournalTxnId ? `Payout JE #${ev.payoutJournalTxnId}` : ''}
                           </div>
                         </td>
-                        <td className="text-right">
-                          {attributed ? (
-                            <div className="inline-flex items-center gap-1.5">
-                              {ev.status === 'pending' && (
-                                <button
-                                  type="button"
-                                  disabled={busyKey === `qual-${ev.id}`}
-                                  onClick={() => handleQualify(ev.id)}
-                                  className="btn btn-primary py-1.5 text-xs"
-                                >
-                                  Qualify
-                                </button>
-                              )}
-                              {ev.status === 'approved' && (
-                                <button
-                                  type="button"
-                                  disabled={busyKey === `cred-${ev.id}`}
-                                  onClick={() => handleCredit(ev.id)}
-                                  className="btn btn-emerald py-1.5 text-xs"
-                                >
-                                  Credit Wallet
-                                </button>
-                              )}
-                              {ev.status === 'credited' && (
-                                <button
-                                  type="button"
-                                  disabled={busyKey === `rev-${ev.id}`}
-                                  onClick={() => handleReverse(ev.id)}
-                                  className="btn btn-secondary py-1.5 text-xs"
-                                >
-                                  Reverse
-                                </button>
-                              )}
-                              {(ev.status === 'paid' || ev.status === 'voided' || ev.status === 'reversed') && (
-                                <span className="text-xs capitalize text-slate-400">{ev.status}</span>
-                              )}
-                            </div>
-                          ) : ev.status === 'pending' || ev.status === 'approved' ? (
-                            <button
-                              type="button"
-                              disabled={busyKey === `pay-${ev.id}`}
-                              onClick={() => handleSettleReward(ev.id)}
-                              className="btn btn-emerald py-1.5 text-xs"
-                            >
-                              Settle (legacy)
-                            </button>
-                          ) : (
-                            <span className="text-xs capitalize text-slate-400">{ev.status}</span>
-                          )}
-                        </td>
+                        <td className="text-right">{renderEventAction(ev)}</td>
                       </tr>
                     );
                   })}

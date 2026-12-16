@@ -279,12 +279,19 @@ export function createSalesRouter(db: ServerDatabase): Router {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid customer id' });
       const body = req.body || {};
+      const rawBranchId =
+        body.branchId === undefined || body.branchId === null || body.branchId === '' || body.branchId === 'null'
+          ? null
+          : Number(body.branchId);
       const result = await db.withCompanyDb(req.auth!.companyId, tx =>
         sendCustomerStatement(tx, req.auth!.companyId, toActor(req), {
           customerId: id,
           periodStart: body.periodStart || undefined,
           periodEnd: body.periodEnd || undefined,
           recipient: body.recipient || undefined,
+          statementType: body.statementType || undefined,
+          scope: body.scope || undefined,
+          branchId: rawBranchId,
         })
       );
       return res.status(202).json(result);
@@ -297,6 +304,15 @@ export function createSalesRouter(db: ServerDatabase): Router {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid customer id' });
+      const branchParam = req.query.branchId;
+      const rawBranchId =
+        branchParam === undefined ||
+        branchParam === null ||
+        String(branchParam).trim() === '' ||
+        String(branchParam).trim() === 'null' ||
+        String(branchParam).trim() === 'head_office'
+          ? null
+          : Number(branchParam);
       const statement = await db.withCompanyDb(req.auth!.companyId, async tx => {
         await checkCustomerAccess(tx, req.auth!.companyId, id, 'financial', toActor(req));
         return generateCustomerStatement(tx, req.auth!.companyId, toActor(req), {
@@ -304,6 +320,9 @@ export function createSalesRouter(db: ServerDatabase): Router {
           periodStart: req.query.periodStart ? String(req.query.periodStart) : undefined,
           periodEnd: req.query.periodEnd ? String(req.query.periodEnd) : undefined,
           saveSnapshot: req.query.saveSnapshot === 'true',
+          statementType: req.query.statementType ? String(req.query.statementType) : undefined,
+          scope: req.query.scope ? String(req.query.scope) : undefined,
+          branchId: rawBranchId,
         });
       });
       return res.json({ statement });

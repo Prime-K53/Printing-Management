@@ -123,7 +123,7 @@ export const ExaminationView: React.FC = () => {
   const currency = companyProfile.currency || 'K';
   const currencySymbol = getCurrencySymbol(currency);
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
 
   const rawMaterials = useMemo(
     () => inventoryItems.filter(i => i.type === 'raw_material'),

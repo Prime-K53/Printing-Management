@@ -12,7 +12,7 @@ import { Percent, Settings } from 'lucide-react';
  */
 export const TaxCodesView: React.FC = () => {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
   const { companyProfile, triggerShortcutNotice, openSettingsDestination } = useAccounting();
   const currency = companyProfile.currency || 'K';
 

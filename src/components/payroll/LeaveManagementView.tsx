@@ -15,7 +15,10 @@ import {
 } from 'lucide-react';
 import {
   Button,
-  MobileRecordCard,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
+  formatCompactTxnDate,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -73,7 +76,7 @@ export const LeaveManagementView: React.FC = () => {
   const { hasPermission } = useAuth();
   const canWrite = hasPermission('payroll:write');
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
 
   const [types, setTypes] = useState<LeaveType[]>([]);
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
@@ -393,27 +396,42 @@ export const LeaveManagementView: React.FC = () => {
 
       {/* Requests Table / Mobile Cards */}
       {isMobileLayout ? (
-        <div className="space-y-3">
+        <div className="compact-txn-list">
           {filteredRequests.length === 0 ? (
             <div className="surface p-6 text-center text-xs text-slate-400">
               No leave requests found matching current filter.
             </div>
           ) : (
             filteredRequests.map(req => (
-              <MobileRecordCard
+              <CompactTransactionCard
                 key={req.id}
-                title={req.employeeName || getEmpName(req.employeeId)}
+                primaryId={req.employeeName || getEmpName(req.employeeId)}
                 subtitle={req.leaveTypeName || 'Leave'}
-                badge={renderBadge(req.status)}
-                amount={`${req.daysRequested} d`}
-                amountLabel="Duration"
-                fields={[
-                  { label: 'Dates', value: `${req.startDate} → ${req.endDate}`, mono: true, fullWidth: true },
-                  ...(req.reason ? [{ label: 'Reason', value: req.reason, fullWidth: true }] : []),
-                  ...(req.rejectionReason
-                    ? [{ label: 'Rejection Note', value: req.rejectionReason, fullWidth: true }]
-                    : []),
-                ]}
+                badge={
+                  req.status === 'pending' ? (
+                    <CompactStatusPill tone="open">Pending Review</CompactStatusPill>
+                  ) : req.status === 'approved' ? (
+                    <CompactStatusPill tone="paid">Approved</CompactStatusPill>
+                  ) : req.status === 'rejected' ? (
+                    <CompactStatusPill tone="danger">Rejected</CompactStatusPill>
+                  ) : req.status === 'cancelled' ? (
+                    <CompactStatusPill tone="neutral">Cancelled</CompactStatusPill>
+                  ) : (
+                    <CompactStatusPill tone="neutral">{req.status}</CompactStatusPill>
+                  )
+                }
+                muted={req.status === 'cancelled'}
+                amount={`${req.daysRequested}d`}
+                amountTone={req.status === 'pending' ? 'open' : 'neutral'}
+                meta={
+                  <CompactTxnMeta
+                    items={[
+                      `${formatCompactTxnDate(req.startDate)} → ${formatCompactTxnDate(req.endDate)}`,
+                      req.reason ? `Reason: ${req.reason}` : null,
+                      req.rejectionReason ? `Rejection Note: ${req.rejectionReason}` : null,
+                    ]}
+                  />
+                }
                 actions={
                   canWrite ? (
                     <div className="flex flex-wrap items-center gap-1.5">

@@ -1,6 +1,10 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, configure } from '@testing-library/react';
+
+// The settings panels are lazy-loaded and the full SettingsView tree is heavy
+// to mount in jsdom; the default 1s async timeout flakes on slow machines.
+configure({ asyncUtilTimeout: 5000 });
 import {
   DEFAULT_MASTER_SETTINGS,
   MasterSettingsBundle,

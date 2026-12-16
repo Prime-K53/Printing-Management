@@ -26,6 +26,7 @@ export interface AdvancedActionsMenuViewProps<TRecord = unknown> {
   contextPoint?: { x: number; y: number } | null;
   onContextClose?: () => void;
   hideTrigger?: boolean;
+  triggerVariant?: 'bordered' | 'ghost';
 }
 
 export function AdvancedActionsMenu<TRecord = unknown>({
@@ -40,6 +41,7 @@ export function AdvancedActionsMenu<TRecord = unknown>({
   contextPoint = null,
   onContextClose,
   hideTrigger = false,
+  triggerVariant = 'bordered',
 }: AdvancedActionsMenuViewProps<TRecord>) {
   const { companyProfile, triggerShortcutNotice } = useAccounting();
   const isDark = companyProfile.theme === 'dark';
@@ -409,14 +411,22 @@ export function AdvancedActionsMenu<TRecord = unknown>({
               setOpen(false);
             }
           }}
-          className={`inline-flex items-center justify-center w-9 h-9 min-[768px]:w-8 min-[768px]:h-8 rounded-md border transition-colors cursor-pointer ${
-            open
+          className={`inline-flex items-center justify-center w-9 h-9 min-[768px]:w-8 min-[768px]:h-8 rounded-lg transition-colors cursor-pointer ${
+            triggerVariant === 'ghost'
+              ? open
+                ? isDark
+                  ? 'bg-slate-700/80 text-white'
+                  : 'bg-slate-100 text-slate-900'
+                : isDark
+                ? 'border border-transparent text-slate-400 hover:bg-white/10 hover:text-white'
+                : 'border border-transparent text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+              : open
               ? isDark
-                ? 'bg-slate-700 border-slate-500 text-white'
-                : 'bg-slate-200 border-slate-400 text-slate-900'
+                ? 'border bg-slate-700 border-slate-500 text-white'
+                : 'border bg-slate-200 border-slate-400 text-slate-900'
               : isDark
-              ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-700 hover:text-white'
-              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              ? 'border bg-slate-800/80 border-slate-700 text-slate-300 hover:bg-slate-700 hover:text-white'
+              : 'border bg-white border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
           }`}
         >
           {effectivePendingId ? <Loader2 className="w-4 h-4 animate-spin" /> : <MoreHorizontal className="w-4 h-4" />}

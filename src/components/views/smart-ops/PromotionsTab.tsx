@@ -3,7 +3,17 @@ import { Percent, Plus, Receipt, Tag, TrendingUp } from 'lucide-react';
 import { ApiPromotion, ApiPromotionRedemption, smartOpsApi } from '../../../services/smartOpsApi';
 import { useAccounting } from '../../../context/AccountingContext';
 import { formatCurrency } from '../../../utils/currency';
-import { EmptyState, FormField, InlineAlert, Panel, StatCard } from '../../common/ui';
+import {
+  CompactTransactionCard,
+  CompactTxnMeta,
+  EmptyState,
+  FormField,
+  InlineAlert,
+  Panel,
+  StatCard,
+  formatCompactTxnDate,
+} from '../../common/ui';
+import { useResponsiveHeader } from '../../../hooks/useResponsiveHeader';
 
 interface PromotionsTabProps {
   onDataChanged?: () => void;
@@ -11,6 +21,8 @@ interface PromotionsTabProps {
 
 export const PromotionsTab: React.FC<PromotionsTabProps> = ({ onDataChanged }) => {
   const { accounts, companyProfile, triggerShortcutNotice } = useAccounting();
+  const { width } = useResponsiveHeader();
+  const isCompactCardLayout = width < 1200;
   const currency = companyProfile.currency || 'K';
 
   const [promotions, setPromotions] = useState<ApiPromotion[]>([]);
@@ -402,12 +414,34 @@ export const PromotionsTab: React.FC<PromotionsTabProps> = ({ onDataChanged }) =
           title="Recent Promotion Redemptions"
           description="Audit trail of discounts posted from POS checkout."
         >
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Promo Code</th>
+          {isCompactCardLayout ? (
+            <div className="compact-txn-list">
+              {redemptions.map(r => (
+                <CompactTransactionCard
+                  key={r.id}
+                  recordId={`promotion-redemption-${r.id}`}
+                  primaryId={r.promoCode}
+                  amount={`-${formatCurrency(r.discountAmount, currency)}`}
+                  amountTone="neutral"
+                  subtitle={r.customerName}
+                  meta={
+                    <CompactTxnMeta
+                      items={[
+                        formatCompactTxnDate(r.redeemedAt),
+                        `Net Subtotal: ${formatCurrency(r.orderSubtotal, currency)}`,
+                      ]}
+                    />
+                  }
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Promo Code</th>
                   <th>Customer</th>
                   <th className="text-right">Net Subtotal</th>
                   <th className="text-right">Discount Applied</th>
@@ -434,8 +468,9 @@ export const PromotionsTab: React.FC<PromotionsTabProps> = ({ onDataChanged }) =
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+              </table>
+            </div>
+          )}
         </Panel>
       )}
     </div>

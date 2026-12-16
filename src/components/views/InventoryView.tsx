@@ -61,7 +61,7 @@ import { shouldShowItemPictures } from '../../shared/itemPicture';
 import { NewItemModal } from '../modals/NewItemModal';
 import { ExcelImportModal } from '../modals/ExcelImportModal';
 import { excelApi } from '../../services/excelApi';
-import { Button, MobileRecordCard, ModalHeader, ModalShell, PageHeader, PageShell, Tabs } from '../common/ui';
+import { Button, CompactStatusPill, CompactTransactionCard, CompactTxnMeta, ModalHeader, ModalShell, PageHeader, PageShell, Tabs } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { TableSelectionBar } from '../common/TableSelectionBar';
 import { RecordNumberLink } from '../common/RecordNumberLink';
@@ -144,7 +144,7 @@ function InventoryTableInner<TRow extends { id: string | number }>({
   exportRows,
 }: InventoryTableProps<TRow>) {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = Boolean(renderMobileCard) && width < 768;
+  const isMobileLayout = Boolean(renderMobileCard) && width < 1200;
   const selection = useTransactionSelection();
   useEffect(() => {
     selection.setOrderedIds(rows.map((r) => r.id));
@@ -184,7 +184,7 @@ function InventoryTableInner<TRow extends { id: string | number }>({
               {emptyMessage}
             </div>
           ) : (
-            <div className="record-card-list">
+            <div className="compact-txn-list">
               {rows.map((row) => {
                 const isSelected = selection.isSelected(row.id);
                 const isHighlighted = highlightedId != null && String(highlightedId) === String(row.id);
@@ -1343,10 +1343,10 @@ export const InventoryView: React.FC = () => {
                   : 'No Stock';
 
             return (
-              <MobileRecordCard
+              <CompactTransactionCard
                 recordId={`inv-item-${item.id}`}
                 selected={isSelected || selectedItemId === item.id}
-                className={isHighlighted ? 'ring-2 ring-brand-500/80 bg-brand-50/40 dark:bg-brand-900/20' : ''}
+                highlighted={isHighlighted}
                 selectLabel={`Select ${item.id}`}
                 onToggleSelect={() => toggleSelect()}
                 onClick={() => {
@@ -1354,43 +1354,32 @@ export const InventoryView: React.FC = () => {
                   setSelectedItemId(Number(item.id));
                   void openItemWorkspace(Number(item.id));
                 }}
-                title={
-                  showInventoryPictures && (Boolean(item.imageUrl) || showPicturePlaceholder) ? (
-                    <span className="inline-flex items-center gap-2">
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setSelectedItemId(Number(item.id));
+                  setContextMenu({ x: e.clientX, y: e.clientY, item });
+                }}
+                primaryId={item.sku}
+                subtitle={
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    {showInventoryPictures && (Boolean(item.imageUrl) || showPicturePlaceholder) && (
                       <ItemThumbnail
                         src={item.imageUrl}
                         alt={item.name}
                         showPlaceholder={showPicturePlaceholder}
                         size="xs"
                       />
-                      <span className="truncate">{item.name}</span>
+                    )}
+                    <span className="truncate">
+                      {item.name} · {ITEM_TYPE_LABELS[item.type]}
                     </span>
-                  ) : (
-                    item.name
-                  )
-                }
-                subtitle={
-                  <span className="inline-flex flex-wrap items-center gap-1.5">
-                    <RecordNumberLink
-                      number={item.sku}
-                      title={`Open workspace for ${item.sku}`}
-                      onClick={() => {
-                        setSelectedItemId(Number(item.id));
-                        void openItemWorkspace(Number(item.id));
-                      }}
-                    />
-                    <span>· {ITEM_TYPE_LABELS[item.type]}</span>
                   </span>
                 }
                 badge={
                   isLow ? (
-                    <span className="rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
-                      Low Stock
-                    </span>
+                    <CompactStatusPill tone="danger">Low Stock</CompactStatusPill>
                   ) : item.variants && item.variants.length > 0 ? (
-                    <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-slate-300">
-                      {item.variants.length} variants
-                    </span>
+                    <CompactStatusPill tone="neutral">{item.variants.length} variants</CompactStatusPill>
                   ) : null
                 }
                 amount={
@@ -1400,44 +1389,33 @@ export const InventoryView: React.FC = () => {
                       : formatCurrency(minVariantPrice, currency)
                     : formatCurrency(usageCost, currency)
                 }
-                amountLabel={isInvoiceable ? 'Selling price' : `Cost / ${item.usageUnit || 'Unit'}`}
-                fields={[
-                  {
-                    label: 'Cost price',
-                    value:
+                amountTone="neutral"
+                meta={
+                  <CompactTxnMeta
+                    items={[
+                      `On hand ${onHandLabel}`,
+                      item.reorderPoint != null && item.reorderPoint !== undefined ? `Reorder ${item.reorderPoint}` : null,
+                      item.usageUnit ? `Unit ${item.usageUnit}` : null,
+                      `Cost price ${
+                        item.type === 'raw_material' || isStationeryMultiUnit
+                          ? `${formatCurrency(usageCost, currency)}`
+                          : hasVariantCostRange
+                            ? `${formatCurrency(minVariantCost, currency)} – ${formatCurrency(maxVariantCost, currency)}`
+                            : `${formatCurrency(minVariantCost, currency)}`
+                      }`,
+                      isInvoiceable
+                        ? `Unit profit ${
+                            hasVariantProfitRange
+                              ? `${formatCurrency(minVariantProfit, currency)} – ${formatCurrency(maxVariantProfit, currency)}`
+                              : `${formatCurrency(unitProfit, currency)} (${unitMarginPct.toFixed(1)}%)`
+                          }`
+                        : null,
                       item.type === 'raw_material' || isStationeryMultiUnit
-                        ? `${formatCurrency(usageCost, currency)}`
-                        : hasVariantCostRange
-                          ? `${formatCurrency(minVariantCost, currency)} – ${formatCurrency(maxVariantCost, currency)}`
-                          : `${formatCurrency(minVariantCost, currency)}`,
-                    mono: true,
-                  },
-                  {
-                    label: 'On hand',
-                    value: onHandLabel,
-                    mono: true,
-                  },
-                  ...(isInvoiceable
-                    ? [
-                        {
-                          label: 'Unit profit',
-                          value: hasVariantProfitRange
-                            ? `${formatCurrency(minVariantProfit, currency)} – ${formatCurrency(maxVariantProfit, currency)}`
-                            : `${formatCurrency(unitProfit, currency)} (${unitMarginPct.toFixed(1)}%)`,
-                          mono: true,
-                        },
-                      ]
-                    : []),
-                  ...(item.type === 'raw_material' || isStationeryMultiUnit
-                    ? [
-                        {
-                          label: 'Unit conversion',
-                          value: `1 ${item.purchaseUnit || (item.type === 'stationery' ? 'Box' : 'Unit')} = ${conv.toLocaleString()} ${item.usageUnit || (item.type === 'stationery' ? 'Piece' : 'Unit')}s`,
-                          mono: true,
-                        },
-                      ]
-                    : []),
-                ]}
+                        ? `Unit conversion: 1 ${item.purchaseUnit || (item.type === 'stationery' ? 'Box' : 'Unit')} = ${conv.toLocaleString()} ${item.usageUnit || (item.type === 'stationery' ? 'Piece' : 'Unit')}s`
+                        : null,
+                    ]}
+                  />
+                }
                 actions={renderInventoryActions(item)}
               />
             );

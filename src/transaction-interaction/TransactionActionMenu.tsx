@@ -18,6 +18,7 @@ export function TransactionActionMenu<TRecord = unknown>({
   idempotencyRecordKey,
   notify,
   className,
+  triggerVariant,
 }: TransactionMenuProps<TRecord>) {
   return (
     <AdvancedActionsMenu<TRecord>
@@ -29,6 +30,7 @@ export function TransactionActionMenu<TRecord = unknown>({
       idempotencyRecordKey={idempotencyRecordKey}
       notify={notify}
       className={className}
+      triggerVariant={triggerVariant}
     />
   );
 }

@@ -38,6 +38,10 @@ import {
 } from 'lucide-react';
 import {
   Button,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
+  formatCompactTxnDate,
   InlineAlert,
   MobileRecordCard,
   ModalBody,
@@ -65,7 +69,7 @@ export const PayrollView: React.FC = () => {
   const currency = companyProfile.currency || 'K';
   const { authenticated, permissions, activeCompany } = useAuth();
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
 
   /**
    * Payroll totals are derived from the employee roster and the posted runs.
@@ -622,25 +626,25 @@ export const PayrollView: React.FC = () => {
       {/* 2. PAYROLL RUNS HISTORY */}
       {activeTab === 'runs' && (
         isMobileLayout ? (
-          <div className="space-y-3">
+          <div className="compact-txn-list">
             {payrollRuns.map(run => (
-              <MobileRecordCard
+              <CompactTransactionCard
                 key={run.id}
-                title={run.runNumber}
-                subtitle={`${run.payPeriodStart} to ${run.payPeriodEnd}`}
-                badge={
-                  <StatusBadge tone="success" showIcon>
-                    Processed
-                  </StatusBadge>
-                }
+                primaryId={run.runNumber}
+                badge={<CompactStatusPill tone="paid">Processed</CompactStatusPill>}
                 amount={formatCurrency(run.totalNet, currency)}
-                amountLabel="Net Disbursed"
-                fields={[
-                  { label: 'Pay Date', value: run.payDate, mono: true },
-                  { label: 'Headcount', value: String(run.items.length), mono: true },
-                  { label: 'Total Gross', value: formatCurrency(run.totalGross, currency), mono: true },
-                  { label: 'Taxes Withheld', value: formatCurrency(run.totalEmployeeTaxes, currency), mono: true },
-                ]}
+                amountTone="paid"
+                subtitle={`${run.payPeriodStart} to ${run.payPeriodEnd}`}
+                meta={
+                  <CompactTxnMeta
+                    items={[
+                      formatCompactTxnDate(run.payDate),
+                      `Headcount ${run.items.length}`,
+                      `Total Gross ${formatCurrency(run.totalGross, currency)}`,
+                      `Taxes Withheld ${formatCurrency(run.totalEmployeeTaxes, currency)}`,
+                    ]}
+                  />
+                }
                 actions={renderRunActions(run)}
               />
             ))}

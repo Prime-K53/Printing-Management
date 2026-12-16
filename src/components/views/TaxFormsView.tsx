@@ -41,7 +41,7 @@ export const TaxFormsView: React.FC = () => {
   } = useAccounting();
   const { activeCompany, hasPermission } = useAuth();
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
   const currency = companyProfile.currency || 'K';
   const canWriteTax = hasPermission('tax:write');
   const taxComplianceIssues = masterSettings

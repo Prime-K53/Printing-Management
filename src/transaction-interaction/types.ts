@@ -130,4 +130,5 @@ export interface TransactionMenuProps<TRecord = unknown> {
   idempotencyRecordKey?: string | number | null;
   notify?: (message: string, tone?: 'success' | 'error' | 'warning' | 'info') => void;
   className?: string;
+  triggerVariant?: 'bordered' | 'ghost';
 }

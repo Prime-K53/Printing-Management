@@ -100,7 +100,7 @@ interface DeliveryNote {
 
 export const DeliveryNotesView: React.FC = () => {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200; // card breakpoint matches invoice lists (rich cards: operational fields/actions)
   const { customers, triggerShortcutNotice } = useAccounting();
   const openDocumentPreviewFor = useBackendDocumentPreview();
   const { activeCompany, hasPermission } = useAuth();

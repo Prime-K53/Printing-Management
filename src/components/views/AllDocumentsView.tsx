@@ -42,6 +42,9 @@ import {
 } from 'lucide-react';
 import {
   Button,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
   EmptyState,
   InlineAlert,
   LoadingState,
@@ -50,8 +53,12 @@ import {
   PageShell,
   StatusBadge,
   Tabs,
+  formatCompactTxnDate,
+  type CompactAmountTone,
+  type CompactStatusTone,
   type Tone,
 } from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { appDialog } from '../../design-system';
 import { SecureUploadModal } from '../modals/SecureUploadModal';
 import { RecordNumberLink } from '../common/RecordNumberLink';
@@ -98,6 +105,61 @@ function getStatusTone(status: string): Tone {
   return 'neutral';
 }
 
+function getCompactStatusTone(status: string): CompactStatusTone {
+  switch (getStatusTone(status)) {
+    case 'success':
+      return 'paid';
+    case 'info':
+      return 'info';
+    case 'warning':
+      return 'open';
+    case 'danger':
+      return 'danger';
+    default:
+      return 'neutral';
+  }
+}
+
+function getCompactAmountTone(status: string): CompactAmountTone {
+  const s = (status || '').toLowerCase();
+  if (
+    s === 'paid' ||
+    s === 'completed' ||
+    s === 'active' ||
+    s === 'posted' ||
+    s === 'stored' ||
+    s === 'approved' ||
+    s === 'received' ||
+    s === 'invoiced'
+  ) {
+    return 'paid';
+  }
+  if (s === 'voided' || s === 'cancelled') {
+    return 'paid';
+  }
+  if (s === 'overdue' || s === 'rejected') {
+    return 'danger';
+  }
+  if (
+    s === 'partial' ||
+    s === 'pending' ||
+    s === 'pending_invoice' ||
+    s === 'open' ||
+    s === 'draft' ||
+    s === 'sent' ||
+    s === 'printing' ||
+    s === 'queued'
+  ) {
+    return 'open';
+  }
+  return 'neutral';
+}
+
+function isCompactMutedStatus(status: string): boolean {
+  const s = (status || '').toLowerCase();
+  return s === 'voided' || s === 'cancelled';
+}
+
 function formatStatusLabel(status: string): string {
   return String(status || 'open')
     .replace(/_/g, ' ')
@@ -123,6 +185,9 @@ export const AllDocumentsView: React.FC = () => {
     triggerShortcutNotice,
   } = useAccounting();
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
+
+  const { width: viewportWidth } = useResponsiveHeader();
+  const isCompactCardLayout = viewportWidth < 1200;
 
   const currency = companyProfile.currency || 'K';
   const canReadBills = hasPermission('bills:read');
@@ -1029,6 +1094,58 @@ export const AllDocumentsView: React.FC = () => {
             description="Adjust the category tab, document type filter, or search text."
             icon={<FolderOpen className="h-5 w-5" />}
           />
+        ) : isCompactCardLayout ? (
+          <div className="compact-txn-list p-3">
+            {filteredDocuments.map(doc => {
+              const isBusy = busyId === doc.uid;
+              return (
+                <CompactTransactionCard
+                  key={doc.uid}
+                  recordId={doc.uid}
+                  muted={isCompactMutedStatus(doc.status)}
+                  onClick={() => setDetailDoc(doc)}
+                  primaryId={doc.documentNumber}
+                  badge={
+                    <CompactStatusPill tone={getCompactStatusTone(doc.status)}>
+                      {formatStatusLabel(doc.status)}
+                    </CompactStatusPill>
+                  }
+                  currencyTag={doc.currencyCode && doc.currencyCode !== currency ? doc.currencyCode : null}
+                  amount={
+                    doc.kind === 'attachment' && doc.fileInfo
+                      ? `${(doc.fileInfo.sizeBytes / 1024).toFixed(1)} KB`
+                      : formatCurrency(doc.amount || 0, currency)
+                  }
+                  amountTone={getCompactAmountTone(doc.status)}
+                  subtitle={doc.title}
+                  meta={
+                    <CompactTxnMeta
+                      items={[
+                        formatCompactTxnDate(doc.documentDate),
+                        doc.counterpartyName,
+                        KIND_LABELS[doc.kind],
+                        doc.linkedInvoiceNumber ? `Linked Invoice ${doc.linkedInvoiceNumber}` : null,
+                      ]}
+                    />
+                  }
+                  actions={
+                    <div className="inline-flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handlePreviewDocument(doc)}
+                        loading={isBusy}
+                        icon={<Eye className="h-3 w-3 text-brand-600 dark:text-brand-300" />}
+                      >
+                        Preview
+                      </Button>
+                      {renderDocActions(doc)}
+                    </div>
+                  }
+                />
+              );
+            })}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table">

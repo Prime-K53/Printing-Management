@@ -76,6 +76,15 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
   const transactions = Array.isArray(data.transactions) ? data.transactions : [];
   const computedLogoWidth = Math.min(200, Math.round(templateSettings.logoWidth * 1.12));
 
+  const statementType = String(dataAny.statementType || dataAny.statementScope || '').toLowerCase();
+  const isConsolidated = statementType === 'consolidated';
+  const accountBreakdowns: any[] = isConsolidated && Array.isArray(dataAny.accounts) ? dataAny.accounts : [];
+  const scopeSubtitle = isConsolidated
+    ? 'Consolidated Institution Statement — All Billing Accounts'
+    : dataAny.statementScope === 'head_office' || dataAny.branchLabel === 'Head Office'
+      ? 'Head Office Billing Account'
+      : '';
+
   const isCancelled =
     String(data.status || dataAny.transactionStatus || '').toLowerCase() === 'cancelled' ||
     String(data.status || dataAny.transactionStatus || '').toLowerCase() === 'canceled' ||
@@ -83,14 +92,25 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
     dataAny.isCancelled === true ||
     dataAny.cancelled === true;
 
-  const colStyles = {
-    date: { width: '12%', paddingRight: 4 },
-    ref: { width: '15.5%', paddingRight: 6 },
-    desc: { width: '29.5%', paddingRight: 8 },
-    debit: { width: '13.5%', textAlign: 'right' as const, paddingLeft: 4 },
-    credit: { width: '13.5%', textAlign: 'right' as const, paddingLeft: 4 },
-    balance: { width: '16%', textAlign: 'right' as const, paddingLeft: 4 },
-  };
+  const colStyles = isConsolidated
+    ? {
+        date: { width: '10.5%', paddingRight: 4 },
+        account: { width: '15.5%', paddingRight: 5 },
+        ref: { width: '13.5%', paddingRight: 5 },
+        desc: { width: '25.5%', paddingRight: 6 },
+        debit: { width: '11%', textAlign: 'right' as const, paddingLeft: 3 },
+        credit: { width: '11%', textAlign: 'right' as const, paddingLeft: 3 },
+        balance: { width: '13%', textAlign: 'right' as const, paddingLeft: 3 },
+      }
+    : {
+        date: { width: '12%', paddingRight: 4 },
+        account: { width: '0%', paddingRight: 0 },
+        ref: { width: '15.5%', paddingRight: 6 },
+        desc: { width: '29.5%', paddingRight: 8 },
+        debit: { width: '13.5%', textAlign: 'right' as const, paddingLeft: 4 },
+        credit: { width: '13.5%', textAlign: 'right' as const, paddingLeft: 4 },
+        balance: { width: '16%', textAlign: 'right' as const, paddingLeft: 4 },
+      };
 
   return (
     <Document
@@ -186,16 +206,21 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
           <View style={{ width: 255, alignItems: 'flex-end' }}>
             <Text
               style={{
-                fontSize: 25,
+                fontSize: isConsolidated ? 20 : 25,
                 fontWeight: 'bold',
                 color: monoText(mode, '#0f172a'),
                 lineHeight: 1.15,
-                marginBottom: 5,
+                marginBottom: 4,
                 textAlign: 'right',
               }}
             >
-              Account Statement
+              {isConsolidated ? 'Consolidated Statement' : 'Account Statement'}
             </Text>
+            {Boolean(scopeSubtitle) && (
+              <Text style={{ fontSize: 8.5, fontWeight: 'bold', color: monoText(mode, '#2563eb'), marginBottom: 4, textAlign: 'right' }}>
+                {scopeSubtitle}
+              </Text>
+            )}
             {Boolean(statementNumber) && (
               <Text style={{ fontSize: 9.5, color: monoText(mode, '#64748b'), marginBottom: 2.5, textAlign: 'right' }}>
                 Statement No.:{' '}
@@ -247,9 +272,28 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
                 marginBottom: 4,
               }}
             >
-              Statement For
+              {isConsolidated ? 'Institution Statement For' : 'Statement For'}
             </Text>
-            {recipient.hasBranchOrDepartment ? (
+            {isConsolidated ? (
+              <View>
+                <Text style={{ fontSize: 13.5, fontWeight: 'bold', color: monoText(mode, '#0f172a'), lineHeight: 1.25 }}>
+                  {data.customerName || recipient.name}
+                </Text>
+                {!!recipient.accountCode && (
+                  <Text style={{ fontSize: 9, color: monoText(mode, '#64748b'), marginTop: 1.5 }}>
+                    Institution Code: {recipient.accountCode}
+                  </Text>
+                )}
+                {!!recipient.address && (
+                  <Text style={{ fontSize: 9.5, color: monoText(mode, '#475569'), marginTop: 2.5, lineHeight: 1.35 }}>
+                    {recipient.address}
+                  </Text>
+                )}
+                <Text style={{ fontSize: 8.5, fontWeight: 'bold', color: monoText(mode, '#2563eb'), marginTop: 4 }}>
+                  Combined Reporting View ({accountBreakdowns.length || 'All'} Billing Accounts)
+                </Text>
+              </View>
+            ) : recipient.hasBranchOrDepartment ? (
               <View>
                 <Text style={{ fontSize: 13, fontWeight: 'bold', color: monoText(mode, '#0f172a'), lineHeight: 1.25 }}>
                   {recipient.billToName}
@@ -417,7 +461,7 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
               }}
             >
               <Text style={{ fontSize: 10.5, fontWeight: 'bold', color: monoText(mode, '#0f172a') }}>
-                Balance Due
+                {isConsolidated ? 'Total Institution Balance' : 'Balance Due'}
               </Text>
               <Text
                 style={{
@@ -432,6 +476,116 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
             </View>
           </View>
         </View>
+
+        {/* Consolidated Per-Account Subtotals Table */}
+        {isConsolidated && accountBreakdowns.length > 0 && (
+          <View style={{ marginBottom: 14 }}>
+            <Text
+              style={{
+                fontSize: 9.5,
+                fontWeight: 'bold',
+                color: monoText(mode, '#0f172a'),
+                textTransform: 'uppercase',
+                letterSpacing: 0.8,
+                marginBottom: 5,
+              }}
+            >
+              Billing Account Breakdown
+            </Text>
+            <View
+              style={{
+                borderWidth: 0.75,
+                borderColor: monoLine(mode, '#cbd5e1'),
+                borderRadius: 4,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: 'row',
+                  backgroundColor: monoFill(mode, '#f1f5f9'),
+                  paddingHorizontal: 8,
+                  paddingVertical: 5,
+                  borderBottomWidth: 0.75,
+                  borderBottomColor: monoLine(mode, '#cbd5e1'),
+                }}
+              >
+                <Text style={{ width: '32%', fontSize: 8, fontWeight: 'bold', color: monoText(mode, '#334155') }}>
+                  Billing Account
+                </Text>
+                <Text style={{ width: '17%', fontSize: 8, fontWeight: 'bold', color: monoText(mode, '#334155'), textAlign: 'right' }}>
+                  Opening
+                </Text>
+                <Text style={{ width: '17%', fontSize: 8, fontWeight: 'bold', color: monoText(mode, '#334155'), textAlign: 'right' }}>
+                  Charges
+                </Text>
+                <Text style={{ width: '17%', fontSize: 8, fontWeight: 'bold', color: monoText(mode, '#334155'), textAlign: 'right' }}>
+                  Payments / Credits
+                </Text>
+                <Text style={{ width: '17%', fontSize: 8, fontWeight: 'bold', color: monoText(mode, '#0f172a'), textAlign: 'right' }}>
+                  Outstanding
+                </Text>
+              </View>
+              {accountBreakdowns.map((acct: any, idx: number) => {
+                const acctCredits = Number(acct.totalPaid || 0) + Number(acct.totalCredits || 0);
+                return (
+                  <View
+                    key={acct.accountKey || idx}
+                    wrap={false}
+                    style={{
+                      flexDirection: 'row',
+                      paddingHorizontal: 8,
+                      paddingVertical: 4.5,
+                      borderBottomWidth: 0.5,
+                      borderBottomColor: monoLine(mode, '#e2e8f0'),
+                    }}
+                  >
+                    <Text style={{ width: '32%', fontSize: 8.5, fontWeight: 'bold', color: monoText(mode, '#0f172a') }}>
+                      {acct.accountLabel}
+                      {acct.branchCode ? ` (${acct.branchCode})` : ''}
+                    </Text>
+                    <Text style={{ width: '17%', fontSize: 8.5, color: monoText(mode, '#334155'), textAlign: 'right' }}>
+                      {formatAmount(Number(acct.openingBalance || 0))}
+                    </Text>
+                    <Text style={{ width: '17%', fontSize: 8.5, color: monoText(mode, '#334155'), textAlign: 'right' }}>
+                      {formatAmount(Number(acct.totalInvoiced || 0))}
+                    </Text>
+                    <Text style={{ width: '17%', fontSize: 8.5, color: monoText(mode, '#047857'), textAlign: 'right' }}>
+                      {formatAmount(acctCredits)}
+                    </Text>
+                    <Text style={{ width: '17%', fontSize: 8.5, fontWeight: 'bold', color: monoText(mode, '#0f172a'), textAlign: 'right' }}>
+                      {formatAmount(Number(acct.closingBalance || 0))}
+                    </Text>
+                  </View>
+                );
+              })}
+              <View
+                wrap={false}
+                style={{
+                  flexDirection: 'row',
+                  paddingHorizontal: 8,
+                  paddingVertical: 5,
+                  backgroundColor: monoFill(mode, '#f8fafc'),
+                }}
+              >
+                <Text style={{ width: '32%', fontSize: 8.5, fontWeight: 'bold', color: monoText(mode, '#0f172a') }}>
+                  Institution Total
+                </Text>
+                <Text style={{ width: '17%', fontSize: 8.5, fontWeight: 'bold', color: monoText(mode, '#0f172a'), textAlign: 'right' }}>
+                  {formatAmount(data.openingBalance)}
+                </Text>
+                <Text style={{ width: '17%', fontSize: 8.5, fontWeight: 'bold', color: monoText(mode, '#0f172a'), textAlign: 'right' }}>
+                  {formatAmount(totalDebit)}
+                </Text>
+                <Text style={{ width: '17%', fontSize: 8.5, fontWeight: 'bold', color: monoText(mode, '#047857'), textAlign: 'right' }}>
+                  {formatAmount(totalCredit)}
+                </Text>
+                <Text style={{ width: '17%', fontSize: 8.5, fontWeight: 'bold', color: monoText(mode, '#2563eb'), textAlign: 'right' }}>
+                  {currency} {formatAmount(closingBalance)}
+                </Text>
+              </View>
+            </View>
+          </View>
+        )}
 
         {/* Transactions Section Header */}
         <View
@@ -451,7 +605,7 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
               letterSpacing: 0.8,
             }}
           >
-            Transaction History
+            {isConsolidated ? 'Consolidated Transaction History' : 'Transaction History'}
           </Text>
           <Text style={{ fontSize: 8.5, color: monoText(mode, '#64748b') }}>
             Currency: {currency}
@@ -479,6 +633,11 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
             <Text style={[colStyles.date, { fontSize: 9, fontWeight: 'bold', color: monoText(mode, '#ffffff') }]}>
               Date
             </Text>
+            {isConsolidated && (
+              <Text style={[colStyles.account, { fontSize: 9, fontWeight: 'bold', color: monoText(mode, '#ffffff') }]}>
+                Account
+              </Text>
+            )}
             <Text style={[colStyles.ref, { fontSize: 9, fontWeight: 'bold', color: monoText(mode, '#ffffff') }]}>
               Reference
             </Text>
@@ -538,6 +697,11 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
                     <Text style={[colStyles.date, { fontSize: 9.5, lineHeight: 1.35, color: monoText(mode, '#334155') }]}>
                       {formatStatementDate(txn.date)}
                     </Text>
+                    {isConsolidated && (
+                      <Text style={[colStyles.account, { fontSize: 8.5, lineHeight: 1.35, fontWeight: 'bold', color: monoText(mode, '#1e3a8a') }]}>
+                        {pickFirstText(txn.accountLabel, txn.branchName, 'Head Office')}
+                      </Text>
+                    )}
                     <Text
                       style={[
                         colStyles.ref,

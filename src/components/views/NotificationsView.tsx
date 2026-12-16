@@ -40,7 +40,18 @@ import {
   type ViewTabTarget,
 } from '../../services/recordNavigation';
 import { parseWorkspaceLocation } from '../../routing/workspaceRoutes';
-import { Button, PageHeader, PageShell } from '../common/ui';
+import {
+  Button,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
+  PageHeader,
+  PageShell,
+  formatCompactTxnDate,
+  type CompactAmountTone,
+  type CompactStatusTone,
+} from '../common/ui';
+import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 type CentreTab = 'inbox' | 'all' | 'failed' | 'whatsapp' | 'rules';
 
@@ -125,6 +136,8 @@ function formatDeliveryLabel(status: string): string {
 export const NotificationsView: React.FC = () => {
   const { hasPermission } = useAuth();
   const { setCurrentView } = useAccounting();
+  const { width } = useResponsiveHeader();
+  const isCompactCardLayout = width < 1200;
 
   const canRead = hasPermission('notifications:read');
   const canWrite = hasPermission('notifications:write');
@@ -453,6 +466,64 @@ export const NotificationsView: React.FC = () => {
     } finally {
       setBusyAction(false);
     }
+  };
+
+  const getCompactStatusTone = (status: string): CompactStatusTone => {
+    if (status === 'sent' || status === 'delivered') return 'paid';
+    if (
+      status === 'scheduled' ||
+      status === 'late_scheduled' ||
+      status === 'queued' ||
+      status === 'processing' ||
+      status === 'prepared'
+    ) {
+      return 'open';
+    }
+    if (status === 'failed') return 'danger';
+    return 'neutral';
+  };
+
+  const getCompactAmountTone = (item: NotificationItem): CompactAmountTone => {
+    if (item.priority === 'urgent') return 'danger';
+    if (item.priority === 'high') return 'open';
+    return 'neutral';
+  };
+
+  const renderItemActions = (item: NotificationItem) => {
+    const canRetry = canWrite && (item.status === 'failed' || item.status === 'late_scheduled');
+    return (
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          className="btn-secondary h-7 px-2 text-2xs"
+          aria-label={item.isRead ? 'Mark as unread' : 'Mark as read'}
+          title={item.isRead ? 'Mark as unread' : 'Mark as read'}
+          disabled={busyAction}
+          onClick={() => void handleToggleRead(item)}
+        >
+          {item.isRead ? <Mail className="h-3 w-3" /> : <MailOpen className="h-3 w-3" />}
+        </button>
+        {(item.contractId || item.customerId || item.entityId) && (
+          <button
+            type="button"
+            className="btn-secondary h-7 px-2 text-2xs"
+            onClick={() => navigateToRelatedRecord(item)}
+          >
+            Open
+          </button>
+        )}
+        {canRetry && (
+          <button
+            type="button"
+            className="btn-primary inline-flex items-center gap-1 h-7 px-2 text-2xs"
+            disabled={busyAction}
+            onClick={() => void handleRetry(item)}
+          >
+            <RotateCcw className="h-3 w-3" /> Retry
+          </button>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -852,6 +923,56 @@ export const NotificationsView: React.FC = () => {
               </div>
 
               {/* Table */}
+              {isCompactCardLayout ? (
+                items.length === 0 && !loading ? (
+                  <div className="rounded border border-slate-200 bg-white p-8 text-center text-xs text-slate-500 dark:border-white/10 dark:bg-slate-900">
+                    No notifications match the current filters.
+                  </div>
+                ) : (
+                  <div className="compact-txn-list">
+                    {items.map(item => {
+                      const isSelected = selected?.id === item.id;
+                      return (
+                        <CompactTransactionCard
+                          key={item.id}
+                          recordId={`notification-${item.id}`}
+                          selected={isSelected}
+                          onClick={() => setSelected(item)}
+                          primaryId={
+                            <>
+                              {!item.isRead && (
+                                <span
+                                  aria-label="Unread"
+                                  className="mr-1.5 inline-block h-2 w-2 rounded-full bg-brand-600 align-middle"
+                                />
+                              )}
+                              {item.title}
+                            </>
+                          }
+                          badge={
+                            <CompactStatusPill tone={getCompactStatusTone(item.status)}>
+                              {item.status.replace(/_/g, ' ')}
+                            </CompactStatusPill>
+                          }
+                          amount={`${item.priority} priority`}
+                          amountTone={getCompactAmountTone(item)}
+                          subtitle={`${item.recipientName ? `${item.recipientName} · ` : ''}${item.channel.toUpperCase()}`}
+                          meta={
+                            <CompactTxnMeta
+                              items={[
+                                formatCompactTxnDate(item.dueDate ? item.scheduledFor : item.createdAt),
+                                item.category,
+                                item.assessmentDate ? `Assessment ${item.assessmentDate}` : null,
+                              ]}
+                            />
+                          }
+                          actions={renderItemActions(item)}
+                        />
+                      );
+                    })}
+                  </div>
+                )
+              ) : (
               <div className="overflow-x-auto rounded border border-slate-200 bg-white dark:border-white/10 dark:bg-slate-900">
                 {items.length === 0 && !loading ? (
                   <div className="p-8 text-center text-xs text-slate-500">
@@ -872,9 +993,6 @@ export const NotificationsView: React.FC = () => {
                     <tbody>
                       {items.map(item => {
                         const isSelected = selected?.id === item.id;
-                        const canRetry =
-                          canWrite &&
-                          (item.status === 'failed' || item.status === 'late_scheduled');
                         return (
                           <tr
                             key={item.id}
@@ -927,43 +1045,7 @@ export const NotificationsView: React.FC = () => {
                             <td className="text-2xs text-slate-500 tabular-nums">
                               {fmtDateTime(item.dueDate ? item.scheduledFor : item.createdAt)}
                             </td>
-                            <td onClick={e => e.stopPropagation()}>
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  className="btn-secondary h-7 px-2 text-2xs"
-                                  aria-label={item.isRead ? 'Mark as unread' : 'Mark as read'}
-                                  title={item.isRead ? 'Mark as unread' : 'Mark as read'}
-                                  disabled={busyAction}
-                                  onClick={() => void handleToggleRead(item)}
-                                >
-                                  {item.isRead ? (
-                                    <Mail className="h-3 w-3" />
-                                  ) : (
-                                    <MailOpen className="h-3 w-3" />
-                                  )}
-                                </button>
-                                {(item.contractId || item.customerId || item.entityId) && (
-                                  <button
-                                    type="button"
-                                    className="btn-secondary h-7 px-2 text-2xs"
-                                    onClick={() => navigateToRelatedRecord(item)}
-                                  >
-                                    Open
-                                  </button>
-                                )}
-                                {canRetry && (
-                                  <button
-                                    type="button"
-                                    className="btn-primary inline-flex items-center gap-1 h-7 px-2 text-2xs"
-                                    disabled={busyAction}
-                                    onClick={() => void handleRetry(item)}
-                                  >
-                                    <RotateCcw className="h-3 w-3" /> Retry
-                                  </button>
-                                )}
-                              </div>
-                            </td>
+                            <td onClick={e => e.stopPropagation()}>{renderItemActions(item)}</td>
                           </tr>
                         );
                       })}
@@ -971,6 +1053,7 @@ export const NotificationsView: React.FC = () => {
                   </table>
                 )}
               </div>
+              )}
             </div>
 
             {/* Detail Column */}

@@ -144,7 +144,7 @@ describe('TopUpContractModal', () => {
     await user.type(screen.getByLabelText(/Amount/), '500');
     await user.click(screen.getByRole('button', { name: 'Post Top-Up' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Select a deposit bank account/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Select a Payment Method \(deposit bank account\)/i);
     expect(mocks.topUpContract).not.toHaveBeenCalled();
   });
 });

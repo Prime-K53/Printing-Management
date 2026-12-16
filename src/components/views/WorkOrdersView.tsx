@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, Search, Wrench } from 'lucide-react';
-import { Button, EmptyState, LoadingState, MobileRecordCard, PageHeader, PageShell } from '../common/ui';
+import { Button, CompactStatusPill, CompactTransactionCard, CompactTxnMeta, EmptyState, LoadingState, PageHeader, PageShell } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { requestJson } from '../../services/http';
 import { commercialApi } from '../../services/commercialApi';
@@ -22,7 +22,7 @@ const NEXT_STATUSES: Record<string, string[]> = {
 
 export const WorkOrdersView: React.FC = () => {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isCompactCardLayout = width < 1200;
   const { triggerShortcutNotice } = useAccounting();
   const { hasPermission } = useAuth();
   const canWrite = hasPermission('work_orders:write');
@@ -147,24 +147,44 @@ export const WorkOrdersView: React.FC = () => {
             description={soFilter ? 'No work orders match the Sales Order filter.' : 'Custom-print lines on confirmed sales orders will create work orders here.'}
             icon={<Wrench className="h-5 w-5" />}
           />
-        ) : isMobileLayout ? (
-          <div className="record-card-list">
+        ) : isCompactCardLayout ? (
+          <div className="compact-txn-list">
             {filtered.map((r) => (
-              <MobileRecordCard
+              <CompactTransactionCard
                 key={r.id}
-                title={r.work_order_number}
-                subtitle={`${r.customer_name || `Customer #${r.customer_id}`} · SO ${r.sales_order_number || `#${r.sales_order_id}`}`}
+                muted={r.status === 'cancelled'}
                 onClick={() => void openWorkspace(Number(r.id))}
+                primaryId={r.work_order_number}
                 badge={
-                  <StatusBadge tone={r.status === 'delivered' ? 'success' : r.status === 'cancelled' ? 'neutral' : r.status === 'ready' ? 'info' : 'warning'}>
+                  <CompactStatusPill
+                    tone={
+                      r.status === 'delivered'
+                        ? 'paid'
+                        : r.status === 'cancelled'
+                        ? 'neutral'
+                        : r.status === 'ready'
+                        ? 'info'
+                        : r.status === 'partially_delivered'
+                        ? 'partial'
+                        : 'open'
+                    }
+                  >
                     {r.status}
-                  </StatusBadge>
+                  </CompactStatusPill>
                 }
-                fields={[
-                  { label: 'Ordered', value: Number(r.quantity_ordered) },
-                  { label: 'Completed', value: Number(r.quantity_completed) },
-                  { label: 'Delivered', value: Number(r.quantity_delivered) },
-                ]}
+                amount={`${Number(r.quantity_completed)} / ${Number(r.quantity_ordered)} done`}
+                amountTone={r.status === 'delivered' || r.status === 'cancelled' ? 'paid' : 'open'}
+                subtitle={r.customer_name || `Customer #${r.customer_id}`}
+                meta={
+                  <CompactTxnMeta
+                    items={[
+                      `SO ${r.sales_order_number || `#${r.sales_order_id}`}`,
+                      `Ordered ${Number(r.quantity_ordered)}`,
+                      `Completed ${Number(r.quantity_completed)}`,
+                      `Delivered ${Number(r.quantity_delivered)}`,
+                    ]}
+                  />
+                }
                 actions={
                   canWrite && (NEXT_STATUSES[r.status] || []).length > 0 ? (
                     <div className="flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>

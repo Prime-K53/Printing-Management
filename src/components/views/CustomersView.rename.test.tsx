@@ -207,4 +207,27 @@ describe('CustomersView customer rename flow', () => {
     });
     expect(screen.queryByText('Customer A')).toBeNull();
   });
+
+  it('renders customer hover preview card fixed at the mouse cursor via document.body portal', async () => {
+    render(<CustomersView />);
+
+    const customerCells = await screen.findAllByText('Customer A');
+    const row = customerCells[0].closest('tr');
+    expect(row).not.toBeNull();
+
+    fireEvent.mouseEnter(row!, { clientX: 280, clientY: 180 });
+    fireEvent.mouseMove(row!, { clientX: 340, clientY: 220 });
+
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip.parentElement).toBe(document.body);
+    expect(tooltip.className).not.toContain('surface');
+    expect(tooltip.style.position).toBe('fixed');
+    expect(tooltip.style.left).toBe('354px');
+    expect(tooltip.style.top).toBe('234px');
+
+    fireEvent.mouseLeave(row!);
+    await waitFor(() => {
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    });
+  });
 });

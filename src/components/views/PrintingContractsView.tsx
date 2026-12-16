@@ -72,7 +72,7 @@ import {
   ArrowDown,
   Download,
 } from 'lucide-react';
-import { Button, MetricTile, MobileRecordCard, PageHeader, PageShell, StatusBadge } from '../common/ui';
+import { Button, CompactStatusPill, CompactTransactionCard, CompactTxnMeta, formatCompactTxnDate, MetricTile, PageHeader, PageShell, StatusBadge } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { FinancialDataNotice } from '../common/FinancialDataNotice';
 import { useFinancialFigureState } from '../common/financialDataState';
@@ -145,7 +145,7 @@ export const PrintingContractsView: React.FC = () => {
   const currency = companyProfile.currency || 'K';
   const currencySymbol = getCurrencySymbol(currency);
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isCompactCardLayout = width < 1200;
   const contractsFigureState = useFinancialFigureState(['printingContracts']);
   const customerById = useMemo(() => new Map(customers.map(c => [String(c.id), c])), [customers]);
 
@@ -988,7 +988,7 @@ export const PrintingContractsView: React.FC = () => {
           </div>
         )}
 
-        {isMobileLayout ? (
+        {isCompactCardLayout ? (
           <div className="p-3">
             {contractsFigureState === 'loading' ? (
               <div className="py-10 text-center font-sans text-ink-3">
@@ -1018,7 +1018,7 @@ export const PrintingContractsView: React.FC = () => {
                 )}
               </div>
             ) : (
-              <div className="record-card-list">
+              <div className="compact-txn-list">
                 {pagedContracts.map(contract => {
                   const school = customerById.get(String(contract.schoolCustomerId));
                   const deducted = contract.totalPrepaidAmount - contract.remainingBalance;
@@ -1027,47 +1027,59 @@ export const PrintingContractsView: React.FC = () => {
                     (s, a) => s + (a.profit ?? a.agreedAmount - (a.totalCost || 0)),
                     0
                   );
-                  const statusBadge =
-                    contract.status === 'active' ? (
-                      <StatusBadge tone="success">Active</StatusBadge>
-                    ) : contract.status === 'draft' ? (
-                      <StatusBadge tone="info">Draft</StatusBadge>
-                    ) : contract.status === 'suspended' ? (
-                      <StatusBadge tone="warning">Suspended</StatusBadge>
-                    ) : contract.status === 'cancelled' ? (
-                      <StatusBadge tone="danger">Cancelled</StatusBadge>
-                    ) : contract.status === 'voided' ? (
-                      <StatusBadge tone="neutral" className="line-through">Voided</StatusBadge>
-                    ) : contract.status === 'exhausted' ? (
-                      <StatusBadge tone="warning">Exhausted</StatusBadge>
-                    ) : (
-                      <StatusBadge tone="neutral">Completed</StatusBadge>
-                    );
+                  const statusLabel =
+                    contract.status === 'active'
+                      ? 'Active'
+                      : contract.status === 'draft'
+                      ? 'Draft'
+                      : contract.status === 'suspended'
+                      ? 'Suspended'
+                      : contract.status === 'cancelled'
+                      ? 'Cancelled'
+                      : contract.status === 'voided'
+                      ? 'Voided'
+                      : contract.status === 'exhausted'
+                      ? 'Exhausted'
+                      : 'Completed';
+                  const isMutedStatus = contract.status === 'cancelled' || contract.status === 'voided';
 
                   return (
-                    <MobileRecordCard
+                    <CompactTransactionCard
                       key={contract.id}
                       recordId={`contract-${contract.id}`}
-                      title={school?.companyName || 'School'}
-                      subtitle={`${contract.contractNumber} · ${contract.title}`}
-                      badge={
-                        <div className="flex flex-wrap items-center gap-1">
-                          {contract.creditBalance && <StatusBadge tone="warning">Credit balance</StatusBadge>}
-                          {statusBadge}
-                        </div>
-                      }
-                      amount={formatCurrency(contract.remainingBalance, currency)}
-                      amountLabel="Remaining"
                       selected={selectedContractIds.has(contract.id)}
+                      muted={isMutedStatus}
                       onToggleSelect={() => toggleSelectContract(contract.id)}
                       selectLabel={`Select contract ${contract.contractNumber}`}
                       onClick={() => setSelectedContractId(contract.id)}
-                      fields={[
-                        { label: 'Prepaid Sum', value: formatCurrency(contract.totalPrepaidAmount, currency), mono: true },
-                        { label: 'Deducted', value: formatCurrency(deducted, currency), mono: true },
-                        { label: 'Assessments', value: `${contract.completedAssessments} / ${contract.totalAssessments}`, mono: true },
-                        { label: 'Est. Profit', value: formatCurrency(contractProfit, currency), mono: true },
-                      ]}
+                      primaryId={contract.contractNumber}
+                      badge={
+                        <CompactStatusPill
+                          tone={
+                            contract.status === 'active' || contract.status === 'completed'
+                              ? 'paid'
+                              : isMutedStatus
+                              ? 'neutral'
+                              : 'open'
+                          }
+                        >
+                          {statusLabel}
+                        </CompactStatusPill>
+                      }
+                      amount={formatCurrency(contract.remainingBalance, currency)}
+                      amountTone={contract.status === 'active' || contract.status === 'completed' || isMutedStatus ? 'paid' : 'open'}
+                      subtitle={`${school?.companyName || 'School'} · ${contract.title}`}
+                      meta={
+                        <CompactTxnMeta
+                          items={[
+                            contract.creditBalance ? 'Credit balance' : null,
+                            `Prepaid ${formatCurrency(contract.totalPrepaidAmount, currency)}`,
+                            `Deducted ${formatCurrency(deducted, currency)}`,
+                            `Assessments ${contract.completedAssessments} / ${contract.totalAssessments}`,
+                            `Est. Profit ${formatCurrency(contractProfit, currency)}`,
+                          ]}
+                        />
+                      }
                       actions={renderContractActions(contract, nextPending)}
                     />
                   );
@@ -1637,14 +1649,14 @@ export const PrintingContractsView: React.FC = () => {
           </div>
 
           {/* Milestones Table / Mobile Cards */}
-          {isMobileLayout ? (
+          {isCompactCardLayout ? (
             <div className="p-3">
               {selectedContract.assessments.length === 0 ? (
                 <div className="py-10 text-center font-sans text-ink-3">
                   No assessments scheduled for this contract yet.
                 </div>
               ) : (
-                <div className="record-card-list">
+                <div className="compact-txn-list">
                   {selectedContract.assessments.map(milestone => {
                     const actuals = getAssessmentActualStats(
                       selectedContract.id,
@@ -1661,55 +1673,49 @@ export const PrintingContractsView: React.FC = () => {
                     const profit = Math.round((milestone.agreedAmount - usedCost) * 100) / 100;
                     const marginPct =
                       milestone.agreedAmount > 0 ? (profit / milestone.agreedAmount) * 100 : 0;
+                    const isCompleted = milestone.status === 'completed';
 
                     return (
-                      <MobileRecordCard
+                      <CompactTransactionCard
                         key={milestone.assessmentNumber}
-                        title={`#${milestone.assessmentNumber} · ${milestone.label}`}
-                        subtitle={
-                          milestone.completedDate
-                            ? `Scheduled ${milestone.scheduledDate} · Done ${milestone.completedDate}`
-                            : `Scheduled ${milestone.scheduledDate}`
-                        }
+                        onContextMenu={e => {
+                          e.preventDefault();
+                          setMilestoneContextMenu({ x: e.clientX, y: e.clientY, contract: selectedContract, milestone, profit });
+                        }}
+                        primaryId={`#${milestone.assessmentNumber}`}
                         badge={
-                          milestone.status === 'completed' ? (
-                            <StatusBadge tone="success">Deducted</StatusBadge>
-                          ) : (
-                            <StatusBadge tone="warning">Pending</StatusBadge>
-                          )
+                          <CompactStatusPill tone={isCompleted ? 'paid' : 'open'}>
+                            {isCompleted ? 'Deducted' : 'Pending'}
+                          </CompactStatusPill>
                         }
                         amount={formatCurrency(milestone.agreedAmount, currency)}
-                        amountLabel="Agreed"
-                        fields={[
-                          { label: 'Mat. Cost', value: formatCurrency(usedCost, currency), mono: true },
-                          {
-                            label: 'Est. Profit',
-                            value: `${formatCurrency(profit, currency)} (${marginPct.toFixed(1)}%)`,
-                            mono: true,
-                          },
-                          {
-                            label: 'Usage',
-                            value: `${usedSheets.toLocaleString()} sh · ${usedImps.toLocaleString()} imp`,
-                            mono: true,
-                            fullWidth: true,
-                          },
-                        ]}
-                        footerMeta={
-                          milestone.linkedInvoiceNumber ? (
-                            <RecordNumberLink
-                              number={milestone.linkedInvoiceNumber}
-                              showIcon
-                              onClick={() => {
-                                openInvoiceRecord({
-                                  invoiceId: milestone.backendInvoiceId,
-                                  invoiceNumber: milestone.linkedInvoiceNumber,
-                                  tab: 'invoices',
-                                  mode: 'highlight',
-                                });
-                                setCurrentView('invoices');
-                              }}
-                            />
-                          ) : undefined
+                        amountTone={isCompleted ? 'paid' : 'open'}
+                        subtitle={milestone.label}
+                        meta={
+                          <CompactTxnMeta
+                            items={[
+                              formatCompactTxnDate(milestone.scheduledDate),
+                              milestone.completedDate ? `Done ${milestone.completedDate}` : null,
+                              `Mat. Cost ${formatCurrency(usedCost, currency)}`,
+                              `Est. Profit ${formatCurrency(profit, currency)} (${marginPct.toFixed(1)}%)`,
+                              `Usage ${usedSheets.toLocaleString()} sh · ${usedImps.toLocaleString()} imp`,
+                              milestone.linkedInvoiceNumber ? (
+                                <RecordNumberLink
+                                  number={milestone.linkedInvoiceNumber}
+                                  showIcon
+                                  onClick={() => {
+                                    openInvoiceRecord({
+                                      invoiceId: milestone.backendInvoiceId,
+                                      invoiceNumber: milestone.linkedInvoiceNumber,
+                                      tab: 'invoices',
+                                      mode: 'highlight',
+                                    });
+                                    setCurrentView('invoices');
+                                  }}
+                                />
+                              ) : null,
+                            ]}
+                          />
                         }
                         actions={renderMilestoneActions(
                           selectedContract,

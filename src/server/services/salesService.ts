@@ -2179,9 +2179,13 @@ export async function voidInvoice(
 export async function listPayments(tx: Transaction, companyId: number, customerId?: number) {
   const res = await tx.query<any>(
     `SELECT p.id, p.payment_number, p.customer_id, p.branch_id,
+            p.target_branch_id, p.cross_branch_confirmed,
+            p.allocation_confirmed_by_user_id, p.allocation_confirmed_at::text,
+            acu.username AS allocation_confirmed_by_username,
             c.company_name AS customer_name, c.customer_code, c.account_role, c.department_code,
             pc.company_name AS parent_school_name,
             cb.branch_name, cb.branch_code,
+            tcb.branch_name AS target_branch_name, tcb.branch_code AS target_branch_code,
             p.payment_date::text, p.amount::text, p.payment_method, p.reference_number,
             p.deposit_to_account_id, a.name AS deposit_account_name,
             p.discount_override, p.discount_override_note, p.is_voided,
@@ -2190,6 +2194,8 @@ export async function listPayments(tx: Transaction, companyId: number, customerI
        JOIN customers c ON c.company_id = p.company_id AND c.id = p.customer_id
        LEFT JOIN customers pc ON pc.company_id = c.company_id AND pc.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
        LEFT JOIN customer_branches cb ON cb.company_id = p.company_id AND cb.id = p.branch_id
+       LEFT JOIN customer_branches tcb ON tcb.company_id = p.company_id AND tcb.id = p.target_branch_id
+       LEFT JOIN users acu ON acu.id = p.allocation_confirmed_by_user_id
        JOIN accounts a ON a.company_id = p.company_id AND a.id = p.deposit_to_account_id
       WHERE p.company_id = $1 ${customerId ? 'AND p.customer_id = $2' : ''}
       ORDER BY p.payment_date DESC, p.id DESC`,
@@ -2199,9 +2205,19 @@ export async function listPayments(tx: Transaction, companyId: number, customerI
   if (res.rows.length === 0) return [];
   const pmtIds = res.rows.map(r => Number(r.id));
   const allocRes = await tx.query<any>(
-    `SELECT pa.payment_id, pa.invoice_id, i.invoice_number, i.branch_id AS invoice_branch_id, pa.amount::text, pa.from_remainder
+    `SELECT pa.payment_id, pa.invoice_id, i.invoice_number, i.branch_id AS invoice_branch_id,
+            icb.branch_name AS invoice_branch_name, icb.branch_code AS invoice_branch_code,
+            pa.payer_branch_id, pcb.branch_name AS payer_branch_name, pcb.branch_code AS payer_branch_code,
+            COALESCE(pa.target_branch_id, i.branch_id) AS target_branch_id,
+            tcb.branch_name AS target_branch_name, tcb.branch_code AS target_branch_code,
+            pa.confirmed_by_user_id, cu.username AS confirmed_by_username, pa.confirmed_at::text,
+            pa.amount::text, pa.from_remainder
        FROM payment_allocations pa
        JOIN invoices i ON i.company_id = pa.company_id AND i.id = pa.invoice_id
+       LEFT JOIN customer_branches icb ON icb.company_id = i.company_id AND icb.id = i.branch_id
+       LEFT JOIN customer_branches pcb ON pcb.company_id = pa.company_id AND pcb.id = pa.payer_branch_id
+       LEFT JOIN customer_branches tcb ON tcb.company_id = pa.company_id AND tcb.id = COALESCE(pa.target_branch_id, i.branch_id)
+       LEFT JOIN users cu ON cu.id = pa.confirmed_by_user_id
       WHERE pa.company_id = $1 AND pa.payment_id = ANY($2::BIGINT[])`,
     [companyId, pmtIds]
   );
@@ -2213,6 +2229,17 @@ export async function listPayments(tx: Transaction, companyId: number, customerI
       invoiceId: Number(a.invoice_id),
       invoiceNumber: a.invoice_number,
       branchId: a.invoice_branch_id !== null ? Number(a.invoice_branch_id) : null,
+      branchName: a.invoice_branch_name || null,
+      branchCode: a.invoice_branch_code || null,
+      payerBranchId: a.payer_branch_id !== null ? Number(a.payer_branch_id) : null,
+      payerBranchName: a.payer_branch_name || null,
+      payerBranchCode: a.payer_branch_code || null,
+      targetBranchId: a.target_branch_id !== null ? Number(a.target_branch_id) : null,
+      targetBranchName: a.target_branch_name || null,
+      targetBranchCode: a.target_branch_code || null,
+      confirmedByUserId: a.confirmed_by_user_id !== null ? Number(a.confirmed_by_user_id) : null,
+      confirmedByUsername: a.confirmed_by_username || null,
+      confirmedAt: a.confirmed_at || null,
       amount: toMoneyNumber(parseDecimal4(a.amount)),
       fromRemainder: Boolean(a.from_remainder),
     });
@@ -2231,6 +2258,14 @@ export async function listPayments(tx: Transaction, companyId: number, customerI
     branchId: r.branch_id !== null ? Number(r.branch_id) : null,
     branchName: r.branch_name || null,
     branchCode: r.branch_code || null,
+    targetBranchId: r.target_branch_id !== null ? Number(r.target_branch_id) : null,
+    targetBranchName: r.target_branch_name || null,
+    targetBranchCode: r.target_branch_code || null,
+    crossBranchConfirmed: Boolean(r.cross_branch_confirmed),
+    allocationConfirmedByUserId:
+      r.allocation_confirmed_by_user_id !== null ? Number(r.allocation_confirmed_by_user_id) : null,
+    allocationConfirmedByUsername: r.allocation_confirmed_by_username || null,
+    allocationConfirmedAt: r.allocation_confirmed_at || null,
     paymentDate: r.payment_date,
     amount: toMoneyNumber(parseDecimal4(r.amount)),
     amountExact: r.amount,
@@ -2256,6 +2291,9 @@ export async function recordCustomerPayment(
   input: {
     customerId: number;
     branchId?: number | null;
+    payerBranchId?: number | null;
+    targetBranchId?: number | null;
+    confirmCrossBranchAllocation?: boolean;
     paymentDate?: string;
     amount: string | number;
     paymentMethod: string;
@@ -2289,7 +2327,24 @@ export async function recordCustomerPayment(
   );
   if (custRes.rows.length === 0) throw new AccountingError(404, 'Customer not found', 'CUSTOMER_NOT_FOUND');
   const customer = custRes.rows[0];
-  let resolvedBranchId = await resolveCustomerBranchId(tx, companyId, customerId, input.branchId);
+
+  const hasExplicitPayer = input.payerBranchId !== undefined || input.branchId !== undefined;
+  const rawPayerInput = input.payerBranchId !== undefined ? input.payerBranchId : input.branchId;
+  let resolvedBranchId = await resolveCustomerBranchId(tx, companyId, customerId, rawPayerInput);
+  const hasExplicitTarget = input.targetBranchId !== undefined;
+  const resolvedTargetInput = hasExplicitTarget
+    ? await resolveCustomerBranchId(tx, companyId, customerId, input.targetBranchId)
+    : undefined;
+
+  const custBranchesRes = await tx.query<{ id: number; branch_name: string }>(
+    `SELECT id, branch_name FROM customer_branches WHERE company_id = $1 AND customer_id = $2`,
+    [companyId, customerId]
+  );
+  const branchNameLookup = new Map<number, string>();
+  for (const b of custBranchesRes.rows) {
+    branchNameLookup.set(Number(b.id), b.branch_name);
+  }
+  const customerHasBranches = custBranchesRes.rows.length > 0;
 
   const paymentDate = input.paymentDate ? assertIsoDate(input.paymentDate, 'paymentDate') : todayIsoDate();
   const validMethods = ['Check', 'Credit Card', 'Cash', 'ACH / Wire', 'Mobile Money', 'Wallet', 'Bank Transfer'];
@@ -2327,6 +2382,7 @@ export async function recordCustomerPayment(
 
   const allocRows: Array<{
     invoiceId: number;
+    branchId: number | null;
     appliedBase4: bigint;
     appliedForeign4: bigint;
     originalRate6: bigint;
@@ -2339,6 +2395,7 @@ export async function recordCustomerPayment(
 
   const seenAlloc = new Set<number>();
   const allocBranchIds = new Set<number>();
+  let allocNullBranchCount = 0;
   for (const alloc of rawAllocs) {
     const invId = Number(alloc.invoiceId);
     if (seenAlloc.has(invId)) {
@@ -2375,7 +2432,9 @@ export async function recordCustomerPayment(
     if (inv.status === 'voided' || inv.is_sales_receipt) {
       throw new AccountingError(409, `Invoice ${inv.invoice_number} cannot receive payments`);
     }
-    if (inv.branch_id !== null) allocBranchIds.add(Number(inv.branch_id));
+    const invBranchId = inv.branch_id !== null ? Number(inv.branch_id) : null;
+    if (invBranchId !== null) allocBranchIds.add(invBranchId);
+    else allocNullBranchCount++;
 
     const invBal4 = parseDecimal4(inv.balance_due);
     const invRate6 = parseDecimal6(inv.exchange_rate);
@@ -2383,13 +2442,11 @@ export async function recordCustomerPayment(
     let appliedBase4: bigint;
     let appliedForeign4: bigint;
     if (inv.currency_code === fx.currencyCode && inv.currency_code !== ctx.baseCurrency) {
-      // Allocation amount is in the foreign invoice currency
       appliedForeign4 = allocInput4;
       const invForeignBal4 = parseDecimal4(inv.foreign_balance_due);
       if (appliedForeign4 > invForeignBal4) {
         throw new AccountingError(400, `Allocation exceeds foreign balance due on ${inv.invoice_number}`);
       }
-      // Relieve AR at original invoice booking rate so AR returns to exactly 0 when paid in full
       appliedBase4 =
         appliedForeign4 === invForeignBal4
           ? invBal4
@@ -2409,6 +2466,7 @@ export async function recordCustomerPayment(
     totalArRelievedBase4 += appliedBase4;
     allocRows.push({
       invoiceId: invId,
+      branchId: invBranchId,
       appliedBase4,
       appliedForeign4,
       originalRate6: invRate6,
@@ -2420,10 +2478,12 @@ export async function recordCustomerPayment(
     });
   }
 
-  if (resolvedBranchId == null && allocBranchIds.size === 1) {
+  // Legacy callers that omit branchId/payerBranchId inherit a single target branch automatically;
+  // when a paying billing account is explicitly chosen (including Head Office = null), preserve it.
+  if (!hasExplicitPayer && resolvedBranchId == null && allocBranchIds.size === 1 && allocNullBranchCount === 0) {
     resolvedBranchId = Array.from(allocBranchIds)[0];
   }
-  if (resolvedBranchId == null) {
+  if (!hasExplicitPayer && resolvedBranchId == null) {
     const memoBranch = extractBranchNameFromNotes(input.memo);
     if (memoBranch) {
       const bRes = await tx.query<{ id: number }>(
@@ -2444,22 +2504,73 @@ export async function recordCustomerPayment(
   const totalArCredit4 = totalArRelievedBase4 + remainderBase4;
   const fxDiff4 = cashReceivedBase4 - totalArCredit4; // > 0 => FX Gain, < 0 => FX Loss
 
+  const payerBranchId = resolvedBranchId ?? null;
+  const unappliedTargetBranchId =
+    hasExplicitTarget ? (resolvedTargetInput ?? null) : payerBranchId;
+
+  const distinctTargetAccounts = new Set<string>();
+  for (const a of allocRows) {
+    distinctTargetAccounts.add(a.branchId !== null ? String(a.branchId) : 'HEAD_OFFICE');
+  }
+  if (remainderForeignOrBase4 > 0n || allocRows.length === 0) {
+    distinctTargetAccounts.add(unappliedTargetBranchId !== null ? String(unappliedTargetBranchId) : 'HEAD_OFFICE');
+  }
+
+  const hasCrossBranchAlloc = allocRows.some(a => (a.branchId ?? null) !== payerBranchId);
+  const hasCrossBranchUnapplied =
+    (remainderForeignOrBase4 > 0n || allocRows.length === 0) &&
+    (unappliedTargetBranchId ?? null) !== payerBranchId;
+  const isSplitAcrossAccounts = distinctTargetAccounts.size > 1;
+  const requiresCrossBranchConfirmation =
+    (customerHasBranches || hasExplicitTarget) &&
+    (hasCrossBranchAlloc || hasCrossBranchUnapplied || isSplitAcrossAccounts);
+
+  if (requiresCrossBranchConfirmation && !input.confirmCrossBranchAllocation) {
+    const payerLabel = payerBranchId != null ? (branchNameLookup.get(payerBranchId) || `Branch #${payerBranchId}`) : 'Head Office';
+    throw new AccountingError(
+      409,
+      `Payment is from ${payerLabel} but settles another billing account. Please confirm the receiving billing account(s) before posting.`,
+      'CROSS_BRANCH_CONFIRMATION_REQUIRED'
+    );
+  }
+
+  // Payment-level target_branch_id holds where any unapplied balance sits (or single target branch).
+  const singleAllocTarget =
+    allocRows.length > 0 && distinctTargetAccounts.size === 1
+      ? allocRows[0].branchId
+      : null;
+  const paymentTargetBranchId =
+    remainderForeignOrBase4 > 0n || allocRows.length === 0
+      ? unappliedTargetBranchId
+      : hasExplicitTarget
+        ? (resolvedTargetInput ?? null)
+        : singleAllocTarget;
+
+  const crossBranchConfirmed = Boolean(requiresCrossBranchConfirmation && input.confirmCrossBranchAllocation);
+  const confirmedByUserId = crossBranchConfirmed ? actor.userId : null;
+
   const paymentNumber = await generateNextDocNumber(tx, companyId, 'payments', 'payment_number', 'PMT');
 
   const pmtIns = await tx.query<{ id: number }>(
     `INSERT INTO payments (
-       company_id, payment_number, customer_id, branch_id, payment_date, amount, payment_method,
-       reference_number, deposit_to_account_id, discount_override, discount_override_note,
-       memo, currency_code, exchange_rate, foreign_amount
+       company_id, payment_number, customer_id, branch_id, target_branch_id,
+       cross_branch_confirmed, allocation_confirmed_by_user_id, allocation_confirmed_at,
+       payment_date, amount, payment_method, reference_number, deposit_to_account_id,
+       discount_override, discount_override_note, memo, currency_code, exchange_rate, foreign_amount
      ) VALUES (
-       $1, $2, $3, $4, $5::DATE, $6::NUMERIC(19,4), $7,
-       $8, $9, $10, $11, $12, $13, $14::NUMERIC(19,6), $15::NUMERIC(19,4)
+       $1, $2, $3, $4, $5,
+       $6, $7, CASE WHEN $6 THEN NOW() ELSE NULL END,
+       $8::DATE, $9::NUMERIC(19,4), $10, $11, $12,
+       $13, $14, $15, $16, $17::NUMERIC(19,6), $18::NUMERIC(19,4)
      ) RETURNING id`,
     [
       companyId,
       paymentNumber,
       customerId,
-      resolvedBranchId,
+      payerBranchId,
+      paymentTargetBranchId,
+      crossBranchConfirmed,
+      confirmedByUserId,
       paymentDate,
       formatDecimal4(cashReceivedBase4),
       method,
@@ -2476,10 +2587,25 @@ export async function recordCustomerPayment(
   const paymentId = Number(pmtIns.rows[0].id);
 
   for (const a of allocRows) {
+    const lineIsCrossBranch = (a.branchId ?? null) !== payerBranchId || crossBranchConfirmed;
     await tx.query(
-      `INSERT INTO payment_allocations (company_id, payment_id, invoice_id, amount, from_remainder)
-       VALUES ($1, $2, $3, $4::NUMERIC(19,4), FALSE)`,
-      [companyId, paymentId, a.invoiceId, formatDecimal4(a.appliedBase4)]
+      `INSERT INTO payment_allocations (
+         company_id, payment_id, invoice_id, amount, from_remainder,
+         payer_branch_id, target_branch_id, confirmed_by_user_id, confirmed_at
+       ) VALUES (
+         $1, $2, $3, $4::NUMERIC(19,4), FALSE,
+         $5, $6, $7, CASE WHEN $8 THEN NOW() ELSE NULL END
+       )`,
+      [
+        companyId,
+        paymentId,
+        a.invoiceId,
+        formatDecimal4(a.appliedBase4),
+        payerBranchId,
+        a.branchId,
+        lineIsCrossBranch ? actor.userId : null,
+        lineIsCrossBranch,
+      ]
     );
     const nextPaid4 = a.prevPaid4 + a.appliedBase4;
     const nextBal4 = a.prevTotal4 - nextPaid4;
@@ -2601,9 +2727,16 @@ export async function recordCustomerPayment(
     newValues: {
       paymentNumber,
       customerId,
+      payerBranchId,
+      targetBranchId: paymentTargetBranchId,
+      crossBranchConfirmed,
       amount: formatDecimal4(cashReceivedBase4),
       fxDiff: formatDecimal4(fxDiff4),
-      allocations: allocRows.map(a => ({ invoiceId: a.invoiceId, amount: formatDecimal4(a.appliedBase4) })),
+      allocations: allocRows.map(a => ({
+        invoiceId: a.invoiceId,
+        targetBranchId: a.branchId,
+        amount: formatDecimal4(a.appliedBase4),
+      })),
       journalTxnId: postedJe.transaction.id,
     },
   });
@@ -2637,12 +2770,22 @@ export async function listUnappliedPayments(
     currency_code: string;
     payment_method: string;
     reference_number: string | null;
+    branch_id: number | null;
+    branch_name: string | null;
+    branch_code: string | null;
+    target_branch_id: number | null;
+    target_branch_name: string | null;
+    target_branch_code: string | null;
     unapplied: string;
   }>(
     `SELECT p.id, p.payment_number, p.payment_date::text, p.amount::text, p.currency_code,
             p.payment_method, p.reference_number,
+            p.branch_id, cb.branch_name, cb.branch_code,
+            p.target_branch_id, tcb.branch_name AS target_branch_name, tcb.branch_code AS target_branch_code,
             (p.amount - COALESCE(alloc.alloc_sum, 0))::NUMERIC(19,4)::text AS unapplied
        FROM payments p
+       LEFT JOIN customer_branches cb ON cb.company_id = p.company_id AND cb.id = p.branch_id
+       LEFT JOIN customer_branches tcb ON tcb.company_id = p.company_id AND tcb.id = p.target_branch_id
        LEFT JOIN (
          SELECT payment_id, SUM(amount) AS alloc_sum
            FROM payment_allocations
@@ -2654,16 +2797,34 @@ export async function listUnappliedPayments(
       ORDER BY p.payment_date ASC, p.id ASC`,
     [companyId, customerId]
   );
-  return res.rows.map(r => ({
-    paymentId: Number(r.id),
-    paymentNumber: r.payment_number,
-    paymentDate: r.payment_date,
-    amount: toMoneyNumber(parseDecimal4(r.amount)),
-    unapplied: toMoneyNumber(parseDecimal4(r.unapplied)),
-    currencyCode: r.currency_code,
-    paymentMethod: r.payment_method,
-    referenceNumber: r.reference_number || '',
-  }));
+  return res.rows.map(r => {
+    const branchId = r.branch_id !== null ? Number(r.branch_id) : null;
+    const targetBranchId = r.target_branch_id !== null ? Number(r.target_branch_id) : null;
+    const effectiveBranchId = targetBranchId ?? branchId;
+    const effectiveBranchName =
+      targetBranchId !== null ? (r.target_branch_name || null) : (r.branch_name || null);
+    const effectiveBranchCode =
+      targetBranchId !== null ? (r.target_branch_code || null) : (r.branch_code || null);
+    return {
+      paymentId: Number(r.id),
+      paymentNumber: r.payment_number,
+      paymentDate: r.payment_date,
+      amount: toMoneyNumber(parseDecimal4(r.amount)),
+      unapplied: toMoneyNumber(parseDecimal4(r.unapplied)),
+      currencyCode: r.currency_code,
+      paymentMethod: r.payment_method,
+      referenceNumber: r.reference_number || '',
+      branchId,
+      branchName: r.branch_name || null,
+      branchCode: r.branch_code || null,
+      targetBranchId,
+      targetBranchName: r.target_branch_name || null,
+      targetBranchCode: r.target_branch_code || null,
+      effectiveBranchId,
+      effectiveBranchName,
+      effectiveBranchCode,
+    };
+  });
 }
 
 /**
@@ -2676,16 +2837,18 @@ export async function applyUnappliedPaymentToInvoice(
   companyId: number,
   actor: ActorContext,
   paymentId: number,
-  input: { invoiceId: number; amount?: string | number | null }
+  input: { invoiceId: number; amount?: string | number | null; confirmCrossBranchAllocation?: boolean }
 ) {
   const paymentRes = await tx.query<{
     id: number;
     payment_number: string;
     customer_id: number;
+    branch_id: number | null;
+    target_branch_id: number | null;
     amount: string;
     is_voided: boolean;
   }>(
-    `SELECT id, payment_number, customer_id, amount::text, is_voided
+    `SELECT id, payment_number, customer_id, branch_id, target_branch_id, amount::text, is_voided
        FROM payments WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, paymentId]
   );
@@ -2715,6 +2878,7 @@ export async function applyUnappliedPaymentToInvoice(
     id: number;
     invoice_number: string;
     customer_id: number;
+    branch_id: number | null;
     status: string;
     is_sales_receipt: boolean;
     total: string;
@@ -2724,7 +2888,7 @@ export async function applyUnappliedPaymentToInvoice(
     exchange_rate: string;
     foreign_balance_due: string;
   }>(
-    `SELECT id, invoice_number, customer_id, status, is_sales_receipt, total::text,
+    `SELECT id, invoice_number, customer_id, branch_id, status, is_sales_receipt, total::text,
             amount_paid::text, balance_due::text, currency_code, exchange_rate::text,
             foreign_balance_due::text
        FROM invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
@@ -2739,6 +2903,21 @@ export async function applyUnappliedPaymentToInvoice(
   }
   if (invoice.status === 'voided' || invoice.is_sales_receipt) {
     throw new AccountingError(409, 'Invoice cannot receive an allocation', 'INVOICE_NOT_ALLOCATABLE');
+  }
+
+  const originalPayerBranchId = payment.branch_id !== null ? Number(payment.branch_id) : null;
+  const effectiveSourceBranchId =
+    payment.target_branch_id !== null ? Number(payment.target_branch_id) : originalPayerBranchId;
+  const invoiceBranchId = invoice.branch_id !== null ? Number(invoice.branch_id) : null;
+  const isCrossBranch =
+    effectiveSourceBranchId !== invoiceBranchId || originalPayerBranchId !== invoiceBranchId;
+
+  if (effectiveSourceBranchId !== invoiceBranchId && !input.confirmCrossBranchAllocation) {
+    throw new AccountingError(
+      409,
+      'Unapplied payment belongs to a different billing account than the target invoice. Please confirm cross-branch allocation.',
+      'CROSS_BRANCH_CONFIRMATION_REQUIRED'
+    );
   }
 
   const balanceDue4 = parseDecimal4(invoice.balance_due);
@@ -2763,23 +2942,48 @@ export async function applyUnappliedPaymentToInvoice(
       ? requested4
       : divRoundBigInt(requested4 * 1000000n, invRate6 > 0n ? invRate6 : 1000000n);
 
-  // Route-level idempotency: a retried allocation of the same payment to the same
-  // invoice for the same amount must not be applied twice.
-  const idemKey = `apply-pmt-${paymentId}-inv-${invoiceId}-amt-${formatDecimal4(requested4)}`;
+  const idemKey = `apply-pmt-${paymentId}-inv-${invoiceId}-amt-${formatDecimal4(requested4)}-cb-${Boolean(input.confirmCrossBranchAllocation)}`;
   const idem = await checkRouteIdempotency<any>(tx, companyId, 'payment_apply', idemKey, {
     paymentId,
     invoiceId,
     amount: formatDecimal4(requested4),
+    confirmCrossBranchAllocation: Boolean(input.confirmCrossBranchAllocation),
   });
   if (idem.hit) {
     return idem.response;
   }
 
+  const confirmedByUserId = isCrossBranch || input.confirmCrossBranchAllocation ? actor.userId : null;
   await tx.query(
-    `INSERT INTO payment_allocations (company_id, payment_id, invoice_id, amount, from_remainder)
-     VALUES ($1, $2, $3, $4::NUMERIC(19,4), TRUE)`,
-    [companyId, paymentId, invoiceId, formatDecimal4(requested4)]
+    `INSERT INTO payment_allocations (
+       company_id, payment_id, invoice_id, amount, from_remainder,
+       payer_branch_id, target_branch_id, confirmed_by_user_id, confirmed_at
+     ) VALUES (
+       $1, $2, $3, $4::NUMERIC(19,4), TRUE,
+       $5, $6, $7, CASE WHEN $8 THEN NOW() ELSE NULL END
+     )`,
+    [
+      companyId,
+      paymentId,
+      invoiceId,
+      formatDecimal4(requested4),
+      originalPayerBranchId,
+      invoiceBranchId,
+      confirmedByUserId,
+      Boolean(confirmedByUserId),
+    ]
   );
+
+  if (isCrossBranch && input.confirmCrossBranchAllocation) {
+    await tx.query(
+      `UPDATE payments
+          SET cross_branch_confirmed = TRUE,
+              allocation_confirmed_by_user_id = COALESCE(allocation_confirmed_by_user_id, $3),
+              allocation_confirmed_at = COALESCE(allocation_confirmed_at, NOW())
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, paymentId, actor.userId]
+    );
+  }
 
   const nextPaid4 = parseDecimal4(invoice.amount_paid) + requested4;
   const nextBalance4 = balanceDue4 - requested4;
@@ -2817,6 +3021,10 @@ export async function applyUnappliedPaymentToInvoice(
       paymentNumber: payment.payment_number,
       invoiceId,
       invoiceNumber: invoice.invoice_number,
+      payerBranchId: originalPayerBranchId,
+      targetBranchId: invoiceBranchId,
+      isCrossBranch,
+      confirmedByUserId,
       amount: formatDecimal4(requested4),
       remainingUnapplied: formatDecimal4(unapplied4 - requested4),
     },
@@ -2827,6 +3035,10 @@ export async function applyUnappliedPaymentToInvoice(
     paymentNumber: payment.payment_number,
     invoiceId,
     invoiceNumber: invoice.invoice_number,
+    payerBranchId: originalPayerBranchId,
+    targetBranchId: invoiceBranchId,
+    isCrossBranch,
+    confirmedByUsername: confirmedByUserId ? actor.username : null,
     amount: toMoneyNumber(requested4),
     invoiceBalanceDue: toMoneyNumber(nextBalance4),
     remainingUnapplied: toMoneyNumber(unapplied4 - requested4),
@@ -2936,11 +3148,13 @@ export async function voidCustomerPayment(
 export async function listCreditMemos(tx: Transaction, companyId: number, customerId?: number) {
   const res = await tx.query<any>(
     `SELECT cm.id, cm.credit_number, cm.customer_id, c.company_name AS customer_name,
+            cm.branch_id, cb.branch_name, cb.branch_code,
             cm.credit_date::text, cm.status, cm.subtotal::text, cm.tax_rate::text,
             cm.tax_amount::text, cm.total::text, cm.remaining_credit::text,
             cm.journal_txn_id, cm.memo
        FROM credit_memos cm
        JOIN customers c ON c.company_id = cm.company_id AND c.id = cm.customer_id
+       LEFT JOIN customer_branches cb ON cb.company_id = cm.company_id AND cb.id = cm.branch_id
       WHERE cm.company_id = $1 ${customerId ? 'AND cm.customer_id = $2' : ''}
       ORDER BY cm.credit_date DESC, cm.id DESC`,
     customerId ? [companyId, customerId] : [companyId]
@@ -2950,6 +3164,9 @@ export async function listCreditMemos(tx: Transaction, companyId: number, custom
     creditNumber: r.credit_number,
     customerId: Number(r.customer_id),
     customerName: r.customer_name,
+    branchId: r.branch_id !== null ? Number(r.branch_id) : null,
+    branchName: r.branch_name || null,
+    branchCode: r.branch_code || null,
     creditDate: r.credit_date,
     status: r.status,
     subtotal: toMoneyNumber(parseDecimal4(r.subtotal)),
@@ -4392,8 +4609,20 @@ export async function getCustomerAgingBuckets(
   tx: Transaction,
   companyId: number,
   customerId: number,
-  asOfDate: string
+  asOfDate: string,
+  opts: { scope?: 'all' | 'head_office' | 'branch'; branchId?: number | null } = {}
 ) {
+  const scope = opts.scope ?? 'all';
+  const branchId = opts.branchId ?? null;
+  const invBranchClause =
+    scope === 'all'
+      ? ''
+      : scope === 'head_office' || branchId == null
+        ? 'AND branch_id IS NULL'
+        : 'AND branch_id = $4';
+  const invParams: any[] =
+    scope === 'branch' && branchId != null ? [companyId, customerId, asOfDate, branchId] : [companyId, customerId, asOfDate];
+
   const invRes = await tx.query<{
     id: number;
     invoice_number: string;
@@ -4406,19 +4635,28 @@ export async function getCustomerAgingBuckets(
       WHERE company_id = $1 AND customer_id = $2
         AND is_sales_receipt = FALSE AND status <> 'voided'
         AND balance_due > 0 AND invoice_date <= $3::DATE
+        ${invBranchClause}
       ORDER BY due_date ASC, id ASC`,
-    [companyId, customerId, asOfDate]
+    invParams
   );
+
+  const pmtBranchClause =
+    scope === 'all'
+      ? ''
+      : scope === 'head_office' || branchId == null
+        ? 'AND COALESCE(p.target_branch_id, p.branch_id) IS NULL'
+        : 'AND COALESCE(p.target_branch_id, p.branch_id) = $4';
   const unappliedRes = await tx.query<{ unapplied: string }>(
-    `SELECT COALESCE(SUM(p.amount - COALESCE(alloc.alloc_sum, 0)), 0)::NUMERIC(19,4)::text AS unapplied
+    `SELECT COALESCE(SUM(GREATEST(p.amount - COALESCE(alloc.alloc_sum, 0), 0)), 0)::NUMERIC(19,4)::text AS unapplied
        FROM payments p
        LEFT JOIN (
          SELECT payment_id, SUM(amount) AS alloc_sum
            FROM payment_allocations WHERE company_id = $1 GROUP BY payment_id
        ) alloc ON alloc.payment_id = p.id
       WHERE p.company_id = $1 AND p.customer_id = $2 AND p.is_voided = FALSE
-        AND p.payment_date <= $3::DATE`,
-    [companyId, customerId, asOfDate]
+        AND p.payment_date <= $3::DATE
+        ${pmtBranchClause}`,
+    invParams
   );
   const unapplied4 = parseDecimal4(unappliedRes.rows[0]?.unapplied ?? 0);
   const rows: AgingInvoiceRow[] = invRes.rows.map(r => ({
@@ -4536,6 +4774,429 @@ export async function getArAgingReport(tx: Transaction, companyId: number, asOfD
   };
 }
 
+interface StatementBranchMeta {
+  id: number;
+  branchName: string;
+  branchCode: string | null;
+  address: string | null;
+  phone: string | null;
+  isBillingDefault: boolean;
+  isActive: boolean;
+}
+
+function formatAgingPayload(aging: Awaited<ReturnType<typeof getCustomerAgingBuckets>>) {
+  return {
+    current: toMoneyNumber(aging.buckets.current4),
+    days1To30: toMoneyNumber(aging.buckets.d1_30_4),
+    days31To60: toMoneyNumber(aging.buckets.d31_60_4),
+    days61To90: toMoneyNumber(aging.buckets.d61_90_4),
+    daysOver90: toMoneyNumber(aging.buckets.d90plus4),
+    total: toMoneyNumber(aging.total4),
+    unappliedCredit: toMoneyNumber(aging.unapplied4),
+    unappliedApplied: toMoneyNumber(aging.appliedCredit4),
+    remainingUnappliedCredit: toMoneyNumber(aging.remainingCredit4),
+    invoices: aging.lines,
+  };
+}
+
+async function computeSingleBillingAccountStatement(
+  tx: Transaction,
+  companyId: number,
+  customerId: number,
+  customerName: string,
+  hasBranches: boolean,
+  branchMap: Map<number, StatementBranchMeta>,
+  targetBranchId: number | null,
+  periodStart: string,
+  periodEnd: string
+) {
+  const targetBranch = targetBranchId != null ? branchMap.get(targetBranchId) ?? null : null;
+  const accountKey = targetBranch ? `branch:${targetBranch.id}` : 'head_office';
+  const accountLabel = targetBranch
+    ? targetBranch.branchName
+    : hasBranches
+      ? 'Head Office'
+      : customerName;
+  const branchCode = targetBranch?.branchCode || '';
+
+  const branchClauseInv = targetBranchId == null ? 'AND branch_id IS NULL' : 'AND branch_id = $4';
+  const branchClausePmtAlloc =
+    targetBranchId == null
+      ? 'AND COALESCE(pa.target_branch_id, inv.branch_id) IS NULL'
+      : 'AND COALESCE(pa.target_branch_id, inv.branch_id) = $4';
+  const branchClausePmtUnapplied =
+    targetBranchId == null
+      ? 'AND COALESCE(p.target_branch_id, p.branch_id) IS NULL'
+      : 'AND COALESCE(p.target_branch_id, p.branch_id) = $4';
+  const priorParams: any[] =
+    targetBranchId == null ? [companyId, customerId, periodStart] : [companyId, customerId, periodStart, targetBranchId];
+
+  const [priorInv, priorCm, priorAllocPmt, priorUnappliedPmt] = await Promise.all([
+    tx.query<{ s: string }>(
+      `SELECT COALESCE(SUM(total), 0)::NUMERIC(19,4)::text AS s FROM invoices
+        WHERE company_id = $1 AND customer_id = $2
+          AND is_sales_receipt = FALSE AND status <> 'voided'
+          AND invoice_date < $3::DATE ${branchClauseInv}`,
+      priorParams
+    ),
+    tx.query<{ s: string }>(
+      `SELECT COALESCE(SUM(total), 0)::NUMERIC(19,4)::text AS s FROM credit_memos
+        WHERE company_id = $1 AND customer_id = $2
+          AND status <> 'voided'
+          AND credit_date < $3::DATE ${branchClauseInv}`,
+      priorParams
+    ),
+    tx.query<{ s: string }>(
+      `SELECT COALESCE(SUM(pa.amount), 0)::NUMERIC(19,4)::text AS s
+         FROM payment_allocations pa
+         JOIN payments p ON p.company_id = pa.company_id AND p.id = pa.payment_id
+         JOIN invoices inv ON inv.company_id = pa.company_id AND inv.id = pa.invoice_id
+        WHERE pa.company_id = $1 AND p.customer_id = $2
+          AND p.is_voided = FALSE
+          AND p.payment_date < $3::DATE
+          ${branchClausePmtAlloc}`,
+      priorParams
+    ),
+    tx.query<{ s: string }>(
+      `SELECT COALESCE(SUM(GREATEST(p.amount - COALESCE(alloc.alloc_sum, 0), 0)), 0)::NUMERIC(19,4)::text AS s
+         FROM payments p
+         LEFT JOIN (
+           SELECT payment_id, SUM(amount) AS alloc_sum
+             FROM payment_allocations WHERE company_id = $1 GROUP BY payment_id
+         ) alloc ON alloc.payment_id = p.id
+        WHERE p.company_id = $1 AND p.customer_id = $2
+          AND p.is_voided = FALSE
+          AND p.payment_date < $3::DATE
+          ${branchClausePmtUnapplied}`,
+      priorParams
+    ),
+  ]);
+
+  const openingBal4 =
+    parseDecimal4(priorInv.rows[0].s) -
+    parseDecimal4(priorCm.rows[0].s) -
+    parseDecimal4(priorAllocPmt.rows[0].s) -
+    parseDecimal4(priorUnappliedPmt.rows[0].s);
+
+  const periodInvParams: any[] =
+    targetBranchId == null
+      ? [companyId, customerId, periodStart, periodEnd]
+      : [companyId, customerId, periodStart, periodEnd, targetBranchId];
+  const periodBranchClause = targetBranchId == null ? 'AND branch_id IS NULL' : 'AND branch_id = $5';
+
+  const [invRes, cmRes, pmtRes] = await Promise.all([
+    tx.query<{
+      id: number;
+      invoice_date: string;
+      invoice_number: string;
+      notes: string | null;
+      total: string;
+    }>(
+      `SELECT id, invoice_date::text, invoice_number, notes, total::text
+         FROM invoices
+        WHERE company_id = $1 AND customer_id = $2
+          AND is_sales_receipt = FALSE AND status <> 'voided'
+          AND invoice_date BETWEEN $3::DATE AND $4::DATE
+          ${periodBranchClause}
+        ORDER BY invoice_date ASC, id ASC`,
+      periodInvParams
+    ),
+    tx.query<{
+      id: number;
+      credit_date: string;
+      credit_number: string;
+      memo: string | null;
+      total: string;
+    }>(
+      `SELECT id, credit_date::text, credit_number, memo, total::text
+         FROM credit_memos
+        WHERE company_id = $1 AND customer_id = $2
+          AND status <> 'voided'
+          AND credit_date BETWEEN $3::DATE AND $4::DATE
+          ${periodBranchClause}
+        ORDER BY credit_date ASC, id ASC`,
+      periodInvParams
+    ),
+    tx.query<{
+      id: number;
+      payment_date: string;
+      payment_number: string;
+      payment_method: string;
+      reference_number: string | null;
+      memo: string | null;
+      amount: string;
+      branch_id: number | null;
+      target_branch_id: number | null;
+      cross_branch_confirmed: boolean;
+      alloc_confirmed_username: string | null;
+      allocation_confirmed_at: string | null;
+    }>(
+      `SELECT p.id, p.payment_date::text, p.payment_number, p.payment_method,
+              p.reference_number, p.memo, p.amount::text,
+              p.branch_id, p.target_branch_id, p.cross_branch_confirmed,
+              u.username AS alloc_confirmed_username, p.allocation_confirmed_at::text
+         FROM payments p
+         LEFT JOIN users u ON u.id = p.allocation_confirmed_by_user_id
+        WHERE p.company_id = $1 AND p.customer_id = $2
+          AND p.is_voided = FALSE
+          AND p.payment_date BETWEEN $3::DATE AND $4::DATE
+        ORDER BY p.payment_date ASC, p.id ASC`,
+      [companyId, customerId, periodStart, periodEnd]
+    ),
+  ]);
+
+  const pmtIds = pmtRes.rows.map(p => Number(p.id));
+  const allocByPayment = new Map<
+    number,
+    Array<{
+      targetBranchId: number | null;
+      payerBranchId: number | null;
+      amount4: bigint;
+      invoiceNumber: string;
+      confirmedByUsername: string | null;
+      confirmedAt: string | null;
+    }>
+  >();
+  if (pmtIds.length > 0) {
+    const aRes = await tx.query<{
+      payment_id: number;
+      amount: string;
+      invoice_number: string;
+      invoice_branch_id: number | null;
+      payer_branch_id: number | null;
+      target_branch_id: number | null;
+      confirmed_by_username: string | null;
+      confirmed_at: string | null;
+    }>(
+      `SELECT pa.payment_id, pa.amount::text, inv.invoice_number,
+              inv.branch_id AS invoice_branch_id, pa.payer_branch_id,
+              COALESCE(pa.target_branch_id, inv.branch_id) AS target_branch_id,
+              cu.username AS confirmed_by_username, pa.confirmed_at::text
+         FROM payment_allocations pa
+         JOIN invoices inv ON inv.company_id = pa.company_id AND inv.id = pa.invoice_id
+         LEFT JOIN users cu ON cu.id = pa.confirmed_by_user_id
+        WHERE pa.company_id = $1 AND pa.payment_id = ANY($2::BIGINT[])
+        ORDER BY pa.id ASC`,
+      [companyId, pmtIds]
+    );
+    for (const a of aRes.rows) {
+      const pid = Number(a.payment_id);
+      const arr = allocByPayment.get(pid) ?? [];
+      arr.push({
+        targetBranchId: a.target_branch_id !== null ? Number(a.target_branch_id) : null,
+        payerBranchId: a.payer_branch_id !== null ? Number(a.payer_branch_id) : null,
+        amount4: parseDecimal4(a.amount),
+        invoiceNumber: a.invoice_number,
+        confirmedByUsername: a.confirmed_by_username || null,
+        confirmedAt: a.confirmed_at || null,
+      });
+      allocByPayment.set(pid, arr);
+    }
+  }
+
+  interface RawStatementEntry {
+    recordId: number;
+    recordType: 'Invoice' | 'Payment' | 'Credit Memo';
+    date: string;
+    number: string;
+    reference: string;
+    description: string;
+    signedAmount4: bigint;
+    accountKey: string;
+    accountLabel: string;
+    branchId: number | null;
+    branchName: string;
+    branchCode: string;
+    payerBranchId?: number | null;
+    payerBranchLabel?: string | null;
+    targetBranchId?: number | null;
+    targetBranchLabel?: string | null;
+    isCrossBranch?: boolean;
+    confirmedByUsername?: string | null;
+    confirmedAt?: string | null;
+  }
+
+  const rawEntries: RawStatementEntry[] = [];
+
+  for (const inv of invRes.rows) {
+    rawEntries.push({
+      recordId: Number(inv.id),
+      recordType: 'Invoice',
+      date: inv.invoice_date,
+      number: inv.invoice_number,
+      reference: inv.invoice_number,
+      description: inv.notes?.trim() || 'Invoice',
+      signedAmount4: parseDecimal4(inv.total),
+      accountKey,
+      accountLabel,
+      branchId: targetBranchId,
+      branchName: targetBranch?.branchName || (hasBranches ? 'Head Office' : customerName),
+      branchCode,
+    });
+  }
+
+  for (const cm of cmRes.rows) {
+    rawEntries.push({
+      recordId: Number(cm.id),
+      recordType: 'Credit Memo',
+      date: cm.credit_date,
+      number: cm.credit_number,
+      reference: cm.credit_number,
+      description: cm.memo?.trim() || 'Credit Memo',
+      signedAmount4: -parseDecimal4(cm.total),
+      accountKey,
+      accountLabel,
+      branchId: targetBranchId,
+      branchName: targetBranch?.branchName || (hasBranches ? 'Head Office' : customerName),
+      branchCode,
+    });
+  }
+
+  for (const p of pmtRes.rows) {
+    const pid = Number(p.id);
+    const totalPmt4 = parseDecimal4(p.amount);
+    const allocs = allocByPayment.get(pid) ?? [];
+    const totalAllocated4 = allocs.reduce((acc, a) => acc + a.amount4, 0n);
+    const unapplied4 = totalPmt4 > totalAllocated4 ? totalPmt4 - totalAllocated4 : 0n;
+
+    const matchingAllocs = allocs.filter(a => (a.targetBranchId ?? null) === targetBranchId);
+    const allocToTarget4 = matchingAllocs.reduce((acc, a) => acc + a.amount4, 0n);
+    const pmtUnappliedOwner = p.target_branch_id !== null ? Number(p.target_branch_id) : (p.branch_id !== null ? Number(p.branch_id) : null);
+    const unappliedToTarget4 = unapplied4 > 0n && pmtUnappliedOwner === targetBranchId ? unapplied4 : 0n;
+    const creditToTarget4 = allocToTarget4 + unappliedToTarget4;
+
+    if (creditToTarget4 <= 0n) continue;
+
+    const payerBranchId = p.branch_id !== null ? Number(p.branch_id) : null;
+    const payerLabel =
+      payerBranchId != null
+        ? (branchMap.get(payerBranchId)?.branchName || `Branch #${payerBranchId}`)
+        : hasBranches
+          ? 'Head Office'
+          : customerName;
+    const targetLabel =
+      targetBranchId != null
+        ? (branchMap.get(targetBranchId)?.branchName || `Branch #${targetBranchId}`)
+        : hasBranches
+          ? 'Head Office'
+          : customerName;
+    const isCrossBranch = payerBranchId !== targetBranchId;
+    const invNumbers = matchingAllocs.map(a => a.invoiceNumber);
+    const confirmedBy =
+      matchingAllocs.find(a => a.confirmedByUsername)?.confirmedByUsername ||
+      p.alloc_confirmed_username ||
+      null;
+    const confirmedAt =
+      matchingAllocs.find(a => a.confirmedAt)?.confirmedAt ||
+      p.allocation_confirmed_at ||
+      null;
+
+    const baseMemo = (p.memo?.trim() || p.payment_method || 'Payment').trim();
+    const invSuffix = invNumbers.length > 0 ? ` (${invNumbers.join(', ')})` : '';
+    const unappliedSuffix =
+      unappliedToTarget4 > 0n && allocToTarget4 === 0n && totalPmt4 > unappliedToTarget4
+        ? ' (Unapplied Remainder)'
+        : '';
+    const description = isCrossBranch
+      ? `Paid by ${payerLabel} · Settling ${targetLabel}${invSuffix}${unappliedSuffix}${p.memo?.trim() ? ` — ${p.memo.trim()}` : ''}`
+      : `${baseMemo}${invSuffix}${unappliedSuffix}`;
+
+    rawEntries.push({
+      recordId: pid,
+      recordType: 'Payment',
+      date: p.payment_date,
+      number: p.payment_number,
+      reference: p.reference_number?.trim() ? `${p.payment_number} · ${p.reference_number.trim()}` : p.payment_number,
+      description,
+      signedAmount4: -creditToTarget4,
+      accountKey,
+      accountLabel,
+      branchId: targetBranchId,
+      branchName: targetBranch?.branchName || (hasBranches ? 'Head Office' : customerName),
+      branchCode,
+      payerBranchId,
+      payerBranchLabel: payerLabel,
+      targetBranchId,
+      targetBranchLabel: targetLabel,
+      isCrossBranch,
+      confirmedByUsername: confirmedBy,
+      confirmedAt,
+    });
+  }
+
+  rawEntries.sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    if (a.number !== b.number) return a.number < b.number ? -1 : 1;
+    return a.recordId - b.recordId;
+  });
+
+  let running4 = openingBal4;
+  let totalInvoiced4 = 0n;
+  let totalPaid4 = 0n;
+  let totalCredits4 = 0n;
+
+  const lines = rawEntries.map(e => {
+    running4 += e.signedAmount4;
+    if (e.recordType === 'Invoice') totalInvoiced4 += e.signedAmount4;
+    else if (e.recordType === 'Payment') totalPaid4 += -e.signedAmount4;
+    else if (e.recordType === 'Credit Memo') totalCredits4 += -e.signedAmount4;
+
+    return {
+      recordId: e.recordId,
+      recordType: e.recordType,
+      date: e.date,
+      type: e.recordType,
+      number: e.number,
+      reference: e.reference,
+      description: e.description,
+      charge: e.signedAmount4 > 0n ? toMoneyNumber(e.signedAmount4) : 0,
+      debit: e.signedAmount4 > 0n ? toMoneyNumber(e.signedAmount4) : 0,
+      credit: e.signedAmount4 < 0n ? toMoneyNumber(-e.signedAmount4) : 0,
+      runningBalance: toMoneyNumber(running4),
+      accountKey: e.accountKey,
+      accountLabel: e.accountLabel,
+      branchId: e.branchId,
+      branchName: e.branchName,
+      branchCode: e.branchCode,
+      payerBranchId: e.payerBranchId ?? null,
+      payerBranchLabel: e.payerBranchLabel ?? null,
+      targetBranchId: e.targetBranchId ?? null,
+      targetBranchLabel: e.targetBranchLabel ?? null,
+      isCrossBranch: Boolean(e.isCrossBranch),
+      confirmedByUsername: e.confirmedByUsername ?? null,
+      confirmedAt: e.confirmedAt ?? null,
+    };
+  });
+
+  const agingRaw = await getCustomerAgingBuckets(tx, companyId, customerId, periodEnd, {
+    scope: targetBranchId == null ? 'head_office' : 'branch',
+    branchId: targetBranchId,
+  });
+
+  return {
+    accountKey,
+    accountLabel,
+    accountType: targetBranch ? ('branch' as const) : ('head_office' as const),
+    branchId: targetBranchId,
+    branchName: targetBranch?.branchName || (hasBranches ? 'Head Office' : customerName),
+    branchCode,
+    branchAddress: targetBranch?.address || '',
+    branchPhone: targetBranch?.phone || '',
+    openingBal4,
+    closingBal4: running4,
+    totalInvoiced4,
+    totalPaid4,
+    totalCredits4,
+    openingBalance: toMoneyNumber(openingBal4),
+    closingBalance: toMoneyNumber(running4),
+    totalInvoiced: toMoneyNumber(totalInvoiced4),
+    totalPaid: toMoneyNumber(totalPaid4),
+    totalCredits: toMoneyNumber(totalCredits4),
+    lines,
+    aging: formatAgingPayload(agingRaw),
+  };
+}
+
 export async function generateCustomerStatement(
   tx: Transaction,
   companyId: number,
@@ -4545,6 +5206,9 @@ export async function generateCustomerStatement(
     periodStart?: string;
     periodEnd?: string;
     saveSnapshot?: boolean;
+    statementType?: 'individual' | 'consolidated' | string | null;
+    scope?: 'individual' | 'head_office' | 'branch' | 'consolidated' | string | null;
+    branchId?: number | null;
   }
 ) {
   const customerId = Number(input.customerId);
@@ -4553,12 +5217,13 @@ export async function generateCustomerStatement(
     company_name: string;
     customer_code: string | null;
     email: string | null;
+    phone: string | null;
     balance: string;
     currency_code: string;
     billing_address: string | null;
     tax_registration_number: string | null;
   }>(
-    `SELECT id, company_name, customer_code, email, balance::text, currency_code,
+    `SELECT id, company_name, customer_code, email, phone, balance::text, currency_code,
             billing_address, tax_registration_number
        FROM customers WHERE company_id = $1 AND id = $2 LIMIT 1`,
     [companyId, customerId]
@@ -4572,133 +5237,235 @@ export async function generateCustomerStatement(
     throw new AccountingError(400, 'periodStart must be on or before periodEnd', 'INVALID_STATEMENT_PERIOD');
   }
 
-  // Opening balance prior to periodStart
-  const priorInv = await tx.query<{ s: string }>(
-    `SELECT COALESCE(SUM(total), 0)::NUMERIC(19,4)::text AS s FROM invoices
-      WHERE company_id = $1 AND customer_id = $2 AND is_sales_receipt = FALSE AND status <> 'voided' AND invoice_date < $3::DATE`,
-    [companyId, customerId, periodStart]
-  );
-  const priorPmt = await tx.query<{ s: string }>(
-    `SELECT COALESCE(SUM(amount), 0)::NUMERIC(19,4)::text AS s FROM payments
-      WHERE company_id = $1 AND customer_id = $2 AND is_voided = FALSE AND payment_date < $3::DATE`,
-    [companyId, customerId, periodStart]
-  );
-  const priorCm = await tx.query<{ s: string }>(
-    `SELECT COALESCE(SUM(total), 0)::NUMERIC(19,4)::text AS s FROM credit_memos
-      WHERE company_id = $1 AND customer_id = $2 AND status <> 'voided' AND credit_date < $3::DATE`,
-    [companyId, customerId, periodStart]
-  );
-
-  const openingBal4 =
-    parseDecimal4(priorInv.rows[0].s) - parseDecimal4(priorPmt.rows[0].s) - parseDecimal4(priorCm.rows[0].s);
-
-  const periodActivity = await tx.query<{
-    record_id: string;
-    doc_date: string;
-    doc_type: string;
-    doc_number: string;
-    description: string;
-    amount: string;
+  const branchRes = await tx.query<{
+    id: number;
+    branch_name: string;
+    branch_code: string | null;
+    address: string | null;
+    phone: string | null;
+    is_billing_default: boolean;
+    is_active: boolean;
   }>(
-    `SELECT id::text AS record_id, invoice_date::text AS doc_date, 'Invoice' AS doc_type, invoice_number AS doc_number,
-            COALESCE(notes, 'Invoice') AS description, total::text AS amount
-       FROM invoices
-      WHERE company_id = $1 AND customer_id = $2 AND is_sales_receipt = FALSE AND status <> 'voided'
-        AND invoice_date BETWEEN $3::DATE AND $4::DATE
-     UNION ALL
-     SELECT id::text AS record_id, payment_date::text AS doc_date, 'Payment' AS doc_type, payment_number AS doc_number,
-            COALESCE(memo, payment_method) AS description, (-amount)::text AS amount
-       FROM payments
-      WHERE company_id = $1 AND customer_id = $2 AND is_voided = FALSE
-        AND payment_date BETWEEN $3::DATE AND $4::DATE
-     UNION ALL
-     SELECT id::text AS record_id, credit_date::text AS doc_date, 'Credit Memo' AS doc_type, credit_number AS doc_number,
-            COALESCE(memo, 'Credit Memo') AS description, (-total)::text AS amount
-       FROM credit_memos
-      WHERE company_id = $1 AND customer_id = $2 AND status <> 'voided'
-        AND credit_date BETWEEN $3::DATE AND $4::DATE
-     ORDER BY doc_date ASC, doc_number ASC`,
-    [companyId, customerId, periodStart, periodEnd]
+    `SELECT id, branch_name, branch_code, address, phone, is_billing_default, is_active
+       FROM customer_branches
+      WHERE company_id = $1 AND customer_id = $2
+      ORDER BY is_billing_default DESC, LOWER(branch_name) ASC, id ASC`,
+    [companyId, customerId]
   );
+  const branches: StatementBranchMeta[] = branchRes.rows.map(b => ({
+    id: Number(b.id),
+    branchName: b.branch_name,
+    branchCode: b.branch_code || null,
+    address: b.address || null,
+    phone: b.phone || null,
+    isBillingDefault: Boolean(b.is_billing_default),
+    isActive: Boolean(b.is_active),
+  }));
+  const branchMap = new Map<number, StatementBranchMeta>();
+  for (const b of branches) branchMap.set(b.id, b);
+  const hasBranches = branches.length > 0;
 
-  let running4 = openingBal4;
-  const lines = periodActivity.rows.map(r => {
-    const amt4 = parseDecimal4(r.amount);
-    running4 += amt4;
-    return {
-      recordId: Number(r.record_id),
-      recordType: r.doc_type,
-      date: r.doc_date,
-      type: r.doc_type,
-      number: r.doc_number,
-      reference: r.doc_number,
-      description: r.description,
-      charge: amt4 > 0n ? toMoneyNumber(amt4) : 0,
-      debit: amt4 > 0n ? toMoneyNumber(amt4) : 0,
-      credit: amt4 < 0n ? toMoneyNumber(-amt4) : 0,
-      runningBalance: toMoneyNumber(running4),
+  const rawType = String(input.statementType || '').trim().toLowerCase();
+  const rawScope = String(input.scope || '').trim().toLowerCase();
+  const isConsolidated = rawType === 'consolidated' || rawScope === 'consolidated';
+
+  let statement: any;
+  let persistScope: 'individual' | 'head_office' | 'branch' | 'consolidated' = 'individual';
+  let persistBranchId: number | null = null;
+  let openingBal4 = 0n;
+  let closingBal4 = 0n;
+
+  if (isConsolidated) {
+    const accountTargets: Array<number | null> = [null, ...branches.map(b => b.id)];
+    const accountStatements = [];
+    for (const targetBranchId of accountTargets) {
+      accountStatements.push(
+        await computeSingleBillingAccountStatement(
+          tx,
+          companyId,
+          customerId,
+          cust.company_name,
+          hasBranches,
+          branchMap,
+          targetBranchId,
+          periodStart,
+          periodEnd
+        )
+      );
+    }
+
+    let consOpening4 = 0n;
+    let consClosing4 = 0n;
+    let consInvoiced4 = 0n;
+    let consPaid4 = 0n;
+    let consCredits4 = 0n;
+    const allRawLines: any[] = [];
+
+    const accountsSummary = accountStatements.map(acct => {
+      consOpening4 += acct.openingBal4;
+      consClosing4 += acct.closingBal4;
+      consInvoiced4 += acct.totalInvoiced4;
+      consPaid4 += acct.totalPaid4;
+      consCredits4 += acct.totalCredits4;
+      for (const l of acct.lines) {
+        allRawLines.push(l);
+      }
+      return {
+        accountKey: acct.accountKey,
+        accountLabel: acct.accountLabel,
+        accountType: acct.accountType,
+        branchId: acct.branchId,
+        branchName: acct.branchName,
+        branchCode: acct.branchCode,
+        openingBalance: acct.openingBalance,
+        totalInvoiced: acct.totalInvoiced,
+        totalPaid: acct.totalPaid,
+        totalCredits: acct.totalCredits,
+        closingBalance: acct.closingBalance,
+        aging: acct.aging,
+      };
+    });
+
+    allRawLines.sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      if (a.number !== b.number) return a.number < b.number ? -1 : 1;
+      return (a.branchId ?? 0) - (b.branchId ?? 0) || a.recordId - b.recordId;
+    });
+
+    let consRunning4 = consOpening4;
+    const consolidatedLines = allRawLines.map(l => {
+      const delta4 = parseDecimal4(l.debit || 0) - parseDecimal4(l.credit || 0);
+      consRunning4 += delta4;
+      return {
+        ...l,
+        runningBalance: toMoneyNumber(consRunning4),
+      };
+    });
+
+    const agingAll = await getCustomerAgingBuckets(tx, companyId, customerId, periodEnd, { scope: 'all' });
+    const headOfficeAcct = accountsSummary.find(a => a.branchId === null);
+
+    openingBal4 = consOpening4;
+    closingBal4 = consClosing4;
+    persistScope = 'consolidated';
+    persistBranchId = null;
+
+    statement = {
+      customerId,
+      customerName: cust.company_name,
+      customerCode: cust.customer_code ?? '',
+      customerEmail: cust.email || '',
+      customerPhone: cust.phone || '',
+      billingAddress: cust.billing_address || '',
+      taxRegistrationNumber: cust.tax_registration_number || '',
+      currencyCode: cust.currency_code || 'MWK',
+      periodStart,
+      periodEnd,
+      statementType: 'consolidated' as const,
+      scope: 'consolidated' as const,
+      hasBranches,
+      accountKey: 'consolidated',
+      accountLabel: 'Consolidated Institution Statement',
+      branchId: null,
+      branchName: null,
+      branchCode: '',
+      headOfficeBalance: headOfficeAcct ? headOfficeAcct.closingBalance : 0,
+      institutionBalance: toMoneyNumber(consClosing4),
+      branches,
+      accounts: accountsSummary,
+      branchSubtotals: accountsSummary,
+      openingBalance: toMoneyNumber(consOpening4),
+      closingBalance: toMoneyNumber(consClosing4),
+      totalInvoiced: toMoneyNumber(consInvoiced4),
+      totalPaid: toMoneyNumber(consPaid4),
+      totalCredits: toMoneyNumber(consCredits4),
+      lines: consolidatedLines,
+      aging: formatAgingPayload(agingAll),
     };
-  });
+  } else {
+    const hasBranchIdParam =
+      input.branchId !== undefined && input.branchId !== null && String(input.branchId).trim() !== '';
+    const targetBranchId =
+      rawScope === 'head_office'
+        ? null
+        : hasBranchIdParam
+          ? await resolveCustomerBranchId(tx, companyId, customerId, input.branchId)
+          : null;
+    if (rawScope === 'branch' && targetBranchId == null) {
+      throw new AccountingError(400, 'branchId is required for a branch statement', 'BRANCH_REQUIRED');
+    }
 
-  // Period totals (for the compliance summary strip).
-  let totalInvoiced = 0;
-  let totalPaid = 0;
-  let totalCredits = 0;
-  for (const r of periodActivity.rows) {
-    const amt = Number(r.amount);
-    if (r.doc_type === 'Invoice') totalInvoiced += amt;
-    else if (r.doc_type === 'Payment') totalPaid += -amt;
-    else if (r.doc_type === 'Credit Memo') totalCredits += -amt;
+    const acct = await computeSingleBillingAccountStatement(
+      tx,
+      companyId,
+      customerId,
+      cust.company_name,
+      hasBranches,
+      branchMap,
+      targetBranchId,
+      periodStart,
+      periodEnd
+    );
+
+    openingBal4 = acct.openingBal4;
+    closingBal4 = acct.closingBal4;
+    persistScope = hasBranches ? (targetBranchId == null ? 'head_office' : 'branch') : 'individual';
+    persistBranchId = targetBranchId;
+
+    const targetBranch = targetBranchId != null ? branchMap.get(targetBranchId) ?? null : null;
+
+    statement = {
+      customerId,
+      customerName: cust.company_name,
+      customerCode: cust.customer_code ?? '',
+      customerEmail: cust.email || '',
+      customerPhone: targetBranch?.phone || cust.phone || '',
+      billingAddress: targetBranch?.address || cust.billing_address || '',
+      taxRegistrationNumber: cust.tax_registration_number || '',
+      currencyCode: cust.currency_code || 'MWK',
+      periodStart,
+      periodEnd,
+      statementType: 'individual' as const,
+      scope: persistScope,
+      hasBranches,
+      accountKey: acct.accountKey,
+      accountLabel: acct.accountLabel,
+      branchId: targetBranchId,
+      branchName: targetBranch ? targetBranch.branchName : (hasBranches ? 'Head Office' : null),
+      branchCode: targetBranch?.branchCode || '',
+      branchAddress: targetBranch?.address || '',
+      branchPhone: targetBranch?.phone || '',
+      branches,
+      accounts: undefined,
+      branchSubtotals: undefined,
+      openingBalance: acct.openingBalance,
+      closingBalance: acct.closingBalance,
+      totalInvoiced: acct.totalInvoiced,
+      totalPaid: acct.totalPaid,
+      totalCredits: acct.totalCredits,
+      lines: acct.lines,
+      aging: acct.aging,
+    };
   }
-
-  const aging = await getCustomerAgingBuckets(tx, companyId, customerId, periodEnd);
-
-  const statement = {
-    customerId,
-    customerName: cust.company_name,
-    customerCode: cust.customer_code ?? '',
-    customerEmail: cust.email || '',
-    billingAddress: cust.billing_address || '',
-    taxRegistrationNumber: cust.tax_registration_number || '',
-    currencyCode: cust.currency_code || 'MWK',
-    periodStart,
-    periodEnd,
-    openingBalance: toMoneyNumber(openingBal4),
-    closingBalance: toMoneyNumber(running4),
-    totalInvoiced,
-    totalPaid,
-    totalCredits,
-    lines,
-    aging: {
-      current: toMoneyNumber(aging.buckets.current4),
-      days1To30: toMoneyNumber(aging.buckets.d1_30_4),
-      days31To60: toMoneyNumber(aging.buckets.d31_60_4),
-      days61To90: toMoneyNumber(aging.buckets.d61_90_4),
-      daysOver90: toMoneyNumber(aging.buckets.d90plus4),
-      total: toMoneyNumber(aging.total4),
-      unappliedCredit: toMoneyNumber(aging.unapplied4),
-      unappliedApplied: toMoneyNumber(aging.appliedCredit4),
-      remainingUnappliedCredit: toMoneyNumber(aging.remainingCredit4),
-      invoices: aging.lines,
-    },
-  };
 
   let statementId: number | null = null;
   if (input.saveSnapshot) {
     const ins = await tx.query<{ id: number }>(
       `INSERT INTO customer_statements (
-         company_id, customer_id, statement_date, period_start, period_end,
+         company_id, customer_id, statement_scope, branch_id, statement_date, period_start, period_end,
          opening_balance, closing_balance, snapshot_json
-       ) VALUES ($1, $2, $3::DATE, $4::DATE, $5::DATE, $6::NUMERIC(19,4), $7::NUMERIC(19,4), $8::JSONB)
+       ) VALUES ($1, $2, $3, $4, $5::DATE, $6::DATE, $7::DATE, $8::NUMERIC(19,4), $9::NUMERIC(19,4), $10::JSONB)
        RETURNING id`,
       [
         companyId,
         customerId,
+        persistScope,
+        persistBranchId,
         todayIsoDate(),
         periodStart,
         periodEnd,
         formatDecimal4(openingBal4),
-        formatDecimal4(running4),
+        formatDecimal4(closingBal4),
         JSON.stringify(statement),
       ]
     );
@@ -4710,7 +5477,14 @@ export async function generateCustomerStatement(
       action: 'CUSTOMER_STATEMENT_GENERATED',
       tableName: 'customer_statements',
       recordId: statementId,
-      newValues: { customerId, periodStart, periodEnd, closingBalance: formatDecimal4(running4) },
+      newValues: {
+        customerId,
+        statementScope: persistScope,
+        branchId: persistBranchId,
+        periodStart,
+        periodEnd,
+        closingBalance: formatDecimal4(closingBal4),
+      },
     });
   }
 
@@ -4725,6 +5499,10 @@ export async function listCustomerStatements(
 ) {
   const res = await tx.query<{
     id: number;
+    statement_scope: string;
+    branch_id: number | null;
+    branch_name: string | null;
+    branch_code: string | null;
     statement_date: string;
     period_start: string;
     period_end: string;
@@ -4733,16 +5511,27 @@ export async function listCustomerStatements(
     emailed_at: string | null;
     created_at: string;
   }>(
-    `SELECT id, statement_date::text, period_start::text, period_end::text,
-            opening_balance::text, closing_balance::text, emailed_at::text, created_at::text
-       FROM customer_statements
-      WHERE company_id = $1 AND customer_id = $2
-      ORDER BY statement_date DESC, id DESC
+    `SELECT cs.id, cs.statement_scope, cs.branch_id, cb.branch_name, cb.branch_code,
+            cs.statement_date::text, cs.period_start::text, cs.period_end::text,
+            cs.opening_balance::text, cs.closing_balance::text, cs.emailed_at::text, cs.created_at::text
+       FROM customer_statements cs
+       LEFT JOIN customer_branches cb ON cb.company_id = cs.company_id AND cb.id = cs.branch_id
+      WHERE cs.company_id = $1 AND cs.customer_id = $2
+      ORDER BY cs.statement_date DESC, cs.id DESC
       LIMIT $3`,
     [companyId, customerId, Math.min(Math.max(Number(limit) || 25, 1), 100)]
   );
   return res.rows.map(r => ({
     statementId: Number(r.id),
+    statementScope: r.statement_scope || 'individual',
+    branchId: r.branch_id !== null ? Number(r.branch_id) : null,
+    branchName:
+      r.statement_scope === 'consolidated'
+        ? 'Consolidated Institution'
+        : r.statement_scope === 'head_office'
+          ? 'Head Office'
+          : r.branch_name || null,
+    branchCode: r.branch_code || null,
     statementDate: r.statement_date,
     periodStart: r.period_start,
     periodEnd: r.period_end,
@@ -4766,12 +5555,18 @@ export async function sendCustomerStatement(
     periodStart?: string;
     periodEnd?: string;
     recipient?: string | null;
+    statementType?: 'individual' | 'consolidated' | string | null;
+    scope?: 'individual' | 'head_office' | 'branch' | 'consolidated' | string | null;
+    branchId?: number | null;
   }
 ) {
   const statement = await generateCustomerStatement(tx, companyId, actor, {
     customerId: input.customerId,
     periodStart: input.periodStart,
     periodEnd: input.periodEnd,
+    statementType: input.statementType,
+    scope: input.scope,
+    branchId: input.branchId,
     saveSnapshot: true,
   });
   const recipient = String(input.recipient || statement.customerEmail || '').trim();
@@ -4782,16 +5577,23 @@ export async function sendCustomerStatement(
     throw new AccountingError(400, 'Recipient email address is invalid', 'INVALID_RECIPIENT');
   }
 
-  const subject = `Statement ${statement.periodStart} to ${statement.periodEnd} — ${statement.customerName}`;
+  const scopeSuffix =
+    statement.statementType === 'consolidated'
+      ? ' [Consolidated Institution Statement]'
+      : statement.accountLabel && statement.accountLabel !== statement.customerName
+        ? ` [${statement.accountLabel}]`
+        : '';
+  const subject = `Statement ${statement.periodStart} to ${statement.periodEnd} — ${statement.customerName}${scopeSuffix}`;
   const body = [
     `Customer: ${statement.customerName} (${statement.customerCode})`,
+    ...(statement.accountLabel ? [`Billing Scope: ${statement.accountLabel}`] : []),
     `Statement period: ${statement.periodStart} to ${statement.periodEnd}`,
     `Opening balance: ${statement.openingBalance.toFixed(2)} ${statement.currencyCode}`,
     `Closing balance: ${statement.closingBalance.toFixed(2)} ${statement.currencyCode}`,
     '',
     ...statement.lines.map(
-      l =>
-        `${l.date}  ${l.type} ${l.number}  charge ${l.charge.toFixed(2)}  credit ${l.credit.toFixed(2)}  balance ${l.runningBalance.toFixed(2)}`
+      (l: any) =>
+        `${l.date}  ${statement.statementType === 'consolidated' && l.accountLabel ? `[${l.accountLabel}] ` : ''}${l.type} ${l.number}  charge ${l.charge.toFixed(2)}  credit ${l.credit.toFixed(2)}  balance ${l.runningBalance.toFixed(2)}`
     ),
   ].join('\n');
 
@@ -4812,7 +5614,15 @@ export async function sendCustomerStatement(
     action: 'CUSTOMER_STATEMENT_SENT',
     tableName: 'customer_statements',
     recordId: statement.statementId ?? input.customerId,
-    newValues: { recipient, emailLogId: Number(emailIns.rows[0].id), periodStart: statement.periodStart, periodEnd: statement.periodEnd },
+    newValues: {
+      recipient,
+      emailLogId: Number(emailIns.rows[0].id),
+      statementType: statement.statementType,
+      scope: statement.scope,
+      branchId: statement.branchId,
+      periodStart: statement.periodStart,
+      periodEnd: statement.periodEnd,
+    },
   });
 
   return {
@@ -4820,6 +5630,9 @@ export async function sendCustomerStatement(
     emailLogId: Number(emailIns.rows[0].id),
     recipient,
     subject,
+    statementType: statement.statementType,
+    scope: statement.scope,
+    branchId: statement.branchId,
     periodStart: statement.periodStart,
     periodEnd: statement.periodEnd,
     closingBalance: statement.closingBalance,

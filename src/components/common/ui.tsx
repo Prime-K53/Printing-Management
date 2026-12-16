@@ -8,6 +8,8 @@ import {
   Inbox,
   Info,
   Loader2,
+  Mail,
+  Phone,
   Plus,
   RefreshCw,
   Search,
@@ -1808,3 +1810,329 @@ export function ResponsiveDataView<T>({
     </div>
   );
 }
+
+/* ---------------------------------------------------------------------------
+   Compact 3-Line Transaction Card (Tablet & Small Devices < 1200px)
+   --------------------------------------------------------------------------- */
+
+const COMPACT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+export function formatCompactTxnDate(raw?: string | null): string {
+  if (!raw) return '—';
+  const match = String(raw).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) {
+    const monthIdx = Number(match[2]) - 1;
+    const day = Number(match[3]);
+    if (monthIdx >= 0 && monthIdx < 12 && day >= 1 && day <= 31) {
+      return `${day} ${COMPACT_MONTHS[monthIdx]}`;
+    }
+  }
+  return String(raw);
+}
+
+export type CompactStatusTone = 'open' | 'paid' | 'partial' | 'danger' | 'info' | 'neutral';
+
+const COMPACT_STATUS_PILL_CLASSES: Record<CompactStatusTone, string> = {
+  open: 'bg-[#fdf3e1] text-[#8b5d0e] dark:bg-amber-500/15 dark:text-amber-300',
+  paid: 'bg-[#e3f3ea] text-[#18603c] dark:bg-emerald-500/15 dark:text-emerald-300',
+  partial: 'bg-purple-100 text-purple-800 dark:bg-purple-500/15 dark:text-purple-300',
+  danger: 'bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300',
+  info: 'bg-teal-100 text-teal-800 dark:bg-teal-500/15 dark:text-teal-300',
+  neutral: 'bg-slate-100 text-slate-700 dark:bg-white/10 dark:text-slate-300',
+};
+
+export const CompactStatusPill: React.FC<{
+  tone?: CompactStatusTone;
+  children: React.ReactNode;
+  className?: string;
+}> = ({ tone = 'neutral', children, className = '' }) => (
+  <span
+    className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-[11.5px] font-medium leading-4 ${COMPACT_STATUS_PILL_CLASSES[tone]} ${className}`}
+  >
+    {children}
+  </span>
+);
+
+export type CompactAmountTone = 'open' | 'paid' | 'positive' | 'danger' | 'neutral';
+
+const COMPACT_AMOUNT_CLASSES: Record<CompactAmountTone, string> = {
+  open: 'text-[#7a5910] dark:text-amber-300',
+  paid: 'text-slate-600 dark:text-slate-400',
+  positive: 'text-[#186b43] dark:text-emerald-400',
+  danger: 'text-rose-700 dark:text-rose-400',
+  neutral: 'text-slate-900 dark:text-white',
+};
+
+export interface CompactTransactionCardProps {
+  recordId?: string | number;
+  highlighted?: boolean;
+  selected?: boolean;
+  muted?: boolean;
+  primaryId: React.ReactNode;
+  badge?: React.ReactNode;
+  currencyTag?: string | null;
+  amount: React.ReactNode;
+  amountTone?: CompactAmountTone;
+  subtitle: React.ReactNode;
+  meta: React.ReactNode;
+  actions?: React.ReactNode;
+  /** Renders a selection checkbox before the primary id (bulk-select parity with the table row). */
+  onToggleSelect?: () => void;
+  selectLabel?: string;
+  onClick?: () => void;
+  onContextMenu?: (e: React.MouseEvent<HTMLElement>) => void;
+  className?: string;
+}
+
+export const CompactTransactionCard: React.FC<CompactTransactionCardProps> = ({
+  recordId,
+  highlighted = false,
+  selected = false,
+  muted = false,
+  primaryId,
+  badge,
+  currencyTag,
+  amount,
+  amountTone = 'neutral',
+  subtitle,
+  meta,
+  actions,
+  onToggleSelect,
+  selectLabel = 'Select record',
+  onClick,
+  onContextMenu,
+  className = '',
+}) => (
+  <article
+    data-record-id={recordId}
+    data-highlighted={highlighted ? 'true' : undefined}
+    data-selected={selected ? 'true' : undefined}
+    onClick={onClick}
+    onContextMenu={onContextMenu}
+    className={`compact-txn-card ${onClick ? 'cursor-pointer' : ''} ${muted ? 'opacity-65' : ''} ${
+      highlighted ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80' : ''
+    } ${className}`}
+  >
+    {/* Row 1: Primary Doc # + Status Pill (left) | Amount (right) */}
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center gap-2">
+        {onToggleSelect && (
+          <span className="inline-flex shrink-0 items-center" onClick={(e) => e.stopPropagation()}>
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={onToggleSelect}
+              aria-label={selectLabel}
+              className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+            />
+          </span>
+        )}
+        <span className="truncate font-mono text-[15px] font-medium tracking-[-0.01em] text-slate-900 dark:text-white">
+          {primaryId}
+        </span>
+        {badge}
+        {currencyTag && (
+          <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-2xs font-medium text-slate-600 dark:bg-white/10 dark:text-slate-300">
+            {currencyTag}
+          </span>
+        )}
+      </div>
+      <div className={`shrink-0 font-mono text-[15px] font-semibold tabular-nums ${COMPACT_AMOUNT_CLASSES[amountTone]}`}>
+        {amount}
+      </div>
+    </div>
+
+    {/* Row 2: Party / Description single clean line */}
+    <div className="mt-1 truncate text-[13px] leading-5 text-slate-600 dark:text-slate-300">
+      {subtitle}
+    </div>
+
+    {/* Row 3: Date · Cost · Profit / secondary metrics (left) | ··· Actions (right) */}
+    <div className="mt-1.5 flex items-center justify-between gap-2">
+      <div className="min-w-0 flex flex-wrap items-center gap-x-1.5 text-[12.5px] leading-5 text-[#5a6468] dark:text-slate-400 tabular-nums">
+        {meta}
+      </div>
+      {actions && (
+        <div className="shrink-0 -mr-1.5 flex items-center" onClick={(e) => e.stopPropagation()}>
+          {actions}
+        </div>
+      )}
+    </div>
+  </article>
+);
+
+/**
+ * Row-3 meta for CompactTransactionCard: joins present items with `·`
+ * separators (null/undefined/false items are dropped), matching the
+ * hand-written fragments used by the invoice lists.
+ */
+export const CompactTxnMeta: React.FC<{ items: ReadonlyArray<React.ReactNode> }> = ({ items }) => (
+  <>
+    {items
+      .filter((item) => item !== null && item !== undefined && item !== false && item !== '')
+      .map((item, idx) => (
+        <React.Fragment key={idx}>
+          {idx > 0 && <span aria-hidden="true">·</span>}
+          <span>{item}</span>
+        </React.Fragment>
+      ))}
+  </>
+);
+
+export interface CompactEntityCardProps {
+  recordId?: string | number;
+  muted?: boolean;
+  /** Entity name (company) — rendered as the semibold first line. */
+  title: React.ReactNode;
+  /** Optional node pinned next to the title (e.g. preferred-supplier star). */
+  titleAccessory?: React.ReactNode;
+  badge?: React.ReactNode;
+  currencyTag?: string | null;
+  amount: React.ReactNode;
+  amountTone?: CompactAmountTone;
+  /** Secondary line, typically `CODE · Contact name`. */
+  subtitle: React.ReactNode;
+  meta: React.ReactNode;
+  actions?: React.ReactNode;
+  onClick?: () => void;
+  className?: string;
+}
+
+/**
+ * Compact entity card for the customer/vendor directory lists on tablet
+ * and small screens (<1200px): name-led 3-line layout — name (+ status
+ * pill when the entity is not active) with the balance at right, then
+ * `code · contact`, then `count · terms` meta with contact actions.
+ * Fits roughly twice as many entities per viewport as the field-grid card.
+ */
+export const CompactEntityCard: React.FC<CompactEntityCardProps> = ({
+  recordId,
+  muted = false,
+  title,
+  titleAccessory,
+  badge,
+  currencyTag,
+  amount,
+  amountTone = 'neutral',
+  subtitle,
+  meta,
+  actions,
+  onClick,
+  className = '',
+}) => (
+  <article
+    data-record-id={recordId}
+    onClick={onClick}
+    className={`compact-txn-card compact-entity-card ${onClick ? 'cursor-pointer' : ''} ${
+      muted ? 'opacity-65' : ''
+    } ${className}`}
+  >
+    {/* Row 1: Entity name (+ non-active pill) | Balance */}
+    <div className="flex items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="truncate text-[15px] font-semibold leading-5 tracking-[-0.01em] text-slate-900 dark:text-white">
+          {title}
+        </span>
+        {titleAccessory}
+        {badge}
+        {currencyTag && (
+          <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-2xs font-medium text-slate-600 dark:bg-white/10 dark:text-slate-300">
+            {currencyTag}
+          </span>
+        )}
+      </div>
+      <div
+        className={`shrink-0 font-mono text-[15px] font-semibold tabular-nums ${COMPACT_AMOUNT_CLASSES[amountTone]}`}
+      >
+        {amount}
+      </div>
+    </div>
+
+    {/* Row 2: Code · contact name */}
+    <div className="mt-0.5 truncate text-[13px] leading-5 text-slate-500 dark:text-slate-400">{subtitle}</div>
+
+    {/* Row 3: Count · terms meta (left) | Contact actions (right) */}
+    <div className="mt-2 flex items-center justify-between gap-2">
+      <div className="min-w-0 flex flex-wrap items-center gap-x-1.5 text-[12.5px] leading-5 text-[#5a6468] dark:text-slate-400 tabular-nums">
+        {meta}
+      </div>
+      {actions && (
+        <div className="shrink-0 flex items-center" onClick={e => e.stopPropagation()}>
+          {actions}
+        </div>
+      )}
+    </div>
+  </article>
+);
+
+const COMPACT_ENTITY_CONTACT_BTN_CLASS =
+  'inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:border-brand-300 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/60 dark:border-white/10 dark:text-slate-300 dark:hover:border-brand-400/50 dark:hover:text-brand-200';
+
+/**
+ * Call / email icon buttons for {@link CompactEntityCard} row 3. Renders
+ * nothing when the entity has neither a phone number nor an email on file.
+ * Clicks stop propagation so activating a contact action never opens the
+ * entity profile behind the card.
+ */
+export const CompactEntityContactActions: React.FC<{
+  phone?: string | null;
+  email?: string | null;
+  /** Entity display name used in the accessible labels. */
+  name?: string;
+}> = ({ phone, email, name }) => {
+  const tel = (phone || '').replace(/[^+\d]/g, '');
+  const mailto = (email || '').trim();
+  if (!tel && !mailto) return null;
+  const label = name?.trim() || 'this contact';
+  return (
+    <span className="inline-flex items-center gap-2">
+      {tel && (
+        <a
+          href={`tel:${tel}`}
+          aria-label={`Call ${label}`}
+          title={phone || undefined}
+          className={COMPACT_ENTITY_CONTACT_BTN_CLASS}
+          onClick={e => e.stopPropagation()}
+        >
+          <Phone className="h-4 w-4" aria-hidden="true" />
+        </a>
+      )}
+      {mailto && (
+        <a
+          href={`mailto:${mailto}`}
+          aria-label={`Email ${label}`}
+          title={mailto}
+          className={COMPACT_ENTITY_CONTACT_BTN_CLASS}
+          onClick={e => e.stopPropagation()}
+        >
+          <Mail className="h-4 w-4" aria-hidden="true" />
+        </a>
+      )}
+    </span>
+  );
+};
+
+/**
+ * Select-all strip shown above a compact card list when the desktop table
+ * header checkbox is not rendered (bulk-select parity on tablet/small screens).
+ */
+export const CompactSelectAllBar: React.FC<{
+  checked: boolean;
+  onToggle: () => void;
+  label: string;
+  className?: string;
+}> = ({ checked, onToggle, label, className = '' }) => (
+  <label
+    className={`surface mb-3 flex cursor-pointer items-center gap-2 px-4 py-2.5 text-xs font-medium text-slate-600 dark:text-slate-300 ${className}`}
+  >
+    <input
+      type="checkbox"
+      checked={checked}
+      onChange={onToggle}
+      aria-label={label}
+      className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+    />
+    <span>{label}</span>
+  </label>
+);
+

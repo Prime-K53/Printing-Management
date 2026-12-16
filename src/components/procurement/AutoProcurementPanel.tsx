@@ -111,7 +111,7 @@ export const AutoProcurementPanel: React.FC<AutoProcurementPanelProps> = ({
   onPlanSummaryChange,
 }) => {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200; // card breakpoint matches invoice lists (rich cards: editable forecast controls)
   const [horizonDays, setHorizonDays] = useState<number>(21);
   const [includeHealthy, setIncludeHealthy] = useState<boolean>(false);
   const [outputMode, setOutputMode] = useState<'requisition' | 'draft_po'>('requisition');

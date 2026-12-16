@@ -4,7 +4,7 @@ import { payrollConfigApi, Payslip } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { validateComplianceConfig } from '../../shared/complianceValidation';
-import { InlineAlert, MobileRecordCard, Panel } from '../common/ui';
+import { CompactTransactionCard, CompactTxnMeta, InlineAlert, Panel } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
 /**
@@ -27,7 +27,7 @@ export const BankFileExport: React.FC = () => {
   const [payslips, setPayslips] = useState<Payslip[]>([]);
   const [downloading, setDownloading] = useState(false);
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
 
   const loadPayslips = useCallback(async (id: number) => {
     try {
@@ -148,20 +148,24 @@ export const BankFileExport: React.FC = () => {
             {runId ? 'No payslips for this run.' : 'Select a pay run to see payslips.'}
           </p>
         ) : isMobileLayout ? (
-          <div className="space-y-2.5">
+          <div className="compact-txn-list">
             {payslips.map(p => (
-              <MobileRecordCard
+              <CompactTransactionCard
                 key={`${p.employeeName}-${p.runNumber}`}
-                title={p.employeeName}
-                subtitle={p.runNumber}
+                primaryId={p.runNumber}
+                subtitle={p.employeeName}
                 amount={formatCurrency(p.netPay, currency)}
-                amountLabel="Net Pay"
-                fields={[
-                  { label: 'Gross', value: formatCurrency(p.grossPay, currency), mono: true },
-                  { label: 'PAYE', value: formatCurrency(p.paye, currency), mono: true },
-                  { label: 'Pension', value: formatCurrency(p.pensionEmployee, currency), mono: true },
-                  { label: 'Other', value: formatCurrency(p.otherDeductions, currency), mono: true },
-                ]}
+                amountTone="paid"
+                meta={
+                  <CompactTxnMeta
+                    items={[
+                      `Gross ${formatCurrency(p.grossPay, currency)}`,
+                      `PAYE ${formatCurrency(p.paye, currency)}`,
+                      `Pension ${formatCurrency(p.pensionEmployee, currency)}`,
+                      `Other ${formatCurrency(p.otherDeductions, currency)}`,
+                    ]}
+                  />
+                }
                 actions={
                   <a
                     href={payrollConfigApi.payslipPrintUrl(Number(runId), p.employeeId)}

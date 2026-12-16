@@ -23,7 +23,7 @@ export const StatutoryConfigView: React.FC = () => {
   const [rates, setRates] = useState<StatutoryRate[]>([]);
   const [loading, setLoading] = useState(true);
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
 
   const [bandForm, setBandForm] = useState({ lowerBound: '', upperBound: '', rate: '' });
   const [rateForm, setRateForm] = useState<{

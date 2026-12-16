@@ -235,10 +235,22 @@ function setPerms(...perms: string[]) {
   mocks.state.perms = new Set(perms);
 }
 
+function quoteRow(container: HTMLElement, id: number) {
+  return container.querySelector(`[data-record-id="quote-${id}"]`);
+}
+
+async function findQuoteRow(container: HTMLElement, id: number) {
+  return waitFor(() => {
+    const row = quoteRow(container, id);
+    if (!row) throw new Error(`quote row ${id} not found`);
+    return row;
+  });
+}
+
 /** Render the list, open a quotation row, and wait for the workspace. */
 async function openWorkspace(id = 7) {
-  render(<QuotesView />);
-  const row = await screen.findByTestId(`quote-row-${id}`);
+  const { container } = render(<QuotesView />);
+  const row = await findQuoteRow(container, id);
   fireEvent.click(row);
   await screen.findByTestId('quote-details-workspace');
 }
@@ -321,8 +333,8 @@ describe('row navigation', () => {
     const d = deferred<any>();
     mocks.quoteApi.get.mockImplementation(() => d.promise);
 
-    render(<QuotesView />);
-    const row = await screen.findByTestId('quote-row-7');
+    const { container } = render(<QuotesView />);
+    const row = await findQuoteRow(container, 7);
     fireEvent.click(row);
     fireEvent.click(row); // second click of a double-click
 
@@ -349,24 +361,24 @@ describe('row navigation', () => {
       makeDetail('sent', { id: 8, quote_number: 'QT-0008', customer_name: 'Beta Traders', customer_id: 6 })
     );
 
-    render(<QuotesView />);
+    const { container } = render(<QuotesView />);
     const search = await screen.findByPlaceholderText(/Search quote/);
     fireEvent.change(search, { target: { value: 'Beta' } });
     const statusSelect = screen.getByDisplayValue('All statuses');
     fireEvent.change(statusSelect, { target: { value: 'sent' } });
 
-    expect(screen.getByTestId('quote-row-8')).toBeInTheDocument();
-    expect(screen.queryByTestId('quote-row-7')).not.toBeInTheDocument();
+    expect(quoteRow(container, 8)).toBeInTheDocument();
+    expect(quoteRow(container, 7)).toBeNull();
 
-    fireEvent.click(screen.getByTestId('quote-row-8'));
+    fireEvent.click(quoteRow(container, 8)!);
     await screen.findByTestId('quote-details-workspace');
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to quotations' }));
 
     expect(screen.getByPlaceholderText(/Search quote/)).toHaveValue('Beta');
     expect(screen.getByDisplayValue('Sent')).toBeInTheDocument();
-    expect(screen.getByTestId('quote-row-8')).toBeInTheDocument();
-    expect(screen.queryByTestId('quote-row-7')).not.toBeInTheDocument();
+    expect(quoteRow(container, 8)).toBeInTheDocument();
+    expect(quoteRow(container, 7)).toBeNull();
   });
 });
 
@@ -552,8 +564,8 @@ describe('revision editor', () => {
   });
 
   it('the row ⋯ menu Edit action opens the workspace straight into the editor', async () => {
-    render(<QuotesView />);
-    await screen.findByTestId('quote-row-7');
+    const { container } = render(<QuotesView />);
+    await findQuoteRow(container, 7);
     fireEvent.click(screen.getByRole('button', { name: 'Actions for QT-0007' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit quotation' }));
 
@@ -625,8 +637,8 @@ describe('list send/resend actions', () => {
       return [makeListQuote({ status: listCalls > 1 ? 'sent' : 'draft' })];
     });
 
-    render(<QuotesView />);
-    await screen.findByTestId('quote-row-7');
+    const { container } = render(<QuotesView />);
+    await findQuoteRow(container, 7);
 
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull();
@@ -649,8 +661,8 @@ describe('list send/resend actions', () => {
       makeListQuote({ status: 'sent' }),
     ]);
 
-    render(<QuotesView />);
-    await screen.findByTestId('quote-row-7');
+    const { container } = render(<QuotesView />);
+    await findQuoteRow(container, 7);
     fireEvent.click(screen.getByRole('button', { name: 'Actions for QT-0007' }));
 
     expect(await screen.findByRole('menuitem', { name: 'Resend quotation' })).toBeInTheDocument();

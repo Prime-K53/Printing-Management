@@ -52,16 +52,21 @@ import {
 } from 'lucide-react';
 import {
   Button,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
   FormField,
   InlineAlert,
   ModalBody,
   ModalFooter,
   ModalHeader,
   ModalShell,
-  MobileRecordCard,
   PageHeader,
   PageShell,
   StatusBadge,
+  formatCompactTxnDate,
+  type CompactAmountTone,
+  type CompactStatusTone,
 } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { TableSelectionBar } from '../common/TableSelectionBar';
@@ -191,7 +196,7 @@ function BankRegisterInner({
   notify,
 }: BankRegisterTableProps) {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isCompactCardLayout = width < 1200;
   const selection = useTransactionSelection();
   const [detail, setDetail] = useState<ApiBankTransaction | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -417,7 +422,7 @@ function BankRegisterInner({
         />
       </TableSelectionBar>
 
-      {isMobileLayout ? (
+      {isCompactCardLayout ? (
         <div className="space-y-2.5">
           {transactions.length > 0 && (
             <div className="surface px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
@@ -437,41 +442,51 @@ function BankRegisterInner({
               No bank register entries match your filter.
             </div>
           ) : (
-            transactions.map((tx) => {
+            <div className="compact-txn-list">
+            {transactions.map((tx) => {
               const isDisbursement = tx.amount < 0;
               const refLabel = bankRefLabel(tx);
               const ctx = ctxFor(tx);
               const resolved = resolveActions(buildActions(tx), ctx);
               const isSelected = selection.isSelected(tx.id);
+              const statusTone: CompactStatusTone =
+                tx.status === 'posted' ? 'paid' : tx.status === 'voided' ? 'danger' : 'open';
+              const statusLabel =
+                tx.status === 'posted' ? 'Posted' : tx.status === 'voided' ? 'Voided' : 'Pending';
+              const amountTone: CompactAmountTone =
+                tx.status === 'voided' ? 'paid' : isDisbursement ? 'danger' : 'positive';
               return (
-                <MobileRecordCard
+                <CompactTransactionCard
                   key={tx.id}
-                  title={tx.payee}
-                  subtitle={`${tx.date} · ${refLabel}${tx.reconciliationId ? ' [R]' : ''}`}
-                  badge={
-                    <div className="flex items-center gap-1">
-                      <StatusBadge tone={tx.status === 'posted' ? 'success' : tx.status === 'voided' ? 'danger' : 'warning'}>
-                        {tx.status}
-                      </StatusBadge>
-                      {tx.cleared && <StatusBadge tone="success">Cleared</StatusBadge>}
-                    </div>
-                  }
-                  amount={`${isDisbursement ? '-' : '+'}${formatCurrency(Math.abs(tx.amount), currency)}`}
-                  amountLabel={isDisbursement ? 'Payment' : 'Deposit'}
+                  recordId={`bank-transaction-${tx.id}`}
                   selected={isSelected}
                   onToggleSelect={() => selection.toggle(tx.id)}
                   selectLabel={`Select ${refLabel}`}
+                  muted={tx.status === 'voided'}
                   onClick={() => setDetail(tx)}
-                  className={tx.status === 'voided' ? 'opacity-60' : undefined}
-                  fields={[
-                    { label: 'Category / Offset', value: tx.offsetAccountName || tx.category || '—' },
-                    {
-                      label: 'Running Bal',
-                      value: tx.status === 'posted' ? formatCurrency(tx.runningBalance, currency) : '—',
-                      mono: true,
-                    },
-                    ...(tx.memo ? [{ label: 'Memo', value: tx.memo, fullWidth: true }] : []),
-                  ]}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setContextMenu({ point: { x: e.clientX, y: e.clientY }, tx, resolved, ctx });
+                  }}
+                  primaryId={refLabel}
+                  badge={<CompactStatusPill tone={statusTone}>{statusLabel}</CompactStatusPill>}
+                  amount={`${isDisbursement ? '-' : '+'}${formatCurrency(Math.abs(tx.amount), currency)}`}
+                  amountTone={amountTone}
+                  subtitle={tx.payee}
+                  meta={
+                    <CompactTxnMeta
+                      items={[
+                        formatCompactTxnDate(tx.date),
+                        tx.reconciliationId ? 'Reconciled' : null,
+                        tx.offsetAccountName || tx.category || null,
+                        tx.status === 'posted'
+                          ? `Running Bal ${formatCurrency(tx.runningBalance, currency)}`
+                          : null,
+                        tx.cleared ? 'Cleared' : null,
+                        tx.memo || null,
+                      ]}
+                    />
+                  }
                   actions={
                     resolved.length > 0 ? (
                       <TransactionActionMenu
@@ -481,12 +496,14 @@ function BankRegisterInner({
                         idempotencyRecordKey={tx.id}
                         notify={notify}
                         onExecuteAction={executeFrom(ctx)}
+                        triggerVariant="ghost"
                       />
                     ) : undefined
                   }
                 />
               );
-            })
+            })}
+            </div>
           )}
         </div>
       ) : (
@@ -679,6 +696,8 @@ export const BankRegisterTable: React.FC<BankRegisterTableProps> = (props) => (
 );
 
 export const BankingRegisterView: React.FC = () => {
+  const { width: statementViewportWidth } = useResponsiveHeader();
+  const isCompactCardLayout = statementViewportWidth < 1200;
   const { setCurrentView, companyProfile, tableDensity, triggerShortcutNotice } = useAccounting();
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
   const currency = companyProfile.currency || 'K';
@@ -1567,6 +1586,48 @@ export const BankingRegisterView: React.FC = () => {
                 </div>
               </div>
 
+              {isCompactCardLayout ? (
+                statement.entries.length === 0 ? (
+                  <div className="px-4 py-8 text-center font-sans text-xs text-slate-400">
+                    No posted transactions between {stmtStartDate} and {stmtEndDate}.
+                  </div>
+                ) : (
+                  <div className="compact-txn-list">
+                    {statement.entries.map(entry => {
+                      const statusTone: CompactStatusTone = entry.reconciliationId
+                        ? 'paid'
+                        : entry.cleared
+                          ? 'info'
+                          : 'neutral';
+                      const statusLabel = entry.reconciliationId ? 'Reconciled' : entry.cleared ? 'Cleared' : 'Posted';
+                      return (
+                        <CompactTransactionCard
+                          key={entry.id}
+                          recordId={`statement-${entry.id}`}
+                          primaryId={entry.refNumber || entry.type}
+                          badge={<CompactStatusPill tone={statusTone}>{statusLabel}</CompactStatusPill>}
+                          amount={formatCurrency(entry.runningBalance, currency)}
+                          subtitle={entry.payee}
+                          meta={
+                            <CompactTxnMeta
+                              items={[
+                                formatCompactTxnDate(entry.date),
+                                entry.offsetAccountName || entry.category || null,
+                                entry.inflow > 0
+                                  ? `Inflow +${formatCurrency(entry.inflow, currency)}`
+                                  : entry.outflow > 0
+                                    ? `Outflow -${formatCurrency(entry.outflow, currency)}`
+                                    : null,
+                                entry.memo || null,
+                              ]}
+                            />
+                          }
+                        />
+                      );
+                    })}
+                  </div>
+                )
+              ) : (
               <div className="overflow-x-auto">
                 <table className="data-table w-full text-left text-xs">
                   <thead>
@@ -1620,6 +1681,7 @@ export const BankingRegisterView: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           ) : null}
         </div>

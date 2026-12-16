@@ -112,7 +112,7 @@ export const PaymentsView: React.FC = () => {
       setHighlightedId(pmt.id);
       window.requestAnimationFrame(() => {
         window.setTimeout(() => {
-          const row = document.querySelector<HTMLElement>(`tr[data-record-id="payment-${pmt.id}"]`);
+          const row = document.querySelector<HTMLElement>(`[data-record-id="payment-${pmt.id}"]`);
           if (row && typeof row.scrollIntoView === 'function') {
             row.scrollIntoView({ behavior: 'smooth', block: 'center' });
           }

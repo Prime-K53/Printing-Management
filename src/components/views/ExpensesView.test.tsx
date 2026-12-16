@@ -152,6 +152,8 @@ describe('ExpensesView', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Record Expense/i }));
 
+    // Payment Method must be chosen explicitly (no auto-default account).
+    fireEvent.change(screen.getByLabelText('Payment Method'), { target: { value: '1010' } });
     fireEvent.change(screen.getByPlaceholderText(/Type payee or pick supplier/i), {
       target: { value: 'City Water Board' },
     });

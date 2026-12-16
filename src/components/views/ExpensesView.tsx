@@ -37,11 +37,13 @@ import {
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
   Button,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
   EmptyState,
   FormField,
   InlineAlert,
   MetricTile,
-  MobileRecordCard,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -51,6 +53,8 @@ import {
   Panel,
   StatusBadge,
   Tabs,
+  formatCompactTxnDate,
+  type CompactStatusTone,
   type Tone,
 } from '../common/ui';
 import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
@@ -139,7 +143,7 @@ export const ExpensesView: React.FC = () => {
   } = useAccounting();
   const { hasPermission } = useAuth();
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isCompactCardLayout = width < 1200;
   const currency = companyProfile.currency || 'MWK';
 
   const canWriteBanking = hasPermission('banking:write');
@@ -831,8 +835,8 @@ export const ExpensesView: React.FC = () => {
               ) : undefined
             }
           />
-        ) : isMobileLayout ? (
-          <div className="record-card-list">
+        ) : isCompactCardLayout ? (
+          <div className="compact-txn-list">
             {filteredRows.map(row => {
               const handleOpenRow = () => {
                 if (row.source === 'direct' && row.rawDirect) {
@@ -845,20 +849,34 @@ export const ExpensesView: React.FC = () => {
                   setCurrentView('finance-controls', { tab: 'expenses' });
                 }
               };
+              const tone = statusTone(row.status);
+              const compactTone: CompactStatusTone =
+                tone === 'success' ? 'paid' : tone === 'warning' ? 'open' : tone === 'danger' ? 'danger' : 'neutral';
               return (
-                <MobileRecordCard
+                <CompactTransactionCard
                   key={row.uid}
                   recordId={row.uid}
-                  title={row.payee}
-                  subtitle={`${row.refNumber} · ${row.date || '—'} · ${row.txnTypeLabel}`}
-                  badge={<StatusBadge tone={statusTone(row.status)}>{row.status}</StatusBadge>}
+                  primaryId={row.refNumber}
+                  badge={<CompactStatusPill tone={compactTone}>{row.status}</CompactStatusPill>}
                   amount={formatCurrency(row.amount, currency)}
+                  amountTone="neutral"
+                  subtitle={row.payee}
+                  meta={
+                    <CompactTxnMeta
+                      items={[
+                        formatCompactTxnDate(row.date),
+                        row.txnTypeLabel || null,
+                        row.expenseAccountName || null,
+                        row.paymentAccountName || null,
+                        row.memo ? (
+                          <span className="max-w-full truncate" title={row.memo}>
+                            {row.memo}
+                          </span>
+                        ) : null,
+                      ]}
+                    />
+                  }
                   onClick={handleOpenRow}
-                  fields={[
-                    { label: 'Category', value: row.expenseAccountName },
-                    { label: 'Paid from', value: row.paymentAccountName },
-                    ...(row.memo ? [{ label: 'Memo', value: row.memo, fullWidth: true }] : []),
-                  ]}
                   actions={
                     row.source === 'direct' && row.rawDirect ? (
                       <button

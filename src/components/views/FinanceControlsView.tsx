@@ -28,7 +28,11 @@ import {
 } from 'lucide-react';
 import {
   Button,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
   FormField,
+  formatCompactTxnDate,
   ModalBody,
   ModalFooter,
   ModalHeader,
@@ -216,7 +220,7 @@ function panelClass(): string {
 
 export const FinanceControlsView: React.FC = () => {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200;
   const { hasPermission, user } = useAuth();
   const { openSettingsDestination, companyProfile, setCurrentView } = useAccounting();
   const currency = companyProfile.currency || 'MWK';
@@ -766,17 +770,46 @@ export const FinanceControlsView: React.FC = () => {
           </div>
         </div>
         {isMobileLayout ? (
-          <div className="space-y-2">
+          <div className="compact-txn-list">
             {approvals.length === 0 ? (
               <p className="py-4 text-xs text-slate-500">No approval requests in this status.</p>
             ) : (
               approvals.map(r => (
-                <MobileRecordCard
+                <CompactTransactionCard
                   key={r.id}
-                  title={`#${r.id} · ${r.action_type.replace(/_/g, ' ')}`}
-                  subtitle={`${r.business_date} · Requested by ${r.requested_by_name || r.requested_by}`}
-                  badge={<StatusBadge status={r.status} />}
+                  muted={r.status === 'cancelled'}
+                  primaryId={`#${r.id}`}
+                  badge={
+                    <CompactStatusPill
+                      tone={
+                        r.status === 'approved'
+                          ? 'paid'
+                          : r.status === 'pending'
+                          ? 'open'
+                          : r.status === 'rejected'
+                          ? 'danger'
+                          : 'neutral'
+                      }
+                    >
+                      {r.status}
+                    </CompactStatusPill>
+                  }
                   amount={Number(r.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  amountTone={
+                    r.status === 'approved' || r.status === 'cancelled'
+                      ? 'paid'
+                      : r.status === 'pending'
+                      ? 'open'
+                      : r.status === 'rejected'
+                      ? 'danger'
+                      : 'neutral'
+                  }
+                  subtitle={r.requested_by_name || r.requested_by}
+                  meta={
+                    <CompactTxnMeta
+                      items={[formatCompactTxnDate(r.business_date), r.action_type.replace(/_/g, ' ')]}
+                    />
+                  }
                   actions={
                     r.status === 'pending' ? (
                       <div className="flex flex-wrap gap-1.5">
@@ -1515,7 +1548,7 @@ export const FinanceControlsView: React.FC = () => {
         </div>
 
         {isMobileLayout ? (
-          <div className="space-y-2.5">
+          <div className="compact-txn-list">
             {filteredClaims.length === 0 ? (
               <div className="py-6 text-center text-xs text-slate-400">
                 {expenseClaims.length === 0
@@ -1532,17 +1565,51 @@ export const FinanceControlsView: React.FC = () => {
                   ? `${c.expenseAccountCode} · ${c.expenseAccountName}`
                   : c.expenseAccountName || 'Unassigned';
                 return (
-                  <MobileRecordCard
+                  <CompactTransactionCard
                     key={c.id}
-                    title={claimNo}
-                    subtitle={`${dateVal} · ${claimant}`}
-                    badge={<StatusBadge status={c.status || 'draft'} />}
-                    amount={formatCurrency(amt, c.currencyCode || currency)}
+                    muted={c.status === 'cancelled'}
                     onClick={() => void openExpenseWorkspace(Number(c.id))}
-                    fields={[
-                      { label: 'Category', value: `${c.category || 'general'} (${expAccountLabel})` },
-                      ...(c.description ? [{ label: 'Description', value: c.description, fullWidth: true }] : []),
-                    ]}
+                    primaryId={claimNo}
+                    badge={
+                      <CompactStatusPill
+                        tone={
+                          c.status === 'approved' || c.status === 'reimbursed'
+                            ? 'paid'
+                            : c.status === 'submitted'
+                            ? 'info'
+                            : c.status === 'rejected'
+                            ? 'danger'
+                            : c.status === 'cancelled'
+                            ? 'neutral'
+                            : 'open'
+                        }
+                      >
+                        {c.status || 'draft'}
+                      </CompactStatusPill>
+                    }
+                    currencyTag={c.currencyCode && c.currencyCode !== currency ? c.currencyCode : null}
+                    amount={formatCurrency(amt, c.currencyCode || currency)}
+                    amountTone={
+                      c.status === 'approved' || c.status === 'reimbursed' || c.status === 'cancelled'
+                        ? 'paid'
+                        : c.status === 'rejected'
+                        ? 'danger'
+                        : 'open'
+                    }
+                    subtitle={claimant}
+                    meta={
+                      <CompactTxnMeta
+                        items={[
+                          formatCompactTxnDate(dateVal),
+                          `${c.category || 'general'} (${expAccountLabel})`,
+                          c.description
+                            ? c.description.length > 48
+                              ? `${c.description.slice(0, 47)}…`
+                              : c.description
+                            : null,
+                        ]}
+                      />
+                    }
                     actions={
                       <div className="flex flex-wrap gap-2">
                         {c.status === 'draft' && canWriteExpenses && (

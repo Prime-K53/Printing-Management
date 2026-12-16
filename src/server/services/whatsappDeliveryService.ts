@@ -300,6 +300,9 @@ async function buildAuthoritativeShareSnapshot(
     documentNumber: string;
     periodStart?: string | null;
     periodEnd?: string | null;
+    statementType?: string | null;
+    scope?: string | null;
+    branchId?: number | null;
     attachmentsDir: string;
   }
 ): Promise<ShareSnapshot> {
@@ -460,20 +463,29 @@ async function buildAuthoritativeShareSnapshot(
       customerId: docId,
       periodStart: input.periodStart || undefined,
       periodEnd: input.periodEnd || undefined,
+      statementType: input.statementType || undefined,
+      scope: input.scope || undefined,
+      branchId: input.branchId ?? undefined,
       saveSnapshot: true,
     });
+    const scopeLabel =
+      stmt.statementType === 'consolidated'
+        ? 'Consolidated Institution'
+        : stmt.accountLabel && stmt.accountLabel !== stmt.customerName
+          ? stmt.accountLabel
+          : '';
     return {
       company: companyInfo,
       documentKind: 'customer_statement',
       documentId: stmt.statementId ?? docId,
       documentNumber: input.documentNumber || `STMT-${docId}`,
-      title: `Customer Statement (${stmt.periodStart} to ${stmt.periodEnd})`,
+      title: `Customer Statement${scopeLabel ? ` · ${scopeLabel}` : ''} (${stmt.periodStart} to ${stmt.periodEnd})`,
       documentDate: stmt.periodEnd,
       status: 'issued',
       currencyCode: stmt.currencyCode || fallbackCurrency,
-      counterpartyName: stmt.customerName,
-      lines: (stmt.lines || []).slice(0, 120).map(l => ({
-        description: `${l.date} · ${l.type} ${l.number}`,
+      counterpartyName: scopeLabel ? `${stmt.customerName} — ${scopeLabel}` : stmt.customerName,
+      lines: (stmt.lines || []).slice(0, 120).map((l: any) => ({
+        description: `${l.date} · ${stmt.statementType === 'consolidated' && l.accountLabel ? `[${l.accountLabel}] ` : ''}${l.type} ${l.number}`,
         quantity: 1,
         rate: Number(l.charge || l.credit || 0),
         amount: Number(l.runningBalance || 0),
@@ -484,7 +496,7 @@ async function buildAuthoritativeShareSnapshot(
         total: Number(stmt.closingBalance || 0),
         balanceDue: Number(stmt.closingBalance || 0),
       },
-      notes: `Opening balance: ${Number(stmt.openingBalance || 0).toFixed(2)} ${stmt.currencyCode}`,
+      notes: `${scopeLabel ? `Scope: ${scopeLabel} · ` : ''}Opening balance: ${Number(stmt.openingBalance || 0).toFixed(2)} ${stmt.currencyCode}`,
     };
   }
 

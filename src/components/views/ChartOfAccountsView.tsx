@@ -16,7 +16,11 @@ import { commercialApi } from '../../services/commercialApi';
 import { JournalEntryDetailsWorkspace } from '../documents/JournalEntryDetailsWorkspace';
 import {
   Button,
+  CompactStatusPill,
+  CompactTransactionCard,
+  CompactTxnMeta,
   FormField,
+  formatCompactTxnDate,
   InlineAlert,
   ModalBody,
   ModalFooter,
@@ -323,7 +327,7 @@ function JournalLedgerInner({
   notify,
 }: JournalLedgerTableProps) {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isCompactCardLayout = width < 1200;
   const selection = useTransactionSelection();
   const [detail, setDetail] = useState<ApiJournalEntry | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -493,7 +497,7 @@ function JournalLedgerInner({
         />
       )}
 
-      {isMobileLayout ? (
+      {isCompactCardLayout ? (
         <div className="space-y-2.5">
           {journals.length > 0 && (
             <div className="surface px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
@@ -513,62 +517,44 @@ function JournalLedgerInner({
               No journal transactions posted yet.
             </div>
           ) : (
-            journals.map((je) => {
+            <div className="compact-txn-list">
+            {journals.map((je) => {
               const ctx = ctxFor(je);
               const resolved = resolveActions(buildActions(je), ctx);
               const isSelected = selection.isSelected(je.id);
               const isHighlighted = highlightedId === je.id;
               return (
-                <MobileRecordCard
+                <CompactTransactionCard
                   key={je.id}
                   recordId={`journal-${je.id}`}
-                  title={je.entryNumber}
-                  subtitle={je.description || '—'}
-                  badge={
-                    <StatusBadge tone={je.status === 'posted' ? 'success' : je.status === 'voided' ? 'danger' : 'neutral'}>
-                      {je.status.toUpperCase()}{je.isAdjusting ? ' · ADJ' : ''}
-                    </StatusBadge>
-                  }
-                  amount={formatCurrency(Number(je.totalDebits), currency)}
-                  amountLabel="Amount"
+                  highlighted={isHighlighted}
                   selected={isSelected}
+                  muted={je.status === 'voided'}
                   onToggleSelect={() => selection.toggle(je.id)}
                   selectLabel={`Select ${je.entryNumber}`}
                   onClick={() => (onOpenWorkspace ? onOpenWorkspace(je.id) : setDetail(je))}
-                  className={
-                    isHighlighted
-                      ? 'ring-2 ring-brand-500/80 dark:ring-brand-400/80'
-                      : je.status === 'voided'
-                      ? 'opacity-75'
-                      : undefined
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setContextMenu({ point: { x: e.clientX, y: e.clientY }, entry: je, resolved, ctx });
+                  }}
+                  primaryId={je.entryNumber}
+                  badge={
+                    <CompactStatusPill tone={je.status === 'posted' ? 'paid' : je.status === 'voided' ? 'neutral' : 'open'}>
+                      {je.status.toUpperCase()}{je.isAdjusting ? ' · ADJ' : ''}
+                    </CompactStatusPill>
                   }
-                  fields={[
-                    { label: 'Date', value: je.txnDate, mono: true },
-                    { label: 'Source', value: `${je.sourceType}${je.postedByUsername ? ` · ${je.postedByUsername}` : ''}` },
-                    ...(je.reference ? [{ label: 'Reference', value: je.reference, mono: true }] : []),
-                    {
-                      label: 'Split lines',
-                      fullWidth: true,
-                      value: (
-                        <div className="space-y-1 font-mono text-2xs mt-0.5">
-                          {je.lines.map((l) => (
-                            <div key={l.id} className="flex items-center justify-between gap-3">
-                              <span className="font-sans text-slate-700 dark:text-slate-300 truncate">
-                                {l.accountCode ? `${l.accountCode} ` : ''}{l.accountName}
-                              </span>
-                              <span className="tabular-nums shrink-0">
-                                {l.debitNum > 0 ? (
-                                  <span className="text-blue-600 dark:text-blue-400">Dr {formatCurrency(l.debitNum, currency)}</span>
-                                ) : (
-                                  <span className="text-emerald-600 dark:text-emerald-400">Cr {formatCurrency(l.creditNum, currency)}</span>
-                                )}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      ),
-                    },
-                  ]}
+                  amount={formatCurrency(Number(je.totalDebits), currency)}
+                  amountTone={je.status === 'posted' || je.status === 'voided' ? 'paid' : 'open'}
+                  subtitle={je.description || '—'}
+                  meta={
+                    <CompactTxnMeta
+                      items={[
+                        formatCompactTxnDate(je.txnDate),
+                        `${je.sourceType}${je.postedByUsername ? ` · ${je.postedByUsername}` : ''}`,
+                        je.reference ? `Ref ${je.reference}` : null,
+                      ]}
+                    />
+                  }
                   actions={
                     resolved.length > 0 ? (
                       <TransactionActionMenu
@@ -583,7 +569,8 @@ function JournalLedgerInner({
                   }
                 />
               );
-            })
+            })}
+            </div>
           )}
         </div>
       ) : (
@@ -809,7 +796,7 @@ export const JournalLedgerTable: React.FC<JournalLedgerTableProps> = (props) => 
 
 export const ChartOfAccountsView: React.FC = () => {
   const { width: viewportWidth } = useResponsiveHeader();
-  const isMobileLayout = viewportWidth < 768;
+  const isMobileLayout = viewportWidth < 1200;
   const {
     companyProfile,
     setCurrentView,

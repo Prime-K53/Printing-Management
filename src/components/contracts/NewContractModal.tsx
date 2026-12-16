@@ -96,7 +96,14 @@ export const NewContractModal: React.FC<{
   const [title, setTitle] = useState('2026 School Term Examination Printing Retainer');
   const [academicYear, setAcademicYear] = useState('2026');
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
-  const [endDate, setEndDate] = useState('2026-12-15');
+  // Default to the academic year-end (15 Dec) of the start year, rolling to
+  // the next year when today is already past it — a fixed date here would
+  // eventually make the form born-invalid (end before start).
+  const [endDate, setEndDate] = useState(() => {
+    const now = new Date();
+    const year = now.getMonth() === 11 && now.getDate() > 15 ? now.getFullYear() + 1 : now.getFullYear();
+    return `${year}-12-15`;
+  });
   const [draftPaperItemId, setDraftPaperItemId] = useState<string>(defaultPaperId);
   const [draftTonerItemId, setDraftTonerItemId] = useState<string>(defaultTonerId);
   const [contractSubmitError, setContractSubmitError] = useState<string | null>(null);

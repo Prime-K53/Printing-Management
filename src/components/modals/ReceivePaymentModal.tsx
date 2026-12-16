@@ -63,6 +63,8 @@ export const ReceivePaymentModal: React.FC = () => {
   const [referenceNumber, setReferenceNumber] = useState('');
   const [depositToAccountId, setDepositToAccountId] = useState<string>('');
   const [memo, setMemo] = useState('');
+  const [targetBranchId, setTargetBranchId] = useState<string>('');
+  const [crossBranchConfirmed, setCrossBranchConfirmed] = useState(false);
   const idemRef = useRef('');
 
   useEffect(() => {
@@ -79,6 +81,8 @@ export const ReceivePaymentModal: React.FC = () => {
     setRefundAccountId('');
     setReferenceNumber('');
     setMemo('');
+    setTargetBranchId('');
+    setCrossBranchConfirmed(false);
     setAmountPaid(0);
     setAllocations({});
     reloadFinancialAccounts();
@@ -93,6 +97,11 @@ export const ReceivePaymentModal: React.FC = () => {
       setLoading(false);
     }).catch(err => { setError(err?.message || 'Failed to load data'); setLoading(false); });
   }, [isReceivePaymentOpen, reloadFinancialAccounts]);
+
+  useEffect(() => {
+    setTargetBranchId(selectedBranchId);
+    setCrossBranchConfirmed(false);
+  }, [selectedBranchId, selectedCustomerId]);
 
   const openInvoices = invoices;
   const customerInvoices = useMemo(
@@ -205,6 +214,63 @@ export const ReceivePaymentModal: React.FC = () => {
     [financialAccounts, depositToAccountId]
   );
 
+  const effectivePaymentAmount =
+    mode === 'invoices'
+      ? Number(Math.max(totalAllocated, Number(amountPaid) || 0).toFixed(2))
+      : walletAmount;
+  const toWallet = Math.max(0, Number((effectivePaymentAmount - totalAllocated).toFixed(2)));
+
+  const crossBranchInfo = useMemo(() => {
+    const hasBranches = customerBranches.length > 0;
+    const payerBranchId = selectedBranch ? selectedBranch.id : null;
+    const payerLabel = selectedBranch ? selectedBranch.branchName : 'Head Office';
+    const unappliedTargetBranchId = targetBranchId ? Number(targetBranchId) : null;
+    const checkedInvoices = customerInvoices.filter(inv => allocations[String(inv.id)]?.checked);
+
+    const groups = new Map<string, { branchId: number | null; label: string; amount: number; count: number }>();
+    for (const inv of checkedInvoices) {
+      const bId = inv.branchId ?? null;
+      const key = bId !== null ? String(bId) : 'HEAD_OFFICE';
+      const label =
+        bId !== null
+          ? inv.branchName || customerBranches.find(b => b.id === bId)?.branchName || `Branch #${bId}`
+          : 'Head Office';
+      const cur = groups.get(key) || { branchId: bId, label, amount: 0, count: 0 };
+      cur.amount = Number((cur.amount + (Number(allocations[String(inv.id)]?.amount) || 0)).toFixed(2));
+      cur.count += 1;
+      groups.set(key, cur);
+    }
+
+    if (mode === 'invoices' && toWallet > 0) {
+      const key = unappliedTargetBranchId !== null ? String(unappliedTargetBranchId) : 'HEAD_OFFICE';
+      const label =
+        unappliedTargetBranchId !== null
+          ? customerBranches.find(b => b.id === unappliedTargetBranchId)?.branchName || `Branch #${unappliedTargetBranchId}`
+          : 'Head Office';
+      const cur = groups.get(key) || { branchId: unappliedTargetBranchId, label, amount: 0, count: 0 };
+      cur.amount = Number((cur.amount + toWallet).toFixed(2));
+      groups.set(key, cur);
+    }
+
+    const targets = Array.from(groups.values());
+    const hasCrossBranchAlloc = checkedInvoices.some(inv => (inv.branchId ?? null) !== payerBranchId);
+    const hasCrossBranchUnapplied = mode === 'invoices' && toWallet > 0 && unappliedTargetBranchId !== payerBranchId;
+    const isSplit = targets.length > 1;
+    const needsConfirmation = hasBranches && (hasCrossBranchAlloc || hasCrossBranchUnapplied || isSplit);
+
+    return {
+      hasBranches,
+      payerBranchId,
+      payerLabel,
+      unappliedTargetBranchId,
+      targets,
+      hasCrossBranchAlloc,
+      hasCrossBranchUnapplied,
+      isSplit,
+      needsConfirmation,
+    };
+  }, [customerBranches, selectedBranch, targetBranchId, customerInvoices, allocations, mode, toWallet]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!depositToAccountId) {
@@ -259,6 +325,10 @@ export const ReceivePaymentModal: React.FC = () => {
       return;
     }
     if (!selectedCustomerId || totalAllocated <= 0 || checkedCount === 0) return;
+    if (crossBranchInfo.needsConfirmation && !crossBranchConfirmed) {
+      setError('Please confirm which billing account(s) this payment should settle.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -267,15 +337,22 @@ export const ReceivePaymentModal: React.FC = () => {
         .map(inv => ({ invoiceId: inv.id, amount: String(allocations[String(inv.id)].amount) }));
       const pmt = await commercialApi.recordPayment({
         customerId: Number(selectedCustomerId),
-        ...(selectedBranch ? { branchId: selectedBranch.id, branchName: selectedBranch.branchName } : {}),
+        ...(crossBranchInfo.hasBranches
+          ? {
+              payerBranchId: crossBranchInfo.payerBranchId,
+              branchId: crossBranchInfo.payerBranchId,
+              targetBranchId: toWallet > 0 ? crossBranchInfo.unappliedTargetBranchId : undefined,
+              confirmCrossBranchAllocation: crossBranchInfo.needsConfirmation ? crossBranchConfirmed : false,
+            }
+          : {}),
         paymentDate: date,
         paymentMethod: derivedMethod,
         depositToAccountId: Number(depositToAccountId),
         referenceNumber: referenceNumber || undefined,
         currencyCode: displayCurrency,
         exchangeRate: customerInvoices[0]?.exchangeRate || 1,
-        amount: String(totalAllocated),
-        memo: withBranchNote(memo, selectedBranch),
+        amount: String(effectivePaymentAmount),
+        memo: memo.trim() || undefined,
         idempotencyKey: idemRef.current,
         allocations: lines,
       } as any, idemRef.current);
@@ -283,7 +360,8 @@ export const ReceivePaymentModal: React.FC = () => {
         setError((pmt as any).message || 'This payment requires approval before it is posted.');
         return;
       }
-      const pmtAmt = formatCurrency(totalAllocated, displayCurrency);
+      const pmtAmt = formatCurrency(effectivePaymentAmount, displayCurrency);
+      const settledSummary = crossBranchInfo.targets.map(t => `${t.label} (${formatCurrency(t.amount, displayCurrency)})`).join(', ');
       triggerShortcutNotice?.(`Recorded payment ${pmt.paymentNumber} & updated General Ledger`);
       showTransactionSuccess?.({
         title: 'Payment Receipt Recorded Successfully',
@@ -294,7 +372,12 @@ export const ReceivePaymentModal: React.FC = () => {
         statusLabel: 'Received',
         details: [
           { label: 'Customer', value: selectedCustomer?.companyName || '—', emphasis: true },
-          ...(selectedBranch ? [{ label: 'Branch', value: selectedBranch.branchName }] : []),
+          ...(crossBranchInfo.hasBranches
+            ? [
+                { label: 'Paying Account', value: crossBranchInfo.payerLabel },
+                ...(settledSummary ? [{ label: 'Settled Account(s)', value: settledSummary }] : []),
+              ]
+            : []),
           { label: 'Payment Date', value: date, mono: true },
           { label: 'Payment Method', value: paymentMethodLabel },
           { label: 'Invoices Covered', value: `${lines.length} invoice${lines.length === 1 ? '' : 's'}` },
@@ -326,9 +409,11 @@ export const ReceivePaymentModal: React.FC = () => {
   const close = () => setIsReceivePaymentOpen(false);
   const canSubmit = mode === 'wallet'
     ? !!selectedCustomerId && !!walletId && walletAmount > 0 && !!depositToAccountId
-    : !!selectedCustomerId && totalAllocated > 0 && checkedCount > 0 && !!depositToAccountId;
-
-  const toWallet = Math.max(0, Number((amountPaid - totalAllocated).toFixed(2)));
+    : !!selectedCustomerId &&
+      totalAllocated > 0 &&
+      checkedCount > 0 &&
+      !!depositToAccountId &&
+      (!crossBranchInfo.needsConfirmation || crossBranchConfirmed);
 
   return (
     <ModalShell open={isReceivePaymentOpen} onClose={close} size="3xl" titleId="payment-modal-title" className="min-[600px]:!max-w-[920px]">
@@ -394,7 +479,7 @@ export const ReceivePaymentModal: React.FC = () => {
 
               <CustomerBranchSelect
                 id="payment-customer-branch"
-                label="Branch / Sub-branch"
+                label={customerBranches.length > 0 ? 'Paying Billing Account (Payer)' : 'Branch / Sub-branch'}
                 branches={customerBranches}
                 value={selectedBranchId}
                 onChange={setSelectedBranchId}
@@ -465,6 +550,63 @@ export const ReceivePaymentModal: React.FC = () => {
                   <input type="text" value={memo} onChange={e => setMemo(e.target.value)} placeholder="Optional note for this receipt" className="app-input" />
                 </div>
               </div>
+
+              {mode === 'invoices' && crossBranchInfo.hasBranches && toWallet > 0 && (
+                <div>
+                  <label htmlFor="unapplied-target-branch" className="app-label">
+                    Unapplied excess billing account ({formatCurrency(toWallet, displayCurrency)})
+                  </label>
+                  <select
+                    id="unapplied-target-branch"
+                    value={targetBranchId}
+                    onChange={e => {
+                      setTargetBranchId(e.target.value);
+                      setCrossBranchConfirmed(false);
+                    }}
+                    className="app-input"
+                  >
+                    <option value="">Head Office (Main Account)</option>
+                    {customerBranches.map(b => (
+                      <option key={b.id} value={String(b.id)}>
+                        {b.branchName}{b.branchCode ? ` (${b.branchCode})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {mode === 'invoices' && crossBranchInfo.needsConfirmation && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50/90 p-3 space-y-2 text-xs text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
+                  <div className="font-semibold">
+                    Confirm receiving billing account{crossBranchInfo.targets.length > 1 ? 's' : ''}
+                  </div>
+                  <p className="text-2xs leading-relaxed text-amber-900/90 dark:text-amber-200/90">
+                    Payment is made by <strong>{crossBranchInfo.payerLabel}</strong>, and will settle:
+                  </p>
+                  <ul className="space-y-1 text-2xs font-mono">
+                    {crossBranchInfo.targets.map(t => (
+                      <li key={t.label} className="flex items-center justify-between rounded bg-white/70 px-2 py-1 dark:bg-black/20">
+                        <span className="font-sans font-semibold">{t.label}</span>
+                        <span>{formatCurrency(t.amount, displayCurrency)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <label className="flex items-start gap-2 pt-1 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={crossBranchConfirmed}
+                      onChange={e => {
+                        setCrossBranchConfirmed(e.target.checked);
+                        setError(null);
+                      }}
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-amber-600"
+                    />
+                    <span className="text-2xs font-semibold">
+                      I confirm {crossBranchInfo.payerLabel} is paying to settle the billing account(s) listed above.
+                    </span>
+                  </label>
+                </div>
+              )}
 
             </div>
 
@@ -847,19 +989,31 @@ export const ReceivePaymentModal: React.FC = () => {
                       {customerInvoices.map(inv => {
                         const a = allocations[String(inv.id)];
                         const bal = invoiceBalance(inv);
+                        const invBranchLabel =
+                          inv.branchName || (customerBranches.length > 0 ? 'Head Office' : null);
+                        const isDiffBranch =
+                          customerBranches.length > 0 &&
+                          (inv.branchId ?? null) !== crossBranchInfo.payerBranchId;
                         return (
                           <div key={inv.id} className={`rounded-lg border p-2 transition ${a?.checked ? 'border-brand-300 bg-white dark:border-brand-500/40 dark:bg-white/[0.04]' : 'border-slate-200/80 bg-white/60 dark:border-white/10 dark:bg-transparent'}`}>
                             <div className="flex items-center gap-2">
-                              <input type="checkbox" checked={!!a?.checked} onChange={() => toggleInvoice(inv)} className="h-3.5 w-3.5 shrink-0 accent-brand-600" aria-label={`Pay invoice ${inv.invoiceNumber}`} />
+                              <input type="checkbox" checked={!!a?.checked} onChange={() => { setCrossBranchConfirmed(false); toggleInvoice(inv); }} className="h-3.5 w-3.5 shrink-0 accent-brand-600" aria-label={`Pay invoice ${inv.invoiceNumber}`} />
                               <div className="min-w-0 flex-1">
-                                <div className="truncate font-mono text-2xs font-semibold text-slate-900 dark:text-slate-100">{inv.invoiceNumber}</div>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate font-mono text-2xs font-semibold text-slate-900 dark:text-slate-100">{inv.invoiceNumber}</span>
+                                  {invBranchLabel && (
+                                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${isDiffBranch ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300' : 'bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300'}`}>
+                                      {invBranchLabel}
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="text-[10.5px] text-slate-500 dark:text-slate-400">Bal {formatCurrency(bal, displayCurrency)}</div>
                               </div>
-                              <input type="number" min="0.01" step="0.01" value={a?.amount ?? bal} disabled={!a?.checked} onChange={e => setAllocAmount(String(inv.id), parseFloat(e.target.value) || 0)} className="app-input app-input-mono !w-24 !px-2 text-right !text-2xs disabled:opacity-50" aria-label={`Amount for invoice ${inv.invoiceNumber}`} />
+                              <input type="number" min="0.01" step="0.01" value={a?.amount ?? bal} disabled={!a?.checked} onChange={e => { setCrossBranchConfirmed(false); setAllocAmount(String(inv.id), parseFloat(e.target.value) || 0); }} className="app-input app-input-mono !w-24 !px-2 text-right !text-2xs disabled:opacity-50" aria-label={`Amount for invoice ${inv.invoiceNumber}`} />
                             </div>
                             <div className="mt-1 flex items-center justify-between text-[10.5px]">
                               <span className="text-slate-400">{inv.invoiceDate}</span>
-                              <button type="button" onClick={() => { if (!a?.checked) toggleInvoice(inv); setAllocAmount(String(inv.id), bal); }} className="font-semibold text-brand-600 hover:underline dark:text-brand-400">Pay full balance</button>
+                              <button type="button" onClick={() => { setCrossBranchConfirmed(false); if (!a?.checked) toggleInvoice(inv); setAllocAmount(String(inv.id), bal); }} className="font-semibold text-brand-600 hover:underline dark:text-brand-400">Pay full balance</button>
                             </div>
                           </div>
                         );

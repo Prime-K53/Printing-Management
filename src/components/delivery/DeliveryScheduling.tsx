@@ -13,7 +13,7 @@ import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
  */
 export const DeliveryScheduling: React.FC = () => {
   const { width } = useResponsiveHeader();
-  const isMobileLayout = width < 768;
+  const isMobileLayout = width < 1200; // card breakpoint matches invoice lists
   const { triggerShortcutNotice } = useAccounting();
   const [schedules, setSchedules] = useState<DeliverySchedule[]>([]);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
