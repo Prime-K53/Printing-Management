@@ -34,6 +34,7 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
   const [isTaxExempt, setIsTaxExempt] = useState(false);
   const [openingBalance, setOpeningBalance] = useState<number>(0);
   const [openingBalanceDate, setOpeningBalanceDate] = useState(today());
+  const [dateJoined, setDateJoined] = useState(today());
   const [currency, setCurrency] = useState(companyCurrency);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -58,6 +59,7 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
     setIsTaxExempt(false);
     setOpeningBalance(0);
     setOpeningBalanceDate(today());
+    setDateJoined(today());
     setCurrency(companyCurrency);
     setErrorMsg(null);
     setReferredByCustomerId(null);
@@ -78,6 +80,7 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
         setNotes(customer.notes || '');
         setCreditLimit(Number(customer.creditLimit) || 0);
         setDoNotContact(Boolean(customer.doNotContact));
+        setDateJoined(customer.dateJoined || today());
         setCurrency(customer.currencyCode || companyCurrency);
       } else {
         setEditingId(null);
@@ -127,6 +130,7 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
           creditLimit: creditLimit > 0 ? creditLimit : null,
           do_not_contact: doNotContact,
           currencyCode: currency,
+          dateJoined: dateJoined || undefined,
         } as any);
         triggerShortcutNotice('Customer updated');
         setIsNewCustomerOpen(false);
@@ -147,6 +151,7 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
         isTaxExempt,
         openingBalance,
         openingBalanceDate,
+        dateJoined: dateJoined || today(),
         currencyCode: currency,
         referredByCustomerId,
       } as any);
@@ -376,21 +381,35 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
             </div>
           </div>
 
-          <div className="mt-3.5">
-            <label className="mb-1 block text-caption text-slate-500 dark:text-slate-400">
-              Payment terms
-            </label>
-            <select
-              value={terms}
-              onChange={e => setTerms(e.target.value as (typeof TERMS)[number])}
-              className="app-input"
-            >
-              {TERMS.map(t => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+          <div className="mt-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-caption text-slate-500 dark:text-slate-400">
+                Payment terms
+              </label>
+              <select
+                value={terms}
+                onChange={e => setTerms(e.target.value as (typeof TERMS)[number])}
+                className="app-input"
+              >
+                {TERMS.map(t => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="new-customer-date-joined" className="mb-1 block text-caption text-slate-500 dark:text-slate-400">
+                Date Joined
+              </label>
+              <input
+                id="new-customer-date-joined"
+                type="date"
+                value={dateJoined}
+                onChange={e => setDateJoined(e.target.value)}
+                className="app-input font-mono"
+              />
+            </div>
           </div>
 
           <div className="mt-3.5">

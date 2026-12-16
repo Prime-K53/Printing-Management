@@ -190,7 +190,7 @@ export const CustomersView: React.FC = () => {
   const [uploadOpen, setUploadOpen] = useState(false);
 
   const [editingCust, setEditingCust] = useState(false);
-  const [editForm, setEditForm] = useState({ companyName: '', name: '', email: '', phone: '', creditLimit: '', billingAddress: '', shippingAddress: '' });
+  const [editForm, setEditForm] = useState({ companyName: '', name: '', email: '', phone: '', creditLimit: '', billingAddress: '', shippingAddress: '', dateJoined: '' });
   const [unappliedPayments, setUnappliedPayments] = useState<any[]>([]);
   const [statements, setStatements] = useState<any[]>([]);
   const [allocation, setAllocation] = useState({ paymentId: '', invoiceId: '', amount: '' });
@@ -1086,6 +1086,7 @@ export const CustomersView: React.FC = () => {
         billingAddress: editForm.billingAddress || undefined,
         shippingAddress: editForm.shippingAddress || undefined,
         creditLimit: editForm.creditLimit ? Number(editForm.creditLimit) : undefined,
+        dateJoined: editForm.dateJoined || undefined,
       });
       setEditingCust(false);
       triggerShortcutNotice('Customer details updated');
@@ -1108,6 +1109,7 @@ export const CustomersView: React.FC = () => {
       billingAddress: selectedCustomer.billingAddress || '',
       shippingAddress: selectedCustomer.shippingAddress || '',
       creditLimit: selectedCustomer.creditLimit !== null ? String(selectedCustomer.creditLimit) : '',
+      dateJoined: selectedCustomer.dateJoined || '',
     });
     setEditingCust(true);
     setActionsMenuOpen(false);
@@ -1787,6 +1789,14 @@ export const CustomersView: React.FC = () => {
                       />
                     </FormField>
                   </div>
+                  <FormField label="Date Joined">
+                    <input
+                      type="date"
+                      className="app-input font-mono"
+                      value={editForm.dateJoined}
+                      onChange={e => setEditForm(f => ({ ...f, dateJoined: e.target.value }))}
+                    />
+                  </FormField>
                   <FormField label="Billing Address">
                     <input
                       className="app-input"
@@ -1864,6 +1874,24 @@ export const CustomersView: React.FC = () => {
                     {selectedCustomer.phone || 'None on file'}
                   </div>
                 </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 text-2xs font-medium text-slate-400">
+                    <Clock className="h-3 w-3 shrink-0" /> Date Joined
+                  </div>
+                  <div className="mt-0.5 font-mono font-semibold text-slate-800 dark:text-slate-200 truncate">
+                    {selectedCustomer.dateJoined || '—'}
+                  </div>
+                </div>
+                {selectedCustomer.referredByName && (
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1 text-2xs font-medium text-slate-400">
+                      <Users className="h-3 w-3 shrink-0" /> Referred By
+                    </div>
+                    <div className="mt-0.5 font-semibold text-brand-700 dark:text-brand-300 truncate">
+                      {selectedCustomer.referredByName}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Address Section (Billing + Shipping Highlight Cards) */}

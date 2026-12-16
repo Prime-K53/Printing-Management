@@ -174,8 +174,10 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
 
   const totalAmount = toNum(totals.total ?? inv.total);
   const subtotalAmount = toNum(totals.subtotal ?? inv.subtotal);
-  const discountsAmount = toNum(totals.discounts);
-  const additionalChargesAmount = toNum(totals.additionalCharges);
+  const discountsAmount = toNum(totals.discounts ?? inv.discountAmount);
+  const discountType = totals.discountType ?? inv.discountType ?? null;
+  const discountValue = totals.discountValue ?? inv.discountValue ?? null;
+  const additionalChargesAmount = toNum(totals.additionalCharges ?? inv.otherCharges);
   const taxAmount = toNum(totals.tax ?? inv.taxAmount);
   const postedPayments = toNum(totals.postedPayments);
   const allocatedDeposits = toNum(totals.allocatedDeposits);
@@ -747,7 +749,11 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                 <span className="font-mono font-medium tabular-nums">{fmt(subtotalAmount)}</span>
               </div>
               <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
-                <span>Discounts</span>
+                <span>
+                  {discountsAmount > 0 && discountType === 'percent' && toNum(discountValue) > 0
+                    ? `Discount (${toNum(discountValue)}%)`
+                    : 'Discounts'}
+                </span>
                 <span className="font-mono font-medium tabular-nums">
                   {discountsAmount > 0 ? `-${fmt(discountsAmount)}` : fmt(0)}
                 </span>

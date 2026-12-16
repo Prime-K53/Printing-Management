@@ -137,6 +137,12 @@ export interface InvoiceWorkspaceInvoice {
   currencyCode: string;
   exchangeRate: string;
   subtotal: string;
+  grossSubtotal: string;
+  discountType: 'amount' | 'percent' | null;
+  discountValue: string | null;
+  discountAmount: string;
+  otherCharges: string;
+  referralDiscountAmount: string;
   taxRate: string;
   taxAmount: string;
   total: string;
@@ -171,6 +177,8 @@ export interface InvoiceWorkspace {
   totals: {
     subtotal: string;
     discounts: string;
+    discountType: 'amount' | 'percent' | null;
+    discountValue: string | null;
     tax: string;
     additionalCharges: string;
     total: string;
@@ -215,7 +223,12 @@ export async function getInvoiceWorkspace(
             i.invoice_date::text, i.due_date::text,
             i.terms_label, i.po_number, i.status, i.is_sales_receipt,
             i.currency_code, i.exchange_rate::text, i.foreign_balance_due::text,
-            i.subtotal::text, i.tax_rate::text, i.tax_amount::text, i.total::text,
+            i.subtotal::text, COALESCE(i.gross_subtotal, i.subtotal)::text AS gross_subtotal,
+            i.discount_type, i.discount_value::text AS discount_value,
+            COALESCE(i.discount_amount, 0)::text AS discount_amount,
+            COALESCE(i.other_charges, 0)::text AS other_charges,
+            COALESCE(i.referral_discount_amount, 0)::text AS referral_discount_amount,
+            i.tax_rate::text, i.tax_amount::text, i.total::text,
             i.total_cost::text, i.gross_profit::text, i.amount_paid::text, i.balance_due::text,
             COALESCE(i.deposit_applied_amount, 0)::text AS deposit_applied_amount,
             COALESCE(i.write_off_amount, 0)::text AS write_off_amount,
@@ -423,6 +436,12 @@ export async function getInvoiceWorkspace(
     currencyCode: r.currency_code,
     exchangeRate: moneyStr(r.exchange_rate),
     subtotal: moneyStr(r.subtotal),
+    grossSubtotal: moneyStr(r.gross_subtotal),
+    discountType: (r.discount_type as 'amount' | 'percent' | null) ?? null,
+    discountValue: r.discount_value != null ? String(r.discount_value) : null,
+    discountAmount: moneyStr(r.discount_amount),
+    otherCharges: moneyStr(r.other_charges),
+    referralDiscountAmount: moneyStr(r.referral_discount_amount),
     taxRate: moneyStr(r.tax_rate),
     taxAmount: moneyStr(r.tax_amount),
     total: moneyStr(r.total),
@@ -526,11 +545,14 @@ export async function getInvoiceWorkspace(
     allocatedAt: d.allocated_at,
   }));
 
+  const hasDiscountOrCharges = Number(r.discount_amount || 0) > 0 || Number(r.other_charges || 0) > 0;
   const totals = {
-    subtotal: moneyStr(r.subtotal),
-    discounts: '0.0000',
+    subtotal: hasDiscountOrCharges ? moneyStr(r.gross_subtotal) : moneyStr(r.subtotal),
+    discounts: moneyStr(r.discount_amount),
+    discountType: (r.discount_type as 'amount' | 'percent' | null) ?? null,
+    discountValue: r.discount_value != null ? String(r.discount_value) : null,
     tax: moneyStr(r.tax_amount),
-    additionalCharges: '0.0000',
+    additionalCharges: moneyStr(r.other_charges),
     total: moneyStr(r.total),
     postedPayments: postedPayments,
     allocatedDeposits: depositTotal,

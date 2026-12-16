@@ -59,6 +59,11 @@ export interface ApiQuoteVersion {
   id: number;
   version_no: number;
   lines: ApiQuoteLine[];
+  gross_subtotal?: string;
+  discount_type?: 'amount' | 'percent' | null;
+  discount_value?: string | null;
+  discount_amount?: string;
+  other_charges?: string;
   subtotal: string;
   tax_rate?: string;
   tax_amount: string;
@@ -77,6 +82,11 @@ export interface ApiQuote {
   title: string;
   status: 'draft' | 'sent' | 'accepted' | 'declined' | 'expired' | 'converted' | 'converted_to_sales_order';
   current_version: number;
+  gross_subtotal?: string;
+  discount_type?: 'amount' | 'percent' | null;
+  discount_value?: string | null;
+  discount_amount?: string;
+  other_charges?: string;
   total: string;
   total_cost?: string;
   tax_rate?: string;
@@ -117,7 +127,10 @@ export const quoteApi = {
     title: string;
     validUntil?: string | null;
     notes?: string | null;
-    taxRate?: number | null;
+    taxRate?: number | string | null;
+    discountType?: 'amount' | 'percent' | null;
+    discountValue?: string | number | null;
+    otherCharges?: string | number | null;
     lines: QuoteLinePayload[];
   }): Promise<ApiQuoteDetail> {
     return requestJson<ApiQuoteDetail>('/api/quotes', {
@@ -131,7 +144,10 @@ export const quoteApi = {
     payload: {
       lines: QuoteLinePayload[];
       notes?: string | null;
-      taxRate?: number | null;
+      taxRate?: number | string | null;
+      discountType?: 'amount' | 'percent' | null;
+      discountValue?: string | number | null;
+      otherCharges?: string | number | null;
     }
   ): Promise<ApiQuoteDetail> {
     return requestJson<ApiQuoteDetail>(`/api/quotes/${id}/versions`, { method: 'POST', body: JSON.stringify(payload) });

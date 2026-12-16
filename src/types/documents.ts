@@ -175,6 +175,11 @@ export interface DocumentPreviewModel {
   }>;
   totals: {
     subtotal: number;
+    discount?: number;
+    discountType?: 'amount' | 'percent' | null;
+    discountValue?: number | null;
+    otherCharges?: number;
+    referralDiscountAmount?: number;
     taxRate?: number;
     taxAmount: number;
     total: number;
@@ -384,6 +389,19 @@ export function mapApiPreviewToModel(raw: any, fallbackCurrency = 'K'): Document
     lines: Array.isArray(raw.lines) ? raw.lines : [],
     totals: {
       subtotal: Number(raw.totals?.subtotal ?? 0),
+      discount:
+        raw.totals?.discount !== undefined ? Number(raw.totals.discount) : undefined,
+      discountType: (raw.totals?.discountType ?? null) as 'amount' | 'percent' | null,
+      discountValue:
+        raw.totals?.discountValue !== undefined && raw.totals?.discountValue !== null
+          ? Number(raw.totals.discountValue)
+          : null,
+      otherCharges:
+        raw.totals?.otherCharges !== undefined ? Number(raw.totals.otherCharges) : undefined,
+      referralDiscountAmount:
+        raw.totals?.referralDiscountAmount !== undefined
+          ? Number(raw.totals.referralDiscountAmount)
+          : undefined,
       taxRate: raw.totals?.taxRate !== undefined ? Number(raw.totals.taxRate) : undefined,
       taxAmount: Number(raw.totals?.taxAmount ?? 0),
       total: Number(raw.totals?.total ?? 0),
@@ -484,7 +502,15 @@ export function mapLocalInvoiceToPreviewModel(params: {
       taxable: l.taxable,
     })),
     totals: {
-      subtotal: invoice.subtotal,
+      subtotal: Number((invoice as any).grossSubtotal ?? invoice.subtotal ?? 0),
+      discount: Number((invoice as any).discountAmount ?? 0),
+      discountType: ((invoice as any).discountType ?? null) as 'amount' | 'percent' | null,
+      discountValue:
+        (invoice as any).discountValue !== undefined && (invoice as any).discountValue !== null
+          ? Number((invoice as any).discountValue)
+          : null,
+      otherCharges: Number((invoice as any).otherCharges ?? 0),
+      referralDiscountAmount: Number((invoice as any).referralDiscountAmount ?? 0),
       taxRate: invoice.taxRate,
       taxAmount: invoice.taxAmount,
       total: invoice.total,

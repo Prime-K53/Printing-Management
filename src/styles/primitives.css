@@ -523,6 +523,47 @@ textarea.app-input {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---- Segmented toggle ---------------------------------------------------- */
+.seg {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.seg button:hover:not(.on) {
+  color: var(--text);
+  background: var(--surface-inset);
+}
+
+.seg button.on {
+  background: var(--brand);
+  color: #ffffff;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.14);
+}
+
 /* ---- Skeleton ------------------------------------------------------------ */
 .skeleton {
   border-radius: 8px;

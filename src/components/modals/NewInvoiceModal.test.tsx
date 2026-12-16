@@ -24,6 +24,7 @@ vi.mock('../../services/commercialApi', () => ({
     listPaymentTerms: vi.fn().mockResolvedValue([]),
     listInventory: vi.fn(),
     getCustomerCreditProfile: vi.fn(),
+    getCustomerReferralEligibility: vi.fn(),
     getNextNumber: vi.fn(),
     createInvoice: vi.fn(),
   },
@@ -88,6 +89,24 @@ beforeEach(() => {
     exposure: 0,
     overLimit: false,
     creditHold: false,
+  });
+  (commercialApi.getCustomerReferralEligibility as any).mockResolvedValue({
+    featureEnabled: true,
+    eligible: false,
+    isNewCustomer: true,
+    hasReferrer: false,
+    referrerCustomerId: null,
+    referrerName: null,
+    refereeDiscountPercent: 5,
+    referrerRewardPercent: 3,
+    maxRefereeDiscountPerOrder: null,
+    maxReferrerRewardPerOrder: null,
+    minQualifyingSpend: 0,
+    rewardTrigger: 'on_paid',
+    attributionId: null,
+    referralCode: null,
+    dateJoined: '2026-12-16',
+    reason: 'NO_REFERRER',
   });
   (commercialApi.getNextNumber as any).mockResolvedValue('INV-1001');
 });
@@ -306,5 +325,76 @@ describe('NewInvoiceModal', () => {
     expect(numInput.value).toBe('INV-P24-015-0001');
     expect(screen.getByText(/Auto-generated number:/i)).toBeInTheDocument();
     expect(screen.getByText('INV-P24-015-0001')).toBeInTheDocument();
+  });
+
+  it('toggles between fixed K and % discount, keeps line rates gross, and computes net total accurately', async () => {
+    (commercialApi.createInvoice as any).mockResolvedValue({ id: 50, invoiceNumber: 'INV-50', total: 66.7 });
+    await openAndLoad();
+    await addItem(); // 1 x 50 = 50, tax = 16%
+
+    // Enter K 10 discount -> net 40, tax 6.40, total 46.40
+    const discountInput = screen.getByLabelText('Discount value') as HTMLInputElement;
+    fireEvent.change(discountInput, { target: { value: '10' } });
+    expect(screen.getAllByText(/-K10\.00/).length).toBeGreaterThanOrEqual(1);
+
+    // Switch toggle to % -> 10% of 50 = 5.00
+    const pctBtn = screen.getByRole('button', { name: '%' });
+    fireEvent.click(pctBtn);
+    expect(pctBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Discount (10%)')).toBeInTheDocument();
+
+    // Add other charges 20 -> net = 50 - 5 + 20 = 65, tax 16% = 10.40, total = 75.40
+    fireEvent.click(screen.getByLabelText('Other charges'));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '20' } });
+    expect(screen.getByText('Other Charges')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save & Finalise' }));
+    await waitFor(() => expect(commercialApi.createInvoice).toHaveBeenCalledTimes(1));
+    const payload = (commercialApi.createInvoice as any).mock.calls[0][0];
+    expect(payload.discountType).toBe('percent');
+    expect(payload.discountValue).toBe('10');
+    expect(payload.otherCharges).toBe('20');
+    // Line rates remain gross and Other charges is not pushed as a fake line item
+    expect(payload.lines).toHaveLength(1);
+    expect(Number(payload.lines[0].rate)).toBe(50);
+  });
+
+  it('prompts automatically to apply referrer discount when a new referred customer is eligible', async () => {
+    (commercialApi.getCustomerReferralEligibility as any).mockResolvedValue({
+      featureEnabled: true,
+      eligible: true,
+      isNewCustomer: true,
+      hasReferrer: true,
+      referrerCustomerId: 9,
+      referrerName: 'Loyal Advocate Ltd',
+      refereeDiscountPercent: 5,
+      referrerRewardPercent: 3,
+      maxRefereeDiscountPerOrder: null,
+      maxReferrerRewardPerOrder: null,
+      minQualifyingSpend: 0,
+      rewardTrigger: 'on_paid',
+      attributionId: 12,
+      referralCode: 'REF-ADV',
+      dateJoined: '2026-12-16',
+      reason: null,
+    });
+    (commercialApi.createInvoice as any).mockResolvedValue({ id: 51, invoiceNumber: 'INV-51', total: 55.1 });
+
+    await openAndLoad();
+    await addItem();
+
+    expect(await screen.findByText(/Referrer discount available \(5%\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Loyal Advocate Ltd/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply 5% Discount' }));
+    expect(await screen.findByText(/5% referral discount active/i)).toBeInTheDocument();
+    expect(screen.getByText('Discount (5%)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save & Finalise' }));
+    await waitFor(() => expect(commercialApi.createInvoice).toHaveBeenCalledTimes(1));
+    const payload = (commercialApi.createInvoice as any).mock.calls[0][0];
+    expect(payload.applyReferralDiscount).toBe(true);
+    expect(payload.discountType).toBe('percent');
+    expect(payload.discountValue).toBe('5');
   });
 });

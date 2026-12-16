@@ -274,3 +274,44 @@ describe('branch and department identity passthrough', () => {
     expect(validateDocumentData('POS_RECEIPT', mappedPos?.data)).toEqual({ valid: true });
   });
 });
+
+describe('discount and other charges passthrough', () => {
+  it('forwards discount, discountType, discountValue, and otherCharges onto INVOICE and QUOTATION print data', () => {
+    const invModel: DocumentPreviewModel = {
+      kind: 'invoice',
+      id: 91,
+      backendId: 91,
+      title: 'INVOICE',
+      documentNumber: 'INV-DISC-91',
+      status: 'open',
+      documentDate: '2026-12-16',
+      currencyCode: 'MWK',
+      company: { name: 'Prime Printing', currency: 'K' },
+      counterparty: { roleLabel: 'Bill To', id: 1, name: 'Referred Co' },
+      lines: [{ description: 'Flyers', quantity: 2, rate: 100, amount: 200 }],
+      totals: {
+        subtotal: 200,
+        discount: 10,
+        discountType: 'percent',
+        discountValue: 5,
+        otherCharges: 25,
+        referralDiscountAmount: 10,
+        taxRate: 16,
+        taxAmount: 34.4,
+        total: 249.4,
+        amountPaid: 0,
+        balanceDue: 249.4,
+      },
+    };
+    const mapped = mapPreviewModelToPrimeDoc(invModel);
+    expect(mapped?.type).toBe('INVOICE');
+    expect((mapped?.data as any).subtotal).toBe(200);
+    expect((mapped?.data as any).discount).toBe(10);
+    expect((mapped?.data as any).discountType).toBe('percent');
+    expect((mapped?.data as any).discountValue).toBe(5);
+    expect((mapped?.data as any).otherCharges).toBe(25);
+    expect((mapped?.data as any).total).toBe(249.4);
+    expect(validateDocumentData('INVOICE', mapped?.data)).toEqual({ valid: true });
+  });
+});
+

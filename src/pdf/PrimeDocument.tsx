@@ -88,8 +88,10 @@ const hasSubtotalAdjustments = (
   discount = 0,
   tax = 0,
   roundingDifference = 0,
+  otherCharges = 0,
 ): boolean =>
   discount > 0 ||
+  otherCharges > 0 ||
   tax > 0 ||
   Math.abs(Number(roundingDifference || 0)) > 0.004 ||
   Math.abs(subtotal - totalAmount) > 0.009;
@@ -950,16 +952,21 @@ const CleanInvoiceTemplate = ({
   const tax = toFiniteMoney(dataAny.taxAmount ?? dataAny.tax, 0);
   const taxRateText = formatRateLabel(dataAny.taxRate);
   const discount = toFiniteMoney(dataAny.discount, 0);
+  const otherCharges = toFiniteMoney(dataAny.otherCharges, 0);
   const rawTotal = dataAny.totalAmount ?? dataAny.total;
   const totalAmount =
     rawTotal !== undefined && rawTotal !== null && String(rawTotal).trim() !== ""
       ? toFiniteMoney(rawTotal, 0)
-      : Math.max(0, subtotal - discount + tax);
+      : Math.max(0, subtotal - discount + otherCharges + tax);
   const showPaymentSummary =
     type !== "QUOTATION" && type !== "PO";
   const discountPercentage =
-    discount > 0 && subtotal > 0
-      ? Number(((discount / subtotal) * 100).toFixed(2))
+    discount > 0
+      ? dataAny.discountType === "percent" && Number(dataAny.discountValue) > 0
+        ? Number(Number(dataAny.discountValue).toFixed(2))
+        : subtotal > 0
+          ? Number(((discount / subtotal) * 100).toFixed(2))
+          : 0
       : 0;
   const discountLabel =
     discountPercentage > 0 ? `Discount (${discountPercentage}%)` : "Discount";
@@ -1735,6 +1742,7 @@ const CleanInvoiceTemplate = ({
                 discount,
                 tax,
                 Number(dataAny.roundingDifference || 0),
+                otherCharges,
               ) && (
                 <View style={{ flexDirection: "row", paddingVertical: 4 }}>
                   <Text
@@ -1780,6 +1788,30 @@ const CleanInvoiceTemplate = ({
                     }}
                   >
                     {discountAmountText}
+                  </Text>
+                </View>
+              )}
+              {otherCharges > 0 && (
+                <View style={{ flexDirection: "row", paddingVertical: 4 }}>
+                  <Text
+                    style={{
+                      flex: 1,
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#475569"),
+                    }}
+                  >
+                    Other Charges
+                  </Text>
+                  <Text
+                    style={{
+                      flex: 1,
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#1e293b"),
+                      fontWeight: "bold",
+                      textAlign: "right",
+                    }}
+                  >
+                    {currency} {formatMoneyAmount(otherCharges)}
                   </Text>
                 </View>
               )}
@@ -1911,6 +1943,7 @@ const CleanInvoiceTemplate = ({
                 discount,
                 tax,
                 Number(dataAny.roundingDifference || 0),
+                otherCharges,
               ) && (
                 <View style={{ flexDirection: "row", paddingVertical: 4 }}>
                   <Text
@@ -1956,6 +1989,30 @@ const CleanInvoiceTemplate = ({
                     }}
                   >
                     {discountAmountText}
+                  </Text>
+                </View>
+              )}
+              {otherCharges > 0 && (
+                <View style={{ flexDirection: "row", paddingVertical: 4 }}>
+                  <Text
+                    style={{
+                      flex: 1,
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#475569"),
+                    }}
+                  >
+                    Other Charges
+                  </Text>
+                  <Text
+                    style={{
+                      flex: 1,
+                      fontSize: 10 * fontScale,
+                      color: monoText(mode, "#1e293b"),
+                      fontWeight: "bold",
+                      textAlign: "right",
+                    }}
+                  >
+                    {currency} {formatMoneyAmount(otherCharges)}
                   </Text>
                 </View>
               )}
@@ -2360,15 +2417,20 @@ const ModernInvoiceTemplate = ({
   const tax = toFiniteMoney(dataAny.taxAmount ?? dataAny.tax, 0);
   const taxRateText = formatRateLabel(dataAny.taxRate);
   const discount = toFiniteMoney(dataAny.discount, 0);
+  const otherCharges = toFiniteMoney(dataAny.otherCharges, 0);
   const rawTotal = dataAny.totalAmount ?? dataAny.total;
   const totalAmount =
     rawTotal !== undefined && rawTotal !== null && String(rawTotal).trim() !== ""
       ? toFiniteMoney(rawTotal, 0)
-      : Math.max(0, subtotal - discount + tax);
+      : Math.max(0, subtotal - discount + otherCharges + tax);
   const showPaymentSummary = type !== "QUOTATION" && type !== "PO";
   const discountPercentage =
-    discount > 0 && subtotal > 0
-      ? Number(((discount / subtotal) * 100).toFixed(2))
+    discount > 0
+      ? dataAny.discountType === "percent" && Number(dataAny.discountValue) > 0
+        ? Number(Number(dataAny.discountValue).toFixed(2))
+        : subtotal > 0
+          ? Number(((discount / subtotal) * 100).toFixed(2))
+          : 0
       : 0;
   const discountLabel =
     discountPercentage > 0 ? `Discount (${discountPercentage}%)` : "Discount";
@@ -3182,6 +3244,7 @@ const ModernInvoiceTemplate = ({
             discount,
             tax,
             Number(dataAny.roundingDifference || 0),
+            otherCharges,
           ) && (
             <View
               style={{
@@ -3348,6 +3411,33 @@ const ModernInvoiceTemplate = ({
                   }}
                 >
                   -{currency} {formatMoneyAmount(discount)}
+                </Text>
+              </View>
+            )}
+            {otherCharges > 0 && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  paddingVertical: 6,
+                  paddingRight: 4,
+                }}
+              >
+                <Text
+                  style={{
+                    color: monoText(mode, "#333333"),
+                    fontSize: 11 * fontScale,
+                  }}
+                >
+                  Other Charges
+                </Text>
+                <Text
+                  style={{
+                    color: monoText(mode, "#333333"),
+                    fontSize: 11 * fontScale,
+                  }}
+                >
+                  {currency} {formatMoneyAmount(otherCharges)}
                 </Text>
               </View>
             )}
@@ -3730,15 +3820,20 @@ const ProfessionalInvoiceTemplate = ({
   const tax = toFiniteMoney(dataAny.taxAmount ?? dataAny.tax, 0);
   const taxRateText = formatRateLabel(dataAny.taxRate);
   const discount = toFiniteMoney(dataAny.discount, 0);
+  const otherCharges = toFiniteMoney(dataAny.otherCharges, 0);
   const rawTotal = dataAny.totalAmount ?? dataAny.total;
   const totalAmount =
     rawTotal !== undefined && rawTotal !== null && String(rawTotal).trim() !== ""
       ? toFiniteMoney(rawTotal, 0)
-      : Math.max(0, subtotal - discount + tax);
+      : Math.max(0, subtotal - discount + otherCharges + tax);
   const showPaymentSummary = type !== "QUOTATION" && type !== "PO";
   const discountPercentage =
-    discount > 0 && subtotal > 0
-      ? Number(((discount / subtotal) * 100).toFixed(2))
+    discount > 0
+      ? dataAny.discountType === "percent" && Number(dataAny.discountValue) > 0
+        ? Number(Number(dataAny.discountValue).toFixed(2))
+        : subtotal > 0
+          ? Number(((discount / subtotal) * 100).toFixed(2))
+          : 0
       : 0;
   const discountLabel =
     discountPercentage > 0 ? `Discount (${discountPercentage}%)` : "Discount";
@@ -4492,6 +4587,7 @@ const ProfessionalInvoiceTemplate = ({
             discount,
             tax,
             Number(dataAny.roundingDifference || 0),
+            otherCharges,
           ) && (
             <View
               style={{
@@ -4568,6 +4664,32 @@ const ProfessionalInvoiceTemplate = ({
                 }}
               >
                 -{currency} {formatMoneyAmount(discount)}
+              </Text>
+            </View>
+          )}
+          {otherCharges > 0 && (
+            <View
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                paddingVertical: 3,
+              }}
+            >
+              <Text
+                style={{
+                  color: monoText(mode, "#999999"),
+                  fontSize: 10 * fontScale,
+                }}
+              >
+                Other Charges —
+              </Text>
+              <Text
+                style={{
+                  color: monoText(mode, "#555555"),
+                  fontSize: 10 * fontScale,
+                }}
+              >
+                {currency} {formatMoneyAmount(otherCharges)}
               </Text>
             </View>
           )}
@@ -11103,6 +11225,10 @@ export const PrimeDocument = ({
                             "discount" in data
                               ? toFiniteMoney(dataAny.discount, 0)
                               : 0;
+                          const displayOtherCharges = toFiniteMoney(
+                            dataAny.otherCharges,
+                            0,
+                          );
                           const displayTax = toFiniteMoney(
                             dataAny.taxAmount ?? dataAny.tax,
                             0,
@@ -11114,7 +11240,7 @@ export const PrimeDocument = ({
                             rawDisplayTotal !== null &&
                             String(rawDisplayTotal).trim() !== ""
                               ? toFiniteMoney(rawDisplayTotal, 0)
-                              : Math.max(0, displaySubtotal - displayDiscount + displayTax);
+                              : Math.max(0, displaySubtotal - displayDiscount + displayOtherCharges + displayTax);
                           const displayAmountPaid = toFiniteMoney(
                             dataAny.amountPaid,
                             0,
@@ -11124,13 +11250,17 @@ export const PrimeDocument = ({
                             displayTotal - displayAmountPaid,
                           );
                           const displayDiscountPct =
-                            displaySubtotal > 0
-                              ? Number(
-                                  (
-                                    (displayDiscount / displaySubtotal) *
-                                    100
-                                  ).toFixed(2),
-                                )
+                            displayDiscount > 0
+                              ? dataAny.discountType === "percent" && Number(dataAny.discountValue) > 0
+                                ? Number(Number(dataAny.discountValue).toFixed(2))
+                                : displaySubtotal > 0
+                                  ? Number(
+                                      (
+                                        (displayDiscount / displaySubtotal) *
+                                        100
+                                      ).toFixed(2),
+                                    )
+                                  : 0
                               : 0;
                           const displayDiscountLabel =
                             displayDiscountPct > 0
@@ -11149,6 +11279,7 @@ export const PrimeDocument = ({
                                 displayDiscount,
                                 displayTax,
                                 0,
+                                displayOtherCharges,
                               ) && (
                                 <View style={s.summaryRow}>
                                   <Text style={{ flex: 1, fontWeight: "bold" }}>
@@ -11167,6 +11298,17 @@ export const PrimeDocument = ({
                                   </Text>
                                   <Text style={{ textAlign: "right" }}>
                                     -{currency} {formatAmount(displayDiscount)}
+                                  </Text>
+                                </View>
+                              )}
+
+                              {displayOtherCharges > 0 && (
+                                <View style={s.summaryRow}>
+                                  <Text style={{ flex: 1 }}>
+                                    Other Charges
+                                  </Text>
+                                  <Text style={{ textAlign: "right" }}>
+                                    {currency} {formatAmount(displayOtherCharges)}
                                   </Text>
                                 </View>
                               )}

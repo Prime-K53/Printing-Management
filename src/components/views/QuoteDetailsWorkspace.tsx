@@ -136,6 +136,9 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
   const [showRevisionForm, setShowRevisionForm] = useState(initialEdit && canWrite);
   const [sendMode, setSendMode] = useState<'send' | 'resend' | null>(null);
   const [newVersionLines, setNewVersionLines] = useState<LineDraft[]>([emptyLine()]);
+  const [revDiscountMode, setRevDiscountMode] = useState<'K' | '%'>('K');
+  const [revDiscountValue, setRevDiscountValue] = useState('');
+  const [revOtherCharges, setRevOtherCharges] = useState('');
   const [showCommercialForm, setShowCommercialForm] = useState(false);
   const [commercialForm, setCommercialForm] = useState({
     paymentTerms: '',
@@ -150,6 +153,9 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
     setShowRevisionForm(Boolean(initialEdit));
     setSendMode(null);
     setNewVersionLines([emptyLine()]);
+    setRevDiscountMode('K');
+    setRevDiscountValue('');
+    setRevOtherCharges('');
     setShowCommercialForm(false);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -304,13 +310,28 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
   const updateVersionLine = (idx: number, patch: Partial<LineDraft>) =>
     setNewVersionLines(prev => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
 
-  const draftTotal = (ls: LineDraft[]) =>
-    ls.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.rate) || 0), 0);
+  const draftTotal = (ls: LineDraft[]) => {
+    const gross = ls.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.rate) || 0), 0);
+    const rawDisc = Math.max(0, Number(revDiscountValue) || 0);
+    const disc =
+      rawDisc <= 0
+        ? 0
+        : Math.min(gross, revDiscountMode === '%' ? (gross * Math.min(100, rawDisc)) / 100 : rawDisc);
+    const other = Math.max(0, Number(revOtherCharges) || 0);
+    const net = Math.max(0, gross - disc + other);
+    const taxRate = Number(q.tax_rate || 0) / 100;
+    return net + net * Math.max(0, taxRate);
+  };
 
   const handleAddVersion = (e: React.FormEvent) => {
     e.preventDefault();
     run(async () => {
+      const rawDisc = Math.max(0, Number(revDiscountValue) || 0);
+      const other = Math.max(0, Number(revOtherCharges) || 0);
       const updated = await quoteApi.addVersion(q.id, {
+        discountType: rawDisc > 0 ? (revDiscountMode === '%' ? 'percent' : 'amount') : null,
+        discountValue: rawDisc > 0 ? String(revDiscountMode === '%' ? Math.min(100, rawDisc) : rawDisc) : 0,
+        otherCharges: other,
         lines: newVersionLines.map(l => ({
           description: l.description,
           quantity: l.quantity,
@@ -328,6 +349,9 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
       setVersionNo(updated.quote.current_version);
       setShowRevisionForm(false);
       setNewVersionLines([emptyLine()]);
+      setRevDiscountMode('K');
+      setRevDiscountValue('');
+      setRevOtherCharges('');
       await reloadList();
       triggerShortcutNotice(`Quote revised to v${updated.quote.current_version}`);
     });
@@ -758,37 +782,70 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
 
                       {/* Exact-money financial breakdown — figures come from the
                           server's immutable version snapshot, never recomputed. */}
-                      <div className="flex justify-end border-t border-slate-200 bg-slate-50/70 px-4 py-3 dark:border-white/10 dark:bg-white/[0.03]">
-                        <div className="w-full max-w-[320px] space-y-1">
-                          <div className="flex justify-between text-caption text-slate-600 dark:text-slate-400">
-                            <span>Subtotal</span>
-                            <span className="font-mono tabular-nums text-slate-900 dark:text-white">{formatCurrency(Number(selectedVersion.subtotal), currency)}</span>
-                          </div>
-                          {showCosts && versionTotalCost != null && versionGrossProfit != null && (
-                            <>
+                      {(() => {
+                        const vGrossSubtotal = Number(selectedVersion.gross_subtotal ?? selectedVersion.subtotal ?? 0);
+                        const vDiscountAmount = Number(selectedVersion.discount_amount ?? 0);
+                        const vDiscountType = selectedVersion.discount_type ?? null;
+                        const vDiscountValue =
+                          selectedVersion.discount_value != null ? Number(selectedVersion.discount_value) : null;
+                        const vOtherCharges = Number(selectedVersion.other_charges ?? 0);
+                        const hasAdjustments = vDiscountAmount > 0 || vOtherCharges > 0;
+                        const vDiscountLabel =
+                          vDiscountType === 'percent' && vDiscountValue != null && vDiscountValue > 0
+                            ? `Discount (${vDiscountValue}%)`
+                            : 'Discount';
+                        return (
+                          <div className="flex justify-end border-t border-slate-200 bg-slate-50/70 px-4 py-3 dark:border-white/10 dark:bg-white/[0.03]">
+                            <div className="w-full max-w-[320px] space-y-1">
                               <div className="flex justify-between text-caption text-slate-600 dark:text-slate-400">
-                                <span>Cost of Sales</span>
-                                <span className="font-mono tabular-nums text-slate-900 dark:text-white">{formatCurrency(versionTotalCost, currency)}</span>
-                              </div>
-                              <div className="flex justify-between text-caption text-slate-600 dark:text-slate-400">
-                                <span>Gross Profit</span>
-                                <span className={`font-mono font-semibold tabular-nums ${versionGrossProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                                  {formatCurrency(versionGrossProfit, currency)}
-                                  {versionGrossMarginPct != null ? ` (${versionGrossMarginPct.toFixed(2)}%)` : ''}
+                                <span>Subtotal</span>
+                                <span className="font-mono tabular-nums text-slate-900 dark:text-white">
+                                  {formatCurrency(hasAdjustments ? vGrossSubtotal : Number(selectedVersion.subtotal), currency)}
                                 </span>
                               </div>
-                            </>
-                          )}
-                          <div className="flex justify-between text-caption text-slate-600 dark:text-slate-400">
-                            <span>Tax{selectedVersion.tax_rate != null ? ` (${Number(selectedVersion.tax_rate)}%)` : ''}</span>
-                            <span className="font-mono tabular-nums text-slate-900 dark:text-white">{formatCurrency(Number(selectedVersion.tax_amount), currency)}</span>
+                              {vDiscountAmount > 0 && (
+                                <div className="flex justify-between text-caption text-slate-600 dark:text-slate-400">
+                                  <span>{vDiscountLabel}</span>
+                                  <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                                    -{formatCurrency(vDiscountAmount, currency)}
+                                  </span>
+                                </div>
+                              )}
+                              {vOtherCharges > 0 && (
+                                <div className="flex justify-between text-caption text-slate-600 dark:text-slate-400">
+                                  <span>Other Charges</span>
+                                  <span className="font-mono tabular-nums text-slate-900 dark:text-white">
+                                    {formatCurrency(vOtherCharges, currency)}
+                                  </span>
+                                </div>
+                              )}
+                              {showCosts && versionTotalCost != null && versionGrossProfit != null && (
+                                <>
+                                  <div className="flex justify-between text-caption text-slate-600 dark:text-slate-400">
+                                    <span>Cost of Sales</span>
+                                    <span className="font-mono tabular-nums text-slate-900 dark:text-white">{formatCurrency(versionTotalCost, currency)}</span>
+                                  </div>
+                                  <div className="flex justify-between text-caption text-slate-600 dark:text-slate-400">
+                                    <span>Gross Profit</span>
+                                    <span className={`font-mono font-semibold tabular-nums ${versionGrossProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                                      {formatCurrency(versionGrossProfit, currency)}
+                                      {versionGrossMarginPct != null ? ` (${versionGrossMarginPct.toFixed(2)}%)` : ''}
+                                    </span>
+                                  </div>
+                                </>
+                              )}
+                              <div className="flex justify-between text-caption text-slate-600 dark:text-slate-400">
+                                <span>Tax{selectedVersion.tax_rate != null ? ` (${Number(selectedVersion.tax_rate)}%)` : ''}</span>
+                                <span className="font-mono tabular-nums text-slate-900 dark:text-white">{formatCurrency(Number(selectedVersion.tax_amount), currency)}</span>
+                              </div>
+                              <div className="flex items-center justify-between border-t border-dashed border-slate-200 pt-1.5 dark:border-white/10">
+                                <span className="text-2xs font-semibold text-brand-700 dark:text-brand-300">Grand total</span>
+                                <span className="font-mono text-[17px] font-semibold tabular-nums text-brand-700 dark:text-white">{formatCurrency(Number(selectedVersion.total), currency)}</span>
+                              </div>
+                            </div>
                           </div>
-                          <div className="flex items-center justify-between border-t border-dashed border-slate-200 pt-1.5 dark:border-white/10">
-                            <span className="text-2xs font-semibold text-brand-700 dark:text-brand-300">Grand total</span>
-                            <span className="font-mono text-[17px] font-semibold tabular-nums text-brand-700 dark:text-white">{formatCurrency(Number(selectedVersion.total), currency)}</span>
-                          </div>
-                        </div>
-                      </div>
+                        );
+                      })()}
                     </>
                   );
                 })()}
@@ -808,6 +865,46 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
                   onRemove={i => setNewVersionLines(p => p.filter((_, j) => j !== i))}
                   catalogItems={catalogItems}
                 />
+                <div className="flex flex-wrap items-center gap-4 border-t border-slate-100 pt-2.5 dark:border-white/[0.06]">
+                  <div className="flex items-center gap-2">
+                    <span className="text-caption text-slate-500 dark:text-slate-400">Discount</span>
+                    <div className="seg" role="group" aria-label="Revision discount type">
+                      {(['K', '%'] as const).map(m => (
+                        <button
+                          key={m}
+                          type="button"
+                          aria-pressed={revDiscountMode === m}
+                          onClick={() => setRevDiscountMode(m)}
+                          className={revDiscountMode === m ? 'on' : ''}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={revDiscountMode === '%' ? 100 : undefined}
+                      step="any"
+                      value={revDiscountValue}
+                      onChange={e => setRevDiscountValue(e.target.value)}
+                      placeholder={revDiscountMode === '%' ? '0%' : '0.00'}
+                      className="app-input !w-24 text-right font-mono tabular-nums"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-caption text-slate-500 dark:text-slate-400">Other charges</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={revOtherCharges}
+                      onChange={e => setRevOtherCharges(e.target.value)}
+                      placeholder="0.00"
+                      className="app-input !w-24 text-right font-mono tabular-nums"
+                    />
+                  </div>
+                </div>
                 <div className="flex items-center justify-between border-t border-slate-200 pt-3 dark:border-white/10">
                   <span className="font-mono text-body font-semibold tabular-nums text-slate-900 dark:text-white">
                     Total {formatCurrency(draftTotal(newVersionLines), currency)}

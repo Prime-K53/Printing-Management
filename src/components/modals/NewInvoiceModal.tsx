@@ -2,12 +2,12 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { quoteApi } from '../../services/quoteApi';
 import { formatCurrency } from '../../utils/currency';
-import { commercialApi, ApiCustomer } from '../../services/commercialApi';
+import { commercialApi, ApiCustomer, CustomerReferralEligibility } from '../../services/commercialApi';
 import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
 import { openQuoteRecord } from '../../services/recordNavigation';
 import { ModalHeader, ModalShell, Button, InlineAlert } from '../common/ui';
 import { appDialog } from '../../design-system';
-import { Sparkles, Copy, FileText, X, ChevronDown } from 'lucide-react';
+import { Sparkles, Copy, FileText, X, ChevronDown, Gift } from 'lucide-react';
 import { printingApi } from '../../services/printingApi';
 import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModal';
 import { aiApi, AiProposedAction } from '../../services/v2Api';
@@ -77,26 +77,9 @@ const addDays = (iso: string, days: number): string => {
   return d.toISOString().slice(0, 10);
 };
 
-/** Fixed 4-decimal scale used for deterministic discount allocation. */
+/** Fixed 4-decimal scale used for deterministic total calculation. */
 const SCALE = 10000;
 const to4 = (n: number): number => Math.round((Number.isFinite(n) ? n : 0) * SCALE);
-
-/**
- * Distribute `total4` across `weights` proportionally, in 4-dp integer units,
- * using largest-remainder rounding so the parts sum exactly to `total4`.
- */
-function allocateByLargestRemainder(weights: number[], total4: number): number[] {
-  const sumW = weights.reduce((a, b) => a + b, 0);
-  if (sumW <= 0 || total4 <= 0) return weights.map(() => 0);
-  const raw = weights.map(w => (total4 * w) / sumW);
-  const floors = raw.map(Math.floor);
-  let remainder = total4 - floors.reduce((a, b) => a + b, 0);
-  const order = raw
-    .map((r, i) => ({ i, frac: r - Math.floor(r) }))
-    .sort((a, b) => b.frac - a.frac);
-  for (let k = 0; k < remainder; k++) floors[order[k % order.length].i] += 1;
-  return floors;
-}
 
 function newIdempotencyKey(): string {
   const c = (globalThis as any).crypto;
@@ -273,6 +256,9 @@ export const NewInvoiceModal: React.FC<{
   const [creditProfile, setCreditProfile] = useState<CreditProfile | null>(null);
   const [creditLoading, setCreditLoading] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
+  const [referralEligibility, setReferralEligibility] = useState<CustomerReferralEligibility | null>(null);
+  const [referralPromptDismissed, setReferralPromptDismissed] = useState(false);
+  const [applyReferralDiscount, setApplyReferralDiscount] = useState(false);
 
   // A stable key for this creation attempt. Reused across retries; rotated only
   // after a confirmed success (or when a fresh modal is opened).
@@ -345,6 +331,9 @@ export const NewInvoiceModal: React.FC<{
     setError(null);
     setOverrideReason('');
     setCreditProfile(null);
+    setReferralEligibility(null);
+    setReferralPromptDismissed(false);
+    setApplyReferralDiscount(false);
     setDate(new Date().toISOString().slice(0, 10));
     setTerms('Net 30');
     const rawTax = Number(companyProfile.salesTaxRate || 0);
@@ -401,7 +390,7 @@ export const NewInvoiceModal: React.FC<{
     if (resolved && resolved !== invoiceCurrency) {
       setInvoiceCurrency(resolved);
     }
-  }, [isNewInvoiceOpen, customers, customerId, baseCurrency, invoiceCurrency]);
+  }, [open, customers, customerId, baseCurrency, invoiceCurrency]);
 
   // Load the authoritative credit profile whenever the selected customer changes.
   useEffect(() => {
@@ -432,7 +421,35 @@ export const NewInvoiceModal: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [customerId, isNewInvoiceOpen]);
+  }, [customerId, open]);
+
+  // Check whether a newly added customer has an active referrer eligible for first-invoice referral discount.
+  useEffect(() => {
+    if (!open || !customerId || isQuoteMode || newInvoiceMode === 'estimate') {
+      setReferralEligibility(null);
+      setReferralPromptDismissed(false);
+      setApplyReferralDiscount(false);
+      return;
+    }
+    let cancelled = false;
+    setReferralPromptDismissed(false);
+    setApplyReferralDiscount(false);
+    const fetchEligibility = commercialApi.getCustomerReferralEligibility;
+    if (typeof fetchEligibility !== 'function') {
+      setReferralEligibility(null);
+      return;
+    }
+    fetchEligibility(Number(customerId))
+      .then(res => {
+        if (!cancelled) setReferralEligibility(res ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setReferralEligibility(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [customerId, open, isQuoteMode, newInvoiceMode]);
 
   const [aiRequest, setAiRequest] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
@@ -607,14 +624,22 @@ export const NewInvoiceModal: React.FC<{
     ? lines.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.unitCost) || 0), 0)
     : 0;
 
-  const rawDiscount = Number(discountValue) || 0;
-  const discountAmount =
+  const rawDiscount = Math.max(0, Number(discountValue) || 0);
+  const effectiveDiscountPercent = discountMode === '%' ? Math.min(100, rawDiscount) : 0;
+  let discountAmount =
     rawDiscount <= 0
       ? 0
-      : Math.min(subtotal, Math.max(0, discountMode === '%' ? (subtotal * rawDiscount) / 100 : rawDiscount));
-  const discount4 = to4(discountAmount);
-  const discountedTotal4 = Math.max(0, subtotal4 - discount4);
-  const allocated4 = allocateByLargestRemainder(lineAmounts4, discountedTotal4);
+      : Math.min(
+          subtotal,
+          Math.max(0, discountMode === '%' ? (subtotal * effectiveDiscountPercent) / 100 : rawDiscount)
+        );
+  if (
+    applyReferralDiscount &&
+    referralEligibility?.maxRefereeDiscountPerOrder != null &&
+    referralEligibility.maxRefereeDiscountPerOrder > 0
+  ) {
+    discountAmount = Math.min(discountAmount, referralEligibility.maxRefereeDiscountPerOrder);
+  }
 
   const otherChargesValue = otherChargesEnabled ? Math.max(0, Number(otherCharges) || 0) : 0;
   const net = subtotal - discountAmount + otherChargesValue;
@@ -668,38 +693,19 @@ export const NewInvoiceModal: React.FC<{
     setError(null);
     try {
       const payloadLines = lines
-        .map((l, idx) => ({ l, idx }))
-        .filter(({ l }) => l.description.trim().length > 0)
-        .map(({ l, idx }) => {
-          const qty = Number(l.quantity) || 0;
-          const effectiveRate = discountAmount > 0 && qty > 0 ? allocated4[idx] / qty / SCALE : l.rate;
-          return {
-            itemId: l.itemId ? Number(l.itemId) : null,
-            variantId: l.variantId ?? null,
-            variantName: l.variantName ?? null,
-            description: l.description.trim() || 'Printing Service / Product',
-            quantity: String(l.quantity),
-            rate: String(Number(Math.max(0, effectiveRate).toFixed(4))),
-            taxable: !isExempt,
-            printSpec: l.printSpec || null,
-            depositPercent: l.depositPercent ?? 0,
-            preDeliveryInvoiceAllowed: Boolean(l.preDeliveryInvoiceAllowed) || Number(l.depositPercent ?? 0) > 0,
-          };
-        });
-      if (otherChargesValue > 0) {
-        payloadLines.push({
-          itemId: null,
-          variantId: null,
-          variantName: null,
-          description: 'Other charges',
-          quantity: '1',
-          rate: String(otherChargesValue),
+        .filter(l => l.description.trim().length > 0)
+        .map(l => ({
+          itemId: l.itemId ? Number(l.itemId) : null,
+          variantId: l.variantId ?? null,
+          variantName: l.variantName ?? null,
+          description: l.description.trim() || 'Printing Service / Product',
+          quantity: String(l.quantity),
+          rate: String(Number(Math.max(0, Number(l.rate) || 0).toFixed(4))),
           taxable: !isExempt,
-          printSpec: null,
-          depositPercent: 0,
-          preDeliveryInvoiceAllowed: false,
-        });
-      }
+          printSpec: l.printSpec || null,
+          depositPercent: l.depositPercent ?? 0,
+          preDeliveryInvoiceAllowed: Boolean(l.preDeliveryInvoiceAllowed) || Number(l.depositPercent ?? 0) > 0,
+        }));
       const validUntilDate = dueDate || date;
       const q: any = await (quoteApi as any).create({
         customerId: Number(customerId),
@@ -707,6 +713,13 @@ export const NewInvoiceModal: React.FC<{
         title: notes?.trim() || 'Quotation',
         validUntil: validUntilDate,
         taxRate: String(Math.max(0, taxPercent)),
+        ...(rawDiscount > 0
+          ? {
+              discountType: discountMode === '%' ? 'percent' : 'amount',
+              discountValue: String(discountMode === '%' ? effectiveDiscountPercent : rawDiscount),
+            }
+          : {}),
+        ...(otherChargesValue > 0 ? { otherCharges: String(otherChargesValue) } : {}),
         notes: withBranchNote(notes, selectedBranch),
         lines: payloadLines,
       });
@@ -787,14 +800,18 @@ export const NewInvoiceModal: React.FC<{
           unitCost: String(l.unitCost || 0),
           taxable: !isExempt,
         }));
-      if (otherChargesValue > 0) {
-        payloadLines.push({ itemId: null, variantId: null, variantName: null, description: 'Other charges', quantity: '1', rate: String(otherChargesValue), unitCost: '0', taxable: !isExempt });
-      }
       const est = await commercialApi.createEstimate({
         customerId: Number(customerId),
         ...(selectedBranch ? { branchId: selectedBranch.id, branchName: selectedBranch.branchName } : {}),
         estimateDate: date,
         taxRate: String(Math.max(0, taxPercent)),
+        ...(rawDiscount > 0
+          ? {
+              discountType: discountMode === '%' ? 'percent' : 'amount',
+              discountValue: String(discountMode === '%' ? effectiveDiscountPercent : rawDiscount),
+            }
+          : {}),
+        ...(otherChargesValue > 0 ? { otherCharges: String(otherChargesValue) } : {}),
         isTaxExempt: isExempt,
         currencyCode: currency,
         exchangeRate: isForeign ? String(fxRate) : '1',
@@ -885,34 +902,17 @@ export const NewInvoiceModal: React.FC<{
       }
 
       const payloadLines = lines
-        .map((l, idx) => ({ l, idx }))
-        .filter(({ l }) => l.description.trim().length > 0)
-        .map(({ l, idx }) => {
-          const qty = Number(l.quantity) || 0;
-          const effectiveRate = qty > 0 ? allocated4[idx] / qty / SCALE : 0;
-          return {
-            itemId: l.itemId ? Number(l.itemId) : null,
-            variantId: l.variantId ?? null,
-            variantName: l.variantName ?? null,
-            description: l.description.trim() || 'Printing Service / Product',
-            quantity: String(l.quantity),
-            rate: String(Number(Math.max(0, effectiveRate).toFixed(4))),
-            unitCost: String(l.unitCost || 0),
-            taxable: !isExempt,
-          };
-        });
-      if (otherChargesValue > 0) {
-        payloadLines.push({
-          itemId: null,
-          variantId: null,
-          variantName: null,
-          description: 'Other charges',
-          quantity: '1',
-          rate: String(otherChargesValue),
-          unitCost: '0',
+        .filter(l => l.description.trim().length > 0)
+        .map(l => ({
+          itemId: l.itemId ? Number(l.itemId) : null,
+          variantId: l.variantId ?? null,
+          variantName: l.variantName ?? null,
+          description: l.description.trim() || 'Printing Service / Product',
+          quantity: String(l.quantity),
+          rate: String(Number(Math.max(0, Number(l.rate) || 0).toFixed(4))),
+          unitCost: String(l.unitCost || 0),
           taxable: !isExempt,
-        });
-      }
+        }));
 
       const payload: any = {
         customerId: Number(customerId),
@@ -921,6 +921,14 @@ export const NewInvoiceModal: React.FC<{
         dueDate,
         terms,
         taxRate: String(Math.max(0, taxPercent)),
+        ...(rawDiscount > 0
+          ? {
+              discountType: discountMode === '%' ? 'percent' : 'amount',
+              discountValue: String(discountMode === '%' ? effectiveDiscountPercent : rawDiscount),
+            }
+          : {}),
+        ...(otherChargesValue > 0 ? { otherCharges: String(otherChargesValue) } : {}),
+        ...(applyReferralDiscount ? { applyReferralDiscount: true } : {}),
         isTaxExempt: isExempt,
         isSalesReceipt,
         currencyCode: currency,
@@ -1251,6 +1259,77 @@ export const NewInvoiceModal: React.FC<{
 
         {/* Line items */}
         <section className="min-w-0 space-y-2.5 p-4 min-[600px]:px-6 min-[600px]:py-4 min-[900px]:min-h-0 min-[900px]:flex-1 min-[900px]:overflow-y-auto">
+          {!isQuoteMode && !isEstimate && referralEligibility?.featureEnabled && referralEligibility?.eligible && !applyReferralDiscount && !referralPromptDismissed && (
+            <div
+              role="region"
+              aria-label="Referrer discount offer"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50/80 px-3.5 py-2.5 text-caption dark:border-emerald-500/30 dark:bg-emerald-500/10"
+            >
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
+                  <Gift className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="font-semibold text-emerald-950 dark:text-emerald-200">
+                    Referrer discount available ({referralEligibility.refereeDiscountPercent}%)
+                  </div>
+                  <p className="text-2xs text-emerald-800 dark:text-emerald-300">
+                    {referralEligibility.referrerName
+                      ? `${selectedCustomer?.companyName || 'This new customer'} was referred by ${referralEligibility.referrerName}. `
+                      : `${selectedCustomer?.companyName || 'This new customer'} qualifies for a first-invoice referral discount. `}
+                    Apply {referralEligibility.refereeDiscountPercent}% discount and credit referrer reward once settled?
+                    {referralEligibility.minQualifyingSpend > 0 && subtotal > 0 && subtotal < referralEligibility.minQualifyingSpend
+                      ? ` (Min qualifying spend: ${fmt(referralEligibility.minQualifyingSpend)})`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    setDiscountMode('%');
+                    setDiscountValue(String(referralEligibility.refereeDiscountPercent));
+                    setApplyReferralDiscount(true);
+                  }}
+                >
+                  Apply {referralEligibility.refereeDiscountPercent}% Discount
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setReferralPromptDismissed(true)}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          )}
+          {!isQuoteMode && !isEstimate && applyReferralDiscount && referralEligibility && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand-200 bg-brand-50/70 px-3 py-2 text-caption dark:border-brand-500/30 dark:bg-brand-500/10">
+              <div className="flex items-center gap-2 text-brand-900 dark:text-brand-200">
+                <Gift className="h-3.5 w-3.5 text-brand-600 dark:text-brand-400" />
+                <span>
+                  <strong>{referralEligibility.refereeDiscountPercent}% referral discount active</strong>
+                  {referralEligibility.referrerName ? ` · Referrer: ${referralEligibility.referrerName}` : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setApplyReferralDiscount(false);
+                  setDiscountValue('');
+                  setReferralPromptDismissed(true);
+                }}
+                className="text-2xs font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+              >
+                Remove
+              </button>
+            </div>
+          )}
           <div className="flex items-center gap-2 text-2xs font-bold uppercase tracking-[0.1em] text-brand-600 dark:text-brand-400">
             <span>Line items</span>
             <span className="h-px flex-1 bg-slate-200 dark:bg-white/[0.08]" />
@@ -1549,7 +1628,7 @@ export const NewInvoiceModal: React.FC<{
                   />
                 </div>
               )}
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <span className="w-16 text-caption text-slate-500 dark:text-slate-400">Discount</span>
                 <div className="seg" role="group" aria-label="Discount type">
                   {(['K', '%'] as const).map(m => (
@@ -1557,7 +1636,12 @@ export const NewInvoiceModal: React.FC<{
                       key={m}
                       type="button"
                       aria-pressed={discountMode === m}
-                      onClick={() => setDiscountMode(m)}
+                      onClick={() => {
+                        setDiscountMode(m);
+                        if (m !== '%' || Number(discountValue) !== referralEligibility?.refereeDiscountPercent) {
+                          setApplyReferralDiscount(false);
+                        }
+                      }}
                       className={discountMode === m ? 'on' : ''}
                     >
                       {m}
@@ -1568,12 +1652,28 @@ export const NewInvoiceModal: React.FC<{
                   id="inv-discount"
                   type="number"
                   min={0}
+                  max={discountMode === '%' ? 100 : undefined}
+                  step="any"
                   aria-label="Discount value"
                   value={discountValue}
-                  onChange={e => setDiscountValue(e.target.value)}
-                  placeholder="0.00"
+                  onChange={e => {
+                    const nextVal = e.target.value;
+                    setDiscountValue(nextVal);
+                    if (
+                      discountMode !== '%' ||
+                      Number(nextVal) !== referralEligibility?.refereeDiscountPercent
+                    ) {
+                      setApplyReferralDiscount(false);
+                    }
+                  }}
+                  placeholder={discountMode === '%' ? '0%' : '0.00'}
                   className="app-input !w-28 text-right font-mono tabular-nums"
                 />
+                {discountAmount > 0 && (
+                  <span className="font-mono text-2xs font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    -{fmt(discountAmount)}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2.5">
                 <label htmlFor="inv-tax" className="w-16 text-caption text-slate-500 dark:text-slate-400">Tax %</label>
@@ -1652,6 +1752,30 @@ export const NewInvoiceModal: React.FC<{
                 <p className="text-2xs text-slate-500 dark:text-slate-400">
                   Server computes cost and margin for {currency} invoices.
                 </p>
+              )}
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">Subtotal</span>
+                <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                  {fmt(subtotal)}
+                </span>
+              </div>
+              {discountAmount > 0 && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Discount{discountMode === '%' && effectiveDiscountPercent > 0 ? ` (${effectiveDiscountPercent}%)` : ''}
+                  </span>
+                  <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                    -{fmt(discountAmount)}
+                  </span>
+                </div>
+              )}
+              {otherChargesValue > 0 && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Other Charges</span>
+                  <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                    {fmt(otherChargesValue)}
+                  </span>
+                </div>
               )}
               <div className="flex justify-between gap-2">
                 <span className="text-slate-500 dark:text-slate-400">

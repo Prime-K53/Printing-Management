@@ -1031,7 +1031,16 @@ export async function getDocumentPreviewPayload(
         taxable: l.taxable,
       })),
       totals: {
-        subtotal: inv.subtotalNum,
+        subtotal:
+          inv.discountAmountNum > 0 || inv.otherChargesNum > 0
+            ? inv.grossSubtotalNum
+            : inv.subtotalNum,
+        discount: inv.discountAmountNum > 0 ? inv.discountAmountNum : undefined,
+        discountType: inv.discountType ?? null,
+        discountValue: inv.discountValue ?? null,
+        otherCharges: inv.otherChargesNum > 0 ? inv.otherChargesNum : undefined,
+        referralDiscountAmount:
+          inv.referralDiscountAmountNum > 0 ? inv.referralDiscountAmountNum : undefined,
         taxRate: inv.taxRate,
         taxAmount: inv.taxAmountNum,
         total: inv.totalNum,
@@ -1068,6 +1077,10 @@ export async function getDocumentPreviewPayload(
     );
     const totalCostNum = toMoneyNumber(parseDecimal4(e.total_cost || 0));
     const subtotalNum = toMoneyNumber(parseDecimal4(e.subtotal));
+    const grossSubtotalNum = toMoneyNumber(parseDecimal4(e.gross_subtotal ?? e.subtotal));
+    const discountAmountNum = toMoneyNumber(parseDecimal4(e.discount_amount || 0));
+    const otherChargesNum = toMoneyNumber(parseDecimal4(e.other_charges || 0));
+    const discountValueNum = e.discount_value != null ? Number(e.discount_value) : null;
     const isDept = e.account_role === 'department' || e.account_role === 'legacy_sub';
     const branch = await resolveFallbackBranch(tx, companyId, Number(e.customer_id), e.branch_name, e.branch_code, e.branch_address, e.branch_phone, e.branch_id != null ? Number(e.branch_id) : null, e.notes);
     return {
@@ -1106,7 +1119,11 @@ export async function getDocumentPreviewPayload(
         taxable: Boolean(l.taxable),
       })),
       totals: {
-        subtotal: subtotalNum,
+        subtotal: discountAmountNum > 0 || otherChargesNum > 0 ? grossSubtotalNum : subtotalNum,
+        discount: discountAmountNum > 0 ? discountAmountNum : undefined,
+        discountType: (e.discount_type as 'amount' | 'percent' | null) ?? null,
+        discountValue: discountValueNum,
+        otherCharges: otherChargesNum > 0 ? otherChargesNum : undefined,
         taxRate: Number(e.tax_rate || 0),
         taxAmount: toMoneyNumber(parseDecimal4(e.tax_amount)),
         total: toMoneyNumber(parseDecimal4(e.total)),
@@ -1134,7 +1151,12 @@ export async function getDocumentPreviewPayload(
     if (qRes.rows.length === 0) throw new AccountingError(404, 'Quote not found', 'NOT_FOUND');
     const q = qRes.rows[0];
     const verRes = await tx.query<any>(
-      `SELECT lines, subtotal::text, tax_rate::text, tax_amount::text, total::text
+      `SELECT lines,
+              COALESCE(gross_subtotal, subtotal)::text AS gross_subtotal,
+              discount_type, discount_value::text AS discount_value,
+              COALESCE(discount_amount, 0)::text AS discount_amount,
+              COALESCE(other_charges, 0)::text AS other_charges,
+              subtotal::text, tax_rate::text, tax_amount::text, total::text
          FROM quote_versions
         WHERE company_id = $1 AND quote_id = $2 AND version_no = $3 LIMIT 1`,
       [companyId, id, Number(q.current_version)]
@@ -1143,6 +1165,12 @@ export async function getDocumentPreviewPayload(
     const rawLines = Array.isArray(v.lines) ? v.lines : [];
     const totalCostNum = toMoneyNumber(parseDecimal4(q.total_cost || 0));
     const subtotalNum = toMoneyNumber(parseDecimal4(v.subtotal || q.total));
+    const grossSubtotalNum = toMoneyNumber(parseDecimal4(v.gross_subtotal ?? q.gross_subtotal ?? v.subtotal ?? q.total));
+    const discountAmountNum = toMoneyNumber(parseDecimal4(v.discount_amount ?? q.discount_amount ?? 0));
+    const otherChargesNum = toMoneyNumber(parseDecimal4(v.other_charges ?? q.other_charges ?? 0));
+    const discountType = ((v.discount_type ?? q.discount_type) as 'amount' | 'percent' | null) ?? null;
+    const rawDV = v.discount_value ?? q.discount_value;
+    const discountValueNum = rawDV != null ? Number(rawDV) : null;
     const isDept = q.account_role === 'department' || q.account_role === 'legacy_sub';
     const branch = await resolveFallbackBranch(tx, companyId, Number(q.customer_id), q.branch_name, q.branch_code, q.branch_address, q.branch_phone, q.branch_id != null ? Number(q.branch_id) : null, q.notes);
     return {
@@ -1181,7 +1209,11 @@ export async function getDocumentPreviewPayload(
         taxable: Boolean(l.taxable),
       })),
       totals: {
-        subtotal: subtotalNum,
+        subtotal: discountAmountNum > 0 || otherChargesNum > 0 ? grossSubtotalNum : subtotalNum,
+        discount: discountAmountNum > 0 ? discountAmountNum : undefined,
+        discountType,
+        discountValue: discountValueNum,
+        otherCharges: otherChargesNum > 0 ? otherChargesNum : undefined,
         taxRate: Number(v.tax_rate || q.tax_rate || 0),
         taxAmount: toMoneyNumber(parseDecimal4(v.tax_amount || 0)),
         total: toMoneyNumber(parseDecimal4(v.total || q.total)),

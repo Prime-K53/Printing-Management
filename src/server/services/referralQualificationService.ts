@@ -41,7 +41,13 @@ export interface QualificationResult {
 export async function evaluateOrderQualification(
   tx: Transaction,
   companyId: number,
-  input: { posOrderId?: number | null; invoiceId?: number | null; customerId: number; deliveryEvidence?: DeliveryEvidence | null }
+  input: {
+    posOrderId?: number | null;
+    invoiceId?: number | null;
+    customerId: number;
+    deliveryEvidence?: DeliveryEvidence | null;
+    allowUnpaidOnInvoiced?: boolean;
+  }
 ): Promise<QualificationResult> {
   const evidence: DeliveryEvidence[] = [];
   const detail: Record<string, unknown> = {};
@@ -103,7 +109,7 @@ export async function evaluateOrderQualification(
     const invoice = inv.rows[0];
     detail.invoiceId = Number(input.invoiceId);
     const bal = parseDecimal4(invoice.balance_due);
-    paid = paid || bal <= 0n;
+    paid = paid || bal <= 0n || Boolean(input.allowUnpaidOnInvoiced);
     detail.invoiceBalanceDue = Number(bal) / 10000;
 
     // Delivery evidence: delivered delivery notes, or all related printing jobs delivered/completed.
@@ -144,7 +150,7 @@ export async function qualifyReferralEvent(
   companyId: number,
   actor: ActorContext,
   eventId: number,
-  input: { deliveryEvidence?: DeliveryEvidence | null } = {}
+  input: { deliveryEvidence?: DeliveryEvidence | null; allowUnpaidOnInvoiced?: boolean } = {}
 ): Promise<{ eventId: number; status: string; rewardAmount: number; alreadyQualified: boolean }> {
   const res = await tx.query<any>(
     `SELECT * FROM referral_events WHERE company_id = $1 AND id = $2 FOR UPDATE`,
@@ -213,6 +219,7 @@ export async function qualifyReferralEvent(
     invoiceId: event.invoice_id != null ? Number(event.invoice_id) : null,
     customerId: refereeCustomerId,
     deliveryEvidence: input.deliveryEvidence ?? null,
+    allowUnpaidOnInvoiced: input.allowUnpaidOnInvoiced,
   });
   if (!qualification.paid || !qualification.delivered) {
     throw new AccountingError(

@@ -8,7 +8,9 @@ import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { getInvoiceWorkspace } from '../services/invoiceDetailService.ts';
 import { getReceiptWorkspace, getSalesOrderWorkspace } from '../services/documentWorkspaceService.ts';
 import { getCreditMemoWorkspace, getWorkOrderWorkspace } from '../services/extendedDocumentWorkspaceService.ts';
-import { computeTax4, parseDecimal6, checkRouteIdempotency, saveRouteIdempotency } from '../services/commercialHelpers.ts';
+import { parseDecimal6, checkRouteIdempotency, saveRouteIdempotency } from '../services/commercialHelpers.ts';
+import { computeDocumentDiscountsAndTotals } from '../services/discountMath.ts';
+import { getCustomerReferralEligibility } from '../services/invoiceReferralService.ts';
 import { parseDecimal4 } from '../lib/decimal.ts';
 import type { Transaction } from '@electric-sql/pglite';
 import {
@@ -241,6 +243,19 @@ export function createSalesRouter(db: ServerDatabase): Router {
         return getCustomerCreditProfile(tx, req.auth!.companyId, id);
       });
       return res.json({ profile });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  router.get('/customers/:id/referral-eligibility', requirePermission('customers:read'), async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid customer id' });
+      const eligibility = await db.withCompanyDb(req.auth!.companyId, tx =>
+        getCustomerReferralEligibility(tx, req.auth!.companyId, id)
+      );
+      return res.json({ eligibility });
     } catch (err) {
       return handleSalesError(res, err);
     }
@@ -500,19 +515,43 @@ export function createSalesRouter(db: ServerDatabase): Router {
       const idempotencyKey =
         (req.headers['idempotency-key'] as string | undefined) || body.idempotencyKey || null;
 
-      const subtotal4 = sumLineAmounts4(lines);
-      const total4 = subtotal4 + computeTax4(subtotal4, parseDecimal6(body.taxRate ?? 0), 'HALF_EVEN');
-      const gate = await db.withCompanyDb(req.auth!.companyId, tx =>
-        evaluateApprovalGate(tx, req.auth!.companyId, toActor(req), {
+      const gate = await db.withCompanyDb(req.auth!.companyId, async tx => {
+        let effDiscountType = body.discountType ?? null;
+        let effDiscountValue = body.discountValue ?? null;
+        if (
+          body.applyReferralDiscount &&
+          (effDiscountValue === undefined || effDiscountValue === null || String(effDiscountValue).trim() === '') &&
+          body.customerId
+        ) {
+          const elig = await getCustomerReferralEligibility(tx, req.auth!.companyId, Number(body.customerId));
+          if (elig.eligible && elig.refereeDiscountPercent > 0) {
+            effDiscountType = 'percent';
+            effDiscountValue = elig.refereeDiscountPercent;
+          }
+        }
+        const gateCalc = computeDocumentDiscountsAndTotals({
+          lines: lines.map((l: any) => ({
+            foreignAmount4: (parseDecimal4(l.quantity ?? 0) * parseDecimal4(l.rate ?? 0)) / 10000n,
+            taxable: Boolean(l.taxable),
+          })),
+          discountType: effDiscountType,
+          discountValue: effDiscountValue,
+          discountAmount: body.discountAmount,
+          otherCharges: body.otherCharges,
+          isTaxExempt: Boolean(body.isTaxExempt),
+          taxRatePct6: parseDecimal6(body.taxRate ?? 0),
+          roundingMode: 'HALF_EVEN',
+        });
+        return evaluateApprovalGate(tx, req.auth!.companyId, toActor(req), {
           actionType: 'invoice',
           entityType: body.isSalesReceipt ? 'sales_receipt' : 'invoice',
-          amount: total4,
+          amount: gateCalc.total4,
           businessDate: body.invoiceDate,
           payload: { ...body, lines },
           approvalRequestId: body.approvalRequestId ? Number(body.approvalRequestId) : null,
           idempotencyKey,
-        })
-      );
+        });
+      });
       if (gate.requiresApproval) {
         return res.status(202).json({
           approvalRequired: true,

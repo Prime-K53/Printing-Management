@@ -17,6 +17,7 @@ import {
   resolveUnifiedNumberingConfig,
 } from './commercialHelpers.ts';
 import { resolveEligibleFinancialAccount } from './bankingService.ts';
+import { tryQualifyAndAwardInvoiceReferral } from './invoiceReferralService.ts';
 
 export interface WalletTransactionRecord {
   id: number;
@@ -1162,6 +1163,9 @@ export async function applyWalletToInvoice(
 
   await updateWalletBalance(tx, companyId, locked.id, walletBalanceAfter4);
   await recalculateCustomerBalance(tx, companyId, locked.customerId);
+  if (nextBalance4 === 0n) {
+    await tryQualifyAndAwardInvoiceReferral(tx, companyId, actor, Number(input.invoiceId));
+  }
 
   await writeAuditLog(tx, {
     companyId,

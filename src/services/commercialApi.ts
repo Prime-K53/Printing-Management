@@ -23,12 +23,34 @@ export interface ApiCustomer {
   balance: number;
   balanceStr: string;
   isActive: boolean;
+  dateJoined?: string | null;
+  referredByCustomerId?: number | null;
+  referredByName?: string | null;
   accountRole?: string;
   schoolParentCustomerId?: number | null;
   departmentCode?: string | null;
   parentSchoolName?: string | null;
   parentBillingAddress?: string | null;
   parentPhone?: string | null;
+}
+
+export interface CustomerReferralEligibility {
+  featureEnabled: boolean;
+  eligible: boolean;
+  isNewCustomer: boolean;
+  hasReferrer: boolean;
+  referrerCustomerId: number | null;
+  referrerName: string | null;
+  refereeDiscountPercent: number;
+  referrerRewardPercent: number;
+  maxRefereeDiscountPerOrder: number | null;
+  maxReferrerRewardPerOrder: number | null;
+  minQualifyingSpend: number;
+  rewardTrigger: 'on_paid' | 'on_invoiced';
+  attributionId: number | null;
+  referralCode: string | null;
+  dateJoined: string | null;
+  reason: string | null;
 }
 
 export interface ApiDepartment {
@@ -82,6 +104,12 @@ export interface ApiInvoice {
   isSalesReceipt: boolean;
   currencyCode: string;
   exchangeRate: number;
+  grossSubtotal?: number;
+  discountType?: 'amount' | 'percent' | null;
+  discountValue?: number | null;
+  discountAmount?: number;
+  otherCharges?: number;
+  referralDiscountAmount?: number;
   subtotal: number;
   taxRate: number;
   taxAmount: number;
@@ -532,6 +560,17 @@ function normalizeInvoice(raw: any): ApiInvoice {
     isSalesReceipt: Boolean(raw.isSalesReceipt),
     currencyCode: raw.currencyCode || raw.currency_code || '',
     exchangeRate: Number(raw.exchangeRate ?? raw.exchange_rate ?? 1),
+    grossSubtotal: Number(raw.grossSubtotal ?? raw.gross_subtotal ?? raw.subtotalNum ?? raw.subtotal ?? 0),
+    discountType: (raw.discountType ?? raw.discount_type ?? null) as 'amount' | 'percent' | null,
+    discountValue:
+      raw.discountValue !== null && raw.discountValue !== undefined
+        ? Number(raw.discountValue)
+        : raw.discount_value !== null && raw.discount_value !== undefined
+        ? Number(raw.discount_value)
+        : null,
+    discountAmount: Number(raw.discountAmount ?? raw.discount_amount ?? 0),
+    otherCharges: Number(raw.otherCharges ?? raw.other_charges ?? 0),
+    referralDiscountAmount: Number(raw.referralDiscountAmount ?? raw.referral_discount_amount ?? 0),
     subtotal: Number(raw.subtotalNum ?? raw.subtotal ?? 0),
     taxRate: Number(raw.taxRate ?? 0),
     taxAmount: Number(raw.taxAmountNum ?? raw.tax_amount ?? 0),
@@ -624,6 +663,10 @@ export const commercialApi = {
   async getCustomerCreditProfile(id: number) {
     const d = await requestJson<{ profile: any }>(`/api/customers/${id}/credit-profile`);
     return d.profile;
+  },
+  async getCustomerReferralEligibility(id: number): Promise<CustomerReferralEligibility> {
+    const d = await requestJson<{ eligibility: CustomerReferralEligibility }>(`/api/customers/${id}/referral-eligibility`);
+    return d.eligibility;
   },
   async listUnappliedPayments(id: number) {
     const d = await requestJson<{ payments: any[] }>(`/api/customers/${id}/unapplied-payments`);

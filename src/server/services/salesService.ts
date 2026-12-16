@@ -37,7 +37,6 @@ import {
   parseDecimal4,
   toMoneyNumber,
 } from '../lib/decimal.ts';
-import { recordReferralAttribution } from './referralAttributionService.ts';
 import { resolveTaxRatePct } from './taxService.ts';
 import { getConfiguredPaymentTermsDays, readMasterSettingsBundle } from './settingsService.ts';
 import {
@@ -55,6 +54,15 @@ import {
   reverseReceiptLotsForSource,
 } from './fifoLotService.ts';
 import { resolveRawMaterialUsageUnitCost6 } from '../../shared/costingMath.ts';
+import { computeDocumentDiscountsAndTotals } from './discountMath.ts';
+import {
+  applyReferralTrackingOnInvoice,
+  getCustomerReferralEligibility,
+  recordCustomerReferrerOnCreate,
+  tryQualifyAndAwardInvoiceReferral,
+  voidPendingInvoiceReferral,
+} from './invoiceReferralService.ts';
+import { resolveSmartOpsAccounts } from './smartOpsService.ts';
 
 // ============================================================================
 // CUSTOMERS & RESELLER PERMITS & PAYMENT TERMS
@@ -115,6 +123,9 @@ export async function listCustomers(tx: Transaction, companyId: number, includeI
     opening_balance_invoice_id: number | null;
     tax_exemption_valid: boolean;
     tax_exemption_expiry: string | null;
+    date_joined: string | null;
+    referred_by_customer_id: number | null;
+    referred_by_name: string | null;
   }>(
     `SELECT c.id, c.parent_customer_id, c.school_parent_customer_id, c.account_role, c.department_code,
             p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
@@ -122,6 +133,9 @@ export async function listCustomers(tx: Transaction, companyId: number, includeI
             c.billing_address, c.shipping_address, c.payment_term_id, c.terms_label,
             c.credit_limit::text, c.balance::text, c.is_tax_exempt, c.notes, c.is_active,
             c.customer_code, c.customer_status, c.currency_code, c.opening_balance_invoice_id,
+            COALESCE(c.date_joined, c.created_at::date)::text AS date_joined,
+            c.referred_by_customer_id,
+            ref.company_name AS referred_by_name,
             EXISTS (
               SELECT 1 FROM reseller_permits rp
                WHERE rp.company_id = c.company_id AND rp.customer_id = c.id
@@ -135,6 +149,7 @@ export async function listCustomers(tx: Transaction, companyId: number, includeI
             ) AS tax_exemption_expiry
        FROM customers c
        LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+       LEFT JOIN customers ref ON ref.company_id = c.company_id AND ref.id = c.referred_by_customer_id
       WHERE c.company_id = $1 ${includeInactive ? '' : 'AND c.is_active = TRUE'}
       ORDER BY LOWER(c.company_name) ASC, c.id ASC`,
     [companyId]
@@ -170,6 +185,9 @@ export async function listCustomers(tx: Transaction, companyId: number, includeI
     currencyCode: r.currency_code || 'MWK',
     openingBalanceInvoiceId:
       r.opening_balance_invoice_id !== null ? Number(r.opening_balance_invoice_id) : null,
+    dateJoined: r.date_joined || null,
+    referredByCustomerId: r.referred_by_customer_id !== null ? Number(r.referred_by_customer_id) : null,
+    referredByName: r.referred_by_name || null,
   }));
 }
 
@@ -248,6 +266,7 @@ export async function createCustomer(
     exemptionCertificateExpiryDate?: string | null;
     withholdingTaxClassification?: string | null;
     referredByCustomerId?: number | null;
+    dateJoined?: string | null;
   }
 ) {
   const name = String(input.name || '').trim();
@@ -314,14 +333,19 @@ export async function createCustomer(
   );
   const customerCode = `CUST-${String(codeSeq.rows[0]?.seq ?? 1).padStart(6, '0')}`;
 
+  const dateJoined = input.dateJoined
+    ? assertIsoDate(input.dateJoined, 'dateJoined')
+    : todayIsoDate();
+
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO customers (
        company_id, parent_customer_id, customer_type, name, company_name, email, phone,
        billing_address, shipping_address, payment_term_id, terms_label, credit_limit,
        is_tax_exempt, notes, customer_code, customer_status, currency_code,
        tax_registration_number, tax_jurisdiction, exemption_certificate_number,
-       exemption_certificate_expiry_date, withholding_tax_classification, do_not_contact
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::NUMERIC(19,4), $13, $14, $15, 'active', $21, $16, $17, $18, $19::DATE, $20, $22)
+       exemption_certificate_expiry_date, withholding_tax_classification, do_not_contact,
+       date_joined
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::NUMERIC(19,4), $13, $14, $15, 'active', $21, $16, $17, $18, $19::DATE, $20, $22, $23::DATE)
      RETURNING id`,
     [
       companyId,
@@ -346,6 +370,7 @@ export async function createCustomer(
       input.withholdingTaxClassification?.trim() || null,
       currencyCode,
       Boolean((input as any).doNotContact ?? (input as any).do_not_contact),
+      dateJoined,
     ]
   );
 
@@ -357,31 +382,14 @@ export async function createCustomer(
     action: 'CUSTOMER_CREATED',
     tableName: 'customers',
     recordId: id,
-    newValues: { name, companyName, customerType, customerCode, customerStatus: 'active' },
+    newValues: { name, companyName, customerType, customerCode, customerStatus: 'active', dateJoined },
   });
 
   // Verbal referral captured during customer registration (§4, §7.2).
-  // Invalid referrer → hard error; no eligible campaign → continue without one.
+  // Invalid referrer → hard error; no eligible campaign → store referred_by_customer_id without failing.
   if (input.referredByCustomerId != null) {
     const referrerCustomerId = Number(input.referredByCustomerId);
-    if (referrerCustomerId === id) {
-      throw new AccountingError(400, 'A customer cannot be referred by themselves', 'REFERRAL_SELF_REFERRAL');
-    }
-    try {
-      await recordReferralAttribution(tx, companyId, actor, {
-        customerId: id,
-        referrerCustomerId,
-        method: 'verbal',
-        sourceContext: 'customer_registration',
-      });
-    } catch (err: any) {
-      const soft =
-        err?.code === 'REFERRAL_NO_CAMPAIGN' ||
-        err?.code === 'REFERRAL_CAMPAIGN_UNAVAILABLE' ||
-        err?.code === 'REFERRAL_NO_PROGRAM';
-      if (!soft) throw err;
-      // No eligible campaign/program → create the customer without an attribution.
-    }
+    await recordCustomerReferrerOnCreate(tx, companyId, actor, id, referrerCustomerId);
   }
 
   if (openingBalance4 > 0n) {
@@ -661,6 +669,34 @@ export async function updateCustomer(
     throw new AccountingError(400, 'currencyCode must be a 3-letter ISO code', 'INVALID_CURRENCY');
   }
 
+  const nextDateJoined =
+    updates.dateJoined !== undefined && updates.dateJoined !== null && String(updates.dateJoined).trim() !== ''
+      ? assertIsoDate(updates.dateJoined, 'dateJoined')
+      : row.date_joined || todayIsoDate();
+
+  let nextReferredById: number | null =
+    row.referred_by_customer_id !== null && row.referred_by_customer_id !== undefined
+      ? Number(row.referred_by_customer_id)
+      : null;
+  if (updates.referredByCustomerId !== undefined) {
+    if (updates.referredByCustomerId === null || updates.referredByCustomerId === '') {
+      nextReferredById = null;
+    } else {
+      const candidateId = Number(updates.referredByCustomerId);
+      if (candidateId === customerId) {
+        throw new AccountingError(400, 'A customer cannot be referred by themselves', 'REFERRAL_SELF_REFERRAL');
+      }
+      const refChk = await tx.query<{ id: number }>(
+        `SELECT id FROM customers WHERE company_id = $1 AND id = $2 LIMIT 1`,
+        [companyId, candidateId]
+      );
+      if (refChk.rows.length === 0) {
+        throw new AccountingError(404, 'Referring customer not found', 'CUSTOMER_NOT_FOUND');
+      }
+      nextReferredById = candidateId;
+    }
+  }
+
   await tx.query(
     `UPDATE customers
         SET name = $3,
@@ -681,7 +717,9 @@ export async function updateCustomer(
             tax_jurisdiction = $18,
             exemption_certificate_number = $19,
             exemption_certificate_expiry_date = $20::DATE,
-            withholding_tax_classification = $21
+            withholding_tax_classification = $21,
+            date_joined = $22::DATE,
+            referred_by_customer_id = $23
       WHERE company_id = $1 AND id = $2`,
     [
       companyId,
@@ -715,8 +753,14 @@ export async function updateCustomer(
       updates.withholdingTaxClassification !== undefined
         ? updates.withholdingTaxClassification?.trim() || null
         : row.withholding_tax_classification,
+      nextDateJoined,
+      nextReferredById,
     ]
   );
+
+  if (nextReferredById != null && nextReferredById !== (row.referred_by_customer_id ?? null)) {
+    await recordCustomerReferrerOnCreate(tx, companyId, actor, customerId, nextReferredById);
+  }
 
   if (nextCompanyName !== row.company_name || nextName !== row.name) {
     await tx.query(
@@ -899,6 +943,12 @@ export interface CreateInvoiceInput {
   sourceEstimateId?: number | null;
   notes?: string | null;
   idempotencyKey?: string | null;
+  discountType?: 'amount' | 'percent' | null;
+  discountValue?: string | number | null;
+  discountAmount?: string | number | null;
+  otherCharges?: string | number | null;
+  applyReferralDiscount?: boolean;
+  referralCode?: string | null;
   lines: InvoiceLineInput[];
 }
 
@@ -1285,7 +1335,13 @@ export async function listInvoices(
             i.invoice_date::text, i.due_date::text,
             i.terms_label, i.po_number, i.status, i.is_sales_receipt, i.is_tax_exempt,
             i.currency_code, i.exchange_rate::text, i.foreign_total::text, i.foreign_balance_due::text,
-            i.subtotal::text, i.tax_rate::text, i.tax_amount::text, i.total::text,
+            i.subtotal::text, COALESCE(i.gross_subtotal, i.subtotal)::text AS gross_subtotal,
+            i.discount_type, i.discount_value::text,
+            COALESCE(i.discount_amount, 0)::text AS discount_amount,
+            COALESCE(i.other_charges, 0)::text AS other_charges,
+            COALESCE(i.referral_discount_amount, 0)::text AS referral_discount_amount,
+            i.referral_code_id, i.referral_attribution_id, i.referral_event_id,
+            i.tax_rate::text, i.tax_amount::text, i.total::text,
             i.total_cost::text, i.gross_profit::text, i.amount_paid::text, i.balance_due::text,
             COALESCE(i.deposit_applied_amount, 0)::text AS deposit_applied_amount,
             COALESCE(i.write_off_amount, 0)::text AS write_off_amount,
@@ -1413,6 +1469,18 @@ export async function listInvoices(
       foreignBalanceDue: toMoneyNumber(parseDecimal4(r.foreign_balance_due)),
       subtotal: r.subtotal,
       subtotalNum: toMoneyNumber(parseDecimal4(r.subtotal)),
+      grossSubtotal: r.gross_subtotal,
+      grossSubtotalNum: toMoneyNumber(parseDecimal4(r.gross_subtotal)),
+      discountType: (r.discount_type as 'amount' | 'percent' | null) ?? null,
+      discountValue: r.discount_value !== null && r.discount_value !== undefined ? Number(r.discount_value) : null,
+      discountAmount: r.discount_amount,
+      discountAmountNum: toMoneyNumber(parseDecimal4(r.discount_amount)),
+      otherCharges: r.other_charges,
+      otherChargesNum: toMoneyNumber(parseDecimal4(r.other_charges)),
+      referralDiscountAmountNum: toMoneyNumber(parseDecimal4(r.referral_discount_amount)),
+      referralCodeId: r.referral_code_id !== null ? Number(r.referral_code_id) : null,
+      referralAttributionId: r.referral_attribution_id !== null ? Number(r.referral_attribution_id) : null,
+      referralEventId: r.referral_event_id !== null ? Number(r.referral_event_id) : null,
       tax_amount: r.tax_amount,
       taxRate: Number(r.tax_rate),
       taxAmountNum: toMoneyNumber(parseDecimal4(r.tax_amount)),
@@ -1681,13 +1749,43 @@ export async function createInvoiceOrSalesReceipt(
     });
   }
 
-  const foreignTax4 = computeTax4(foreignTaxable4, taxRatePct6, ctx.roundingMode);
-  const foreignTotal4 = foreignSubtotal4 + foreignTax4;
+  let effectiveDiscountType = input.discountType ?? null;
+  let effectiveDiscountValue = input.discountValue ?? null;
+  let effectiveDiscountAmount = input.discountAmount ?? null;
+  const applyReferralDiscount = Boolean(input.applyReferralDiscount);
+  if (
+    applyReferralDiscount &&
+    (effectiveDiscountValue === undefined || effectiveDiscountValue === null || String(effectiveDiscountValue).trim() === '') &&
+    (effectiveDiscountAmount === undefined || effectiveDiscountAmount === null || String(effectiveDiscountAmount).trim() === '')
+  ) {
+    const elig = await getCustomerReferralEligibility(tx, companyId, customerId);
+    if (elig.featureEnabled && elig.eligible && elig.refereeDiscountPercent > 0) {
+      effectiveDiscountType = 'percent';
+      effectiveDiscountValue = elig.refereeDiscountPercent;
+    }
+  }
+
+  const calc = computeDocumentDiscountsAndTotals({
+    lines: preparedLines,
+    discountType: effectiveDiscountType,
+    discountValue: effectiveDiscountValue,
+    discountAmount: effectiveDiscountAmount,
+    otherCharges: input.otherCharges,
+    isTaxExempt,
+    taxRatePct6,
+    roundingMode: ctx.roundingMode,
+  });
+
+  const foreignTax4 = calc.tax4;
+  const foreignTotal4 = calc.total4;
   if (foreignTotal4 <= 0n) {
     throw new AccountingError(400, 'Invoice/Receipt total must be greater than zero', 'ZERO_INVOICE');
   }
 
-  const baseSubtotal4 = preparedLines.reduce((s, l) => s + l.baseAmount4, 0n);
+  const baseGrossSubtotal4 = preparedLines.reduce((s, l) => s + l.baseAmount4, 0n);
+  const baseDiscount4 = convertForeign4ToBase4(calc.discount4, fx.rate6, ctx.roundingMode);
+  const baseOtherCharges4 = convertForeign4ToBase4(calc.otherCharges4, fx.rate6, ctx.roundingMode);
+  const baseSubtotal4 = baseGrossSubtotal4 - baseDiscount4 + baseOtherCharges4;
   const baseTax4 = convertForeign4ToBase4(foreignTax4, fx.rate6, ctx.roundingMode);
   const baseTotal4 = baseSubtotal4 + baseTax4;
 
@@ -1734,14 +1832,18 @@ export async function createInvoiceOrSalesReceipt(
   const hdrIns = await tx.query<{ id: number }>(
     `INSERT INTO invoices (
        company_id, invoice_number, customer_id, branch_id, invoice_date, due_date, terms_label, po_number,
-       status, is_sales_receipt, is_tax_exempt, subtotal, tax_rate, tax_amount, total, total_cost,
+       status, is_sales_receipt, is_tax_exempt,
+       gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
+       subtotal, tax_rate, tax_amount, total, total_cost,
        amount_paid, balance_due, source_estimate_id, notes,
        currency_code, exchange_rate, foreign_total, foreign_balance_due, deposit_to_account_id, tax_code_id
      ) VALUES (
        $1, $2, $3, $4, $5::DATE, $6::DATE, $7, $8,
-       $9, $10, $11, $12::NUMERIC(19,4), $13::NUMERIC(9,6), $14::NUMERIC(19,4), $15::NUMERIC(19,4), 0.0000,
-       $16::NUMERIC(19,4), $17::NUMERIC(19,4), $18, $19,
-       $20, $21::NUMERIC(19,6), $22::NUMERIC(19,4), $23::NUMERIC(19,4), $24, $25
+       $9, $10, $11,
+       $12::NUMERIC(19,4), $13, $14::NUMERIC(19,4), $15::NUMERIC(19,4), $16::NUMERIC(19,4),
+       $17::NUMERIC(19,4), $18::NUMERIC(9,6), $19::NUMERIC(19,4), $20::NUMERIC(19,4), 0.0000,
+       $21::NUMERIC(19,4), $22::NUMERIC(19,4), $23, $24,
+       $25, $26::NUMERIC(19,6), $27::NUMERIC(19,4), $28::NUMERIC(19,4), $29, $30
      ) RETURNING id`,
     [
       companyId,
@@ -1755,6 +1857,11 @@ export async function createInvoiceOrSalesReceipt(
       initialStatus,
       isSalesReceipt,
       isTaxExempt,
+      formatDecimal4(baseGrossSubtotal4),
+      calc.discountType,
+      calc.discountValue4 !== null ? formatDecimal4(calc.discountValue4) : null,
+      formatDecimal4(baseDiscount4),
+      formatDecimal4(baseOtherCharges4),
       formatDecimal4(baseSubtotal4),
       formatDecimal6(taxRatePct6),
       formatDecimal4(baseTax4),
@@ -1869,6 +1976,21 @@ export async function createInvoiceOrSalesReceipt(
     },
   ];
 
+  if (baseDiscount4 > 0n) {
+    const smartAccts = await resolveSmartOpsAccounts(tx, companyId, actor);
+    jeLines.push({
+      accountId: smartAccts.salesDiscounts4100,
+      debit: formatDecimal4(baseDiscount4),
+      credit: '0.0000',
+      description:
+        calc.discountType === 'percent' && calc.discountValue4 !== null
+          ? `Sales Discount (${Number(formatDecimal4(calc.discountValue4))}%) — ${invoiceNumber}`
+          : `Sales Discount — ${invoiceNumber}`,
+      partyType: 'customer',
+      partyId: customerId,
+    });
+  }
+
   for (const [acctId, amt4] of revenueByAcct.entries()) {
     if (amt4 > 0n) {
       jeLines.push({
@@ -1880,6 +2002,17 @@ export async function createInvoiceOrSalesReceipt(
         partyId: customerId,
       });
     }
+  }
+
+  if (baseOtherCharges4 > 0n) {
+    jeLines.push({
+      accountId: ctx.revenue4000,
+      debit: '0.0000',
+      credit: formatDecimal4(baseOtherCharges4),
+      description: `Additional Charges — ${invoiceNumber}`,
+      partyType: 'customer',
+      partyId: customerId,
+    });
   }
 
   if (baseTax4 > 0n) {
@@ -1972,6 +2105,19 @@ export async function createInvoiceOrSalesReceipt(
 
   await recalculateCustomerBalance(tx, companyId, customerId);
 
+  if (applyReferralDiscount) {
+    await applyReferralTrackingOnInvoice(tx, companyId, actor, {
+      invoiceId,
+      invoiceNumber,
+      invoiceDate,
+      customerId,
+      grossSubtotal4: baseGrossSubtotal4,
+      refereeDiscount4: baseDiscount4,
+      netSales4: baseSubtotal4,
+      isSalesReceipt,
+    });
+  }
+
   await writeAuditLog(tx, {
     companyId,
     actorUserId: actor.userId,
@@ -1982,6 +2128,9 @@ export async function createInvoiceOrSalesReceipt(
     newValues: {
       invoiceNumber,
       customerId,
+      grossSubtotal: formatDecimal4(baseGrossSubtotal4),
+      discountAmount: formatDecimal4(baseDiscount4),
+      otherCharges: formatDecimal4(baseOtherCharges4),
       total: formatDecimal4(baseTotal4),
       currencyCode: fx.currencyCode,
       journalTxnId: postedJe.transaction.id,
@@ -2155,6 +2304,7 @@ export async function voidInvoice(
     `UPDATE invoices SET status = 'voided' WHERE company_id = $1 AND id = $2`,
     [companyId, invoiceId]
   );
+  await voidPendingInvoiceReferral(tx, companyId, invoiceId, reason);
   await recalculateCustomerBalance(tx, companyId, Number(inv.customer_id));
 
   await writeAuditLog(tx, {
@@ -2629,6 +2779,9 @@ export async function recordCustomerPayment(
         nextStatus,
       ]
     );
+    if (nextBal4 === 0n) {
+      await tryQualifyAndAwardInvoiceReferral(tx, companyId, actor, a.invoiceId);
+    }
   }
 
   // Post Double-Entry Journal: Dr Bank, Cr AR (+ realized FX Gain/Loss if any)
@@ -3009,6 +3162,9 @@ export async function applyUnappliedPaymentToInvoice(
   );
 
   await recalculateCustomerBalance(tx, companyId, Number(payment.customer_id));
+  if (nextBalance4 === 0n) {
+    await tryQualifyAndAwardInvoiceReferral(tx, companyId, actor, invoiceId);
+  }
 
   await writeAuditLog(tx, {
     companyId,
@@ -3665,6 +3821,9 @@ export async function applyCreditMemoToInvoice(
   );
 
   await recalculateCustomerBalance(tx, companyId, Number(cm.customer_id));
+  if (nextInvBal4 === 0n) {
+    await tryQualifyAndAwardInvoiceReferral(tx, companyId, actor, inv.id);
+  }
 
   await writeAuditLog(tx, {
     companyId,
@@ -3856,6 +4015,11 @@ export async function listEstimates(tx: Transaction, companyId: number, includeC
     expiry_date: string | null;
     status: string;
     subtotal: string;
+    gross_subtotal: string;
+    discount_type: string | null;
+    discount_value: string | null;
+    discount_amount: string;
+    other_charges: string;
     tax_rate: string;
     tax_amount: string;
     total: string;
@@ -3872,6 +4036,10 @@ export async function listEstimates(tx: Transaction, companyId: number, includeC
             p.company_name AS parent_school_name,
             cb.branch_name, cb.branch_code,
             e.estimate_date::text, e.expiry_date::text, e.status, e.subtotal::text,
+            COALESCE(e.gross_subtotal, e.subtotal)::text AS gross_subtotal,
+            e.discount_type, e.discount_value::text,
+            COALESCE(e.discount_amount, 0)::text AS discount_amount,
+            COALESCE(e.other_charges, 0)::text AS other_charges,
             e.tax_rate::text, e.tax_amount::text, e.total::text, e.total_cost::text, e.notes
        FROM estimates e
        JOIN customers c ON c.company_id = e.company_id AND c.id = e.customer_id
@@ -3930,6 +4098,14 @@ export async function listEstimates(tx: Transaction, companyId: number, includeC
       status: row.status,
       subtotal: row.subtotal,
       subtotalNum: toMoneyNumber(parseDecimal4(row.subtotal)),
+      grossSubtotal: row.gross_subtotal,
+      grossSubtotalNum: toMoneyNumber(parseDecimal4(row.gross_subtotal)),
+      discountType: (row.discount_type as 'amount' | 'percent' | null) ?? null,
+      discountValue: row.discount_value !== null && row.discount_value !== undefined ? Number(row.discount_value) : null,
+      discountAmount: row.discount_amount,
+      discountAmountNum: toMoneyNumber(parseDecimal4(row.discount_amount)),
+      otherCharges: row.other_charges,
+      otherChargesNum: toMoneyNumber(parseDecimal4(row.other_charges)),
       taxRate: Number(row.tax_rate),
       taxAmount: row.tax_amount,
       total: row.total,
@@ -3960,6 +4136,10 @@ export async function createEstimate(
     expiryDate?: string;
     taxRate?: string | number;
     notes?: string | null;
+    discountType?: 'amount' | 'percent' | null;
+    discountValue?: string | number | null;
+    discountAmount?: string | number | null;
+    otherCharges?: string | number | null;
     lines: InvoiceLineInput[];
   }
 ) {
@@ -3998,8 +4178,6 @@ export async function createEstimate(
     throw new AccountingError(400, 'At least one estimate line is required');
   }
 
-  let subtotal4 = 0n;
-  let taxable4 = 0n;
   let totalCost4 = 0n;
   const prepared: Array<any> = [];
 
@@ -4011,8 +4189,6 @@ export async function createEstimate(
     const unitCost6 = parseDecimal6(raw.unitCost ?? 0);
     const lineCost4 = divRoundBigInt(qty6 * unitCost6, 100000000n, 'HALF_EVEN');
 
-    subtotal4 += amount4;
-    if (raw.taxable) taxable4 += amount4;
     totalCost4 += lineCost4;
 
     prepared.push({
@@ -4023,22 +4199,36 @@ export async function createEstimate(
       unitCost6,
       rate4,
       amount4,
+      foreignAmount4: amount4,
       taxable: Boolean(raw.taxable),
     });
   }
 
   const taxRate6 = parseDecimal6(input.taxRate ?? 0);
-  const tax4 = computeTax4(taxable4, taxRate6, 'HALF_EVEN');
-  const total4 = subtotal4 + tax4;
+  const calc = computeDocumentDiscountsAndTotals({
+    lines: prepared,
+    discountType: input.discountType,
+    discountValue: input.discountValue,
+    discountAmount: input.discountAmount,
+    otherCharges: input.otherCharges,
+    isTaxExempt: false,
+    taxRatePct6: taxRate6,
+    roundingMode: 'HALF_EVEN',
+  });
+  const subtotal4 = calc.netSubtotal4;
+  const tax4 = calc.tax4;
+  const total4 = calc.total4;
   const estNum = await generateNextDocNumber(tx, companyId, 'estimates', 'estimate_number', 'EST');
 
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO estimates (
        company_id, estimate_number, customer_id, branch_id, estimate_date, expiry_date,
-       status, subtotal, tax_rate, tax_amount, total, total_cost, notes
+       status, gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
+       subtotal, tax_rate, tax_amount, total, total_cost, notes
      ) VALUES (
        $1, $2, $3, $4, $5::DATE, $6::DATE, 'pending',
-       $7::NUMERIC(19,4), $8::NUMERIC(9,6), $9::NUMERIC(19,4), $10::NUMERIC(19,4), $11::NUMERIC(19,4), $12
+       $7::NUMERIC(19,4), $8, $9::NUMERIC(19,4), $10::NUMERIC(19,4), $11::NUMERIC(19,4),
+       $12::NUMERIC(19,4), $13::NUMERIC(9,6), $14::NUMERIC(19,4), $15::NUMERIC(19,4), $16::NUMERIC(19,4), $17
      ) RETURNING id`,
     [
       companyId,
@@ -4047,6 +4237,11 @@ export async function createEstimate(
       resolvedBranchId,
       estimateDate,
       expiryDate,
+      formatDecimal4(calc.grossSubtotal4),
+      calc.discountType,
+      calc.discountValue4 !== null ? formatDecimal4(calc.discountValue4) : null,
+      formatDecimal4(calc.discount4),
+      formatDecimal4(calc.otherCharges4),
       formatDecimal4(subtotal4),
       formatDecimal6(taxRate6),
       formatDecimal4(tax4),
@@ -4195,10 +4390,16 @@ export async function convertEstimateToInvoice(
     customer_id: number;
     branch_id: number | null;
     status: string;
+    discount_type: string | null;
+    discount_value: string | null;
+    discount_amount: string;
+    other_charges: string;
     tax_rate: string;
     notes: string | null;
   }>(
-    `SELECT id, estimate_number, customer_id, branch_id, status, tax_rate::text, notes
+    `SELECT id, estimate_number, customer_id, branch_id, status,
+            discount_type, discount_value::text, COALESCE(discount_amount, 0)::text AS discount_amount,
+            COALESCE(other_charges, 0)::text AS other_charges, tax_rate::text, notes
        FROM estimates WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, estimateId]
   );
@@ -4229,6 +4430,10 @@ export async function convertEstimateToInvoice(
     customerId: Number(est.customer_id),
     branchId: est.branch_id !== null ? Number(est.branch_id) : null,
     taxRate: est.tax_rate,
+    discountType: (est.discount_type as 'amount' | 'percent' | null) ?? null,
+    discountValue: est.discount_value,
+    discountAmount: est.discount_amount,
+    otherCharges: est.other_charges,
     sourceEstimateId: estimateId,
     notes: est.notes || `Converted from Estimate ${est.estimate_number}`,
     lines: linesRes.rows.map(l => ({
@@ -6284,6 +6489,10 @@ export async function applyDepositToInvoice(
     recordId: inv.id,
     newValues: { invoiceNumber: inv.invoice_number, allocatedAmount: formatDecimal4(allocAmount4), newBalance: formatDecimal4(newBalance4) },
   });
+
+  if (newBalance4 === 0n) {
+    await tryQualifyAndAwardInvoiceReferral(tx, companyId, actor, inv.id);
+  }
 
   const result = {
     invoiceId: inv.id,

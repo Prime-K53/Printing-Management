@@ -1,7 +1,8 @@
 import type { Transaction } from '@electric-sql/pglite';
 import { AccountingError, ActorContext } from './accountingEngine.ts';
 import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
-import { assertIsoDate, resolveUnifiedNumberingConfig } from './commercialHelpers.ts';
+import { assertIsoDate, parseDecimal6, resolveUnifiedNumberingConfig } from './commercialHelpers.ts';
+import { computeDocumentDiscountsAndTotals } from './discountMath.ts';
 import { formatUnifiedDocumentNumber } from '../../shared/settingsSchema.ts';
 import { writeAuditLog } from '../audit.ts';
 import { createInvoiceOrSalesReceipt } from './salesService.ts';
@@ -54,6 +55,10 @@ export interface CreateQuoteInput {
   validUntil?: string | null;
   notes?: string | null;
   taxRate?: string | number | null;
+  discountType?: 'amount' | 'percent' | null;
+  discountValue?: string | number | null;
+  discountAmount?: string | number | null;
+  otherCharges?: string | number | null;
   lines: QuoteLineInput[];
 }
 
@@ -61,6 +66,10 @@ export interface AddVersionInput {
   lines: QuoteLineInput[];
   notes?: string | null;
   taxRate?: string | number | null;
+  discountType?: 'amount' | 'percent' | null;
+  discountValue?: string | number | null;
+  discountAmount?: string | number | null;
+  otherCharges?: string | number | null;
 }
 
 const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'declined', 'expired', 'converted', 'converted_to_sales_order'] as const;
@@ -267,23 +276,12 @@ async function normalizeLines(
   });
 }
 
-function sumLines(lines: Array<{ amount: string }>): bigint {
-  return lines.reduce((sum, l) => sum + parseDecimal4(l.amount), 0n);
-}
-
 function sumCosts(lines: Array<{ quantity: string; unitCost: string }>): bigint {
   return lines.reduce((sum, l) => {
     const qty4 = parseDecimal4(l.quantity);
     const uc4 = parseDecimal4(l.unitCost);
     return sum + (qty4 * uc4) / 10000n;
   }, 0n);
-}
-
-/** Compute tax (decimal4) from a subtotal (decimal4) and a percentage rate. */
-function computeTax4(subtotal4: bigint, taxRatePct: string | number | null | undefined): bigint {
-  const rate4 = parseDecimal4(taxRatePct ?? 0); // percentage scaled ×10000 (e.g. 16% → 160000)
-  if (rate4 <= 0n) return 0n;
-  return (subtotal4 * rate4) / 1_000_000n;
 }
 
 async function loadQuote(tx: Transaction, companyId: number, id: number, forUpdate = false) {
@@ -297,6 +295,11 @@ async function loadQuote(tx: Transaction, companyId: number, id: number, forUpda
     title: string;
     status: string;
     current_version: number;
+    gross_subtotal: string;
+    discount_type: string | null;
+    discount_value: string | null;
+    discount_amount: string;
+    other_charges: string;
     total: string;
     total_cost: string;
     tax_rate: string;
@@ -328,6 +331,11 @@ async function loadQuote(tx: Transaction, companyId: number, id: number, forUpda
   }>(
     `SELECT q.id, q.quote_number, q.customer_id, q.branch_id, cb.branch_name, cb.branch_code,
             q.title, q.status, q.current_version,
+            COALESCE(q.gross_subtotal, q.total)::text AS gross_subtotal,
+            q.discount_type,
+            q.discount_value::text AS discount_value,
+            COALESCE(q.discount_amount, 0)::text AS discount_amount,
+            COALESCE(q.other_charges, 0)::text AS other_charges,
             q.total::text AS total, q.total_cost::text AS total_cost, q.tax_rate::text AS tax_rate,
             q.valid_until::text AS valid_until, q.notes, q.decided_at::text AS decided_at,
             q.sales_order_id, q.invoice_id, i.invoice_number AS invoice_number,
@@ -373,7 +381,13 @@ export async function listQuotes(tx: Transaction, companyId: number, includeCost
     `SELECT q.id, q.quote_number, q.customer_id, q.branch_id, cb.branch_name, cb.branch_code,
             c.company_name AS customer_name, c.department_code, p.company_name AS parent_school_name,
             q.title, q.status,
-            q.current_version, q.total::text AS total, q.total_cost::text AS total_cost,
+            q.current_version,
+            COALESCE(q.gross_subtotal, q.total)::text AS gross_subtotal,
+            q.discount_type,
+            q.discount_value::text AS discount_value,
+            COALESCE(q.discount_amount, 0)::text AS discount_amount,
+            COALESCE(q.other_charges, 0)::text AS other_charges,
+            q.total::text AS total, q.total_cost::text AS total_cost,
             q.tax_rate::text AS tax_rate, q.valid_until::text AS valid_until, q.created_at::text AS created_at,
             q.sales_order_id,
             COALESCE(v.has_stock, false) AS has_stock,
@@ -412,7 +426,13 @@ export async function getQuote(
 ) {
   const quote = await loadQuote(tx, companyId, toId(id, 'quote id'));
   const versions = await tx.query(
-    `SELECT v.id, v.version_no, v.lines, v.subtotal::text AS subtotal, v.tax_rate::text AS tax_rate,
+    `SELECT v.id, v.version_no, v.lines,
+            COALESCE(v.gross_subtotal, v.subtotal)::text AS gross_subtotal,
+            v.discount_type,
+            v.discount_value::text AS discount_value,
+            COALESCE(v.discount_amount, 0)::text AS discount_amount,
+            COALESCE(v.other_charges, 0)::text AS other_charges,
+            v.subtotal::text AS subtotal, v.tax_rate::text AS tax_rate,
             v.tax_amount::text AS tax_amount, v.total::text AS total, v.notes,
             v.created_at::text AS created_at, v.created_by, u.username AS created_by_username
        FROM quote_versions v
@@ -519,24 +539,74 @@ export async function createQuote(
   const validUntil = input.validUntil ? assertIsoDate(input.validUntil, 'validUntil') : null;
   const taxRate = input.taxRate ?? 0;
   const lines = await normalizeLines(tx, companyId, input.lines);
-  const subtotal4 = sumLines(lines);
+  const calc = computeDocumentDiscountsAndTotals({
+    lines: lines.map(l => ({ foreignAmount4: parseDecimal4(l.amount), taxable: true })),
+    discountType: input.discountType,
+    discountValue: input.discountValue,
+    discountAmount: input.discountAmount,
+    otherCharges: input.otherCharges,
+    isTaxExempt: false,
+    taxRatePct6: parseDecimal6(taxRate),
+    roundingMode: 'HALF_EVEN',
+  });
   const totalCost4 = sumCosts(lines);
-  const tax4 = computeTax4(subtotal4, taxRate);
-  const total4 = subtotal4 + tax4;
   const quoteNumber = await nextQuoteNumber(tx, companyId);
 
   const ins = await tx.query<{ id: number }>(
-    `INSERT INTO quotes (company_id, quote_number, customer_id, branch_id, title, status, current_version, total, tax_rate, valid_until, notes, total_cost)
-     VALUES ($1, $2, $3, $4, $5, 'draft', 1, $6::NUMERIC(19,4), $7::NUMERIC(9,6), $8::DATE, $9, $10::NUMERIC(19,4))
+    `INSERT INTO quotes (
+       company_id, quote_number, customer_id, branch_id, title, status, current_version,
+       gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
+       total, tax_rate, valid_until, notes, total_cost
+     )
+     VALUES ($1, $2, $3, $4, $5, 'draft', 1,
+             $6::NUMERIC(19,4), $7, $8::NUMERIC(19,4), $9::NUMERIC(19,4), $10::NUMERIC(19,4),
+             $11::NUMERIC(19,4), $12::NUMERIC(9,6), $13::DATE, $14, $15::NUMERIC(19,4))
      RETURNING id`,
-    [companyId, quoteNumber, customerId, resolvedBranchId, title, formatDecimal4(total4), taxRate, validUntil, input.notes?.trim() || null, formatDecimal4(totalCost4)]
+    [
+      companyId,
+      quoteNumber,
+      customerId,
+      resolvedBranchId,
+      title,
+      formatDecimal4(calc.grossSubtotal4),
+      calc.discountType,
+      calc.discountValue4 !== null ? formatDecimal4(calc.discountValue4) : null,
+      formatDecimal4(calc.discount4),
+      formatDecimal4(calc.otherCharges4),
+      formatDecimal4(calc.total4),
+      taxRate,
+      validUntil,
+      input.notes?.trim() || null,
+      formatDecimal4(totalCost4),
+    ]
   );
   const id = Number(ins.rows[0].id);
 
   await tx.query(
-    `INSERT INTO quote_versions (company_id, quote_id, version_no, lines, subtotal, tax_rate, tax_amount, total, notes, created_by)
-     VALUES ($1, $2, 1, $3::JSONB, $4::NUMERIC(19,4), $5::NUMERIC(9,6), $6::NUMERIC(19,4), $7::NUMERIC(19,4), $8, $9)`,
-    [companyId, id, JSON.stringify(lines), formatDecimal4(subtotal4), taxRate, formatDecimal4(tax4), formatDecimal4(total4), input.notes?.trim() || null, actor.userId]
+    `INSERT INTO quote_versions (
+       company_id, quote_id, version_no, lines,
+       gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
+       subtotal, tax_rate, tax_amount, total, notes, created_by
+     )
+     VALUES ($1, $2, 1, $3::JSONB,
+             $4::NUMERIC(19,4), $5, $6::NUMERIC(19,4), $7::NUMERIC(19,4), $8::NUMERIC(19,4),
+             $9::NUMERIC(19,4), $10::NUMERIC(9,6), $11::NUMERIC(19,4), $12::NUMERIC(19,4), $13, $14)`,
+    [
+      companyId,
+      id,
+      JSON.stringify(lines),
+      formatDecimal4(calc.grossSubtotal4),
+      calc.discountType,
+      calc.discountValue4 !== null ? formatDecimal4(calc.discountValue4) : null,
+      formatDecimal4(calc.discount4),
+      formatDecimal4(calc.otherCharges4),
+      formatDecimal4(calc.netSubtotal4),
+      taxRate,
+      formatDecimal4(calc.tax4),
+      formatDecimal4(calc.total4),
+      input.notes?.trim() || null,
+      actor.userId,
+    ]
   );
 
   await writeAuditLog(tx, {
@@ -546,7 +616,7 @@ export async function createQuote(
     action: 'quote.create',
     tableName: 'quotes',
     recordId: id,
-    newValues: { quoteNumber, title, total: formatDecimal4(total4) },
+    newValues: { quoteNumber, title, total: formatDecimal4(calc.total4), discountAmount: formatDecimal4(calc.discount4) },
   });
 
   return getQuote(tx, companyId, id);
@@ -569,17 +639,50 @@ export async function addQuoteVersion(
   }
 
   const lines = await normalizeLines(tx, companyId, input.lines);
-  const subtotal4 = sumLines(lines);
   const totalCost4 = sumCosts(lines);
   const taxRate = input.taxRate !== undefined ? input.taxRate : quote.tax_rate;
-  const tax4 = computeTax4(subtotal4, taxRate);
-  const total4 = subtotal4 + tax4;
+  const hasExplicitDiscount =
+    input.discountType !== undefined ||
+    input.discountValue !== undefined ||
+    input.discountAmount !== undefined;
+  const calc = computeDocumentDiscountsAndTotals({
+    lines: lines.map(l => ({ foreignAmount4: parseDecimal4(l.amount), taxable: true })),
+    discountType: hasExplicitDiscount ? input.discountType : quote.discount_type,
+    discountValue: hasExplicitDiscount ? input.discountValue : quote.discount_value,
+    discountAmount: hasExplicitDiscount ? input.discountAmount : quote.discount_amount,
+    otherCharges: input.otherCharges !== undefined ? input.otherCharges : quote.other_charges,
+    isTaxExempt: false,
+    taxRatePct6: parseDecimal6(taxRate ?? 0),
+    roundingMode: 'HALF_EVEN',
+  });
   const nextVersion = Number(quote.current_version) + 1;
 
   await tx.query(
-    `INSERT INTO quote_versions (company_id, quote_id, version_no, lines, subtotal, tax_rate, tax_amount, total, notes, created_by)
-     VALUES ($1, $2, $3, $4::JSONB, $5::NUMERIC(19,4), $6::NUMERIC(9,6), $7::NUMERIC(19,4), $8::NUMERIC(19,4), $9, $10)`,
-    [companyId, quoteId, nextVersion, JSON.stringify(lines), formatDecimal4(subtotal4), taxRate, formatDecimal4(tax4), formatDecimal4(total4), input.notes?.trim() || null, actor.userId]
+    `INSERT INTO quote_versions (
+       company_id, quote_id, version_no, lines,
+       gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
+       subtotal, tax_rate, tax_amount, total, notes, created_by
+     )
+     VALUES ($1, $2, $3, $4::JSONB,
+             $5::NUMERIC(19,4), $6, $7::NUMERIC(19,4), $8::NUMERIC(19,4), $9::NUMERIC(19,4),
+             $10::NUMERIC(19,4), $11::NUMERIC(9,6), $12::NUMERIC(19,4), $13::NUMERIC(19,4), $14, $15)`,
+    [
+      companyId,
+      quoteId,
+      nextVersion,
+      JSON.stringify(lines),
+      formatDecimal4(calc.grossSubtotal4),
+      calc.discountType,
+      calc.discountValue4 !== null ? formatDecimal4(calc.discountValue4) : null,
+      formatDecimal4(calc.discount4),
+      formatDecimal4(calc.otherCharges4),
+      formatDecimal4(calc.netSubtotal4),
+      taxRate,
+      formatDecimal4(calc.tax4),
+      formatDecimal4(calc.total4),
+      input.notes?.trim() || null,
+      actor.userId,
+    ]
   );
 
   // A revised sent quote must be re-sent (back to draft); an accepted quote keeps
@@ -588,9 +691,32 @@ export async function addQuoteVersion(
 
   await tx.query(
     `UPDATE quotes
-        SET current_version = $2, total = $3::NUMERIC(19,4), tax_rate = $4::NUMERIC(9,6), status = $5, total_cost = $7::NUMERIC(19,4), updated_at = NOW()
-      WHERE company_id = $1 AND id = $6`,
-    [companyId, nextVersion, formatDecimal4(total4), taxRate, nextStatus, quoteId, formatDecimal4(totalCost4)]
+        SET current_version = $2,
+            gross_subtotal = $3::NUMERIC(19,4),
+            discount_type = $4,
+            discount_value = $5::NUMERIC(19,4),
+            discount_amount = $6::NUMERIC(19,4),
+            other_charges = $7::NUMERIC(19,4),
+            total = $8::NUMERIC(19,4),
+            tax_rate = $9::NUMERIC(9,6),
+            status = $10,
+            total_cost = $11::NUMERIC(19,4),
+            updated_at = NOW()
+      WHERE company_id = $1 AND id = $12`,
+    [
+      companyId,
+      nextVersion,
+      formatDecimal4(calc.grossSubtotal4),
+      calc.discountType,
+      calc.discountValue4 !== null ? formatDecimal4(calc.discountValue4) : null,
+      formatDecimal4(calc.discount4),
+      formatDecimal4(calc.otherCharges4),
+      formatDecimal4(calc.total4),
+      taxRate,
+      nextStatus,
+      formatDecimal4(totalCost4),
+      quoteId,
+    ]
   );
 
   await writeAuditLog(tx, {
@@ -600,7 +726,7 @@ export async function addQuoteVersion(
     action: 'quote.add_version',
     tableName: 'quotes',
     recordId: quoteId,
-    newValues: { version: nextVersion, total: formatDecimal4(total4), status: nextStatus },
+    newValues: { version: nextVersion, total: formatDecimal4(calc.total4), status: nextStatus },
   });
 
   return getQuote(tx, companyId, quoteId);
@@ -762,12 +888,22 @@ export async function convertQuoteToInvoice(
     throw new AccountingError(409, 'Only an accepted quote can be converted', 'QUOTE_NOT_ACCEPTED');
   }
 
-  const verRes = await tx.query<{ lines: unknown }>(
-    `SELECT lines FROM quote_versions
+  const verRes = await tx.query<{
+    lines: unknown;
+    discount_type: string | null;
+    discount_value: string | null;
+    discount_amount: string;
+    other_charges: string;
+  }>(
+    `SELECT lines, discount_type, discount_value::text AS discount_value,
+            COALESCE(discount_amount, 0)::text AS discount_amount,
+            COALESCE(other_charges, 0)::text AS other_charges
+       FROM quote_versions
       WHERE company_id = $1 AND quote_id = $2 AND version_no = $3 LIMIT 1`,
     [companyId, quoteId, Number(quote.current_version)]
   );
-  const rawLines = Array.isArray(verRes.rows[0]?.lines) ? (verRes.rows[0].lines as any[]) : [];
+  const ver = verRes.rows[0];
+  const rawLines = Array.isArray(ver?.lines) ? (ver.lines as any[]) : [];
   // Keep the inventory item link: the invoice derives its income account,
   // inventory relief and COGS from the item. No unit cost is carried over —
   // cost is resolved from inventory at posting time, not frozen at quote time.
@@ -792,6 +928,10 @@ export async function convertQuoteToInvoice(
     customerId: Number(quote.customer_id),
     branchId: quote.branch_id !== null ? Number(quote.branch_id) : null,
     taxRate: quote.tax_rate,
+    discountType: (ver?.discount_type as 'amount' | 'percent' | null) ?? null,
+    discountValue: ver?.discount_value ?? null,
+    discountAmount: ver?.discount_amount ?? 0,
+    otherCharges: ver?.other_charges ?? 0,
     notes: [`Converted from Quote ${quote.quote_number}`, ...commercial].join(' · '),
     lines,
   });
@@ -912,13 +1052,23 @@ export async function duplicateQuote(tx: Transaction, companyId: number, actor: 
   const quote = await loadQuote(tx, companyId, quoteId, true);
   const verRes = await tx.query<{
     lines: unknown;
+    gross_subtotal: string;
+    discount_type: string | null;
+    discount_value: string | null;
+    discount_amount: string;
+    other_charges: string;
     subtotal: string;
     tax_rate: string;
     tax_amount: string;
     total: string;
     notes: string | null;
   }>(
-    `SELECT lines, subtotal::text AS subtotal, tax_rate::text AS tax_rate,
+    `SELECT lines,
+            COALESCE(gross_subtotal, subtotal)::text AS gross_subtotal,
+            discount_type, discount_value::text AS discount_value,
+            COALESCE(discount_amount, 0)::text AS discount_amount,
+            COALESCE(other_charges, 0)::text AS other_charges,
+            subtotal::text AS subtotal, tax_rate::text AS tax_rate,
             tax_amount::text AS tax_amount, total::text AS total, notes
        FROM quote_versions
       WHERE company_id = $1 AND quote_id = $2 AND version_no = $3 LIMIT 1`,
@@ -937,16 +1087,24 @@ export async function duplicateQuote(tx: Transaction, companyId: number, actor: 
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO quotes (
        company_id, quote_number, customer_id, title, status, current_version,
+       gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
        total, tax_rate, valid_until, notes, total_cost,
        payment_terms, delivery_terms, internal_notes
-     ) VALUES ($1, $2, $3, $4, 'draft', 1, $5::NUMERIC(19,4), $6::NUMERIC(9,6), $7::DATE, $8,
-               $9::NUMERIC(19,4), $10, $11, $12)
+     ) VALUES ($1, $2, $3, $4, 'draft', 1,
+               $5::NUMERIC(19,4), $6, $7::NUMERIC(19,4), $8::NUMERIC(19,4), $9::NUMERIC(19,4),
+               $10::NUMERIC(19,4), $11::NUMERIC(9,6), $12::DATE, $13,
+               $14::NUMERIC(19,4), $15, $16, $17)
      RETURNING id`,
     [
       companyId,
       quoteNumber,
       quote.customer_id,
       `${quote.title} (Copy)`,
+      v.gross_subtotal,
+      v.discount_type,
+      v.discount_value,
+      v.discount_amount,
+      v.other_charges,
       v.total,
       v.tax_rate,
       validUntil,
@@ -960,9 +1118,30 @@ export async function duplicateQuote(tx: Transaction, companyId: number, actor: 
   const newId = Number(ins.rows[0].id);
 
   await tx.query(
-    `INSERT INTO quote_versions (company_id, quote_id, version_no, lines, subtotal, tax_rate, tax_amount, total, notes, created_by)
-     VALUES ($1, $2, 1, $3::JSONB, $4::NUMERIC(19,4), $5::NUMERIC(9,6), $6::NUMERIC(19,4), $7::NUMERIC(19,4), $8, $9)`,
-    [companyId, newId, JSON.stringify(v.lines), v.subtotal, v.tax_rate, v.tax_amount, v.total, v.notes, actor.userId]
+    `INSERT INTO quote_versions (
+       company_id, quote_id, version_no, lines,
+       gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
+       subtotal, tax_rate, tax_amount, total, notes, created_by
+     )
+     VALUES ($1, $2, 1, $3::JSONB,
+             $4::NUMERIC(19,4), $5, $6::NUMERIC(19,4), $7::NUMERIC(19,4), $8::NUMERIC(19,4),
+             $9::NUMERIC(19,4), $10::NUMERIC(9,6), $11::NUMERIC(19,4), $12::NUMERIC(19,4), $13, $14)`,
+    [
+      companyId,
+      newId,
+      JSON.stringify(v.lines),
+      v.gross_subtotal,
+      v.discount_type,
+      v.discount_value,
+      v.discount_amount,
+      v.other_charges,
+      v.subtotal,
+      v.tax_rate,
+      v.tax_amount,
+      v.total,
+      v.notes,
+      actor.userId,
+    ]
   );
 
   await writeAuditLog(tx, {
