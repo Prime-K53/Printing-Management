@@ -2683,6 +2683,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
               invoiceDate: new Date().toISOString().slice(0, 10),
               isSalesReceipt: inv.isSalesReceipt,
               taxRate: String(inv.taxRate),
+              ...(inv.discountType && Number(inv.discountValue) > 0
+                ? { discountType: inv.discountType, discountValue: String(inv.discountValue) }
+                : {}),
+              ...(Number(inv.otherCharges) > 0 ? { otherCharges: String(inv.otherCharges) } : {}),
               currencyCode: inv.currencyCode,
               exchangeRate: inv.exchangeRate,
               notes: inv.notes,

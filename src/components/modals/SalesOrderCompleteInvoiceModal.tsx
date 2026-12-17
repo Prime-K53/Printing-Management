@@ -77,6 +77,9 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
   const [dueDate, setDueDate] = useState('');
   const [recipientName, setRecipientName] = useState('');
   const [completeDelivery, setCompleteDelivery] = useState(false);
+  const [discountMode, setDiscountMode] = useState<'K' | '%'>('K');
+  const [discountValue, setDiscountValue] = useState('');
+  const [otherCharges, setOtherCharges] = useState('');
   const [notes, setNotes] = useState('');
   const [wastageMap, setWastageMap] = useState<Record<string, WastageEntryState>>({});
 
@@ -94,6 +97,9 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
     setWastageMap({});
     setNotes('');
     setCompleteDelivery(false);
+    setDiscountMode('K');
+    setDiscountValue('');
+    setOtherCharges('');
     setInvoiceDate(new Date().toISOString().slice(0, 10));
 
     const canReuseInitial =
@@ -297,6 +303,14 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
     };
   }, [rawMaterialRollup, totals, billableLines]);
 
+  const rawDiscount = Math.max(0, Number(discountValue) || 0);
+  const discountAmt =
+    discountMode === '%'
+      ? (costSummary.remainingUninvoicedAmount * Math.min(100, rawDiscount)) / 100
+      : Math.min(rawDiscount, costSummary.remainingUninvoicedAmount);
+  const otherChargesAmt = Math.max(0, Number(otherCharges) || 0);
+  const adjustedInvoiceTotal = Math.max(0, costSummary.orderTotal - discountAmt + otherChargesAmt);
+
   const alreadyInvoiced =
     Boolean(so) &&
     (permissions.canInvoice === false || billableLines.length === 0 || so.invoicingStatus === 'invoiced');
@@ -359,6 +373,13 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
         notes: notes.trim() || null,
         wastageLines,
         completeDelivery,
+        ...(rawDiscount > 0
+          ? {
+              discountType: (discountMode === '%' ? 'percent' : 'amount') as 'amount' | 'percent',
+              discountValue: String(discountMode === '%' ? Math.min(100, rawDiscount) : rawDiscount),
+            }
+          : {}),
+        ...(otherChargesAmt > 0 ? { otherCharges: String(otherChargesAmt) } : {}),
         idempotencyKey: idempotencyKeyRef.current,
       });
 
@@ -744,6 +765,62 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
               </FormField>
             </div>
 
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <FormField label="Discount">
+                <div className="flex items-center gap-2">
+                  <div className="seg" role="group" aria-label="Discount type">
+                    {(['K', '%'] as const).map(m => (
+                      <button
+                        key={m}
+                        type="button"
+                        aria-pressed={discountMode === m}
+                        onClick={() => {
+                          resetIdempotency();
+                          setDiscountMode(m);
+                        }}
+                        className={discountMode === m ? 'on' : ''}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                  <Input
+                    type="number"
+                    min="0"
+                    max={discountMode === '%' ? 100 : undefined}
+                    step="any"
+                    disabled={alreadyInvoiced || submitting}
+                    placeholder={discountMode === '%' ? '0%' : '0.00'}
+                    aria-label="Discount value"
+                    value={discountValue}
+                    onChange={ev => {
+                      resetIdempotency();
+                      setDiscountValue(ev.target.value);
+                    }}
+                  />
+                  {discountAmt > 0 && (
+                    <span className="whitespace-nowrap font-mono text-2xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                      -{fmtMoney(discountAmt)}
+                    </span>
+                  )}
+                </div>
+              </FormField>
+              <FormField label="Other Charges">
+                <Input
+                  type="number"
+                  min="0"
+                  step="any"
+                  disabled={alreadyInvoiced || submitting}
+                  placeholder="0.00"
+                  value={otherCharges}
+                  onChange={ev => {
+                    resetIdempotency();
+                    setOtherCharges(ev.target.value);
+                  }}
+                />
+              </FormField>
+            </div>
+
             <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 dark:border-white/[0.06] dark:bg-white/[0.03]">
               <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-700 dark:text-slate-200">
                 <input
@@ -822,9 +899,19 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                 />
               </>
             )}
+            {discountAmt > 0 && (
+              <SummaryRow
+                label={discountMode === '%' ? `Discount (${rawDiscount}%)` : 'Discount'}
+                value={`-${fmtMoney(discountAmt)}`}
+                tone="emerald"
+              />
+            )}
+            {otherChargesAmt > 0 && (
+              <SummaryRow label="Other Charges" value={fmtMoney(otherChargesAmt)} tone="neutral" />
+            )}
             <SummaryRow
               label="Invoice Total"
-              value={fmtMoney(costSummary.orderTotal)}
+              value={fmtMoney(discountAmt > 0 || otherChargesAmt > 0 ? adjustedInvoiceTotal : costSummary.orderTotal)}
               emphasis
               tone="brand"
             />

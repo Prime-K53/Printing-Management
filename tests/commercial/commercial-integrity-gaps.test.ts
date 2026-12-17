@@ -311,7 +311,7 @@ async function main() {
       return 'Pause/resume-with-date/update/delete + scheduler generation verified';
     });
 
-    const makeStockSalesOrder = async (label: string, qty: number, rate: number, completeDelivery: boolean) => {
+    const makeStockSalesOrder = async (label: string, qty: number, rate: number, completeDelivery: boolean, extraBody: Record<string, unknown> = {}) => {
       const estId = await db.withCompanyDb(COMPANY, async (tx: any) => {
         const est = await tx.query(
           `INSERT INTO estimates (company_id, estimate_number, customer_id, estimate_date, status, subtotal, tax_rate, tax_amount, total, total_cost)
@@ -333,6 +333,7 @@ async function main() {
         body: {
           invoiceDate: today,
           completeDelivery,
+          ...extraBody,
           idempotencyKey: `gap-${label}-${stamp}`,
         },
       });
@@ -462,6 +463,35 @@ async function main() {
       assert.ok(Math.abs(reportingOpen - 161.7647) < 0.01, `Expected historical reporting ~161.7647, got ${reportingOpen}`);
       assert.equal(p.mixedCurrenciesDetected, true);
       return `Historical reporting open balance USD ${reportingOpen} (Jan rates), mixed=true`;
+    });
+
+    await runTest('SO complete-and-invoice discount', 'Header discount + other charges flow into the generated invoice and workspace', async () => {
+      const { invoiceId } = await makeStockSalesOrder('sodiscount', 2, 100, false, {
+        discountType: 'amount',
+        discountValue: '25',
+        otherCharges: '5',
+      });
+      const invRes = await admin.request('GET', `/api/invoices/${invoiceId}`);
+      assert.equal(invRes.status, 200, invRes.text);
+      const inv = invRes.json.invoice;
+      assert.equal(Number(inv.discountAmount), 25, `Expected discount 25, got ${inv.discountAmount}`);
+      assert.equal(Number(inv.total), 180, `Expected total 200-25+5=180, got ${inv.total}`);
+      const ws = await admin.request('GET', `/api/invoices/${invoiceId}/workspace`);
+      assert.equal(ws.status, 200, ws.text);
+      const totals = ws.json.workspace?.totals;
+      assert.ok(totals, 'Expected workspace totals');
+      assert.equal(Number(totals.discounts), 25, `Workspace discounts must be 25, got ${totals.discounts}`);
+      assert.equal(Number(totals.additionalCharges), 5);
+      assert.equal(Number(totals.total), 180);
+      // PDF preview data (what PrimeDocument renders) must carry the discount too.
+      const preview = await admin.request('GET', `/api/documents/preview/invoice/${invoiceId}`);
+      assert.equal(preview.status, 200, preview.text);
+      const pTotals = preview.json.preview?.totals;
+      assert.ok(pTotals, 'Expected preview totals');
+      assert.equal(Number(pTotals.discount), 25, `Preview discount must be 25, got ${pTotals.discount}`);
+      assert.equal(Number(pTotals.otherCharges), 5);
+      assert.equal(Number(pTotals.total), 180);
+      return 'SO invoice carries discount 25 + other charges 5 (total 180) in API, workspace breakdown, and PDF preview';
     });
 
     await runTest('Approval discount binding', 'Approved invoice retry must keep discount; edited retry is rejected', async () => {

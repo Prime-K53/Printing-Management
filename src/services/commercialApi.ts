@@ -1774,6 +1774,9 @@ export const commercialApi = {
       vehicleReg?: string | null;
       recipientName?: string | null;
       completeDelivery?: boolean;
+      discountType?: 'amount' | 'percent';
+      discountValue?: string | number;
+      otherCharges?: string | number;
       wastageLines?: Array<{
         salesOrderLineId?: number | null;
         rawMaterialItemId: number;

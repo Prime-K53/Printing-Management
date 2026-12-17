@@ -803,6 +803,9 @@ export interface CompleteAndInvoiceSalesOrderInput {
   vehicleReg?: string | null;
   recipientName?: string | null;
   completeDelivery?: boolean;
+  discountType?: string | null;
+  discountValue?: string | number | null;
+  otherCharges?: string | number | null;
   wastageLines?: SalesOrderWastageLineInput[];
   idempotencyKey?: string | null;
 }
@@ -874,6 +877,9 @@ export async function completeAndInvoiceSalesOrder(
       dueDate: input.dueDate ?? null,
       notes: input.notes ?? null,
       completeDelivery: Boolean(input.completeDelivery),
+      discountType: input.discountType ?? null,
+      discountValue: input.discountValue ?? null,
+      otherCharges: input.otherCharges ?? null,
       wastageLines: input.wastageLines ?? [],
     }
   );
@@ -1570,6 +1576,9 @@ export async function completeAndInvoiceSalesOrder(
     currencyCode: so.currency_code || undefined,
     exchangeRate: so.exchange_rate || undefined,
     taxRate: Number(so.tax_rate ?? 0),
+    discountType: (input.discountType as 'amount' | 'percent' | null | undefined) ?? undefined,
+    discountValue: input.discountValue,
+    otherCharges: input.otherCharges,
     sourceEstimateId,
     systemAllowPreDelivery: !completeDelivery,
     notes: input.notes?.trim() || `Completed & invoiced from ${so.sales_order_number}`,
