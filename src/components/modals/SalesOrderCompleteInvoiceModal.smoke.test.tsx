@@ -80,4 +80,31 @@ describe('SalesOrderCompleteInvoiceModal smoke', () => {
     render(<SalesOrderCompleteInvoiceModal open salesOrderId={7} onClose={() => {}} />);
     expect(await screen.findByText(/Complete Fulfilment & Create Invoice — SO-1007/)).toBeInTheDocument();
   });
+
+  it('pre-populates discount and otherCharges from Sales Order on initial invoice completion', async () => {
+    (commercialApi.getSalesOrderWorkspace as any).mockResolvedValue(
+      baseWorkspace({
+        salesOrder: {
+          id: 7,
+          salesOrderNumber: 'SO-1007',
+          status: 'confirmed',
+          currencyCode: 'MWK',
+          dueDate: '2027-01-16',
+          invoicingStatus: 'uninvoiced',
+          taxRate: 0,
+          discountType: 'amount',
+          discountValue: 12,
+          discountAmount: 12,
+          otherCharges: 8,
+        },
+        invoices: [],
+        totals: { subtotal: 460, discounts: 12, additionalCharges: 8, total: 456 },
+      })
+    );
+    render(<SalesOrderCompleteInvoiceModal open salesOrderId={7} onClose={() => {}} />);
+    const discInput = (await screen.findByLabelText('Discount value')) as HTMLInputElement;
+    expect(discInput.value).toBe('12');
+    expect((await screen.findAllByText('-K12.00')).length).toBeGreaterThanOrEqual(1);
+    expect(await screen.findByText('K456.00')).toBeInTheDocument();
+  });
 });

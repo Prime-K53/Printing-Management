@@ -97,3 +97,70 @@ describe('SignContractModal ceremony order', () => {
     expect(payload.signatureData).toContain('data:image/png');
   });
 });
+
+describe('SignContractModal settings signature and activation', () => {
+  beforeEach(() => {
+    store = [];
+    recordContractSignature.mockClear();
+  });
+
+  it('automatically uses company signature from settings when available', async () => {
+    const user = userEvent.setup();
+    const { makeContract } = await import('../../test/fixtures/contracts');
+    const accountingMod = await import('../../context/AccountingContext');
+    const orig = accountingMod.useAccounting;
+    const settingsSig = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const useAccountingSpy = vi.spyOn(accountingMod, 'useAccounting').mockImplementation(() => ({
+      ...orig(),
+      masterSettings: {
+        organization: { name: 'Prime Press Ltd' },
+        appearance: { signatureBase64: settingsSig },
+      } as any,
+    }));
+
+    try {
+      render(<SignContractModal contract={makeContract({ status: 'draft', allocatedAmount: 80000 })} onClose={() => {}} />);
+      await waitFor(() =>
+        expect(screen.getByAltText(/Company authorised signature from settings/i)).toBeInTheDocument()
+      );
+      const signBtn = screen.getByRole('button', { name: /Sign as company/i });
+      expect(signBtn).toBeEnabled();
+      await user.click(signBtn);
+      await waitFor(() => expect(recordContractSignature).toHaveBeenCalledTimes(1));
+      expect(recordContractSignature.mock.calls[0][1]).toMatchObject({
+        signerRole: 'company',
+        signerName: 'Prime Press Ltd',
+        method: 'upload',
+        signatureData: settingsSig,
+        useSettingsSignature: true,
+      });
+    } finally {
+      useAccountingSpy.mockRestore();
+    }
+  });
+
+  it('offers Activate Contract when both parties signed and contract is funded draft', async () => {
+    const user = userEvent.setup();
+    const { makeContract } = await import('../../test/fixtures/contracts');
+    const accountingMod = await import('../../context/AccountingContext');
+    const orig = accountingMod.useAccounting;
+    const activatePrintingContract = vi.fn(async () => {});
+    store = [
+      { signer_role: 'company', signer_name: 'Prime Press' },
+      { signer_role: 'customer', signer_name: 'Head Teacher' },
+    ];
+    const useAccountingSpy = vi.spyOn(accountingMod, 'useAccounting').mockImplementation(() => ({
+      ...orig(),
+      activatePrintingContract,
+    }));
+
+    try {
+      render(<SignContractModal contract={makeContract({ status: 'draft', allocatedAmount: 80000 })} onClose={() => {}} />);
+      const activateBtn = await screen.findByRole('button', { name: /Activate Contract/i });
+      await user.click(activateBtn);
+      await waitFor(() => expect(activatePrintingContract).toHaveBeenCalledTimes(1));
+    } finally {
+      useAccountingSpy.mockRestore();
+    }
+  });
+});

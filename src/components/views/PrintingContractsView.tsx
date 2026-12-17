@@ -1485,13 +1485,15 @@ export const PrintingContractsView: React.FC = () => {
                   </span>
                   {canManageContracts && (
                     <>
-                      <button
-                        type="button"
-                        onClick={() => setActiveModal({ type: 'fund', contractId: selectedContract.id })}
-                        className="ml-1 inline-flex min-h-8 items-center rounded bg-success px-2.5 text-2xs font-bold text-white hover:bg-success"
-                      >
-                        Allocate
-                      </button>
+                      {(selectedContract.allocatedAmount ?? 0) < selectedContract.totalPrepaidAmount && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveModal({ type: 'fund', contractId: selectedContract.id })}
+                          className="ml-1 inline-flex min-h-8 items-center rounded bg-success px-2.5 text-2xs font-bold text-white hover:bg-success"
+                        >
+                          Allocate
+                        </button>
+                      )}
                       {!selectedContract.customerSignedAt && (
                         <button
                           type="button"
@@ -1501,6 +1503,29 @@ export const PrintingContractsView: React.FC = () => {
                           Request Customer Signature
                         </button>
                       )}
+                      {(selectedContract.customerAcceptanceId || selectedContract.customerSignedAt) &&
+                        (selectedContract.allocatedAmount ?? 0) >= selectedContract.totalPrepaidAmount && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await activatePrintingContract(
+                                  selectedContract.id,
+                                  `activate-${selectedContract.id}-${Date.now()}`
+                                );
+                                triggerShortcutNotice(`Activated ${selectedContract.contractNumber}`);
+                              } catch (err: any) {
+                                triggerShortcutNotice(
+                                  contractMutationErrorMessage(err, 'Could not activate contract'),
+                                  'error'
+                                );
+                              }
+                            }}
+                            className="inline-flex min-h-8 items-center rounded bg-success px-2.5 text-2xs font-bold text-white hover:bg-success"
+                          >
+                            Activate Contract
+                          </button>
+                        )}
                     </>
                   )}
                 </div>

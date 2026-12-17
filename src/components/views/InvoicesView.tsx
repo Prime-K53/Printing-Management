@@ -23,6 +23,7 @@ import { FinancialDataNotice } from '../common/FinancialDataNotice';
 import { resolveFinancialFigureState } from '../common/financialDataState';
 import { documentsApi } from '../../services/documentsApi';
 import { DocumentPreviewKind, mapApiPreviewToModel } from '../../types/documents';
+import { mapPreviewModelToPrimeDoc } from '../../pdf/previewModelMapper';
 import { formatCurrency } from '../../utils/currency';
 import { appDialog, confirmActionModal } from '../../design-system';
 import { RecordNumberLink } from '../common/RecordNumberLink';
@@ -1808,11 +1809,40 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     );
   };
 
+  const fallbackDocSummary = useMemo(() => {
+    const gross = docLines.reduce(
+      (sum, l) => sum + Math.max(0, Number(l.quantity) || 0) * Math.max(0, Number(l.rate) || 0),
+      0
+    );
+    const taxableGross = docLines.reduce(
+      (sum, l) =>
+        sum + (l.taxable ? Math.max(0, Number(l.quantity) || 0) * Math.max(0, Number(l.rate) || 0) : 0),
+      0
+    );
+    const rawDisc = Math.max(0, Number(docDiscountValue) || 0);
+    const discountExceedsSubtotal = docDiscountMode === 'K' && rawDisc > gross && gross > 0;
+    const discountAmt =
+      rawDisc <= 0
+        ? 0
+        : Math.min(gross, docDiscountMode === '%' ? (gross * Math.min(100, rawDisc)) / 100 : rawDisc);
+    const otherAmt = Math.max(0, Number(docOtherCharges) || 0);
+    const net = Math.max(0, gross - discountAmt + otherAmt);
+    const taxableNet = gross > 0 ? net * (taxableGross / gross) : 0;
+    const rate = Math.max(0, Number(docTaxRate) || 0) / 100;
+    const taxAmt = taxableNet * rate;
+    const total = net + taxAmt;
+    return { gross, rawDisc, discountAmt, discountExceedsSubtotal, otherAmt, taxAmt, total };
+  }, [docLines, docDiscountMode, docDiscountValue, docOtherCharges, docTaxRate]);
+
   const handleSubmitDoc = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!docCustomerId) return;
     if (docMode === 'sales_receipt' && !docDepositAcctId) {
       setErrorMsg('Select a Payment Method for the sales receipt.');
+      return;
+    }
+    if (fallbackDocSummary.discountExceedsSubtotal) {
+      setErrorMsg('Discount cannot exceed the document subtotal.');
       return;
     }
     setBusy(true);
@@ -2355,54 +2385,13 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
         requiredPermission: 'invoices:read',
         execute: async () => {
           try {
-            const cust = customers.find(
-              (c) => String(c.id) === String(inv.customerId)
-            ) as any;
-            const party = resolveInvoicePartyDisplay(inv, customers);
-            const pdfData = {
-              type: inv.isSalesReceipt ? 'SALES_RECEIPT' : 'INVOICE',
-              number: inv.invoiceNumber,
-              date: inv.invoiceDate,
-              dueDate: inv.dueDate,
-              paymentTerms: inv.terms,
-              clientName: inv.customerName,
-              customerName: inv.customerName,
-              customerCode: inv.customerCode || cust?.customerCode || undefined,
-              departmentName:
-                inv.departmentName ||
-                (cust?.accountRole === 'department' || cust?.accountRole === 'legacy_sub'
-                  ? cust?.companyName || cust?.name
-                  : undefined),
-              departmentCode: inv.departmentCode || cust?.departmentCode || undefined,
-              parentSchoolName: inv.parentSchoolName || cust?.parentSchoolName || undefined,
-              parentAddress: inv.parentBillingAddress || cust?.parentBillingAddress || undefined,
-              parentPhone: inv.parentPhone || cust?.parentPhone || undefined,
-              branchId: inv.branchId ?? undefined,
-              branchName: inv.branchName || (party.departmentBranch && party.departmentBranch !== HEAD_OFFICE_DEPARTMENT_LABEL && !inv.parentSchoolName ? party.departmentBranch : undefined),
-              branchCode: inv.branchCode || inv.branchAccountCode || undefined,
-              branchAddress: inv.branchAddress || undefined,
-              branchPhone: inv.branchPhone || undefined,
-              branchAccountCode: party.branchAccountCode || undefined,
-              address: inv.customerBillingAddress || cust?.billingAddress || cust?.address || '',
-              phone: inv.customerPhone || cust?.phone || '',
-              email: cust?.email || '',
-              currency: inv.currencyCode,
-              items: inv.lines.map((line: any) => ({
-                desc: line.description,
-                qty: line.quantity,
-                price: line.rate,
-                total: line.amount,
-              })),
-              subtotal: inv.subtotal,
-              discount: 0,
-              taxRate: inv.taxRate,
-              taxAmount: inv.taxAmount,
-              totalAmount: inv.total,
-              amountPaid: inv.amountPaid,
-              balanceDue: inv.balanceDue,
-              status: inv.status,
-              notes: inv.notes,
-            };
+            const previewKind: DocumentPreviewKind = inv.isSalesReceipt ? 'sales_receipt' : 'invoice';
+            const raw = await documentsApi.getDocumentPreview(previewKind, inv.id);
+            const model = mapApiPreviewToModel(raw, currency);
+            const mapped = mapPreviewModelToPrimeDoc(model);
+            if (!mapped) {
+              throw new Error('Unable to map document for PDF export');
+            }
 
             const config = {
               ...(getStoredCompanyConfig() || {}),
@@ -2416,8 +2405,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
             };
 
             await downloadPrimeDocumentLazy(
-              inv.isSalesReceipt ? 'SALES_RECEIPT' : 'INVOICE',
-              pdfData,
+              mapped.type,
+              mapped.data,
               config,
               `invoice-${inv.invoiceNumber}.pdf`
             );
@@ -2685,6 +2674,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
               taxRate: String(inv.taxRate),
               ...(inv.discountType && Number(inv.discountValue) > 0
                 ? { discountType: inv.discountType, discountValue: String(inv.discountValue) }
+                : Number(inv.discountAmount) > 0
+                ? { discountType: 'amount', discountValue: String(inv.discountAmount) }
                 : {}),
               ...(Number(inv.otherCharges) > 0 ? { otherCharges: String(inv.otherCharges) } : {}),
               currencyCode: inv.currencyCode,
@@ -4293,12 +4284,50 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
             <FormField label="Memo / Notes">
               <input type="text" value={docNotes} onChange={e => setDocNotes(e.target.value)} className="app-input" />
             </FormField>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-caption dark:border-white/[0.08] dark:bg-white/[0.03] space-y-1">
+              <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                <span>Subtotal</span>
+                <span className="font-mono tabular-nums">{formatCurrency(fallbackDocSummary.gross, docCurrency)}</span>
+              </div>
+              {fallbackDocSummary.discountAmt > 0 && (
+                <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                  <span>
+                    {docDiscountMode === '%' && fallbackDocSummary.rawDisc > 0
+                      ? `Discount (${Math.min(100, fallbackDocSummary.rawDisc)}%)`
+                      : 'Discount'}
+                  </span>
+                  <span className="font-mono tabular-nums">-{formatCurrency(fallbackDocSummary.discountAmt, docCurrency)}</span>
+                </div>
+              )}
+              {fallbackDocSummary.otherAmt > 0 && (
+                <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                  <span>Other Charges</span>
+                  <span className="font-mono tabular-nums">{formatCurrency(fallbackDocSummary.otherAmt, docCurrency)}</span>
+                </div>
+              )}
+              {fallbackDocSummary.taxAmt > 0 && (
+                <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                  <span>Tax ({Number(docTaxRate) || 0}%)</span>
+                  <span className="font-mono tabular-nums">{formatCurrency(fallbackDocSummary.taxAmt, docCurrency)}</span>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-slate-200 pt-1 font-semibold text-slate-900 dark:border-white/[0.08] dark:text-white">
+                <span>Total</span>
+                <span className="font-mono tabular-nums">{formatCurrency(fallbackDocSummary.total, docCurrency)}</span>
+              </div>
+              {fallbackDocSummary.discountExceedsSubtotal && (
+                <p className="text-2xs font-medium text-rose-600 dark:text-rose-400">
+                  Discount cannot exceed the document subtotal.
+                </p>
+              )}
+            </div>
           </ModalBody>
           <ModalFooter
             onCancel={() => setIsDocModalOpen(false)}
             form="ar-doc-form"
             submitLabel={docMode === 'estimate' ? 'Save Quote' : 'Post to General Ledger'}
-            busy={busy}
+            busy={busy || fallbackDocSummary.discountExceedsSubtotal}
           />
         </form>
       </ModalShell>

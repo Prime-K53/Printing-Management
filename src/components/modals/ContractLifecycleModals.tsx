@@ -42,7 +42,7 @@ export const FundContractModal: React.FC<{ contract: PrintingContract; onClose: 
   contract,
   onClose,
 }) => {
-  const { triggerShortcutNotice } = useAccounting();
+  const { triggerShortcutNotice, refreshFinancialData } = useAccounting();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const idem = useStableIdempotencyKey(`contract-fund-${contract.backendId ?? contract.id}`);
@@ -60,7 +60,12 @@ export const FundContractModal: React.FC<{ contract: PrintingContract; onClose: 
     try {
       const funding = await printingApi.fundContract(contract.backendId, idem.get());
       idem.clear();
-      triggerShortcutNotice(`Allocated ${funding?.amount ?? required} to ${contract.contractNumber}`);
+      await refreshFinancialData?.('printingContracts').catch(() => undefined);
+      triggerShortcutNotice(
+        funding?.activated
+          ? `Allocated ${funding?.amount ?? required} and activated ${contract.contractNumber}`
+          : `Allocated ${funding?.amount ?? required} to ${contract.contractNumber}`
+      );
       onClose();
     } catch (e: any) {
       setError(mutationErrorMessage(e, 'Funding failed'));
@@ -104,8 +109,8 @@ export const FundContractModal: React.FC<{ contract: PrintingContract; onClose: 
           </div>
         </div>
         <p className="text-body text-ink-3">
-          This moves cash out of the customer wallet into the contract retainer liability. The contract stays a
-          draft until it is accepted, approved and activated.
+          This moves cash out of the customer wallet into the contract retainer liability. Once both parties
+          have signed, the contract activates automatically.
         </p>
         {error && <p role="alert" className="text-body font-semibold text-danger">{error}</p>}
       </div>
@@ -895,18 +900,64 @@ export const SignContractModal: React.FC<{
   contract: PrintingContract;
   onClose: () => void;
 }> = ({ contract, onClose }) => {
-  const { listContractSignatures, recordContractSignature, triggerShortcutNotice } = useAccounting();
+  const {
+    listContractSignatures,
+    recordContractSignature,
+    activatePrintingContract,
+    refreshFinancialData,
+    masterSettings,
+    companyProfile,
+    printingContracts,
+    triggerShortcutNotice,
+  } = useAccounting() as any;
   const [signatures, setSignatures] = useState<any[]>([]);
   const [signerName, setSignerName] = useState('');
-  const [method, setMethod] = useState<'typed' | 'drawn' | 'upload'>('typed');
+  const [method, setMethod] = useState<'settings' | 'typed' | 'drawn' | 'upload'>('typed');
   const [busy, setBusy] = useState(false);
+  const [activating, setActivating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activationBlocker, setActivationBlocker] = useState<string | null>(null);
+  const [activatedNow, setActivatedNow] = useState(false);
   const idem = useStableIdempotencyKey(`contract-sign-${contract.id}`);
+  const activateIdem = useStableIdempotencyKey(`contract-activate-${contract.id}`);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const drawingRef = useRef(false);
+  const methodTouchedRef = useRef(false);
   const [hasDrawn, setHasDrawn] = useState(false);
   const [uploadDataUrl, setUploadDataUrl] = useState<string | null>(null);
   const [uploadFileName, setUploadFileName] = useState('');
+
+  const liveContract: PrintingContract =
+    printingContracts?.find((c: PrintingContract) => c.id === contract.id) || contract;
+  const isFunded =
+    Number(liveContract.allocatedAmount ?? 0) >= Number(liveContract.totalPrepaidAmount ?? 0) &&
+    Number(liveContract.totalPrepaidAmount ?? 0) > 0;
+  const effectiveStatus = activatedNow ? 'active' : liveContract.status;
+
+  const settingsSignature = useMemo(() => {
+    const fromMaster = masterSettings?.appearance?.signatureBase64;
+    if (typeof fromMaster === 'string') return fromMaster.trim();
+    if (masterSettings === null && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      try {
+        const raw = localStorage.getItem('nexus_company_config');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          return String(parsed?.signatureBase64 || parsed?.signature || '').trim();
+        }
+      } catch {
+        return '';
+      }
+    }
+    return '';
+  }, [masterSettings]);
+
+  const defaultCompanySignerName = useMemo(
+    () =>
+      String(
+        masterSettings?.organization?.name || companyProfile?.name || 'Authorised Signatory'
+      ).trim(),
+    [masterSettings?.organization?.name, companyProfile?.name]
+  );
 
   useEffect(() => {
     let alive = true;
@@ -930,6 +981,16 @@ export const SignContractModal: React.FC<{
     : !customerSigned
       ? 'customer'
       : null;
+
+  useEffect(() => {
+    if (nextRole === 'company' && settingsSignature && !methodTouchedRef.current) {
+      setMethod('settings');
+      setSignerName(prev => (prev.trim() ? prev : defaultCompanySignerName));
+    } else if (nextRole === 'customer') {
+      methodTouchedRef.current = false;
+      setMethod(prev => (prev === 'settings' ? 'typed' : prev));
+    }
+  }, [nextRole, settingsSignature, defaultCompanySignerName]);
 
   const pointFromEvent = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -1001,6 +1062,7 @@ export const SignContractModal: React.FC<{
   };
 
   const captureSignatureData = (): string | null => {
+    if (method === 'settings') return settingsSignature || null;
     if (method === 'typed') return signerName.trim() || null;
     if (method === 'drawn') {
       const canvas = canvasRef.current;
@@ -1017,7 +1079,10 @@ export const SignContractModal: React.FC<{
   const canSubmitSignature = Boolean(
     nextRole &&
       signerName.trim() &&
-      (method === 'typed' || (method === 'drawn' && hasDrawn) || (method === 'upload' && uploadDataUrl))
+      ((method === 'settings' && Boolean(settingsSignature)) ||
+        method === 'typed' ||
+        (method === 'drawn' && hasDrawn) ||
+        (method === 'upload' && uploadDataUrl))
   );
 
   const submit = async () => {
@@ -1025,11 +1090,13 @@ export const SignContractModal: React.FC<{
     const signatureData = captureSignatureData();
     if (!signatureData) {
       setError(
-        method === 'drawn'
-          ? 'Draw your signature in the box first.'
-          : method === 'upload'
-            ? 'Choose a signature file first.'
-            : 'Enter the signatory name first.'
+        method === 'settings'
+          ? 'No company signature is saved in Settings.'
+          : method === 'drawn'
+            ? 'Draw your signature in the box first.'
+            : method === 'upload'
+              ? 'Choose a signature file first.'
+              : 'Enter the signatory name first.'
       );
       return;
     }
@@ -1039,13 +1106,20 @@ export const SignContractModal: React.FC<{
       const res = await recordContractSignature(contract.id, {
         signerRole: nextRole,
         signerName: signerName.trim(),
-        method,
+        method: method === 'settings' ? 'upload' : method,
         signatureData,
         documentVersion: '1.0',
+        ...(method === 'settings' ? { useSettingsSignature: true } : {}),
         idempotencyKey: idem.get(),
       });
       idem.clear();
       if (nextRole === 'customer' && res?.autoApproved) {
+        if (res.activated) {
+          setActivatedNow(true);
+          setActivationBlocker(null);
+        } else if (res.activationBlocker) {
+          setActivationBlocker(String(res.activationBlocker));
+        }
         triggerShortcutNotice(
           res.activated
             ? `Customer signature recorded — ${contract.contractNumber} auto-approved and activated`
@@ -1054,12 +1128,15 @@ export const SignContractModal: React.FC<{
       } else {
         triggerShortcutNotice(`Recorded ${nextRole} signature for ${contract.contractNumber}`);
       }
+      methodTouchedRef.current = false;
       setSignerName('');
+      setMethod('typed');
       clearDraw();
       setUploadDataUrl(null);
       setUploadFileName('');
       const list = await listContractSignatures(contract.id);
       setSignatures(list);
+      await refreshFinancialData?.('printingContracts')?.catch?.(() => undefined);
     } catch (e: any) {
       setError(mutationErrorMessage(e, 'Could not record the signature'));
     } finally {
@@ -1067,17 +1144,34 @@ export const SignContractModal: React.FC<{
     }
   };
 
+  const activateNow = async () => {
+    if (typeof activatePrintingContract !== 'function') return;
+    setActivating(true);
+    setError(null);
+    try {
+      await activatePrintingContract(liveContract.id, activateIdem.get());
+      activateIdem.clear();
+      setActivatedNow(true);
+      setActivationBlocker(null);
+      triggerShortcutNotice(`Activated ${liveContract.contractNumber}`);
+    } catch (e: any) {
+      setError(mutationErrorMessage(e, 'Could not activate the contract'));
+    } finally {
+      setActivating(false);
+    }
+  };
+
   return (
     <ModalFrame
       title="Signing Ceremony"
-      subtitle={`${contract.contractNumber} · company signs before customer`}
+      subtitle={`${liveContract.contractNumber} · company signs before customer`}
       icon={<CheckCircle2 className="h-4 w-4 text-success" />}
       onClose={() => {
-        if (!busy) onClose();
+        if (!busy && !activating) onClose();
       }}
       footer={
         <>
-          <Btn variant="ghost" onClick={onClose} disabled={busy}>
+          <Btn variant="ghost" onClick={onClose} disabled={busy || activating}>
             Close
           </Btn>
           {nextRole && (
@@ -1085,11 +1179,19 @@ export const SignContractModal: React.FC<{
               {busy ? 'Signing…' : `Sign as ${nextRole}`}
             </Btn>
           )}
+          {!nextRole && effectiveStatus === 'draft' && isFunded && typeof activatePrintingContract === 'function' && (
+            <Btn variant="success" onClick={activateNow} disabled={activating}>
+              {activating ? 'Activating…' : 'Activate Contract'}
+            </Btn>
+          )}
         </>
       }
     >
       <div className="space-y-3">
         <ul className="space-y-1 text-body">
+          <li className={isFunded ? 'text-success' : 'text-ink-3'}>
+            {isFunded ? '✔ Funded' : '○ Funding pending (allocate retainer from wallet)'}
+          </li>
           <li className={companySigned ? 'text-success' : 'text-ink-3'}>
             {companySigned ? '✔ Company signed' : '○ Company signature pending'}
           </li>
@@ -1110,14 +1212,39 @@ export const SignContractModal: React.FC<{
             <Field label="Method">
               <select
                 value={method}
-                onChange={e => setMethod(e.target.value as 'typed' | 'drawn' | 'upload')}
+                onChange={e => {
+                  methodTouchedRef.current = true;
+                  setMethod(e.target.value as 'settings' | 'typed' | 'drawn' | 'upload');
+                }}
                 className={inputClsModal}
               >
+                {nextRole === 'company' && settingsSignature && (
+                  <option value="settings">Company settings signature</option>
+                )}
                 <option value="typed">Typed signature</option>
                 <option value="drawn">Drawn signature</option>
                 <option value="upload">Uploaded signature file</option>
               </select>
             </Field>
+            {method === 'settings' && nextRole === 'company' && settingsSignature && (
+              <div className="rounded-lg border border-hairline-strong bg-paper-subtle p-3">
+                <p className="mb-2 text-2xs font-semibold text-ink-2">
+                  Authorised signature loaded automatically from Settings
+                </p>
+                <div className="flex h-20 items-center justify-center rounded border border-hairline bg-paper p-2">
+                  <img
+                    src={settingsSignature}
+                    alt="Company authorised signature from settings"
+                    className="max-h-16 max-w-full object-contain"
+                  />
+                </div>
+              </div>
+            )}
+            {nextRole === 'company' && !settingsSignature && masterSettings && (
+              <p className="text-2xs text-ink-3">
+                No authorised signature saved in Settings — upload one in Settings → Appearance to prefill company signing automatically.
+              </p>
+            )}
             {method === 'drawn' && (
               <Field label="Sign in the box">
                 <div>
@@ -1163,9 +1290,20 @@ export const SignContractModal: React.FC<{
             )}
           </>
         ) : (
-          <p className="text-body font-semibold text-success">
-            Both parties have signed. The ceremony is complete.
-          </p>
+          <div className="space-y-2">
+            <p className="text-body font-semibold text-success">
+              {effectiveStatus === 'active'
+                ? 'Both parties have signed. The ceremony is complete and the contract is active.'
+                : 'Both parties have signed. The ceremony is complete.'}
+            </p>
+            {effectiveStatus === 'draft' && (
+              <p className="rounded-lg border border-warning/40 bg-warning/10 p-2.5 text-2xs font-medium text-warning">
+                {isFunded
+                  ? `Contract is funded and signed, but still in draft${activationBlocker ? ` (${activationBlocker.replace(/_/g, ' ').toLowerCase()})` : ''}. Click Activate Contract below to make it active.`
+                  : 'Contract is signed by both parties, but still in draft. Allocate the retainer from the customer wallet to activate it.'}
+              </p>
+            )}
+          </div>
         )}
         {error && <p role="alert" className="text-body font-semibold text-danger">{error}</p>}
       </div>

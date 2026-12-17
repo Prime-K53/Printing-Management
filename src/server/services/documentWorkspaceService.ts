@@ -412,6 +412,10 @@ export async function getSalesOrderWorkspace(
     `SELECT so.id, so.sales_order_number, so.customer_id, so.estimate_id,
             so.order_date::text AS order_date, so.due_date::text AS due_date,
             so.status, so.currency_code, so.exchange_rate::text AS exchange_rate,
+            COALESCE(so.gross_subtotal, so.subtotal)::text AS gross_subtotal,
+            so.discount_type, so.discount_value::text AS discount_value,
+            COALESCE(so.discount_amount, 0)::text AS discount_amount,
+            COALESCE(so.other_charges, 0)::text AS other_charges,
             so.subtotal::text AS subtotal, so.tax_rate::text AS tax_rate,
             so.tax_amount::text AS tax_amount, so.total::text AS total,
             so.notes, so.cancel_reason,
@@ -770,6 +774,9 @@ export async function getSalesOrderWorkspace(
     };
   });
 
+  const grossSubtotal4 = parseDecimal4(so.gross_subtotal ?? so.subtotal);
+  const discount4 = parseDecimal4(so.discount_amount ?? 0);
+  const otherCharges4 = parseDecimal4(so.other_charges ?? 0);
   const subtotal4 = parseDecimal4(so.subtotal);
   const tax4 = parseDecimal4(so.tax_amount);
   const total4 = parseDecimal4(so.total);
@@ -824,6 +831,11 @@ export async function getSalesOrderWorkspace(
       dueDate: so.due_date,
       currencyCode: so.currency_code || 'MWK',
       exchangeRate: so.exchange_rate,
+      grossSubtotal: formatDecimal4(grossSubtotal4),
+      discountType: (so.discount_type as 'amount' | 'percent' | null) ?? null,
+      discountValue: so.discount_value !== null && so.discount_value !== undefined ? String(so.discount_value) : null,
+      discountAmount: formatDecimal4(discount4),
+      otherCharges: formatDecimal4(otherCharges4),
       taxRate: so.tax_rate,
       notes: so.notes || null,
       cancelReason: so.cancel_reason || null,
@@ -859,10 +871,12 @@ export async function getSalesOrderWorkspace(
         : null,
     },
     totals: {
-      subtotal: formatDecimal4(subtotal4),
-      discounts: '0.0000',
+      subtotal: formatDecimal4(discount4 > 0n || otherCharges4 > 0n ? grossSubtotal4 : subtotal4),
+      discounts: formatDecimal4(discount4),
+      discountType: (so.discount_type as 'amount' | 'percent' | null) ?? null,
+      discountValue: so.discount_value !== null && so.discount_value !== undefined ? String(so.discount_value) : null,
       taxAmount: formatDecimal4(tax4),
-      additionalCharges: '0.0000',
+      additionalCharges: formatDecimal4(otherCharges4),
       total: formatDecimal4(total4),
       invoicedAmount: formatDecimal4(invoicedAmount4),
       remainingUninvoiced: formatDecimal4(remainingUninvoiced4),

@@ -5289,6 +5289,10 @@ export async function convertEstimateToSalesOrder(
   let estRes = await tx.query<any>(
     `SELECT id, estimate_number, customer_id, branch_id, status, estimate_date::text, expiry_date::text,
             currency_code, exchange_rate::text,
+            COALESCE(gross_subtotal, subtotal)::text AS gross_subtotal,
+            discount_type, discount_value::text,
+            COALESCE(discount_amount, 0)::text AS discount_amount,
+            COALESCE(other_charges, 0)::text AS other_charges,
             subtotal::text, tax_rate::text, tax_amount::text, total::text, notes, sales_order_id
        FROM estimates WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, estimateId]
@@ -5297,6 +5301,10 @@ export async function convertEstimateToSalesOrder(
     estRes = await tx.query<any>(
       `SELECT id, quote_number AS estimate_number, customer_id, branch_id, status, created_at::date::text AS estimate_date,
               valid_until::text AS expiry_date, currency_code, exchange_rate::text,
+              COALESCE(gross_subtotal, total)::text AS gross_subtotal,
+              discount_type, discount_value::text,
+              COALESCE(discount_amount, 0)::text AS discount_amount,
+              COALESCE(other_charges, 0)::text AS other_charges,
               '0'::text AS subtotal, tax_rate::text, '0'::text AS tax_amount, total::text, notes, sales_order_id,
               current_version
          FROM quotes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
@@ -5326,8 +5334,16 @@ export async function convertEstimateToSalesOrder(
   // downstream job insert can reference it.
   if (sourceTable === 'estimates') {
     await tx.query(
-      `INSERT INTO quotes (id, company_id, quote_number, customer_id, title, status, current_version, total, valid_until, notes, created_at)
-       VALUES ($1, $2, $3, $4, $5, 'converted', 1, $6::NUMERIC(19,4), $7::DATE, $8, NOW())
+      `INSERT INTO quotes (
+         id, company_id, quote_number, customer_id, title, status, current_version,
+         gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
+         total, valid_until, notes, created_at
+       )
+       VALUES (
+         $1, $2, $3, $4, $5, 'converted', 1,
+         $6::NUMERIC(19,4), $7, $8::NUMERIC(19,4), $9::NUMERIC(19,4), $10::NUMERIC(19,4),
+         $11::NUMERIC(19,4), $12::DATE, $13, NOW()
+       )
        ON CONFLICT (id) DO NOTHING`,
       [
         estimateId,
@@ -5335,6 +5351,11 @@ export async function convertEstimateToSalesOrder(
         est.estimate_number,
         Number(est.customer_id),
         `Estimate ${est.estimate_number}`,
+        est.gross_subtotal ?? est.subtotal ?? 0,
+        est.discount_type ?? null,
+        est.discount_value ?? null,
+        est.discount_amount ?? 0,
+        est.other_charges ?? 0,
         est.total || 0,
         est.expiry_date || null,
         est.notes || null,
@@ -5352,13 +5373,23 @@ export async function convertEstimateToSalesOrder(
     normalizedLines = linesRes.rows.map((l: any) => ({ ...l, sourceLineId: Number(l.id) }));
   } else {
     const verRes = await tx.query<any>(
-      `SELECT lines, subtotal::text, tax_rate::text, tax_amount::text, total::text
+      `SELECT lines,
+              COALESCE(gross_subtotal, subtotal)::text AS gross_subtotal,
+              discount_type, discount_value::text,
+              COALESCE(discount_amount, 0)::text AS discount_amount,
+              COALESCE(other_charges, 0)::text AS other_charges,
+              subtotal::text, tax_rate::text, tax_amount::text, total::text
          FROM quote_versions WHERE company_id = $1 AND quote_id = $2 AND version_no = $3`,
       [companyId, estimateId, Number(est.current_version || 1)]
     );
     if (verRes.rows.length === 0) throw new AccountingError(409, 'Quote version not found', 'ESTIMATE_NO_LINES');
     const ver = verRes.rows[0];
     // Use current version totals for SO when available
+    est.gross_subtotal = ver.gross_subtotal ?? est.gross_subtotal;
+    est.discount_type = ver.discount_type ?? est.discount_type;
+    est.discount_value = ver.discount_value ?? est.discount_value;
+    est.discount_amount = ver.discount_amount ?? est.discount_amount;
+    est.other_charges = ver.other_charges ?? est.other_charges;
     est.subtotal = ver.subtotal ?? est.subtotal;
     est.tax_rate = ver.tax_rate ?? est.tax_rate;
     est.tax_amount = ver.tax_amount ?? est.tax_amount;
@@ -5462,12 +5493,25 @@ export async function convertEstimateToSalesOrder(
   const soIns = await tx.query<any>(
     `INSERT INTO sales_orders (
        company_id, sales_order_number, customer_id, branch_id, estimate_id, order_date, due_date, status,
-       currency_code, exchange_rate, subtotal, tax_rate, tax_amount, total, notes, created_by
-     ) VALUES ($1,$2,$3,$4,$5,$6::DATE,$7::DATE,'draft',$8,$9::NUMERIC(19,6),$10::NUMERIC(19,4),$11::NUMERIC(9,6),$12::NUMERIC(19,4),$13::NUMERIC(19,4),$14,$15)
+       currency_code, exchange_rate,
+       gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
+       subtotal, tax_rate, tax_amount, total, notes, created_by
+     ) VALUES (
+       $1,$2,$3,$4,$5,$6::DATE,$7::DATE,'draft',
+       $8,$9::NUMERIC(19,6),
+       $10::NUMERIC(19,4),$11,$12::NUMERIC(19,4),$13::NUMERIC(19,4),$14::NUMERIC(19,4),
+       $15::NUMERIC(19,4),$16::NUMERIC(9,6),$17::NUMERIC(19,4),$18::NUMERIC(19,4),$19,$20
+     )
      RETURNING *`,
     [
       companyId, salesOrderNumber, Number(est.customer_id), est.branch_id !== null ? Number(est.branch_id) : null, estimateId, orderDate, est.expiry_date || null,
-      fx.currencyCode, fx.rateStr, est.subtotal || 0, est.tax_rate || 0, est.tax_amount || 0, est.total || 0,
+      fx.currencyCode, fx.rateStr,
+      est.gross_subtotal ?? est.subtotal ?? 0,
+      est.discount_type ?? null,
+      est.discount_value ?? null,
+      est.discount_amount ?? 0,
+      est.other_charges ?? 0,
+      est.subtotal || 0, est.tax_rate || 0, est.tax_amount || 0, est.total || 0,
       est.notes || `Converted from Estimate ${est.estimate_number}`, actor.userId
     ]
   );
@@ -5550,6 +5594,11 @@ export async function convertEstimateToSalesOrder(
       customerId: Number(est.customer_id),
       currencyCode: fx.currencyCode,
       exchangeRate: Number(fx.rateStr),
+      grossSubtotal: Number(est.gross_subtotal ?? est.subtotal ?? 0),
+      discountType: (est.discount_type as 'amount' | 'percent' | null) ?? null,
+      discountValue: est.discount_value !== null && est.discount_value !== undefined ? Number(est.discount_value) : null,
+      discountAmount: Number(est.discount_amount ?? 0),
+      otherCharges: Number(est.other_charges ?? 0),
       subtotal: Number(est.subtotal || 0),
       taxAmount: Number(est.tax_amount || 0),
       total: Number(est.total),
@@ -8183,7 +8232,11 @@ export async function createInvoiceFromFulfillment(
   const solIds = Array.from(bySol.keys());
 
   const solRes = await tx.query<any>(
-    `SELECT sol.*, so.customer_id, so.branch_id AS so_branch_id, so.sales_order_number
+    `SELECT sol.*, so.customer_id, so.branch_id AS so_branch_id, so.sales_order_number,
+            so.tax_rate AS so_tax_rate,
+            so.discount_type AS so_discount_type, so.discount_value::text AS so_discount_value,
+            COALESCE(so.discount_amount, 0)::text AS so_discount_amount,
+            COALESCE(so.other_charges, 0)::text AS so_other_charges
        FROM sales_order_lines sol
        JOIN sales_orders so ON so.company_id = sol.company_id AND so.id = sol.sales_order_id
       WHERE sol.company_id = $1 AND sol.id = ANY($2::BIGINT[])
@@ -8194,9 +8247,11 @@ export async function createInvoiceFromFulfillment(
 
   const customerId = Number(input.customerId || solRes.rows[0].customer_id);
   const soBranchIds = new Set<number>();
+  const soIds = new Set<number>();
   for (const r of solRes.rows) {
     if (Number(r.customer_id) !== customerId) throw new AccountingError(409, 'Consolidated invoicing requires lines from the same customer', 'CUSTOMER_MISMATCH');
     if (r.so_branch_id != null) soBranchIds.add(Number(r.so_branch_id));
+    if (r.sales_order_id != null) soIds.add(Number(r.sales_order_id));
   }
   const inheritedBranchId =
     (input as any).__dnBranchId ?? (soBranchIds.size === 1 ? Array.from(soBranchIds)[0] : null);
@@ -8237,11 +8292,56 @@ export async function createInvoiceFromFulfillment(
   }
   if (invoiceLines.length === 0) throw new AccountingError(409, 'No delivered, uninvoiced quantity available for the selected lines', 'NOTHING_TO_INVOICE');
 
+  let inheritedTaxRate: number | string | undefined;
+  let inheritedDiscountType: 'amount' | 'percent' | null | undefined;
+  let inheritedDiscountValue: string | null | undefined;
+  let inheritedDiscountAmount: string | undefined;
+  let inheritedOtherCharges: string | undefined;
+  if (soIds.size === 1) {
+    const singleSoId = Array.from(soIds)[0];
+    const firstRow = solRes.rows[0];
+    inheritedTaxRate = firstRow.so_tax_rate ?? undefined;
+    const priorInvRes = await tx.query<{ cnt: string }>(
+      `SELECT COUNT(*)::text AS cnt
+         FROM invoice_lines il
+         JOIN sales_order_lines sol ON sol.company_id = il.company_id AND sol.id = il.sales_order_line_id
+         JOIN invoices i ON i.company_id = il.company_id AND i.id = il.invoice_id
+        WHERE il.company_id = $1 AND sol.sales_order_id = $2 AND i.status <> 'voided'`,
+      [companyId, singleSoId]
+    );
+    if (Number(priorInvRes.rows[0]?.cnt ?? 0) === 0) {
+      const allActiveRes = await tx.query<{ id: number; active_qty: string }>(
+        `SELECT id, GREATEST(0, quantity - qty_cancelled)::text AS active_qty
+           FROM sales_order_lines
+          WHERE company_id = $1 AND sales_order_id = $2 AND status <> 'cancelled'`,
+        [companyId, singleSoId]
+      );
+      const billedQtyBySol = new Map(invoiceLines.map(il => [Number(il.salesOrderLineId), Number(il.quantity)]));
+      const coversFullOrder =
+        allActiveRes.rows.length > 0 &&
+        allActiveRes.rows.every(r => {
+          const activeQty = Number(r.active_qty || 0);
+          return activeQty <= 1e-9 || (billedQtyBySol.get(Number(r.id)) ?? 0) >= activeQty - 1e-6;
+        });
+      if (coversFullOrder) {
+        inheritedDiscountType = (firstRow.so_discount_type as 'amount' | 'percent' | null) ?? null;
+        inheritedDiscountValue = firstRow.so_discount_value ?? null;
+        inheritedDiscountAmount = firstRow.so_discount_amount ?? undefined;
+        inheritedOtherCharges = firstRow.so_other_charges ?? undefined;
+      }
+    }
+  }
+
   const inv = await createInvoiceOrSalesReceipt(tx, companyId, actor, {
     customerId,
     branchId: inheritedBranchId,
     invoiceDate: input.invoiceDate || todayIsoDate(),
     dueDate: input.dueDate || undefined,
+    taxRate: inheritedTaxRate,
+    discountType: inheritedDiscountType,
+    discountValue: inheritedDiscountValue,
+    discountAmount: inheritedDiscountAmount,
+    otherCharges: inheritedOtherCharges,
     notes: input.notes || 'Invoice created from fulfillment',
     lines: invoiceLines,
     idempotencyKey: input.idempotencyKey ? `${input.idempotencyKey}:inner` : undefined,

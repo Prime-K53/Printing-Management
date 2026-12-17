@@ -1192,16 +1192,17 @@ export function createPrintingRouter(db: ServerDatabase): Router {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid contract id' });
       const body = req.body || {};
-      const method = String(body.method || '');
-      if (!['drawn', 'typed', 'upload'].includes(method)) {
+      const method = String(body.method || (body.signerRole !== 'customer' && body.useSettingsSignature ? 'settings' : ''));
+      if (!['drawn', 'typed', 'upload', 'settings'].includes(method)) {
         return res.status(400).json({ error: 'Invalid signature method' });
       }
       const signaturePayload = {
         signerRole: body.signerRole === 'customer' ? ('customer' as const) : ('company' as const),
-        signerName: String(body.signerName || ''),
-        method: method as 'drawn' | 'typed' | 'upload',
-        signatureData: String(body.signatureData || ''),
+        signerName: body.signerName != null ? String(body.signerName) : '',
+        method: method as 'drawn' | 'typed' | 'upload' | 'settings',
+        signatureData: body.signatureData != null ? String(body.signatureData) : '',
         documentVersion: body.documentVersion ?? null,
+        useSettingsSignature: body.useSettingsSignature === true || method === 'settings',
       };
       const outcome = await runContractMutation(
         req,
@@ -1209,9 +1210,21 @@ export function createPrintingRouter(db: ServerDatabase): Router {
         { id, ...signaturePayload },
         201,
         signature => ({ signature }),
-        tx => recordContractSignature(tx, req.auth!.companyId, toActor(req), id, signaturePayload)
+        async tx => {
+          const out = await recordContractSignature(tx, req.auth!.companyId, toActor(req), id, signaturePayload);
+          if (out?.activated) {
+            await syncContractAssessmentReminders(tx, req.auth!.companyId, id, {
+              actor: toActor(req),
+              createdNow: true,
+            }).catch(() => {});
+          }
+          return out;
+        }
       );
       if ('replay' in outcome) return res.status(outcome.replay.status).json(outcome.replay.body);
+      if ((outcome.result as { activated?: boolean } | undefined)?.activated) {
+        notifyTenantScheduler(req.auth!.companyId);
+      }
       return res.status(201).json({ signature: outcome.result });
     } catch (err) {
       return handlePrintingError(res, err);

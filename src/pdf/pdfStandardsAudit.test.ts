@@ -18,6 +18,7 @@ import {
   ensureBackendDocumentSecurity,
 } from './documentSecurity';
 import { mapPreviewModelToPrimeDoc } from './previewModelMapper';
+import { FinancialDocSchema, PosReceiptSchema } from './schemas';
 import type { CompanyConfig } from './stubs/types';
 
 // templateSettings registers PrimeMono (browser URL src
@@ -33,11 +34,14 @@ Font.register({
 });
 
 let PrimeDocument!: typeof import('./PrimeDocument').PrimeDocument;
+let formatDiscountLabel!: typeof import('./PrimeDocument').formatDiscountLabel;
 let StatementTemplate!: typeof import('./StatementTemplate').StatementTemplate;
 let StatementSummaryTemplate!: typeof import('./StatementSummaryTemplate').StatementSummaryTemplate;
 
 beforeAll(async () => {
-  PrimeDocument = (await import('./PrimeDocument')).PrimeDocument;
+  const primeMod = await import('./PrimeDocument');
+  PrimeDocument = primeMod.PrimeDocument;
+  formatDiscountLabel = primeMod.formatDiscountLabel;
   StatementTemplate = (await import('./StatementTemplate')).StatementTemplate;
   StatementSummaryTemplate = (await import('./StatementSummaryTemplate')).StatementSummaryTemplate;
 });
@@ -277,31 +281,32 @@ describe('PDF Standards Audit — Identity, Validation, Security & Templates', (
     expect((mapped?.data as any).customerTaxId).toBe('TPIN-999000');
   });
 
+  const renderPdfToBuffer = async (el: React.ReactElement): Promise<Buffer> => {
+    const result: any = await pdf(el as any).toBuffer();
+    if (Buffer.isBuffer(result)) return result;
+    if (result instanceof Uint8Array) return Buffer.from(result);
+    if (result && typeof result.on === 'function') {
+      return await new Promise<Buffer>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        result.on('data', (c: any) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+        result.on('end', () => resolve(Buffer.concat(chunks)));
+        result.on('error', reject);
+      });
+    }
+    if (result && typeof result.getReader === 'function') {
+      const reader = result.getReader();
+      const chunks: Uint8Array[] = [];
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) chunks.push(value);
+      }
+      return Buffer.concat(chunks.map(c => Buffer.from(c)));
+    }
+    throw new Error(`Unexpected toBuffer() return value: ${typeof result}`);
+  };
+
   it('renders valid PDF buffers across Clean/Modern/Professional/Classic, Bills, Credit Memos, and Statements', async () => {
-    const renderPdfToBuffer = async (el: React.ReactElement): Promise<Buffer> => {
-      const result: any = await pdf(el as any).toBuffer();
-      if (Buffer.isBuffer(result)) return result;
-      if (result instanceof Uint8Array) return Buffer.from(result);
-      if (result && typeof result.on === 'function') {
-        return await new Promise<Buffer>((resolve, reject) => {
-          const chunks: Buffer[] = [];
-          result.on('data', (c: any) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
-          result.on('end', () => resolve(Buffer.concat(chunks)));
-          result.on('error', reject);
-        });
-      }
-      if (result && typeof result.getReader === 'function') {
-        const reader = result.getReader();
-        const chunks: Uint8Array[] = [];
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value) chunks.push(value);
-        }
-        return Buffer.concat(chunks.map(c => Buffer.from(c)));
-      }
-      throw new Error(`Unexpected toBuffer() return value: ${typeof result}`);
-    };
 
     const sampleDoc: any = await attachDocumentSecurity(
       {
@@ -506,5 +511,94 @@ describe('PDF Standards Audit — Identity, Validation, Security & Templates', (
       expect(buf.byteLength).toBeGreaterThan(2000);
       expect(buf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
     }
-  });
+  }, 15000);
+
+  it('preserves discountType, discountValue, otherCharges in schemas/mapper and never fabricates percentages for fixed discounts', async () => {
+    const templates = ['clean', 'modern', 'professional', 'classic'] as const;
+
+    // Fixed-amount discounts must never display a fabricated percentage label,
+    // while percentage discounts preserve the exact configured percentage.
+    expect(formatDiscountLabel('amount', 12)).toBe('Discount');
+    expect(formatDiscountLabel(null, 12)).toBe('Discount');
+    expect(formatDiscountLabel('percent', 12.5)).toBe('Discount (12.5%)');
+
+    // Schemas & mapper must preserve discountType, discountValue, otherCharges, and grossSubtotal.
+    const discountedMapped = mapPreviewModelToPrimeDoc({
+      kind: 'invoice',
+      id: 99,
+      documentNumber: 'INV-1068',
+      title: 'INVOICE',
+      status: 'sent',
+      documentDate: '2026-12-17',
+      currencyCode: 'MWK',
+      company: { name: CUSTOM_COMPANY.companyName || 'Prime Press', currency: 'MWK' },
+      counterparty: { roleLabel: 'Bill To', id: 1, name: 'Acme Secondary School' },
+      lines: [
+        { description: 'Blue Ballpoint Pen Box (12s)', quantity: 10, rate: 32, amount: 320 },
+        { description: 'Custom School Exercise Book', quantity: 1, rate: 14, amount: 14 },
+      ],
+      totals: {
+        subtotal: 334,
+        discount: 12,
+        discountType: 'amount',
+        discountValue: 12,
+        otherCharges: 5,
+        taxRate: 0,
+        taxAmount: 0,
+        total: 327,
+        amountPaid: 0,
+        balanceDue: 327,
+      },
+    });
+    expect(discountedMapped).not.toBeNull();
+    const parsedDoc = FinancialDocSchema.safeParse(discountedMapped?.data);
+    expect(parsedDoc.success).toBe(true);
+    if (parsedDoc.success) {
+      expect(parsedDoc.data.subtotal).toBe(334);
+      expect(parsedDoc.data.discount).toBe(12);
+      expect(parsedDoc.data.discountType).toBe('amount');
+      expect(parsedDoc.data.discountValue).toBe(12);
+      expect(parsedDoc.data.otherCharges).toBe(5);
+    }
+
+    const posParsed = PosReceiptSchema.safeParse({
+      receiptNumber: 'POS-99',
+      date: '2026-12-17',
+      cashierName: 'Clerk',
+      items: [{ desc: 'Booklet', qty: 2, price: 50, total: 100 }],
+      subtotal: 100,
+      discount: 10,
+      discountType: 'percent',
+      discountValue: 10,
+      otherCharges: 4,
+      tax: 0,
+      totalAmount: 94,
+      paymentMethod: 'Cash',
+      amountTendered: 100,
+      changeGiven: 6,
+    });
+    expect(posParsed.success).toBe(true);
+    if (posParsed.success) {
+      expect(posParsed.data.discountType).toBe('percent');
+      expect(posParsed.data.discountValue).toBe(10);
+      expect(posParsed.data.otherCharges).toBe(4);
+    }
+
+    const discountedDoc: any = await attachDocumentSecurity(
+      {
+        ...(discountedMapped?.data as any),
+        type: 'INVOICE',
+        verificationToken: 'tok_disc_1068',
+      },
+      CUSTOM_COMPANY.companyName,
+    );
+    for (const tpl of templates) {
+      const cfg: CompanyConfig = { ...CUSTOM_COMPANY, invoiceTemplates: { engine: tpl } };
+      const buf = await renderPdfToBuffer(
+        React.createElement(PrimeDocument, { type: 'INVOICE', data: discountedDoc, configOverride: cfg }),
+      );
+      expect(buf.byteLength).toBeGreaterThan(2000);
+      expect(buf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    }
+  }, 15000);
 });

@@ -824,9 +824,10 @@ export const printingApi = {
     payload: {
       signerRole: 'company' | 'customer';
       signerName: string;
-      method: 'drawn' | 'typed' | 'upload';
-      signatureData: string;
+      method: 'drawn' | 'typed' | 'upload' | 'settings';
+      signatureData?: string;
       documentVersion?: string | null;
+      useSettingsSignature?: boolean;
       idempotencyKey?: string | null;
     }
   ): Promise<any> {

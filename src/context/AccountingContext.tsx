@@ -674,9 +674,10 @@ interface AccountingContextType {
     payload: {
       signerRole: 'company' | 'customer';
       signerName: string;
-      method: 'drawn' | 'typed' | 'upload';
-      signatureData: string;
+      method: 'drawn' | 'typed' | 'upload' | 'settings';
+      signatureData?: string;
       documentVersion?: string | null;
+      useSettingsSignature?: boolean;
       idempotencyKey?: string | null;
     }
   ) => Promise<any>;
@@ -2363,9 +2364,13 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         };
       });
 
-    const subtotal = round2(validLines.reduce((s, l) => s + l.amount, 0));
-    const taxableSubtotal = validLines.filter(l => l.taxable).reduce((s, l) => s + l.amount, 0);
-    const taxAmount = round2(taxableSubtotal * (invoiceData.taxRate ?? companyProfile.salesTaxRate));
+    const grossSubtotal = round2(validLines.reduce((s, l) => s + l.amount, 0));
+    const taxableGross = validLines.filter(l => l.taxable).reduce((s, l) => s + l.amount, 0);
+    const discountAmount = round2(Math.min(grossSubtotal, Math.max(0, Number((invoiceData as any).discountAmount || 0))));
+    const otherCharges = round2(Math.max(0, Number((invoiceData as any).otherCharges || 0)));
+    const subtotal = round2(Math.max(0, grossSubtotal - discountAmount + otherCharges));
+    const taxableNet = grossSubtotal > 0 ? round2((subtotal * taxableGross) / grossSubtotal) : 0;
+    const taxAmount = round2(taxableNet * (invoiceData.taxRate ?? companyProfile.salesTaxRate));
     const total = round2(subtotal + taxAmount);
     const invoiceTotalCost = round2(validLines.reduce((s, l) => s + (l.totalCost || 0), 0));
     const grossProfit = round2(subtotal - invoiceTotalCost);
@@ -3863,10 +3868,16 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       setPrintingContracts(prev =>
         prev.map(c =>
           c.id === contractId
-            ? { ...c, status: updated?.status ?? 'active', updatedAt: new Date().toISOString() }
+            ? {
+                ...c,
+                status: updated?.status ?? 'active',
+                activatedAt: updated?.activatedAt ?? c.activatedAt,
+                updatedAt: new Date().toISOString(),
+              }
             : c
         )
       );
+      await refreshPrintingContractsFromBackend().catch(() => undefined);
     } else {
       setPrintingContracts(prev =>
         prev.map(c => (c.id === contractId ? { ...c, status: 'active' } : c))
@@ -4165,9 +4176,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     payload: {
       signerRole: 'company' | 'customer';
       signerName: string;
-      method: 'drawn' | 'typed' | 'upload';
-      signatureData: string;
+      method: 'drawn' | 'typed' | 'upload' | 'settings';
+      signatureData?: string;
       documentVersion?: string | null;
+      useSettingsSignature?: boolean;
     }
   ) => {
     const ctr = printingContracts.find(c => c.id === contractId);
@@ -4181,6 +4193,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       contractId,
       `${payload.signerRole} signed via ${payload.method}`
     );
+    await refreshPrintingContractsFromBackend().catch(() => undefined);
     return result;
   };
 
@@ -4456,8 +4469,18 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       taxRate: est.taxRate,
       taxAmount: est.taxAmount,
       total: est.total,
+      ...(Number((est as any).discountAmount || 0) > 0
+        ? {
+            discountType: (est as any).discountType ?? 'amount',
+            discountValue: (est as any).discountValue ?? (est as any).discountAmount,
+            discountAmount: (est as any).discountAmount,
+          }
+        : {}),
+      ...(Number((est as any).otherCharges || 0) > 0
+        ? { otherCharges: (est as any).otherCharges }
+        : {}),
       notes: `Converted from Estimate ${est.estimateNumber}. ${est.notes || ''}`,
-    });
+    } as any);
 
     setEstimates(prev =>
       prev.map(e => (e.id === estimateId ? { ...e, status: 'invoiced' } : e))

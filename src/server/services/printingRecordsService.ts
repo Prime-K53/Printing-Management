@@ -623,11 +623,30 @@ export async function fundContractFromWallet(
     },
   });
 
+  let activated = false;
+  let activationBlocker: string | null = null;
+  const customerSig = await tx.query<{ id: number }>(
+    `SELECT id FROM contract_signatures
+      WHERE company_id = $1 AND contract_id = $2 AND signer_role = 'customer'
+      LIMIT 1`,
+    [companyId, contractId]
+  );
+  if (customerSig.rows.length > 0) {
+    try {
+      await activatePrintingContract(tx, companyId, actor, contractId);
+      activated = true;
+    } catch (err: any) {
+      activationBlocker = err?.code || 'ACTIVATION_BLOCKED';
+    }
+  }
+
   return {
     allocationId: allocation.allocationId,
     amount: formatDecimal4(remainingToFund),
     walletTransactionId: allocation.walletTransaction.id,
     journalTransactionId: allocation.walletTransaction.journalTxnId,
+    activated,
+    activationBlocker,
   };
 }
 
@@ -1415,21 +1434,53 @@ export async function recordContractSignature(
   contractId: number,
   input: {
     signerRole: 'company' | 'customer';
-    signerName: string;
-    method: 'drawn' | 'typed' | 'upload';
-    signatureData: string;
+    signerName?: string | null;
+    method?: 'drawn' | 'typed' | 'upload' | 'settings';
+    signatureData?: string | null;
     documentVersion?: string | null;
+    useSettingsSignature?: boolean;
   }
 ) {
   const contract = await loadContract(tx, companyId, contractId);
-  const signerName = String(input.signerName || '').trim();
-  if (!signerName) throw new AccountingError(400, 'Signer name is required', 'SIGNER_REQUIRED');
-  const signatureData = String(input.signatureData || '').trim();
-  if (!signatureData) {
-    throw new AccountingError(400, 'Signature data is required', 'SIGNATURE_DATA_REQUIRED');
-  }
   if (input.signerRole !== 'company' && input.signerRole !== 'customer') {
     throw new AccountingError(400, 'Invalid signer role', 'INVALID_SIGNER_ROLE');
+  }
+
+  let signerName = String(input.signerName || '').trim();
+  let signatureData = String(input.signatureData || '').trim();
+  let method: 'drawn' | 'typed' | 'upload' =
+    input.method === 'drawn' || input.method === 'upload' ? input.method : 'typed';
+
+  if (input.signerRole === 'company') {
+    const wantsSettingsSignature =
+      input.useSettingsSignature === true ||
+      input.method === 'settings' ||
+      !signatureData;
+    if (wantsSettingsSignature) {
+      const sigSettingRes = await tx.query<{ setting_value: string }>(
+        `SELECT setting_value FROM company_settings
+          WHERE company_id = $1 AND setting_key = 'branding.signature_base64'
+          LIMIT 1`,
+        [companyId]
+      );
+      const settingsSig = String(sigSettingRes.rows[0]?.setting_value || '').trim();
+      if (settingsSig) {
+        signatureData = settingsSig;
+        method = 'upload';
+      }
+    }
+    if (!signerName) {
+      const userRes = await tx.query<{ display_name: string }>(
+        `SELECT display_name FROM users WHERE id = $1 LIMIT 1`,
+        [actor.userId]
+      );
+      signerName = String(userRes.rows[0]?.display_name || actor.username || '').trim();
+    }
+  }
+
+  if (!signerName) throw new AccountingError(400, 'Signer name is required', 'SIGNER_REQUIRED');
+  if (!signatureData) {
+    throw new AccountingError(400, 'Signature data is required', 'SIGNATURE_DATA_REQUIRED');
   }
 
   const existing = await tx.query<{ signer_role: string }>(
@@ -1465,7 +1516,7 @@ export async function recordContractSignature(
       contractId,
       input.signerRole,
       signerName,
-      input.method,
+      method,
       signatureData,
       input.documentVersion?.trim() || null,
       actor.userId,
@@ -1484,7 +1535,7 @@ export async function recordContractSignature(
       contractNumber: contract.contract_number,
       signerRole: input.signerRole,
       signerName,
-      method: input.method,
+      method,
     },
   });
 
@@ -1508,7 +1559,7 @@ export async function recordContractSignature(
         contractId,
         contractNumber: contract.contract_number,
         signerName,
-        method: input.method,
+        method,
       },
     });
     if (contract.status === 'draft') {

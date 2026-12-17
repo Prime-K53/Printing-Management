@@ -146,16 +146,56 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
     internalNotes: '',
   });
 
+  const seedRevisionDraft = (ver: ApiQuoteVersion | null) => {
+    const vLines = ver?.lines || [];
+    setNewVersionLines(
+      vLines.length > 0
+        ? vLines.map(l => ({
+            description: l.description || '',
+            quantity: String(l.quantity ?? '1'),
+            rate: String(l.rate ?? '0'),
+            taxable: l.taxable !== false,
+            unitCost: l.unitCost != null ? String(l.unitCost) : '',
+            itemId: l.itemId ?? null,
+            variantId: l.variantId ?? null,
+            variantName: l.variantName ?? null,
+            fulfillmentType: l.fulfillmentType,
+            bomComponentCount: l.bomComponentCount,
+            depositPercent: l.depositPercent != null ? String(l.depositPercent) : '0',
+            preDeliveryInvoiceAllowed: Boolean(l.preDeliveryInvoiceAllowed),
+            printSpec: (l.printSpec as any) || {},
+          }))
+        : [emptyLine()]
+    );
+    const vDiscType = ver?.discount_type ?? null;
+    const vDiscVal =
+      vDiscType === 'percent'
+        ? Number(ver?.discount_value ?? 0)
+        : Number(ver?.discount_value ?? ver?.discount_amount ?? 0);
+    setRevDiscountMode(vDiscType === 'percent' ? '%' : 'K');
+    setRevDiscountValue(vDiscVal > 0 ? String(vDiscVal) : '');
+    const vOther = Number(ver?.other_charges ?? 0);
+    setRevOtherCharges(vOther > 0 ? String(vOther) : '');
+  };
+
   // Reset per-record UI state when a different quotation is opened (action
   // refreshes reuse the same id and must keep the selected version).
   useEffect(() => {
+    const initialVer =
+      detail.versions.find(v => v.version_no === detail.quote.current_version) ||
+      detail.versions[detail.versions.length - 1] ||
+      null;
     setVersionNo(detail.quote.current_version);
     setShowRevisionForm(Boolean(initialEdit));
     setSendMode(null);
-    setNewVersionLines([emptyLine()]);
-    setRevDiscountMode('K');
-    setRevDiscountValue('');
-    setRevOtherCharges('');
+    if (initialEdit && initialVer) {
+      seedRevisionDraft(initialVer);
+    } else {
+      setNewVersionLines([emptyLine()]);
+      setRevDiscountMode('K');
+      setRevDiscountValue('');
+      setRevOtherCharges('');
+    }
     setShowCommercialForm(false);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -329,8 +369,19 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
     return net + taxableNet * Math.max(0, taxRate);
   };
 
+  const draftGross = newVersionLines.reduce(
+    (s, l) => s + (Number(l.quantity) || 0) * (Number(l.rate) || 0),
+    0
+  );
+  const revDiscountExceedsSubtotal =
+    revDiscountMode === 'K' && (Number(revDiscountValue) || 0) > draftGross && draftGross > 0;
+
   const handleAddVersion = (e: React.FormEvent) => {
     e.preventDefault();
+    if (revDiscountExceedsSubtotal) {
+      setError('Revision discount cannot exceed the subtotal.');
+      return;
+    }
     run(async () => {
       const rawDisc = Math.max(0, Number(revDiscountValue) || 0);
       const other = Math.max(0, Number(revOtherCharges) || 0);
@@ -455,7 +506,15 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
         </>
       )}
       {canWrite && EDITABLE_STATUSES.includes(q.status) && (
-        <button type="button" onClick={() => setShowRevisionForm(true)} disabled={busy || showRevisionForm} className="btn btn-secondary">
+        <button
+          type="button"
+          onClick={() => {
+            seedRevisionDraft(selectedVersion);
+            setShowRevisionForm(true);
+          }}
+          disabled={busy || showRevisionForm}
+          className="btn btn-secondary"
+        >
           <Pencil className="w-4 h-4" /> Edit
         </button>
       )}
@@ -915,13 +974,18 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
                     />
                   </div>
                 </div>
+                {revDiscountExceedsSubtotal && (
+                  <p className="text-2xs font-medium text-rose-600 dark:text-rose-400">
+                    Discount cannot exceed the revision subtotal.
+                  </p>
+                )}
                 <div className="flex items-center justify-between border-t border-slate-200 pt-3 dark:border-white/10">
                   <span className="font-mono text-body font-semibold tabular-nums text-slate-900 dark:text-white">
                     Total {formatCurrency(draftTotal(newVersionLines), currency)}
                   </span>
                   <div className="flex gap-2">
                     <button type="button" onClick={() => setShowRevisionForm(false)} className="btn btn-secondary">Cancel</button>
-                    <button type="submit" disabled={busy} className="btn btn-primary disabled:opacity-50">
+                    <button type="submit" disabled={busy || revDiscountExceedsSubtotal} className="btn btn-primary disabled:opacity-50">
                       {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : null} Save Revision
                     </button>
                   </div>

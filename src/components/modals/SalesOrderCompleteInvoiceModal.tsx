@@ -89,8 +89,13 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
     idempotencyKeyRef.current = makeUuid();
   };
 
+  const seededSoIdRef = useRef<number | null>(null);
+
   useEffect(() => {
-    if (!open || salesOrderId == null) return;
+    if (!open || salesOrderId == null) {
+      seededSoIdRef.current = null;
+      return;
+    }
     resetIdempotency();
     setSubmitError(null);
     setLoadError(null);
@@ -101,6 +106,30 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
     setDiscountValue('');
     setOtherCharges('');
     setInvoiceDate(new Date().toISOString().slice(0, 10));
+    seededSoIdRef.current = null;
+
+    const applyInitialDiscounts = (ws: any) => {
+      const s = ws?.salesOrder;
+      if (!s || seededSoIdRef.current === Number(s.id)) return;
+      seededSoIdRef.current = Number(s.id);
+      const hasPriorInvoice = (ws?.invoices || []).some(
+        (inv: any) => String(inv.status || '').toLowerCase() !== 'voided'
+      );
+      if (hasPriorInvoice) return;
+      const dType = s.discountType === 'percent' ? '%' : 'K';
+      const dVal =
+        s.discountType === 'percent'
+          ? Number(s.discountValue ?? 0)
+          : Number(s.discountValue ?? s.discountAmount ?? 0);
+      if (dVal > 0) {
+        setDiscountMode(dType);
+        setDiscountValue(String(dVal));
+      }
+      const oc = Number(s.otherCharges ?? 0);
+      if (oc > 0) {
+        setOtherCharges(String(oc));
+      }
+    };
 
     const canReuseInitial =
       initialWorkspace &&
@@ -114,6 +143,7 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
           ? String(initialWorkspace.salesOrder.dueDate).slice(0, 10)
           : ''
       );
+      applyInitialDiscounts(initialWorkspace);
       setLoadingWs(false);
       return;
     }
@@ -128,6 +158,7 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
         setWorkspace(ws);
         setRecipientName(String(ws?.customer?.name || ''));
         setDueDate(ws?.salesOrder?.dueDate ? String(ws.salesOrder.dueDate).slice(0, 10) : '');
+        applyInitialDiscounts(ws);
       })
       .catch((err: any) => {
         if (cancelled) return;
@@ -294,22 +325,42 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
       (sum, l) => sum + (Number(l.amount || 0) * (l.activeQty > 0 ? l.billableQty / l.activeQty : 1)),
       0
     );
+    const taxableRemainingAmount = billableLines.reduce(
+      (sum, l) =>
+        sum +
+        (l.taxable === false
+          ? 0
+          : Number(l.amount || 0) * (l.activeQty > 0 ? l.billableQty / l.activeQty : 1)),
+      0
+    );
     return {
       costsVisible,
       plannedMaterialCost,
       wastageCost,
       orderTotal,
       remainingUninvoicedAmount,
+      taxableRemainingAmount,
     };
   }, [rawMaterialRollup, totals, billableLines]);
 
   const rawDiscount = Math.max(0, Number(discountValue) || 0);
+  const discountExceedsSubtotal =
+    discountMode === 'K' &&
+    rawDiscount > costSummary.remainingUninvoicedAmount &&
+    costSummary.remainingUninvoicedAmount > 0;
   const discountAmt =
     discountMode === '%'
       ? (costSummary.remainingUninvoicedAmount * Math.min(100, rawDiscount)) / 100
       : Math.min(rawDiscount, costSummary.remainingUninvoicedAmount);
   const otherChargesAmt = Math.max(0, Number(otherCharges) || 0);
-  const adjustedInvoiceTotal = Math.max(0, costSummary.orderTotal - discountAmt + otherChargesAmt);
+  const adjustedInvoiceTotal = useMemo(() => {
+    const gross = costSummary.remainingUninvoicedAmount;
+    const net = Math.max(0, gross - discountAmt + otherChargesAmt);
+    const taxableNet = gross > 0 ? net * (costSummary.taxableRemainingAmount / gross) : 0;
+    const taxRatePct = Math.max(0, Number(so?.taxRate || 0));
+    const taxAmt = taxableNet * (taxRatePct / 100);
+    return net + taxAmt;
+  }, [costSummary.remainingUninvoicedAmount, costSummary.taxableRemainingAmount, discountAmt, otherChargesAmt, so?.taxRate]);
 
   const alreadyInvoiced =
     Boolean(so) &&
@@ -328,6 +379,10 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!salesOrderId || !so || alreadyInvoiced || submitting) return;
+    if (discountExceedsSubtotal) {
+      setSubmitError('Discount cannot exceed the billable subtotal.');
+      return;
+    }
     if (invalidWasteInput) {
       setSubmitError('Wastage quantities must be zero or positive numbers.');
       return;
@@ -373,13 +428,10 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
         notes: notes.trim() || null,
         wastageLines,
         completeDelivery,
-        ...(rawDiscount > 0
-          ? {
-              discountType: (discountMode === '%' ? 'percent' : 'amount') as 'amount' | 'percent',
-              discountValue: String(discountMode === '%' ? Math.min(100, rawDiscount) : rawDiscount),
-            }
-          : {}),
-        ...(otherChargesAmt > 0 ? { otherCharges: String(otherChargesAmt) } : {}),
+        discountType:
+          rawDiscount > 0 ? ((discountMode === '%' ? 'percent' : 'amount') as 'amount' | 'percent') : null,
+        discountValue: rawDiscount > 0 ? String(discountMode === '%' ? Math.min(100, rawDiscount) : rawDiscount) : 0,
+        otherCharges: String(otherChargesAmt),
         idempotencyKey: idempotencyKeyRef.current,
       });
 
@@ -804,6 +856,11 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                     </span>
                   )}
                 </div>
+                {discountExceedsSubtotal && (
+                  <p className="mt-1 text-2xs font-medium text-rose-600 dark:text-rose-400">
+                    Discount cannot exceed the billable subtotal.
+                  </p>
+                )}
               </FormField>
               <FormField label="Other Charges">
                 <Input

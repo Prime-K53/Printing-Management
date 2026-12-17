@@ -632,6 +632,7 @@ export const NewInvoiceModal: React.FC<{
     : 0;
 
   const rawDiscount = Math.max(0, Number(discountValue) || 0);
+  const discountExceedsSubtotal = discountMode === 'K' && rawDiscount > subtotal && subtotal > 0;
   const effectiveDiscountPercent = discountMode === '%' ? Math.min(100, rawDiscount) : 0;
   let discountAmount =
     rawDiscount <= 0
@@ -696,6 +697,10 @@ export const NewInvoiceModal: React.FC<{
 
   const submitQuote = async () => {
     if (!customerId || validLineCount === 0) return;
+    if (discountExceedsSubtotal) {
+      setError('Discount cannot exceed subtotal.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -791,6 +796,10 @@ export const NewInvoiceModal: React.FC<{
 
   const submitEstimate = async () => {
     if (!customerId || validLineCount === 0 || !currencyReady) return;
+    if (discountExceedsSubtotal) {
+      setError('Discount cannot exceed subtotal.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
@@ -869,6 +878,10 @@ export const NewInvoiceModal: React.FC<{
 
   const handleSave = async (isSalesReceipt: boolean) => {
     if (!customerId || validLineCount === 0 || !currencyReady) return;
+    if (discountExceedsSubtotal) {
+      setError('Discount cannot exceed subtotal.');
+      return;
+    }
     if (isSalesReceipt && !bankAccountId) {
       setError('Select a Payment Method to record payment.');
       return;
@@ -1029,7 +1042,7 @@ export const NewInvoiceModal: React.FC<{
     }
   };
 
-  const saveDisabled = submitting || !canSave;
+  const saveDisabled = submitting || !canSave || discountExceedsSubtotal;
 
   return (
     <>
@@ -1692,6 +1705,11 @@ export const NewInvoiceModal: React.FC<{
                   </span>
                 )}
               </div>
+              {discountExceedsSubtotal && (
+                <p className="text-2xs font-medium text-rose-600 dark:text-rose-400">
+                  Discount cannot exceed subtotal ({fmt(subtotal)}).
+                </p>
+              )}
               <div className="flex items-center gap-2.5">
                 <label htmlFor="inv-tax" className="w-16 text-caption text-slate-500 dark:text-slate-400">Tax %</label>
                 <input

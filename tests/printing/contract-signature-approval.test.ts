@@ -184,3 +184,125 @@ test('Contract: customer signature auto-approves (and activates when funded) and
     await db.close?.();
   }
 });
+
+test('Contract: sign-then-fund auto-activates on funding and company signing uses settings signature', async () => {
+  const db = await createServerDatabase(cfg as any, { inMemory: true, seedDemo: true });
+  try {
+    const users = await db.withSystemDb(async (tx: any) => {
+      const r = await tx.query(
+        `SELECT u.id, u.username, m.company_id
+           FROM users u
+           JOIN company_memberships m ON m.user_id = u.id
+          WHERE u.is_active = TRUE
+          ORDER BY u.id ASC`
+      );
+      return r.rows;
+    });
+    const admin = users.find((u: any) => String(u.username).toLowerCase() === 'admin') || users[0];
+    const companyId = Number(admin.company_id);
+    const actor: ActorContext = {
+      userId: Number(admin.id),
+      username: String(admin.username),
+      role: 'Administrator',
+    };
+
+    await db.withCompanyDb(companyId, async tx => {
+      const existing = await tx.query(`SELECT id FROM accounts WHERE company_id = $1 AND code = '2310'`, [companyId]);
+      if (existing.rows.length === 0) {
+        await tx.query(
+          `INSERT INTO accounts (company_id, code, name, account_type, detail_type, normal_balance, is_active)
+           VALUES ($1, '2310', 'Customer Wallet Funds', 'OtherCurrentLiability', 'other_current_liability', 'credit', TRUE)`,
+          [companyId]
+        );
+      }
+      await tx.query(
+        `INSERT INTO company_settings (company_id, setting_key, setting_value)
+         VALUES ($1, 'branding.signature_base64', $2)
+         ON CONFLICT (company_id, setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`,
+        [companyId, DRAWN_SIG]
+      );
+    });
+
+    const customerId = await db.withCompanyDb(companyId, async tx => {
+      const r = await tx.query<{ id: number }>(
+        `SELECT id FROM customers WHERE company_id = $1 ORDER BY id LIMIT 1`,
+        [companyId]
+      );
+      return Number(r.rows[0].id);
+    });
+    const bankAccountId = await db.withCompanyDb(companyId, async tx => {
+      const r = await tx.query<{ id: number }>(
+        `SELECT id FROM accounts WHERE company_id = $1 AND account_type = 'Bank' AND is_active = TRUE ORDER BY id LIMIT 1`,
+        [companyId]
+      );
+      return Number(r.rows[0].id);
+    });
+
+    await db.withCompanyDb(companyId, tx =>
+      recordWalletDeposit(tx, companyId, actor, {
+        customerId,
+        amount: '1000',
+        bankAccountId,
+        idempotencyKey: 'sig-then-fund-deposit-1',
+      })
+    );
+
+    const created = await db.withCompanyDb(companyId, tx =>
+      createPrintingContract(tx, companyId, actor, {
+        schoolCustomerId: customerId,
+        title: 'Sign Before Fund Contract',
+        academicYear: '2026',
+        startDate: '2026-01-01',
+        endDate: '2026-12-31',
+        totalPrepaidAmount: '500',
+        totalAssessments: 2,
+        depositBankAccountId: bankAccountId,
+        assessments: [
+          { assessmentNumber: 1, label: 'Term 1', scheduledDate: '2026-03-01', agreedAmount: '250' },
+          { assessmentNumber: 2, label: 'Term 2', scheduledDate: '2026-09-01', agreedAmount: '250' },
+        ],
+      })
+    );
+    const contractId = Number(created.contractId);
+
+    // Company signs without passing signatureData -> automatically pulls branding.signature_base64 from settings.
+    await db.withCompanyDb(companyId, tx =>
+      recordContractSignature(tx, companyId, actor, contractId, {
+        signerRole: 'company',
+        useSettingsSignature: true,
+      })
+    );
+
+    // Customer signs before funding -> auto-approved, pending funding.
+    const custSig = await db.withCompanyDb(companyId, tx =>
+      recordContractSignature(tx, companyId, actor, contractId, {
+        signerRole: 'customer',
+        signerName: 'Principal',
+        method: 'typed',
+        signatureData: 'Principal',
+      })
+    );
+    assert.equal(custSig.autoApproved, true);
+    assert.equal(custSig.activated, false);
+    assert.equal(custSig.activationBlocker, 'CONTRACT_NOT_FUNDED');
+
+    // Now fund the contract -> should auto-activate immediately because customer already signed.
+    const funding = await db.withCompanyDb(companyId, tx =>
+      fundContractFromWallet(tx, companyId, actor, contractId, { idempotencyKey: 'sig-then-fund-1' })
+    );
+    assert.equal(funding.activated, true, `Funding after customer signature must auto-activate (blocker=${funding.activationBlocker})`);
+
+    const after = await db.withCompanyDb(companyId, tx => getPrintingContract(tx, companyId, contractId));
+    assert.equal(after.status, 'active');
+
+    const preview = await db.withCompanyDb(companyId, tx =>
+      getDocumentPreviewPayload(tx, companyId, 'printing_contract' as any, contractId, {})
+    );
+    const sigs = (preview as any).contractMeta?.signatures;
+    assert.equal(sigs?.company?.signatureDataUrl, DRAWN_SIG, 'Settings signature must flow into the company signature block');
+
+    console.log('  [PASS] sign-then-fund auto-activates and company signing uses settings signature');
+  } finally {
+    await db.close?.();
+  }
+});

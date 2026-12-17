@@ -1568,6 +1568,39 @@ export async function completeAndInvoiceSalesOrder(
     }
   }
 
+  const hasExplicitDiscount =
+    input.discountType !== undefined || input.discountValue !== undefined;
+  const hasExplicitOtherCharges = input.otherCharges !== undefined;
+  let effectiveDiscountType = (input.discountType as 'amount' | 'percent' | null | undefined) ?? undefined;
+  let effectiveDiscountValue = input.discountValue;
+  let effectiveDiscountAmount: string | undefined;
+  let effectiveOtherCharges = input.otherCharges;
+
+  if (!hasExplicitDiscount || !hasExplicitOtherCharges) {
+    const priorInvRes = await tx.query<{ cnt: string }>(
+      `SELECT COUNT(*)::text AS cnt
+         FROM invoice_lines il
+         JOIN sales_order_lines sol ON sol.company_id = il.company_id AND sol.id = il.sales_order_line_id
+         JOIN invoices i ON i.company_id = il.company_id AND i.id = il.invoice_id
+        WHERE il.company_id = $1 AND sol.sales_order_id = $2 AND i.status <> 'voided'`,
+      [companyId, salesOrderId]
+    );
+    const hasPriorInvoice = Number(priorInvRes.rows[0]?.cnt ?? 0) > 0;
+    if (!hasPriorInvoice) {
+      if (!hasExplicitDiscount) {
+        effectiveDiscountType = (so.discount_type as 'amount' | 'percent' | null) ?? undefined;
+        effectiveDiscountValue = so.discount_value ?? undefined;
+        effectiveDiscountAmount =
+          so.discount_amount != null && Number(so.discount_amount) > 0
+            ? String(so.discount_amount)
+            : undefined;
+      }
+      if (!hasExplicitOtherCharges && so.other_charges != null && Number(so.other_charges) > 0) {
+        effectiveOtherCharges = String(so.other_charges);
+      }
+    }
+  }
+
   const createdInv = await createInvoiceOrSalesReceipt(tx, companyId, actor, {
     customerId: Number(so.customer_id),
     branchId: so.branch_id !== null && so.branch_id !== undefined ? Number(so.branch_id) : null,
@@ -1576,9 +1609,10 @@ export async function completeAndInvoiceSalesOrder(
     currencyCode: so.currency_code || undefined,
     exchangeRate: so.exchange_rate || undefined,
     taxRate: Number(so.tax_rate ?? 0),
-    discountType: (input.discountType as 'amount' | 'percent' | null | undefined) ?? undefined,
-    discountValue: input.discountValue,
-    otherCharges: input.otherCharges,
+    discountType: effectiveDiscountType,
+    discountValue: effectiveDiscountValue,
+    discountAmount: effectiveDiscountAmount,
+    otherCharges: effectiveOtherCharges,
     sourceEstimateId,
     systemAllowPreDelivery: !completeDelivery,
     notes: input.notes?.trim() || `Completed & invoiced from ${so.sales_order_number}`,

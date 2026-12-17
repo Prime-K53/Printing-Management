@@ -290,6 +290,103 @@ async function main() {
     assert.equal(eligAfterVoid.status, 200);
     assert.equal(eligAfterVoid.json.eligibility.eligible, true);
 
+    // 7. Quote -> revision -> Sales Order -> workspace/preview -> Complete & Invoice inheritance & explicit override
+    const qSoRes = await req('POST', '/api/quotes', {
+      customerId: advocateId,
+      title: 'SO Discount Inheritance Test',
+      taxRate: 10,
+      discountType: 'amount',
+      discountValue: 12,
+      otherCharges: 8,
+      lines: [{ description: 'Printed Booklets', quantity: 2, rate: 100 }],
+    });
+    assert.equal(qSoRes.status, 201);
+    const qSoId = qSoRes.json.quote.id;
+
+    // Revise quote preserving fixed discount & other charges
+    const revRes = await req('POST', `/api/quotes/${qSoId}/versions`, {
+      discountType: 'amount',
+      discountValue: 12,
+      otherCharges: 8,
+      lines: [{ description: 'Printed Booklets', quantity: 2, rate: 100, taxable: true }],
+    });
+    assert.equal(revRes.status, 201);
+    assert.equal(Number(revRes.json.quote.gross_subtotal), 200);
+    assert.equal(revRes.json.quote.discount_type, 'amount');
+    assert.equal(Number(revRes.json.quote.discount_amount), 12);
+    assert.equal(Number(revRes.json.quote.other_charges), 8);
+    // Net = 200 - 12 + 8 = 196; Tax 10% = 19.60; Total = 215.60
+    assert.equal(Number(revRes.json.quote.total), 215.6);
+
+    await req('POST', `/api/quotes/${qSoId}/status`, { status: 'sent' });
+    await req('POST', `/api/quotes/${qSoId}/status`, { status: 'accepted' });
+
+    const toSoRes = await req('POST', `/api/estimates/${qSoId}/convert-to-sales-order`, {});
+    assert.equal(toSoRes.status, 201);
+    const soId = toSoRes.json.salesOrder.id;
+    assert.equal(toSoRes.json.salesOrder.discountType, 'amount');
+    assert.equal(Number(toSoRes.json.salesOrder.discountValue), 12);
+    assert.equal(Number(toSoRes.json.salesOrder.discountAmount), 12);
+    assert.equal(Number(toSoRes.json.salesOrder.otherCharges), 8);
+    assert.equal(Number(toSoRes.json.salesOrder.total), 215.6);
+
+    const soWsRes = await req('GET', `/api/sales-orders/${soId}/workspace`);
+    assert.equal(soWsRes.status, 200);
+    assert.equal(soWsRes.json.workspace.totals.subtotal, '200.0000');
+    assert.equal(soWsRes.json.workspace.totals.discounts, '12.0000');
+    assert.equal(soWsRes.json.workspace.totals.discountType, 'amount');
+    assert.equal(soWsRes.json.workspace.totals.additionalCharges, '8.0000');
+
+    const soPreviewRes = await req('GET', `/api/documents/preview/sales_order/${soId}`);
+    assert.equal(soPreviewRes.status, 200);
+    assert.equal(Number(soPreviewRes.json.preview.totals.subtotal), 200);
+    assert.equal(Number(soPreviewRes.json.preview.totals.discount), 12);
+    assert.equal(soPreviewRes.json.preview.totals.discountType, 'amount');
+    assert.equal(Number(soPreviewRes.json.preview.totals.otherCharges), 8);
+    assert.equal(Number(soPreviewRes.json.preview.totals.total), 215.6);
+
+    // Complete & invoice without passing overrides -> inherits SO discount & otherCharges
+    const completeInherit = await req('POST', `/api/sales-orders/${soId}/complete-and-invoice`, {
+      invoiceDate: joinedDate,
+      completeDelivery: true,
+    });
+    assert.equal(completeInherit.status, 201);
+    assert.equal(completeInherit.json.invoice.discountType, 'amount');
+    assert.equal(Number(completeInherit.json.invoice.discountAmount), 12);
+    assert.equal(Number(completeInherit.json.invoice.otherCharges), 8);
+    assert.equal(Number(completeInherit.json.invoice.total), 215.6);
+
+    // Second Quote -> SO -> Complete & Invoice with explicit zero override clears inherited values
+    const qSo2Res = await req('POST', '/api/quotes', {
+      customerId: advocateId,
+      title: 'SO Override Clear Test',
+      taxRate: 0,
+      discountType: 'amount',
+      discountValue: 10,
+      otherCharges: 5,
+      lines: [{ description: 'Notebooks', quantity: 1, rate: 100 }],
+    });
+    assert.equal(qSo2Res.status, 201);
+    const qSo2Id = qSo2Res.json.quote.id;
+    await req('POST', `/api/quotes/${qSo2Id}/status`, { status: 'sent' });
+    await req('POST', `/api/quotes/${qSo2Id}/status`, { status: 'accepted' });
+    const toSo2Res = await req('POST', `/api/estimates/${qSo2Id}/convert-to-sales-order`, {});
+    assert.equal(toSo2Res.status, 201);
+    const so2Id = toSo2Res.json.salesOrder.id;
+
+    const completeCleared = await req('POST', `/api/sales-orders/${so2Id}/complete-and-invoice`, {
+      invoiceDate: joinedDate,
+      completeDelivery: true,
+      discountType: null,
+      discountValue: 0,
+      otherCharges: 0,
+    });
+    assert.equal(completeCleared.status, 201);
+    assert.equal(completeCleared.json.invoice.discountType, null);
+    assert.equal(Number(completeCleared.json.invoice.discountAmount), 0);
+    assert.equal(Number(completeCleared.json.invoice.otherCharges), 0);
+    assert.equal(Number(completeCleared.json.invoice.total), 100);
+
     console.log('✅ discounts-referrals-datejoined integration test passed!');
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));

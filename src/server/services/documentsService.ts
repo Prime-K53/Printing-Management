@@ -7,6 +7,7 @@ import { AccountingError, ActorContext } from './accountingEngine.ts';
 import {
   createCustomer,
   createInvoiceOrSalesReceipt,
+  getInvoiceById,
   InvoiceLineInput,
   listInvoices,
 } from './salesService.ts';
@@ -952,8 +953,10 @@ export async function getDocumentPreviewPayload(
   };
 
   if (kind === 'invoice' || kind === 'sales_receipt' || kind === 'examination_invoice') {
-    const allInv = await listInvoices(tx, companyId);
-    const inv = allInv.find(i => i.id === id);
+    const inv = await getInvoiceById(tx, companyId, id).catch((err: unknown) => {
+      if (err instanceof AccountingError && err.statusCode === 404) return null;
+      throw err;
+    });
     if (!inv) throw new AccountingError(404, 'Invoice not found in active company', 'NOT_FOUND');
     const custRes = await tx.query<{
       email: string | null;
@@ -1910,6 +1913,11 @@ export async function getDocumentPreviewPayload(
     );
     const isDept = so.account_role === 'department' || so.account_role === 'legacy_sub';
     const branch = await resolveFallbackBranch(tx, companyId, Number(so.customer_id), so.branch_name, so.branch_code, so.branch_address, so.branch_phone, so.branch_id != null ? Number(so.branch_id) : null, so.notes);
+    const soGrossSubtotal = toMoneyNumber(parseDecimal4(so.gross_subtotal ?? so.subtotal));
+    const soNetSubtotal = toMoneyNumber(parseDecimal4(so.subtotal));
+    const soDiscountAmount = toMoneyNumber(parseDecimal4(so.discount_amount ?? 0));
+    const soOtherCharges = toMoneyNumber(parseDecimal4(so.other_charges ?? 0));
+    const soDiscountValue = so.discount_value != null ? Number(so.discount_value) : null;
     return {
       kind: 'sales_order' as const,
       id: Number(so.id),
@@ -1945,7 +1953,11 @@ export async function getDocumentPreviewPayload(
         taxable: Boolean(l.taxable),
       })),
       totals: {
-        subtotal: toMoneyNumber(parseDecimal4(so.subtotal)),
+        subtotal: soDiscountAmount > 0 || soOtherCharges > 0 ? soGrossSubtotal : soNetSubtotal,
+        discount: soDiscountAmount > 0 ? soDiscountAmount : undefined,
+        discountType: (so.discount_type as 'amount' | 'percent' | null) ?? null,
+        discountValue: soDiscountValue,
+        otherCharges: soOtherCharges > 0 ? soOtherCharges : undefined,
         taxRate: Number(so.tax_rate || 0),
         taxAmount: toMoneyNumber(parseDecimal4(so.tax_amount)),
         total: toMoneyNumber(parseDecimal4(so.total)),

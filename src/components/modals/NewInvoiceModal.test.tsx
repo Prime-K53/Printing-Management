@@ -397,4 +397,13 @@ describe('NewInvoiceModal', () => {
     expect(payload.discountType).toBe('percent');
     expect(payload.discountValue).toBe('5');
   });
+
+  it('prevents saving when fixed K discount exceeds subtotal', async () => {
+    await openAndLoad();
+    await addItem(); // 1 x 50 = 50
+
+    fireEvent.change(screen.getByLabelText('Discount value'), { target: { value: '75' } });
+    expect(await screen.findByText(/Discount cannot exceed subtotal/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save & Finalise' })).toBeDisabled();
+  });
 });
