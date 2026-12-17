@@ -10,6 +10,7 @@ import {
   OPEN_QUOTE_EVENT,
   consumePendingQuoteTarget,
   openInvoiceRecord,
+  openSalesOrderRecord,
   type GenericRecordOpenTarget,
 } from '../../services/recordNavigation';
 import { RecordNumberLink } from '../common/RecordNumberLink';
@@ -17,6 +18,7 @@ import { appDialog } from '../../design-system';
 import {
   Ban,
   Check,
+  CheckCircle2,
   Loader2,
   Plus,
   FileText,
@@ -356,9 +358,48 @@ export const QuotesView: React.FC = () => {
       const so = (res as any)?.salesOrder;
       triggerShortcutNotice(`Quotation #${id} converted to Sales Order ${so?.salesOrderNumber || ''}`);
       await load();
-      if (so?.id) setCurrentView('sales-orders');
+      if (so?.id) {
+        openSalesOrderRecord(Number(so.id));
+        setCurrentView('sales-orders');
+      }
     } catch (e: any) {
       setError(e?.message || 'Failed to convert quotation to sales order');
+      await load().catch(() => undefined);
+    } finally {
+      setRowBusyId(null);
+    }
+  };
+
+  const rowConvertAndComplete = async (id: number) => {
+    const quote = quotes.find(q => q.id === id);
+    const ok = await appDialog.confirm({
+      title: 'Convert & complete sale',
+      message: quote?.status === 'sent'
+        ? `Convert ${quote?.quote_number || `#${id}`} into a fulfilled Sales Order, completed Delivery Note, and Invoice in one step?`
+        : `Convert ${quote?.quote_number || `#${id}`} into a fulfilled Sales Order, completed Delivery Note, and Invoice in one step?`,
+      confirmLabel: 'Convert & Complete Sale',
+    });
+    if (!ok) return;
+    setRowBusyId(id);
+    setError(null);
+    try {
+      const res = await quoteApi.convertAndComplete(id);
+      const so = (res as any)?.salesOrder;
+      const dn = (res as any)?.deliveryNote;
+      const inv = (res as any)?.invoice;
+      const parts = [
+        so?.salesOrderNumber ? `SO ${so.salesOrderNumber} (Fulfilled)` : null,
+        dn?.deliveryNumber ? `DN ${dn.deliveryNumber}` : null,
+        inv?.invoiceNumber ? `Invoice ${inv.invoiceNumber}` : null,
+      ].filter(Boolean);
+      triggerShortcutNotice(parts.length > 0 ? `Sale completed — ${parts.join(' · ')}` : 'Quotation converted and sale completed');
+      await load();
+      if (so?.id) {
+        openSalesOrderRecord(Number(so.id));
+        setCurrentView('sales-orders');
+      }
+    } catch (e: any) {
+      setError(e?.message || 'Failed to convert and complete quotation');
       await load().catch(() => undefined);
     } finally {
       setRowBusyId(null);
@@ -399,6 +440,9 @@ export const QuotesView: React.FC = () => {
         items.push({ id: 'convert-invoice', label: 'Convert to Invoice', icon: <Receipt className="w-3.5 h-3.5" />, onClick: () => void rowConvertToInvoice(q.id) });
       }
       items.push({ id: 'convert-so', label: 'Convert to Sales Order', icon: <ShoppingCart className="w-3.5 h-3.5" />, onClick: () => void rowConvertToSalesOrder(q.id) });
+      if (canConvertInvoice) {
+        items.push({ id: 'convert-complete', label: 'Convert & Complete Sale', icon: <CheckCircle2 className="w-3.5 h-3.5" />, onClick: () => void rowConvertAndComplete(q.id) });
+      }
     }
     if (canWrite && ['accepted', 'declined', 'expired'].includes(q.status)) {
       items.push({ id: 'duplicate', label: 'Duplicate', icon: <Copy className="w-3.5 h-3.5" />, onClick: () => void rowDuplicate(q.id) });
@@ -420,7 +464,15 @@ export const QuotesView: React.FC = () => {
       });
     }
     if (q.status === 'converted_to_sales_order') {
-      items.push({ id: 'open-so', label: 'Open sales order', icon: <ShoppingCart className="w-3.5 h-3.5" />, onClick: () => setCurrentView('sales-orders') });
+      items.push({
+        id: 'open-so',
+        label: 'Open sales order',
+        icon: <ShoppingCart className="w-3.5 h-3.5" />,
+        onClick: () => {
+          if (q.sales_order_id) openSalesOrderRecord(Number(q.sales_order_id));
+          setCurrentView('sales-orders');
+        },
+      });
     }
     if (canWrite && ['draft', 'sent', 'declined', 'expired'].includes(q.status)) {
       items.push({
@@ -660,7 +712,7 @@ export const QuotesView: React.FC = () => {
                       {canWrite && q.status === 'sent' && <button type="button" disabled={rowBusyId === q.id} onClick={() => setSendTarget(q)} className="px-2 py-1 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-2xs font-semibold">Resend</button>}
                       {canWrite && ['sent', 'accepted'].includes(q.status) && canConvertInvoice && <button type="button" disabled={rowBusyId === q.id} onClick={() => void rowConvertToInvoice(q.id)} className="px-2 py-1 rounded bg-violet-50 text-violet-700 dark:bg-violet-900/20 dark:text-violet-300 text-2xs font-semibold">Convert to Invoice</button>}
                       {canWrite && ['sent', 'accepted'].includes(q.status) && <button type="button" title="Convert to Sales Order" disabled={rowBusyId === q.id} onClick={() => void rowConvertToSalesOrder(q.id)} className="px-2 py-1 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300 text-2xs font-semibold">Convert to SO</button>}
-                      {q.status === 'converted_to_sales_order' && <button type="button" onClick={() => setCurrentView('sales-orders')} className="px-2 py-1 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300 text-2xs font-semibold">Open SO</button>}
+                      {q.status === 'converted_to_sales_order' && <button type="button" onClick={() => { if (q.sales_order_id) openSalesOrderRecord(Number(q.sales_order_id)); setCurrentView('sales-orders'); }} className="px-2 py-1 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300 text-2xs font-semibold">Open SO</button>}
                       {canWrite && ['draft', 'sent', 'declined', 'expired'].includes(q.status) && <button type="button" onClick={() => void handleDelete(q.id).catch(() => undefined)} className="px-2 py-1 rounded text-rose-600 text-2xs font-semibold">Delete</button>}
                       <RowActionMenu items={rowMenuItems(q)} label={`Actions for ${q.quote_number}`} />
                     </div>
@@ -728,7 +780,7 @@ export const QuotesView: React.FC = () => {
                       {canWrite && q.status === 'sent' && <button type="button" disabled={rowBusyId === q.id} onClick={() => setSendTarget(q)} className="px-2 py-1 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-2xs font-semibold">Resend</button>}
                       {canWrite && ['sent', 'accepted'].includes(q.status) && canConvertInvoice && <button type="button" disabled={rowBusyId === q.id} onClick={() => void rowConvertToInvoice(q.id)} className="px-2 py-1 rounded bg-violet-50 text-violet-700 dark:bg-violet-900/20 dark:text-violet-300 text-2xs font-semibold">Convert to Invoice</button>}
                       {canWrite && ['sent', 'accepted'].includes(q.status) && <button type="button" title="Convert to Sales Order" disabled={rowBusyId === q.id} onClick={() => void rowConvertToSalesOrder(q.id)} className="px-2 py-1 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300 text-2xs font-semibold">Convert to SO</button>}
-                      {q.status === 'converted_to_sales_order' && <button type="button" onClick={() => setCurrentView('sales-orders')} className="px-2 py-1 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300 text-2xs font-semibold">Open SO</button>}
+                      {q.status === 'converted_to_sales_order' && <button type="button" onClick={() => { if (q.sales_order_id) openSalesOrderRecord(Number(q.sales_order_id)); setCurrentView('sales-orders'); }} className="px-2 py-1 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300 text-2xs font-semibold">Open SO</button>}
                       {canWrite && ['draft', 'sent', 'declined', 'expired'].includes(q.status) && <button type="button" onClick={() => void handleDelete(q.id).catch(() => undefined)} className="px-2 py-1 rounded text-rose-600 text-2xs font-semibold">Delete</button>}
                       <RowActionMenu items={rowMenuItems(q)} label={`Actions for ${q.quote_number}`} />
                     </div>

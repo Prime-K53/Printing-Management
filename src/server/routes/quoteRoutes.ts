@@ -219,6 +219,68 @@ export function createQuoteRouter(db: ServerDatabase): Router {
     }
   });
 
+  router.post('/quotes/:id/convert-and-complete', requirePermission('invoices:write'), async (req: Request, res: Response) => {
+    try {
+      const id = parsePositiveIntParam(req.params.id, 'quote id');
+      const key = (req.headers['idempotency-key'] as string | undefined) || req.body?.idempotencyKey || null;
+      const auth = req.auth!;
+      const outcome = await db.withCompanyDb(auth.companyId, async tx => {
+        const idem = await checkRouteIdempotency<any>(tx, auth.companyId, 'quote_convert_and_complete', key, {
+          id,
+          invoiceDate: req.body?.invoiceDate ?? null,
+          dueDate: req.body?.dueDate ?? null,
+          recipientName: req.body?.recipientName ?? null,
+        });
+        if (idem.hit) return { status: idem.statusCode, body: idem.response };
+
+        const qRes = await tx.query<{ total: string; created_at: string }>(
+          `SELECT total::text, created_at::text FROM quotes WHERE company_id = $1 AND id = $2 LIMIT 1`,
+          [auth.companyId, id]
+        );
+        const amount4 = parseDecimal4(qRes.rows[0]?.total ?? 0);
+        const gate = await evaluateApprovalGate(tx, auth.companyId, toActor(req), {
+          actionType: 'estimate_conversion',
+          entityType: 'estimate',
+          amount: amount4,
+          businessDate: req.body?.invoiceDate || qRes.rows[0]?.created_at?.slice(0, 10),
+          payload: { quoteId: id, ...(req.body || {}) },
+          approvalRequestId: req.body?.approvalRequestId ? Number(req.body.approvalRequestId) : null,
+          idempotencyKey: key,
+        });
+        if (gate.requiresApproval) {
+          return {
+            status: 202,
+            body: {
+              approvalRequired: true,
+              approvalRequest: gate.request,
+              message: 'Quote conversion requires maker-checker approval before completion.',
+            },
+          };
+        }
+
+        const body = await quoteService.convertAndCompleteQuote(tx, auth.companyId, toActor(req), id, {
+          ...(req.body || {}),
+          idempotencyKey: key,
+        });
+        if (gate.request) {
+          await consumeApprovalRequest(
+            tx,
+            auth.companyId,
+            toActor(req),
+            gate.request.id,
+            'invoice',
+            Number((body as any)?.invoice?.id ?? 0)
+          );
+        }
+        await saveRouteIdempotency(tx, auth.companyId, 'quote_convert_and_complete', key, idem.payloadHash, 201, body, toActor(req).userId);
+        return { status: 201, body };
+      });
+      return res.status(outcome.status).json(outcome.body);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
   router.post('/quotes/:id/resend', requirePermission('estimates:write'), async (req: Request, res: Response) => {
     try {
       const id = Number(req.params.id);

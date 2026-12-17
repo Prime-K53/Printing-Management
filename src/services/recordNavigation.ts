@@ -16,6 +16,7 @@ export const OPEN_INVENTORY_EVENT = 'pms:open-inventory';
 export const OPEN_EXAM_EVENT = 'pms:open-exam';
 export const OPEN_JOURNAL_EVENT = 'pms:open-journal';
 export const OPEN_JOB_EVENT = 'pms:open-job';
+export const OPEN_SALES_ORDER_EVENT = 'pms:open-sales-order';
 export const OPEN_VIEW_TAB_EVENT = 'pms:open-view-tab';
 export const OPEN_CUSTOMER_STATEMENT_EVENT = 'pms:open-customer-statement';
 
@@ -114,6 +115,7 @@ let pendingInventoryTarget: GenericRecordOpenTarget | null = null;
 let pendingExamTarget: GenericRecordOpenTarget | null = null;
 let pendingJournalTarget: GenericRecordOpenTarget | null = null;
 let pendingJobTarget: GenericRecordOpenTarget | null = null;
+let pendingSalesOrderTarget: GenericRecordOpenTarget | null = null;
 
 function toPositiveInt(value: unknown): number | null {
   const n = Number(value);
@@ -361,6 +363,26 @@ export function consumePendingJobTarget(): GenericRecordOpenTarget | null {
   return next;
 }
 
+export function openSalesOrderRecord(target: number | string | GenericRecordOpenTarget): void {
+  const normalized: GenericRecordOpenTarget =
+    typeof target === 'number'
+      ? { recordId: toPositiveInt(target) ?? undefined }
+      : typeof target === 'string'
+      ? { recordNumber: target }
+      : { recordId: toPositiveInt(target.recordId) ?? undefined, recordNumber: target.recordNumber };
+  if (!normalized.recordId && !normalized.recordNumber) return;
+  pendingSalesOrderTarget = normalized;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OPEN_SALES_ORDER_EVENT, { detail: normalized }));
+  }
+}
+
+export function consumePendingSalesOrderTarget(): GenericRecordOpenTarget | null {
+  const next = pendingSalesOrderTarget;
+  pendingSalesOrderTarget = null;
+  return next;
+}
+
 /**
  * Resolve any document/catalog reference (by explicit type or prefix pattern)
  * and navigate to its list view with automatic row highlight.
@@ -442,6 +464,7 @@ export function navigateByRecordReference(params: {
     return;
   }
   if (type === 'sales_order' || type === 'sales order' || type === 'so') {
+    openSalesOrderRecord({ recordId: id, recordNumber: num || undefined });
     params.setCurrentView('sales-orders');
     return;
   }
@@ -478,6 +501,7 @@ export function navigateByRecordReference(params: {
     openInvoiceRecord({ invoiceId: id, invoiceNumber: num, tab: 'invoices', mode: 'highlight' });
     params.setCurrentView('invoices');
   } else if (/^SO[-#]/.test(upper)) {
+    openSalesOrderRecord({ recordId: id, recordNumber: num });
     params.setCurrentView('sales-orders');
   } else if (/^JOB[-#]/.test(upper)) {
     openJobRecord({ recordId: id, recordNumber: num });

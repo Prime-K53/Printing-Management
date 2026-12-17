@@ -947,6 +947,10 @@ export async function getSalesOrderWorkspace(
         !['draft', 'cancelled', 'closed', 'fulfilled'].includes(so.status) &&
         totalOutstanding4 > 0n &&
         totalPendingDn4 < totalOutstanding4,
+      canCompleteFulfilment:
+        Boolean(opts.canDeliver) &&
+        !['cancelled', 'closed', 'fulfilled'].includes(so.status) &&
+        totalOutstanding4 > 0n,
       canReadAudit: Boolean(opts.canReadAudit),
     },
   };

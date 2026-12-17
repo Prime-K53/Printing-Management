@@ -7,6 +7,7 @@ import {
   Boxes,
   CheckCircle2,
   ClipboardList,
+  Copy,
   Factory,
   FileText,
   History,
@@ -71,6 +72,7 @@ export interface ItemDetailsWorkspaceProps {
   onRefresh: () => void;
   onSelectItem: (itemId: number) => void;
   onEdit?: () => void;
+  onDuplicate?: () => void;
   onEditRawConversion?: () => void;
   onAdjustStock?: () => void;
   onTransferStock?: () => void;
@@ -115,6 +117,7 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
   onRefresh,
   onSelectItem,
   onEdit,
+  onDuplicate,
   onEditRawConversion,
   onAdjustStock,
   onTransferStock,
@@ -640,6 +643,18 @@ export const ItemDetailsWorkspace: React.FC<ItemDetailsWorkspaceProps> = ({
               <Button size="sm" variant="primary" onClick={onEdit}>
                 <Pencil className="h-3.5 w-3.5" />
                 Edit Item
+              </Button>
+            )}
+
+            {permissions.canWrite && onDuplicate && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={onDuplicate}
+                title="Create a new item with a fresh SKU preserving BOM and variants"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Duplicate (New SKU)
               </Button>
             )}
 

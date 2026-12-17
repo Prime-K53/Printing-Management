@@ -1,7 +1,7 @@
 import type { Transaction } from '@electric-sql/pglite';
 import { AccountingError, postJournalEntry, type ActorContext } from './accountingEngine.ts';
 import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
-import { formatDecimal6, parseDecimal6 } from './commercialHelpers.ts';
+import { formatDecimal6, generateSkuCode, parseDecimal6 } from './commercialHelpers.ts';
 import {
   calcInventoryUnitCostFromPurchase6,
   calcPurchaseUnitCostFromInventory6,
@@ -1313,5 +1313,317 @@ export async function voidInventoryLot(
   if (!del.rows.length) throw new AccountingError(409, 'Only empty lots (quantity 0) can be voided', 'LOT_NOT_EMPTY');
   await writeAuditLog(tx, { companyId, actorUserId: actor.userId, actorUsername: actor.username, action: 'INVENTORY_LOT_VOIDED', tableName: 'inventory_lots', recordId: id });
   return { id };
+}
+
+export interface DuplicateInventoryItemInput {
+  name?: string | null;
+  sku?: string | null;
+  description?: string | null;
+}
+
+export async function duplicateInventoryItem(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  itemId: number,
+  input: DuplicateInventoryItemInput = {}
+): Promise<{
+  item: any;
+  sourceItemId: number;
+  sourceSku: string;
+  copiedBomCount: number;
+  copiedVariantCount: number;
+  copiedVariantBomCount: number;
+}> {
+  const srcId = Number(itemId);
+  if (!Number.isInteger(srcId) || srcId <= 0) {
+    throw new AccountingError(400, 'Invalid inventory item id', 'INVALID_ITEM_ID');
+  }
+
+  const srcRes = await tx.query<any>(
+    `SELECT *
+       FROM inventory_items
+      WHERE company_id = $1 AND id = $2
+      FOR UPDATE`,
+    [companyId, srcId]
+  );
+  if (!srcRes.rows.length) {
+    throw new AccountingError(404, `Inventory item #${srcId} not found`, 'ITEM_NOT_FOUND');
+  }
+  const src = srcRes.rows[0];
+  const itemType = String(src.item_type);
+
+  const requestedSku = typeof input.sku === 'string' ? input.sku.trim() : '';
+  let newSku: string;
+  if (requestedSku) {
+    if (requestedSku.toLowerCase() === String(src.sku).trim().toLowerCase()) {
+      throw new AccountingError(400, 'Duplicate item must have a new SKU distinct from the source item', 'DUPLICATE_SKU_REQUIRED');
+    }
+    if (requestedSku.length > 64) {
+      throw new AccountingError(400, 'SKU cannot exceed 64 characters', 'INVALID_SKU');
+    }
+    const existingSku = await tx.query<{ id: number }>(
+      `SELECT id FROM inventory_items WHERE company_id = $1 AND LOWER(sku) = LOWER($2) LIMIT 1`,
+      [companyId, requestedSku]
+    );
+    if (existingSku.rows.length > 0) {
+      throw new AccountingError(409, `SKU '${requestedSku}' is already in use`, 'SKU_ALREADY_EXISTS');
+    }
+    newSku = requestedSku;
+  } else {
+    newSku = await generateSkuCode(tx, companyId, itemType);
+  }
+
+  const newNameRaw = typeof input.name === 'string' && input.name.trim()
+    ? input.name.trim()
+    : `${String(src.name)} (New)`;
+  const newName = newNameRaw.slice(0, 200);
+  const newDescription =
+    input.description !== undefined ? input.description : src.description ?? null;
+
+  const isRawMaterial = itemType === 'raw_material';
+  const newAvgCost = isRawMaterial ? '0.000000' : String(src.avg_cost ?? '0.000000');
+  const newSalesPrice = isRawMaterial ? '0.0000' : String(src.sales_price ?? '0.0000');
+
+  const insRes = await tx.query<any>(
+    `INSERT INTO inventory_items (
+       company_id, sku, name, item_type, description, image_url,
+       purchase_unit_cost, unit_cost, avg_cost, sales_price,
+       on_hand, reserved_qty, reorder_point, lead_time_days,
+       purchase_unit, usage_unit, conversion_factor, costing_method,
+       paper_spec_id, is_stock_managed, is_taxable, allows_negative_price,
+       asset_account_id, cogs_account_id, income_account_id,
+       location, preferred_vendor_id, safety_stock_days, target_cover_days,
+       min_order_qty, auto_replenish_enabled, barcode, is_active
+     ) VALUES (
+       $1, $2, $3, $4, $5, $6,
+       $7::NUMERIC(19,6), $8::NUMERIC(19,6), $9::NUMERIC(19,6), $10::NUMERIC(19,4),
+       0.000000, 0.000000, $11::NUMERIC(19,6), $12,
+       $13, $14, $15::NUMERIC(19,6), $16,
+       $17, $18, $19, $20,
+       $21, $22, $23,
+       $24, $25, $26, $27,
+       $28::NUMERIC(19,6), $29, NULL, TRUE
+     )
+     RETURNING id, company_id, sku, name, item_type, description, image_url,
+               purchase_unit_cost::text, unit_cost::text, avg_cost::text, sales_price::text,
+               on_hand::text, reserved_qty::text, reorder_point::text, lead_time_days,
+               purchase_unit, usage_unit, conversion_factor::text, costing_method,
+               paper_spec_id, is_stock_managed, is_taxable, allows_negative_price,
+               asset_account_id, cogs_account_id, income_account_id,
+               location, preferred_vendor_id, safety_stock_days, target_cover_days,
+               min_order_qty::text, auto_replenish_enabled, barcode, is_active`,
+    [
+      companyId,
+      newSku,
+      newName,
+      itemType,
+      newDescription,
+      src.image_url ?? null,
+      String(src.purchase_unit_cost ?? '0.000000'),
+      String(src.unit_cost ?? '0.000000'),
+      newAvgCost,
+      newSalesPrice,
+      String(src.reorder_point ?? '0.000000'),
+      src.lead_time_days ?? null,
+      src.purchase_unit ?? 'Unit',
+      src.usage_unit ?? 'Unit',
+      String(src.conversion_factor ?? '1.000000'),
+      src.costing_method ?? 'weighted_average',
+      src.paper_spec_id ?? null,
+      Boolean(src.is_stock_managed),
+      Boolean(src.is_taxable),
+      Boolean(src.allows_negative_price),
+      src.asset_account_id,
+      src.cogs_account_id,
+      src.income_account_id,
+      src.location ?? null,
+      src.preferred_vendor_id ?? null,
+      Number(src.safety_stock_days ?? 5),
+      Number(src.target_cover_days ?? 21),
+      String(src.min_order_qty ?? '0.000000'),
+      src.auto_replenish_enabled !== undefined ? Boolean(src.auto_replenish_enabled) : true,
+    ]
+  );
+  const newItem = insRes.rows[0];
+  const newItemId = Number(newItem.id);
+
+  // Copy material specification if present
+  const specRes = await tx.query<any>(
+    `SELECT material_category, yield_per_purchase_unit, coverage_basis_pct,
+            compatible_models, color_channel, cartridge_toner_mass_grams
+       FROM material_specifications
+      WHERE company_id = $1 AND inventory_item_id = $2
+      LIMIT 1`,
+    [companyId, srcId]
+  );
+  if (specRes.rows.length > 0) {
+    const sp = specRes.rows[0];
+    await tx.query(
+      `INSERT INTO material_specifications (
+         company_id, inventory_item_id, material_category, yield_per_purchase_unit,
+         coverage_basis_pct, compatible_models, color_channel, cartridge_toner_mass_grams
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        companyId,
+        newItemId,
+        sp.material_category,
+        sp.yield_per_purchase_unit ?? null,
+        sp.coverage_basis_pct ?? '5.0000',
+        sp.compatible_models ?? null,
+        sp.color_channel ?? null,
+        sp.cartridge_toner_mass_grams ?? null,
+      ]
+    );
+  }
+
+  // Copy base BOM components (parent_variant_id IS NULL)
+  const baseBomRes = await tx.query<{
+    raw_material_item_id: number;
+    quantity_per_unit: string;
+    notes: string | null;
+  }>(
+    `SELECT raw_material_item_id, quantity_per_unit::text, notes
+       FROM item_bom_components
+      WHERE company_id = $1 AND parent_item_id = $2 AND parent_variant_id IS NULL
+      ORDER BY id ASC`,
+    [companyId, srcId]
+  );
+  for (const b of baseBomRes.rows) {
+    await tx.query(
+      `INSERT INTO item_bom_components (
+         company_id, parent_item_id, parent_variant_id, raw_material_item_id,
+         quantity_per_unit, notes, created_by
+       ) VALUES ($1, $2, NULL, $3, $4::NUMERIC(19,6), $5, $6)`,
+      [companyId, newItemId, Number(b.raw_material_item_id), b.quantity_per_unit, b.notes ?? null, actor.userId ?? null]
+    );
+  }
+  const copiedBomCount = baseBomRes.rows.length;
+  if (copiedBomCount > 0 && ['printed_product', 'printing_service'].includes(itemType)) {
+    await syncBomParentUnitCost(tx, companyId, newItemId);
+  }
+
+  // Copy active variants and variant-specific BOMs with fresh company-wide unique variant SKUs
+  const varRes = await tx.query<any>(
+    `SELECT id, variant_name, sku, unit_cost::text, sales_price::text, reorder_point::text
+       FROM item_variants
+      WHERE company_id = $1 AND item_id = $2 AND is_active = TRUE
+      ORDER BY id ASC`,
+    [companyId, srcId]
+  );
+
+  let copiedVariantCount = 0;
+  let copiedVariantBomCount = 0;
+
+  for (let idx = 0; idx < varRes.rows.length; idx++) {
+    const sv = varRes.rows[idx];
+    const vNum = idx + 1;
+    let candidateVarSku = `${newSku.slice(0, 54)}-V${vNum}`;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const probe = attempt === 0 ? candidateVarSku : `${newSku.slice(0, 48)}-V${vNum}-${attempt}`;
+      const taken = await tx.query<{ id: number }>(
+        `SELECT id FROM item_variants WHERE company_id = $1 AND LOWER(sku) = LOWER($2) LIMIT 1`,
+        [companyId, probe]
+      );
+      if (taken.rows.length === 0) {
+        candidateVarSku = probe;
+        break;
+      }
+      if (attempt === 49) {
+        candidateVarSku = `${newSku.slice(0, 40)}-V${vNum}-${Date.now() % 100000}`;
+      }
+    }
+
+    const insVar = await tx.query<{ id: number }>(
+      `INSERT INTO item_variants (
+         company_id, item_id, variant_name, sku, unit_cost, sales_price,
+         on_hand, reserved_qty, reorder_point, is_active
+       ) VALUES (
+         $1, $2, $3, $4, $5::NUMERIC(19,6), $6::NUMERIC(19,4),
+         0.000000, 0.000000, $7::NUMERIC(19,6), TRUE
+       )
+       RETURNING id`,
+      [
+        companyId,
+        newItemId,
+        sv.variant_name,
+        candidateVarSku,
+        sv.unit_cost ?? '0.000000',
+        isRawMaterial ? '0.0000' : (sv.sales_price ?? '0.0000'),
+        sv.reorder_point ?? '0.000000',
+      ]
+    );
+    const newVarId = Number(insVar.rows[0].id);
+    copiedVariantCount += 1;
+
+    const vBomRes = await tx.query<{
+      raw_material_item_id: number;
+      quantity_per_unit: string;
+      notes: string | null;
+    }>(
+      `SELECT raw_material_item_id, quantity_per_unit::text, notes
+         FROM item_bom_components
+        WHERE company_id = $1 AND parent_item_id = $2 AND parent_variant_id = $3
+        ORDER BY id ASC`,
+      [companyId, srcId, Number(sv.id)]
+    );
+    for (const vb of vBomRes.rows) {
+      await tx.query(
+        `INSERT INTO item_bom_components (
+           company_id, parent_item_id, parent_variant_id, raw_material_item_id,
+           quantity_per_unit, notes, created_by
+         ) VALUES ($1, $2, $3, $4, $5::NUMERIC(19,6), $6, $7)`,
+        [companyId, newItemId, newVarId, Number(vb.raw_material_item_id), vb.quantity_per_unit, vb.notes ?? null, actor.userId ?? null]
+      );
+      copiedVariantBomCount += 1;
+    }
+    if (vBomRes.rows.length > 0 && ['printed_product', 'printing_service'].includes(itemType)) {
+      await syncVariantBomUnitCost(tx, companyId, newItemId, newVarId);
+    }
+  }
+
+  // Reload newItem so effective unit_cost reflects any synced BOM rollup
+  const reloadedRes = await tx.query<any>(
+    `SELECT id, company_id, sku, name, item_type, description, image_url,
+            purchase_unit_cost::text, unit_cost::text, avg_cost::text, sales_price::text,
+            on_hand::text, reserved_qty::text, reorder_point::text, lead_time_days,
+            purchase_unit, usage_unit, conversion_factor::text, costing_method,
+            paper_spec_id, is_stock_managed, is_taxable, allows_negative_price,
+            asset_account_id, cogs_account_id, income_account_id,
+            location, preferred_vendor_id, safety_stock_days, target_cover_days,
+            min_order_qty::text, auto_replenish_enabled, barcode, is_active
+       FROM inventory_items
+      WHERE company_id = $1 AND id = $2
+      LIMIT 1`,
+    [companyId, newItemId]
+  );
+  const finalItem = reloadedRes.rows[0] || newItem;
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'INVENTORY_ITEM_DUPLICATED',
+    tableName: 'inventory_items',
+    recordId: newItemId,
+    newValues: {
+      sourceItemId: srcId,
+      sourceSku: src.sku,
+      newSku,
+      newName,
+      copiedBomCount,
+      copiedVariantCount,
+      copiedVariantBomCount,
+    },
+  });
+
+  return {
+    item: finalItem,
+    sourceItemId: srcId,
+    sourceSku: String(src.sku),
+    copiedBomCount,
+    copiedVariantCount,
+    copiedVariantBomCount,
+  };
 }
 

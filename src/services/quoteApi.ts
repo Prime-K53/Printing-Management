@@ -173,6 +173,25 @@ export const quoteApi = {
       body: JSON.stringify({}),
     });
   },
+  async convertAndComplete(
+    id: number,
+    payload: { invoiceDate?: string | null; dueDate?: string | null; recipientName?: string | null; notes?: string | null } = {}
+  ): Promise<{
+    quote: ApiQuote;
+    salesOrder: { id: number; salesOrderNumber: string; status: string };
+    deliveryNote: { id: number; deliveryNumber: string; status: string } | null;
+    invoice: any;
+    wastage?: any;
+    printingJobIds?: number[];
+    approvalRequired?: boolean;
+    message?: string;
+  }> {
+    return requestJson(`/api/quotes/${id}/convert-and-complete`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': `quote-complete-${id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` },
+      body: JSON.stringify(payload),
+    });
+  },
   async delete(id: number): Promise<{ deleted: boolean; id: number }> {
     return requestJson<{ deleted: boolean; id: number }>(`/api/quotes/${id}`, { method: 'DELETE' });
   },

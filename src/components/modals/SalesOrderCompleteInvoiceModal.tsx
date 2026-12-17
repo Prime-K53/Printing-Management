@@ -429,7 +429,7 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
         wastageLines,
         completeDelivery,
         discountType:
-          rawDiscount > 0 ? ((discountMode === '%' ? 'percent' : 'amount') as 'amount' | 'percent') : null,
+          rawDiscount > 0 ? ((discountMode === '%' ? 'percent' : 'amount') as 'amount' | 'percent') : undefined,
         discountValue: rawDiscount > 0 ? String(discountMode === '%' ? Math.min(100, rawDiscount) : rawDiscount) : 0,
         otherCharges: String(otherChargesAmt),
         idempotencyKey: idempotencyKeyRef.current,
@@ -1030,7 +1030,7 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                 disabled={alreadyInvoiced || stockShortfalls.length > 0 || invalidWasteInput}
                 icon={<CheckCircle2 className="h-3.5 w-3.5" />}
               >
-                Confirm Wastage & Generate Invoice
+                {completeDelivery ? 'Convert to Invoice & Mark Delivered' : 'Convert to Invoice'}
               </Button>
             )}
           </div>

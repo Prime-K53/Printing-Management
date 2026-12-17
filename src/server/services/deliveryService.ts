@@ -1887,9 +1887,14 @@ async function applySalesOrderFulfillmentForDelivery(
     const newDelivered = delivered + qty;
     const newStatus = newDelivered >= ordered - 1e-9 ? 'delivered' : 'partially_delivered';
     await tx.query(
-      `UPDATE sales_order_lines SET qty_delivered = $3::NUMERIC(19,6), status = $4, updated_at = NOW()
+      `UPDATE sales_order_lines
+          SET qty_delivered = $3::NUMERIC(19,6),
+              qty_reserved = CASE WHEN $4 = 'delivered' THEN 0 ELSE GREATEST(0, COALESCE(qty_reserved, 0) - $5::NUMERIC(19,6)) END,
+              qty_in_production = CASE WHEN $4 = 'delivered' THEN 0 ELSE COALESCE(qty_in_production, 0) END,
+              status = $4,
+              updated_at = NOW()
         WHERE company_id = $1 AND id = $2`,
-      [companyId, solId, newDelivered.toFixed(6), newStatus]
+      [companyId, solId, newDelivered.toFixed(6), newStatus, qty.toFixed(6)]
     );
 
     if (line.work_order_id != null) {
@@ -1905,7 +1910,12 @@ async function applySalesOrderFulfillmentForDelivery(
         if (woDelivered <= woOrdered + 1e-9) {
           const woStatus = woDelivered >= woOrdered - 1e-9 ? 'delivered' : 'partially_delivered';
           await tx.query(
-            `UPDATE work_orders SET quantity_delivered = $3::NUMERIC(19,6), status = $4, updated_at = NOW() WHERE company_id = $1 AND id = $2`,
+            `UPDATE work_orders
+                SET quantity_delivered = $3::NUMERIC(19,6),
+                    quantity_completed = CASE WHEN $4 = 'delivered' THEN quantity_ordered ELSE GREATEST(COALESCE(quantity_completed, 0), $3::NUMERIC(19,6)) END,
+                    status = $4,
+                    updated_at = NOW()
+              WHERE company_id = $1 AND id = $2`,
             [companyId, woId, woDelivered.toFixed(6), woStatus]
           );
         }

@@ -63,6 +63,7 @@ export interface SalesOrderDetailsWorkspaceProps {
   onCancel?: (soId: number) => void;
   onCreateDelivery?: () => void;
   onCreateInvoice?: () => void;
+  onCompleteFulfilment?: () => void;
   onPrint?: () => void;
   moreActionsNode?: React.ReactNode;
 }
@@ -86,6 +87,7 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
   onCancel,
   onCreateDelivery,
   onCreateInvoice,
+  onCompleteFulfilment,
   onPrint,
   moreActionsNode,
 }) => {
@@ -334,10 +336,20 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
               Create Delivery
             </Button>
           )}
+          {permissions.canCompleteFulfilment && onCompleteFulfilment && (
+            <Button
+              size="sm"
+              variant={permissions.canInvoice ? 'secondary' : 'emerald'}
+              onClick={onCompleteFulfilment}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Complete Fulfilment
+            </Button>
+          )}
           {permissions.canInvoice && onCreateInvoice && (
             <Button size="sm" variant="emerald" onClick={onCreateInvoice}>
               <FileText className="h-3.5 w-3.5" />
-              Create Invoice
+              Convert to Invoice
             </Button>
           )}
           <Button size="sm" variant="secondary" onClick={() => setSendOpen(true)}>

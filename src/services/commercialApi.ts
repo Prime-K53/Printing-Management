@@ -1701,6 +1701,26 @@ export const commercialApi = {
     return d.item;
   },
 
+  /** Duplicate an inventory item with a freshly generated unique SKU while preserving BOM, variants & specs. */
+  async duplicateInventoryItem(
+    id: number,
+    payload: { name?: string | null; sku?: string | null; description?: string | null } = {}
+  ) {
+    const res = await requestJson<{
+      item: any;
+      sourceItemId: number;
+      sourceSku: string;
+      copiedBomCount: number;
+      copiedVariantCount: number;
+      copiedVariantBomCount: number;
+    }>(`/api/inventory/${id}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    emitAccountingUpdated();
+    return res;
+  },
+
   /**
    * Adjust on-hand stock. The server updates the quantity, writes the
    * perpetual-inventory movement and posts the matching ledger entry.
@@ -1808,7 +1828,7 @@ export const commercialApi = {
       vehicleReg?: string | null;
       recipientName?: string | null;
       completeDelivery?: boolean;
-      discountType?: 'amount' | 'percent' | null;
+      discountType?: 'amount' | 'percent';
       discountValue?: string | number;
       otherCharges?: string | number;
       wastageLines?: Array<{
@@ -1839,6 +1859,29 @@ export const commercialApi = {
       };
       printingJobIds: number[];
     }>(`/api/sales-orders/${id}/complete-and-invoice`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    emitAccountingUpdated();
+    return res;
+  },
+
+  /** Complete all remaining physical/production fulfilment for a Sales Order (marks DN delivered, WO delivered, SO fulfilled). */
+  async completeSalesOrderFulfilment(
+    id: number,
+    payload: {
+      recipientName?: string | null;
+      driverName?: string | null;
+      vehicleReg?: string | null;
+      notes?: string | null;
+      idempotencyKey?: string | null;
+    } = {}
+  ) {
+    const res = await requestJson<{
+      salesOrder: { id: number; salesOrderNumber: string; status: string };
+      deliveryNote: { id: number; deliveryNumber: string; status: string } | null;
+      alreadyFulfilled?: boolean;
+    }>(`/api/sales-orders/${id}/complete-fulfilment`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });

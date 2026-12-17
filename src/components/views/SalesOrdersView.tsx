@@ -31,6 +31,11 @@ import { SalesOrderCompleteInvoiceModal } from '../modals/SalesOrderCompleteInvo
 import { SendDocumentModal, type SendDocumentPayload } from '../modals/SendDocumentModal';
 import { requestJson } from '../../services/http';
 import { commercialApi } from '../../services/commercialApi';
+import {
+  OPEN_SALES_ORDER_EVENT,
+  consumePendingSalesOrderTarget,
+  type GenericRecordOpenTarget,
+} from '../../services/recordNavigation';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../utils/currency';
@@ -98,6 +103,7 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
   } | null>(null);
   const openingRef = useRef(false);
   const clickGuardRef = useRef<{ id: number; at: number } | null>(null);
+  const pendingSoTargetRef = useRef<GenericRecordOpenTarget | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -146,6 +152,42 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
     },
     [triggerShortcutNotice]
   );
+
+  useEffect(() => {
+    const applyTarget = (target: GenericRecordOpenTarget | null): boolean => {
+      if (!target) return false;
+      if (target.recordId != null && Number(target.recordId) > 0) {
+        void openOrder(Number(target.recordId), { force: true });
+        return true;
+      }
+      if (target.recordNumber) {
+        const match = rows.find(
+          (r) =>
+            String(r.sales_order_number || '').trim().toUpperCase() ===
+            String(target.recordNumber).trim().toUpperCase()
+        );
+        if (match) {
+          void openOrder(Number(match.id), { force: true });
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const onOpen = (e: Event) => {
+      const detailTarget = (e as CustomEvent<GenericRecordOpenTarget>).detail;
+      if (!detailTarget) return;
+      if (!applyTarget(detailTarget)) pendingSoTargetRef.current = detailTarget;
+      else pendingSoTargetRef.current = null;
+    };
+    window.addEventListener(OPEN_SALES_ORDER_EVENT, onOpen);
+    const pending = consumePendingSalesOrderTarget() || pendingSoTargetRef.current;
+    if (pending) {
+      if (applyTarget(pending)) pendingSoTargetRef.current = null;
+      else pendingSoTargetRef.current = pending;
+    }
+    return () => window.removeEventListener(OPEN_SALES_ORDER_EVENT, onOpen);
+  }, [rows, openOrder]);
 
   const confirmOrder = async (id: number) => {
     if (
@@ -298,6 +340,35 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
     }
   };
 
+  const completeFulfilment = async (id: number) => {
+    if (
+      !(await appDialog.confirm({
+        title: 'Complete Fulfilment',
+        message:
+          'Deliver all remaining stock and print items, complete linked work orders and printing jobs, and mark this Sales Order Fulfilled?',
+        confirmLabel: 'Complete Fulfilment',
+        tone: 'brand',
+      }))
+    )
+      return;
+    setBusy(true);
+    try {
+      const res = await commercialApi.completeSalesOrderFulfilment(id);
+      const dnNumber = res?.deliveryNote?.deliveryNumber;
+      triggerShortcutNotice(
+        dnNumber
+          ? `Fulfilment completed (${dnNumber}) — Sales Order marked Fulfilled`
+          : 'Fulfilment completed — Sales Order marked Fulfilled'
+      );
+      await load();
+      if (soOpenId === id) await openOrder(id, { force: true });
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to complete fulfilment', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const findCustomer = (customerId: any, fallbackName?: string) =>
     customers.find(
       c =>
@@ -386,10 +457,22 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
         onClick: () => void createDeliveryNoteFromSO(Number(r.id)),
       });
     }
+    if (
+      (canWrite || canInvoice) &&
+      Boolean(r.can_complete_fulfilment) &&
+      !['cancelled', 'closed', 'fulfilled'].includes(r.status)
+    ) {
+      items.push({
+        id: 'complete-fulfilment',
+        label: 'Complete fulfilment',
+        icon: <CheckCircle2 className="h-3.5 w-3.5" />,
+        onClick: () => void completeFulfilment(Number(r.id)),
+      });
+    }
     if (canInvoice && Boolean(r.can_invoice) && !['cancelled', 'closed'].includes(r.status)) {
       items.push({
         id: 'invoice',
-        label: 'Create invoice (with wastage)',
+        label: 'Convert to invoice',
         icon: <FileText className="h-3.5 w-3.5" />,
         onClick: () => setCompleteInvoiceTarget({ id: Number(r.id), workspace: null }),
       });
@@ -450,6 +533,7 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
           onConfirm={(id) => void confirmOrder(id)}
           onCancel={(id) => void cancelOrder(id)}
           onCreateDelivery={() => void createDeliveryNoteFromSO(soOpenId)}
+          onCompleteFulfilment={() => void completeFulfilment(soOpenId)}
           onCreateInvoice={() =>
             setCompleteInvoiceTarget({ id: soOpenId, workspace: soWorkspace })
           }
@@ -603,6 +687,17 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
                                 Create DN
                               </button>
                             )}
+                          {(canWrite || canInvoice) &&
+                            Boolean(r.can_complete_fulfilment) &&
+                            !['cancelled', 'closed', 'fulfilled'].includes(r.status) && (
+                              <button
+                                type="button"
+                                onClick={() => void completeFulfilment(Number(r.id))}
+                                className="rounded bg-emerald-50 px-2 py-1 text-2xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
+                              >
+                                Complete Fulfilment
+                              </button>
+                            )}
                           {canInvoice &&
                             Boolean(r.can_invoice) &&
                             !['cancelled', 'closed'].includes(r.status) && (
@@ -616,7 +711,7 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
                                 }
                                 className="rounded bg-emerald-50 px-2 py-1 text-2xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
                               >
-                                Create Invoice
+                                Convert to Invoice
                               </button>
                             )}
                           <RowActionMenu
@@ -721,6 +816,17 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
                                   Create DN
                                 </button>
                               )}
+                            {(canWrite || canInvoice) &&
+                              Boolean(r.can_complete_fulfilment) &&
+                              !['cancelled', 'closed', 'fulfilled'].includes(r.status) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void completeFulfilment(Number(r.id))}
+                                  className="rounded bg-emerald-50 px-2 py-1 text-2xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
+                                >
+                                  Complete Fulfilment
+                                </button>
+                              )}
                             {canInvoice &&
                               Boolean(r.can_invoice) &&
                               !['cancelled', 'closed'].includes(r.status) && (
@@ -734,7 +840,7 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
                                   }
                                   className="rounded bg-emerald-50 px-2 py-1 text-2xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
                                 >
-                                  Create Invoice
+                                  Convert to Invoice
                                 </button>
                               )}
                             <RowActionMenu

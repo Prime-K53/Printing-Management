@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
 import { documentsApi } from '../../services/documentsApi';
 import { commercialApi } from '../../services/commercialApi';
+import { openSalesOrderRecord } from '../../services/recordNavigation';
 import { TransactionDetailDrawer } from '../../transaction-interaction';
 import {
   DocumentPreviewKind,
@@ -697,7 +698,10 @@ export const AllDocumentsView: React.FC = () => {
       const so = (res as any)?.salesOrder;
       triggerShortcutNotice(`Converted ${doc.documentNumber} → Sales Order ${so?.salesOrderNumber || ''}`.trim());
       await loadDocuments();
-      if (so?.id) setCurrentView('sales-orders');
+      if (so?.id) {
+        openSalesOrderRecord(Number(so.id));
+        setCurrentView('sales-orders');
+      }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Sales order conversion failed');
       await loadDocuments().catch(() => undefined);

@@ -15,7 +15,8 @@ import {
 import { computeDocumentDiscountsAndTotals } from './discountMath.ts';
 import { formatUnifiedDocumentNumber } from '../../shared/settingsSchema.ts';
 import { writeAuditLog } from '../audit.ts';
-import { createInvoiceOrSalesReceipt } from './salesService.ts';
+import { convertEstimateToSalesOrder, createInvoiceOrSalesReceipt } from './salesService.ts';
+import { completeAndInvoiceSalesOrder, type CompleteAndInvoiceSalesOrderInput } from './salesOrderService.ts';
 import { resolveAuthoritativeItemCost } from './costingService.ts';
 import { extractBranchNameFromNotes, resolveCustomerBranchId } from './customerService.ts';
 
@@ -1059,6 +1060,102 @@ export async function convertQuoteToInvoice(
   });
 
   return { quote: await getQuote(tx, companyId, quoteId), invoice };
+}
+
+/**
+ * Atomically convert a quotation (mixed printed_product + stationery, or single-type)
+ * into a confirmed + fulfilled Sales Order, Delivered DN (POD), completed Work Orders /
+ * Printing Jobs, and final Invoice in one step — eliminating module switching.
+ */
+export async function convertAndCompleteQuote(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  id: number,
+  input: Omit<CompleteAndInvoiceSalesOrderInput, 'completeDelivery'> = {}
+) {
+  const quoteId = toId(id, 'quote id');
+  let quote = await loadQuote(tx, companyId, quoteId, true);
+
+  if (quote.status === 'converted') {
+    throw new AccountingError(
+      409,
+      `Quote ${quote.quote_number} has already been converted to an invoice`,
+      'QUOTE_CONVERTED'
+    );
+  }
+  if (!['sent', 'accepted', 'converted_to_sales_order'].includes(quote.status)) {
+    throw new AccountingError(
+      409,
+      `Only a sent or accepted quotation can be converted and completed (current: '${quote.status}')`,
+      'QUOTE_NOT_ACCEPTED'
+    );
+  }
+
+  if (quote.status === 'sent') {
+    await tx.query(
+      `UPDATE quotes
+          SET status = 'accepted',
+              decided_at = COALESCE(decided_at, NOW()),
+              updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, quoteId]
+    );
+    await writeAuditLog(tx, {
+      companyId,
+      actorUserId: actor.userId,
+      actorUsername: actor.username,
+      action: 'quote.approve',
+      tableName: 'quotes',
+      recordId: quoteId,
+      oldValues: { status: 'sent' },
+      newValues: { status: 'accepted', note: 'Auto-accepted on Convert & Complete Sale' },
+    });
+    quote = await loadQuote(tx, companyId, quoteId, true);
+  }
+
+  let salesOrderId: number;
+  if (quote.status === 'converted_to_sales_order' && quote.sales_order_id != null) {
+    salesOrderId = Number(quote.sales_order_id);
+  } else {
+    const soRes = await convertEstimateToSalesOrder(tx, companyId, actor, quoteId, {
+      idempotencyKey: input.idempotencyKey ? `${input.idempotencyKey}:so` : null,
+    });
+    salesOrderId = Number((soRes as any)?.salesOrder?.id);
+    if (!Number.isInteger(salesOrderId) || salesOrderId <= 0) {
+      throw new AccountingError(500, 'Failed to create sales order from quotation', 'SO_CREATE_FAILED');
+    }
+  }
+
+  const completion = await completeAndInvoiceSalesOrder(tx, companyId, actor, salesOrderId, {
+    ...input,
+    completeDelivery: true,
+    idempotencyKey: input.idempotencyKey ? `${input.idempotencyKey}:complete` : undefined,
+  });
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'quote.convert_and_complete',
+    tableName: 'quotes',
+    recordId: quoteId,
+    newValues: {
+      salesOrderId,
+      salesOrderNumber: completion.salesOrder?.salesOrderNumber ?? null,
+      invoiceId: completion.invoice?.id ?? null,
+      deliveryNoteId: completion.deliveryNote?.id ?? null,
+    },
+  });
+
+  return {
+    quote: await getQuote(tx, companyId, quoteId),
+    salesOrder: completion.salesOrder,
+    deliveryNote: completion.deliveryNote,
+    invoice: completion.invoice,
+    wastage: completion.wastage,
+    printingJobIds: completion.printingJobIds,
+  };
 }
 
 export async function deleteQuote(tx: Transaction, companyId: number, actor: ActorContext, id: number) {

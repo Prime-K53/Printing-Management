@@ -12,6 +12,7 @@ import { logger } from '../logger.ts';
 import { parsePositiveIntParam } from '../lib/params.ts';
 import {
   adjustInventoryStock,
+  duplicateInventoryItem,
   replaceItemBom,
   replaceItemVariants,
   replaceVariantBom,
@@ -537,6 +538,25 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
         replaceItemBom(tx, auth.companyId, toActor(req), id, lines)
       );
       return res.json(result);
+    } catch (err) {
+      return handleProtectedError(res, err);
+    }
+  });
+
+  // Duplicate an existing inventory item with a freshly generated SKU,
+  // preserving master attributes, specs, BOMs, and variants (with new variant SKUs).
+  router.post('/inventory/:id/duplicate', requirePermission('inventory:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const id = parsePositiveIntParam(req.params.id, 'inventory item id');
+      const result = await db.withCompanyDb(auth.companyId, tx =>
+        duplicateInventoryItem(tx, auth.companyId, toActor(req), id, {
+          name: req.body?.name ?? null,
+          sku: req.body?.sku ?? null,
+          description: req.body?.description,
+        })
+      );
+      return res.status(201).json(result);
     } catch (err) {
       return handleProtectedError(res, err);
     }

@@ -106,5 +106,8 @@ describe('SalesOrderCompleteInvoiceModal smoke', () => {
     expect(discInput.value).toBe('12');
     expect((await screen.findAllByText('-K12.00')).length).toBeGreaterThanOrEqual(1);
     expect(await screen.findByText('K456.00')).toBeInTheDocument();
+    const deliveryCheckbox = screen.getByLabelText('Complete delivery at invoice time') as HTMLInputElement;
+    expect(deliveryCheckbox.checked).toBe(false);
+    expect(screen.getByRole('button', { name: 'Convert to Invoice' })).toBeInTheDocument();
   });
 });

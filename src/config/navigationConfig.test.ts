@@ -126,16 +126,28 @@ describe('navigationConfig', () => {
     // Globals with null permission remain accessible
     expect(getAuthorizedGlobalItems(limitedPerms).length).toBe(2);
 
+    // Sales hub follows the full order-to-cash workflow sequence
+    expect(getAuthorizedModulesForHub('hub-customers-sales', []).map(m => m.id)).toEqual([
+      'quotes',
+      'sales-orders',
+      'delivery-notes',
+      'invoices',
+      'credit-memos',
+      'payments',
+      'recurring',
+      'reminders-log',
+    ]);
+
     // Only Sales and Customers have authorized modules for limitedPerms
     const hubs = getAuthorizedHubs(limitedPerms);
     expect(hubs.map(h => h.id)).toEqual(['hub-customers-sales', 'hub-customers']);
     expect(hubs[0].modules.map(m => m.id)).toEqual([
+      'quotes',
       'invoices',
-      'payments',
       'credit-memos',
+      'payments',
       'recurring',
       'reminders-log',
-      'quotes',
     ]);
     expect(hubs[1].modules.map(m => m.id)).toEqual([
       'customers',

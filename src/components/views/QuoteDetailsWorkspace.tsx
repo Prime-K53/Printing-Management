@@ -4,7 +4,11 @@ import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../utils/currency';
 import { quoteApi, ApiQuoteDetail, ApiQuoteVersion } from '../../services/quoteApi';
 import { requestJson } from '../../services/http';
-import { openCustomerRecord, openInvoiceRecord } from '../../services/recordNavigation';
+import {
+  openCustomerRecord,
+  openInvoiceRecord,
+  openSalesOrderRecord,
+} from '../../services/recordNavigation';
 import { appDialog } from '../../design-system';
 import { MobileRecordCard, Panel } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
@@ -342,7 +346,55 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
       await onUpdated(refreshed);
       await reloadList();
       triggerShortcutNotice(`Converted to Sales Order ${so?.salesOrderNumber || ''}`);
-      if (so?.id) setCurrentView('sales-orders');
+      if (so?.id) {
+        openSalesOrderRecord(Number(so.id));
+        setCurrentView('sales-orders');
+      }
+    });
+
+  const handleConvertAndComplete = () =>
+    run(async () => {
+      const ok = await appDialog.confirm({
+        title: 'Convert & complete sale',
+        message:
+          q.status === 'sent'
+            ? `Convert ${q.quote_number} into a fulfilled Sales Order, completed Delivery Note, and Invoice in one step? The quotation will be marked accepted and locked.`
+            : `Convert ${q.quote_number} into a fulfilled Sales Order, completed Delivery Note, and Invoice in one step?`,
+        confirmLabel: 'Convert & Complete Sale',
+      });
+      if (!ok) return;
+      const res = await quoteApi.convertAndComplete(q.id);
+      const so = (res as any)?.salesOrder;
+      const inv = (res as any)?.invoice;
+      const dn = (res as any)?.deliveryNote;
+      const refreshed = await quoteApi.get(q.id);
+      await onUpdated(refreshed);
+      await reloadList();
+      const parts = [
+        so?.salesOrderNumber ? `SO ${so.salesOrderNumber} (Fulfilled)` : null,
+        dn?.deliveryNumber ? `DN ${dn.deliveryNumber}` : null,
+        inv?.invoiceNumber ? `Invoice ${inv.invoiceNumber}` : null,
+      ].filter(Boolean);
+      triggerShortcutNotice(
+        parts.length > 0 ? `Sale completed — ${parts.join(' · ')}` : `Sale completed for ${q.quote_number}`
+      );
+      if (inv?.id) {
+        try {
+          const raw = await documentsApi.getDocumentPreview('invoice', Number(inv.id));
+          const mapped = mapPreviewModelToPrimeDoc(mapApiPreviewToModel(raw, currency));
+          if (mapped) {
+            openPrimePreview(mapped.type, mapped.data, `Invoice ${inv.invoiceNumber || ''}`);
+          }
+        } catch {
+          if (so?.id) {
+            openSalesOrderRecord(Number(so.id));
+            setCurrentView('sales-orders');
+          }
+        }
+      } else if (so?.id) {
+        openSalesOrderRecord(Number(so.id));
+        setCurrentView('sales-orders');
+      }
     });
 
   // ── Revision editing ─────────────────────────────────────────────────────
@@ -528,6 +580,11 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
           <button type="button" onClick={handleConvertToSalesOrder} disabled={busy} className="btn btn-secondary">
             <ShoppingCart className="w-4 h-4" /> Convert to Sales Order
           </button>
+          {canConvertInvoice && (
+            <button type="button" onClick={handleConvertAndComplete} disabled={busy} className="btn btn-emerald">
+              <Check className="w-4 h-4" /> Convert & Complete Sale
+            </button>
+          )}
         </>
       )}
       {canWrite && q.status === 'accepted' && (
@@ -556,7 +613,14 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
         </button>
       )}
       {q.status === 'converted_to_sales_order' && (
-        <button type="button" onClick={() => setCurrentView('sales-orders')} className="btn btn-secondary">
+        <button
+          type="button"
+          onClick={() => {
+            if (q.sales_order_id) openSalesOrderRecord(Number(q.sales_order_id));
+            setCurrentView('sales-orders');
+          }}
+          className="btn btn-secondary"
+        >
           <ShoppingCart className="w-4 h-4" /> Open sales order
         </button>
       )}

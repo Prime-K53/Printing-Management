@@ -287,6 +287,7 @@ export const InventoryView: React.FC = () => {
     getRawUsageUnitCost,
     computeBomUnitCost,
     getItemUnitCost,
+    refreshFinancialData,
     triggerShortcutNotice,
     setCurrentView,
   } = useAccounting();
@@ -592,6 +593,55 @@ export const InventoryView: React.FC = () => {
       triggerShortcutNotice(`Deactivated ${result.sku} — ${result.name}`);
     } catch (err: any) {
       triggerShortcutNotice(err?.message || 'Failed to deactivate the item.', 'error');
+    }
+  };
+
+  /**
+   * Duplicate an inventory item cleanly: creates a brand-new item with a newly
+   * generated SKU (never copying the source SKU or appending -COPY), while
+   * preserving BOM components, active variants (with new SKUs), and material specs.
+   */
+  const handleDuplicate = async (item: InventoryItem) => {
+    if (!canWriteInventory) {
+      triggerShortcutNotice('Your role cannot create or duplicate inventory items (inventory:write).', 'error');
+      return;
+    }
+    const backendId = Number(item.id);
+    if (!Number.isInteger(backendId) || backendId <= 0) {
+      triggerShortcutNotice('This item is not linked to a server record yet.', 'error');
+      return;
+    }
+    const enteredName = await appDialog.prompt({
+      title: `Duplicate Item — New SKU`,
+      message: `Create a new inventory item from "${item.name}" (${item.sku}) with a freshly generated unique SKU. Existing BOMs, variants (each given a new SKU), and specifications will be preserved with 0 opening stock.`,
+      label: 'New Item Name',
+      defaultValue: `${item.name} (New)`,
+      required: true,
+      confirmLabel: 'Create New Item',
+    });
+    if (enteredName === null) return;
+    const trimmedName = enteredName.trim();
+    if (!trimmedName) return;
+
+    try {
+      const res = await commercialApi.duplicateInventoryItem(backendId, { name: trimmedName });
+      await refreshFinancialData();
+      const newId = Number(res?.item?.id);
+      const summaryParts: string[] = [];
+      if (res.copiedBomCount > 0) summaryParts.push(`${res.copiedBomCount} BOM item(s)`);
+      if (res.copiedVariantCount > 0) summaryParts.push(`${res.copiedVariantCount} variant(s)`);
+      const detailText = summaryParts.length > 0 ? ` with ${summaryParts.join(' and ')}` : '';
+      triggerShortcutNotice(`Created new SKU ${res.item.sku}${detailText}`);
+      if (Number.isInteger(newId) && newId > 0) {
+        setSelectedItemId(newId);
+        if (workspaceItemId != null) {
+          void openItemWorkspace(newId, { force: true });
+        } else {
+          setHighlightedItemId(String(newId));
+        }
+      }
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to duplicate inventory item.', 'error');
     }
   };
 
@@ -1011,6 +1061,7 @@ export const InventoryView: React.FC = () => {
     defs.push({ id: 'inv.view-transactions', label: 'Journal Transactions', icon: <FileText className="w-3.5 h-3.5 text-slate-500" />, group: 'view', groupLabel: 'Detail', requiredPermission: 'inventory:read', execute: async () => openDetail(item.id, item.sku, item.name, 'transactions', setDetailItemId, setDetailItemLabel, setDetailTab) });
     if (canWriteInventory) {
       defs.push({ id: 'inv.edit-item', label: 'Edit Item Details / Rename', icon: <Pencil className="w-3.5 h-3.5 text-blue-600" />, group: 'admin', groupLabel: 'Master data', requiredPermission: 'inventory:write', execute: async () => setEditItem(item) });
+      defs.push({ id: 'inv.duplicate-item', label: 'Duplicate Item (New SKU)', icon: <Copy className="w-3.5 h-3.5 text-emerald-600" />, group: 'admin', groupLabel: 'Master data', requiredPermission: 'inventory:write', execute: async () => handleDuplicate(item) });
     }
     if (item.type === 'raw_material' || item.type === 'stationery') {
       defs.push({ id: 'inv.edit-raw-conversion', label: item.type === 'stationery' ? 'Edit Bulk / Retail Units & Cost' : 'Edit Cost & Unit Conversion', icon: <Calculator className="w-3.5 h-3.5 text-indigo-600" />, group: 'admin', groupLabel: 'Master data', requiredPermission: 'inventory:write', execute: async () => openRawEditor(item) });
@@ -1073,6 +1124,7 @@ export const InventoryView: React.FC = () => {
             void openItemWorkspace(nextId);
           }}
           onEdit={activeWorkspaceInventoryItem ? () => setEditItem(activeWorkspaceInventoryItem) : undefined}
+          onDuplicate={activeWorkspaceInventoryItem ? () => void handleDuplicate(activeWorkspaceInventoryItem) : undefined}
           onEditRawConversion={
             activeWorkspaceInventoryItem &&
             (activeWorkspaceInventoryItem.type === 'raw_material' ||

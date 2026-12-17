@@ -31,6 +31,7 @@ import {
   cancelSalesOrder,
   cancelSalesOrderWithCreditAndReturn,
   completeAndInvoiceSalesOrder,
+  completeSalesOrderFulfilment,
   confirmSalesOrder,
   getSalesOrderById,
   listFulfillmentInvoiceCandidates,
@@ -1470,6 +1471,25 @@ export function createSalesRouter(db: ServerDatabase): Router {
       );
       // An idempotent replay returns the same created resources with 201.
       return res.status(201).json(result);
+    } catch (err) { return handleSalesError(res, err); }
+  });
+
+  router.post('/sales-orders/:id/complete-fulfilment', async (req: Request, res: Response) => {
+    try {
+      const role = req.auth!.role;
+      if (!hasPermission(role, 'printing:write') && !hasPermission(role, 'invoices:write')) {
+        return res.status(403).json({ error: `Role '${role}' lacks permission to complete fulfilment` });
+      }
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid sales order id' });
+      const idempotencyKey = (req.headers['idempotency-key'] as string | undefined) || req.body?.idempotencyKey;
+      const result = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
+        completeSalesOrderFulfilment(tx, req.auth!.companyId, toActor(req), id, {
+          ...(req.body || {}),
+          idempotencyKey,
+        })
+      );
+      return res.json(result);
     } catch (err) { return handleSalesError(res, err); }
   });
 
