@@ -1808,7 +1808,7 @@ export const commercialApi = {
       vehicleReg?: string | null;
       recipientName?: string | null;
       completeDelivery?: boolean;
-      discountType?: 'amount' | 'percent';
+      discountType?: 'amount' | 'percent' | null;
       discountValue?: string | number;
       otherCharges?: string | number;
       wastageLines?: Array<{
