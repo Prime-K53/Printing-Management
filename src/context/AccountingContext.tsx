@@ -679,7 +679,7 @@ interface AccountingContextType {
       documentVersion?: string | null;
       idempotencyKey?: string | null;
     }
-  ) => Promise<void>;
+  ) => Promise<any>;
   addContractAssessment: (
     contractId: string,
     milestone: ContractAssessmentMilestone,
@@ -1523,6 +1523,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     renewalOfContractId: b.renewalOfContractId != null ? Number(b.renewalOfContractId) : undefined,
     customerAcceptanceId:
       b.customerAcceptanceId != null ? Number(b.customerAcceptanceId) : undefined,
+    customerSignedAt: b.customerSignedAt ?? undefined,
     liabilityAccountId: b.liabilityAccountId != null ? Number(b.liabilityAccountId) : undefined,
     unallocatedAmount: b.unallocatedAmount != null ? Number(b.unallocatedAmount) : undefined,
     allocatedAmount: b.allocatedAmount != null ? Number(b.allocatedAmount) : undefined,
@@ -4173,13 +4174,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     if (!ctr?.backendId) {
       throw new Error('This contract has no server record, so it cannot be signed.');
     }
-    await printingApi.recordSignature(ctr.backendId, payload);
+    const result = await printingApi.recordSignature(ctr.backendId, payload);
     logAuditAction(
       'PRINTING_CONTRACT_SIGNED',
       'PrintingContract',
       contractId,
       `${payload.signerRole} signed via ${payload.method}`
     );
+    return result;
   };
 
   const addContractAssessment = async (

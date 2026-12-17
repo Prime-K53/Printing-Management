@@ -808,6 +808,19 @@ export async function activatePrintingContract(
     exact: true,
   });
 
+  // Customer signature is the approval evidence: a recorded customer
+  // signature in the signing ceremony satisfies BOTH the acceptance and the
+  // maker-checker approval requirements, so no separate approval request is
+  // needed once the customer has signed.
+  const customerSignature = await tx.query<{ id: number }>(
+    `SELECT id FROM contract_signatures
+      WHERE company_id = $1 AND contract_id = $2 AND signer_role = 'customer'
+      ORDER BY signed_at DESC
+      LIMIT 1`,
+    [companyId, contractId]
+  );
+  const hasCustomerSignature = customerSignature.rows.length > 0;
+
   const acceptance = await tx.query<{ id: number }>(
     `SELECT id FROM contract_acceptances
       WHERE company_id = $1 AND contract_id = $2 AND outcome = 'accepted'
@@ -815,10 +828,10 @@ export async function activatePrintingContract(
       LIMIT 1`,
     [companyId, contractId]
   );
-  if (acceptance.rows.length === 0) {
+  if (acceptance.rows.length === 0 && !hasCustomerSignature) {
     throw new AccountingError(
       409,
-      'Customer acceptance is required before activation',
+      'Customer acceptance (signature) is required before activation',
       'CUSTOMER_ACCEPTANCE_REQUIRED'
     );
   }
@@ -836,7 +849,7 @@ export async function activatePrintingContract(
       FOR UPDATE`,
     [companyId, contractId]
   );
-  if (approval.rows.length === 0) {
+  if (approval.rows.length === 0 && !hasCustomerSignature) {
     throw new AccountingError(
       409,
       'An approved contract activation request is required',
@@ -865,6 +878,14 @@ export async function activatePrintingContract(
   );
   const depositJournalTxnId = allocCheck.rows[0]?.journal_txn_id ?? null;
 
+  const acceptanceId =
+    acceptance.rows[0] != null
+      ? Number(acceptance.rows[0].id)
+      : row.customer_acceptance_id != null
+        ? Number(row.customer_acceptance_id)
+        : null;
+  const approvalId = approval.rows[0] != null ? Number(approval.rows[0].id) : null;
+
   await tx.query(
     `UPDATE printing_contracts
         SET status = 'active',
@@ -879,17 +900,19 @@ export async function activatePrintingContract(
       contractId,
       actor.userId,
       depositJournalTxnId,
-      Number(acceptance.rows[0].id),
+      acceptanceId,
       allocation.amount,
     ]
   );
 
-  await tx.query(
-    `UPDATE approval_requests
+  if (approvalId != null) {
+    await tx.query(
+      `UPDATE approval_requests
         SET consumed_at = NOW()
       WHERE company_id = $1 AND id = $2 AND consumed_at IS NULL`,
-    [companyId, Number(approval.rows[0].id)]
-  );
+      [companyId, approvalId]
+    );
+  }
 
   await writeAuditLog(tx, {
     companyId,
@@ -901,11 +924,12 @@ export async function activatePrintingContract(
     oldValues: { status: 'draft' },
     newValues: {
       status: 'active',
-      acceptanceId: Number(acceptance.rows[0].id),
+      acceptanceId,
       allocationId: allocation.id,
       allocatedAmount: allocation.amount,
       journalTransactionId: depositJournalTxnId,
-      approvalRequestId: Number(approval.rows[0].id),
+      approvalRequestId: approvalId,
+      approvalSource: approvalId != null ? 'approval_request' : hasCustomerSignature ? 'customer_signature' : null,
     },
   });
 
@@ -1414,7 +1438,46 @@ export async function recordContractSignature(
     },
   });
 
-  return { id: Number(ins.rows[0].id), signedAt: String(ins.rows[0].signed_at) };
+  // The customer's signature IS the approval: no maker-checker request is
+  // raised. When the contract is already funded it activates immediately in
+  // this transaction; funding or role blockers are reported (not thrown) so
+  // the signature record itself always succeeds.
+  let autoApproved = false;
+  let activated = false;
+  let activationBlocker: string | null = null;
+  if (input.signerRole === 'customer') {
+    autoApproved = true;
+    await writeAuditLog(tx, {
+      companyId,
+      actorUserId: actor.userId,
+      actorUsername: actor.username,
+      action: 'PRINTING_CONTRACT_APPROVED_BY_SIGNATURE',
+      tableName: 'contract_signatures',
+      recordId: Number(ins.rows[0].id),
+      newValues: {
+        contractId,
+        contractNumber: contract.contract_number,
+        signerName,
+        method: input.method,
+      },
+    });
+    if (contract.status === 'draft') {
+      try {
+        await activatePrintingContract(tx, companyId, actor, contractId);
+        activated = true;
+      } catch (err: any) {
+        activationBlocker = err?.code || 'ACTIVATION_BLOCKED';
+      }
+    }
+  }
+
+  return {
+    id: Number(ins.rows[0].id),
+    signedAt: String(ins.rows[0].signed_at),
+    autoApproved,
+    activated,
+    activationBlocker,
+  };
 }
 
 export interface ExamPaperInput {
@@ -2783,6 +2846,7 @@ type ContractRow = {
   resumed_by?: number | null;
   renewal_of_contract_id?: number | null;
   customer_acceptance_id?: number | null;
+  customer_signed_at?: string | null;
   deposit_invoice_id?: number | null;
   deposit_invoice_number?: string | null;
   unallocated_amount?: string;
@@ -2838,6 +2902,10 @@ async function loadContract(
             activated_at, activated_by, completed_at, completed_by,
             suspended_at, suspended_by, suspension_reason,
             resumed_at, resumed_by, renewal_of_contract_id, customer_acceptance_id,
+            (SELECT MAX(signed_at)::text FROM contract_signatures cs
+              WHERE cs.company_id = printing_contracts.company_id
+                AND cs.contract_id = printing_contracts.id
+                AND cs.signer_role = 'customer') AS customer_signed_at,
             updated_at::text AS updated_at
        FROM printing_contracts
       WHERE company_id = $1 AND id = $2
@@ -2926,6 +2994,7 @@ async function hydrateContract(
       row.renewal_of_contract_id != null ? Number(row.renewal_of_contract_id) : undefined,
     customerAcceptanceId:
       row.customer_acceptance_id != null ? Number(row.customer_acceptance_id) : undefined,
+    customerSignedAt: row.customer_signed_at ?? undefined,
     depositInvoiceId: row.deposit_invoice_id != null ? Number(row.deposit_invoice_id) : undefined,
     depositBackendInvoiceId:
       row.deposit_invoice_id != null ? Number(row.deposit_invoice_id) : undefined,
@@ -2954,6 +3023,10 @@ export async function listPrintingContracts(tx: Transaction, companyId: number) 
             activated_at, activated_by, completed_at, completed_by,
             suspended_at, suspended_by, suspension_reason,
             resumed_at, resumed_by, renewal_of_contract_id, customer_acceptance_id,
+            (SELECT MAX(signed_at)::text FROM contract_signatures cs
+              WHERE cs.company_id = printing_contracts.company_id
+                AND cs.contract_id = printing_contracts.id
+                AND cs.signer_role = 'customer') AS customer_signed_at,
             updated_at::text AS updated_at
        FROM printing_contracts
       WHERE company_id = $1

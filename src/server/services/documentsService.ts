@@ -1550,6 +1550,33 @@ export async function getDocumentPreviewPayload(
         ORDER BY m.assessment_number ASC`,
       [companyId, id]
     );
+    // Signing ceremony blocks for the PDF signature cards (latest per role).
+    const sigRes = await tx.query<any>(
+      `SELECT DISTINCT ON (signer_role) signer_role, signer_name, method,
+              signature_data, signed_at::text AS signed_at
+         FROM contract_signatures
+        WHERE company_id = $1 AND contract_id = $2
+        ORDER BY signer_role, signed_at DESC, id DESC`,
+      [companyId, id]
+    ).catch(() => ({ rows: [] as any[] }));
+    const sigBlock = (role: string, fallbackRole: string) => {
+      const r = sigRes.rows.find((s: any) => s.signer_role === role);
+      if (!r) return undefined;
+      const dataUrl = typeof r.signature_data === 'string' && r.signature_data.startsWith('data:image')
+        ? r.signature_data
+        : null;
+      return {
+        name: r.signer_name || '',
+        role: fallbackRole,
+        signatureDataUrl: dataUrl,
+        signedAt: r.signed_at ? String(r.signed_at).slice(0, 10) : '',
+        method: r.method || '',
+      };
+    };
+    const contractSignatures = {
+      company: sigBlock('company', 'Authorised signatory'),
+      customer: sigBlock('customer', 'Customer'),
+    };
     const totalPrepaid = toMoneyNumber(parseDecimal4(ctr.total_prepaid_amount));
     const remainingBal = toMoneyNumber(parseDecimal4(ctr.remaining_balance));
     const totalCost = mRes.rows.reduce((s, m) => s + toMoneyNumber(parseDecimal4(m.total_cost)), 0);
@@ -1583,6 +1610,7 @@ export async function getDocumentPreviewPayload(
         address: ctr.billing_address || '',
       },
       contractMeta: {
+        signatures: contractSignatures,
         contractTitle: ctr.title,
         academicYear: ctr.academic_year,
         totalPrepaidAmount: totalPrepaid,

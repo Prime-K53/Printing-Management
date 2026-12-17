@@ -241,6 +241,22 @@ export function mapPreviewModelToPrimeDoc(doc: DocumentPreviewModel): {
     base.remainingBalance = cm.remainingBalance;
     base.status = doc.status;
     base.contentHash = (doc.contractMeta as any).contentHash || doc.documentNumber;
+    if ((cm as any).signatures) {
+      const sig = (cm as any).signatures;
+      const toBlock = (b: any) =>
+        b
+          ? {
+              name: b.name || '',
+              role: b.role || '',
+              signatureDataUrl: b.signatureDataUrl || null,
+              signedAt: b.signedAt || '',
+            }
+          : undefined;
+      base.signatures = {
+        company: toBlock(sig.company),
+        customer: toBlock(sig.customer),
+      };
+    }
     base.assessments = (cm.assessments || []).map(a => ({
       description: a.label,
       amount: a.agreedAmount,

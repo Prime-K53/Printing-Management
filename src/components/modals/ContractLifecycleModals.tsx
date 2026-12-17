@@ -1036,7 +1036,7 @@ export const SignContractModal: React.FC<{
     setBusy(true);
     setError(null);
     try {
-      await recordContractSignature(contract.id, {
+      const res = await recordContractSignature(contract.id, {
         signerRole: nextRole,
         signerName: signerName.trim(),
         method,
@@ -1045,7 +1045,15 @@ export const SignContractModal: React.FC<{
         idempotencyKey: idem.get(),
       });
       idem.clear();
-      triggerShortcutNotice(`Recorded ${nextRole} signature for ${contract.contractNumber}`);
+      if (nextRole === 'customer' && res?.autoApproved) {
+        triggerShortcutNotice(
+          res.activated
+            ? `Customer signature recorded — ${contract.contractNumber} auto-approved and activated`
+            : `Customer signature recorded — ${contract.contractNumber} auto-approved${res.activationBlocker ? ` (activation pending: ${String(res.activationBlocker).replace(/_/g, ' ').toLowerCase()})` : ''}`
+        );
+      } else {
+        triggerShortcutNotice(`Recorded ${nextRole} signature for ${contract.contractNumber}`);
+      }
       setSignerName('');
       clearDraw();
       setUploadDataUrl(null);

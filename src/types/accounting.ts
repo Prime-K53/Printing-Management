@@ -293,6 +293,8 @@ export interface PrintingContract {
   resumedBy?: number;
   renewalOfContractId?: number;
   customerAcceptanceId?: number;
+  /** Latest customer signature instant from the signing ceremony (auto-approval evidence). */
+  customerSignedAt?: string;
   /** Liability account carrying the unearned retainer (G-11). */
   liabilityAccountId?: number;
   /** Sum of agreed assessment amounts not yet spent (G-18). */

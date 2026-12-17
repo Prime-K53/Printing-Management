@@ -20,7 +20,6 @@ import {
   RemoveAssessmentModal,
   ContractInfoModal,
   FundContractModal,
-  ActivationRequestModal,
   CancelContractModal,
   TopUpContractModal,
   RenewContractModal,
@@ -696,8 +695,7 @@ export const PrintingContractsView: React.FC = () => {
     // Contract-money actions require the dedicated manage permission (G-22).
     if (contract.status === 'draft') {
       defs.push({ id: 'contract.fund', label: `Allocate Retainer from Wallet (${formatCurrency(contract.totalPrepaidAmount, currency)})`, icon: <DollarSign className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'fund', contractId: contract.id }) });
-      if (!contract.customerAcceptanceId) defs.push({ id: 'contract.record-acceptance', label: 'Record Customer Acceptance', icon: <ClipboardCheck className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'acceptance', contractId: contract.id }) });
-      defs.push({ id: 'contract.request-activation', label: 'Request Activation Approval', icon: <ClipboardCheck className="w-3.5 h-3.5 text-brand-600" />, group: 'process', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'activation', contractId: contract.id }) });
+      if (!contract.customerAcceptanceId && !contract.customerSignedAt) defs.push({ id: 'contract.request-signature', label: 'Request Customer Signature', icon: <ClipboardCheck className="w-3.5 h-3.5 text-brand-600" />, group: 'process', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'sign', contractId: contract.id }) });
     }
     if (contract.status === 'active') {
       defs.push({ id: 'contract.amend', label: 'Amend Contract', icon: <Pencil className="w-3.5 h-3.5 text-ink-2" />, group: 'admin', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'amend', contractId: contract.id }) });
@@ -714,7 +712,7 @@ export const PrintingContractsView: React.FC = () => {
       defs.push({ id: 'contract.credit-refund', label: `Refund Unallocated Retainer (${formatCurrency(contract.remainingBalance, currency)})`, icon: <Undo2 className="w-3.5 h-3.5 text-warning" />, group: 'danger', groupLabel: 'Sensitive operations', destructive: true, risk: 'destructive', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'cancel', contractId: contract.id }) });
       defs.push({ id: 'contract.credit-renew', label: 'Renew to Clear Retainer', icon: <Repeat className="w-3.5 h-3.5 text-brand-600" />, group: 'process', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'renew', contractId: contract.id }) });
     }
-    if (contract.status === 'draft' && contract.customerAcceptanceId && contract.allocatedAmount >= contract.totalPrepaidAmount) {
+    if (contract.status === 'draft' && (contract.customerAcceptanceId || contract.customerSignedAt) && contract.allocatedAmount >= contract.totalPrepaidAmount) {
       defs.push({ id: 'contract.activate', label: 'Activate Contract', icon: <Play className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', idempotency: 'required', confirmation: { title: 'Activate contract?', message: `Activate ${contract.contractNumber}? The full prepaid retainer becomes available for assessment deductions.`, confirmLabel: 'Activate contract' }, execute: async (_ctx, helpers) => { await activatePrintingContract(contract.id, helpers.idempotencyKey); triggerShortcutNotice(`Activated ${contract.contractNumber}`); } });
     }
     if ((contract.status === 'active' || contract.status === 'completed') && !(contract.creditBalance && contract.status === 'active')) {
@@ -1453,17 +1451,21 @@ export const PrintingContractsView: React.FC = () => {
                 })()}
               />
 
-              {/* Activation checklist: Accepted / Funded / Approved (G-03). */}
+              {/* Activation checklist: Customer signature (= approval) / Funded. */}
               {selectedContract.status === 'draft' && (
                 <div className="flex flex-wrap items-center gap-2 rounded-lg border border-hairline-strong bg-paper-subtle px-3 py-1.5 text-2xs font-sans border-hairline bg-paper-inset">
                   <span
                     className={
-                      selectedContract.customerAcceptanceId
+                      selectedContract.customerAcceptanceId || selectedContract.customerSignedAt
                         ? 'text-success font-bold'
                         : 'text-ink-3'
                     }
                   >
-                    {selectedContract.customerAcceptanceId ? '✔ Accepted' : '○ Not accepted'}
+                    {selectedContract.customerSignedAt
+                      ? '✔ Customer signed (approved)'
+                      : selectedContract.customerAcceptanceId
+                        ? '✔ Accepted'
+                        : '○ Awaiting customer signature'}
                   </span>
                   <span className="text-ink-2">·</span>
                   <span
@@ -1478,7 +1480,9 @@ export const PrintingContractsView: React.FC = () => {
                       : '○ Not funded'}
                   </span>
                   <span className="text-ink-2">·</span>
-                  <span className="text-ink-3">○ Approval pending</span>
+                  <span className={selectedContract.customerSignedAt ? 'text-success font-bold' : 'text-ink-3'}>
+                    {selectedContract.customerSignedAt ? '✔ Approved by signature' : '○ Approval on signature'}
+                  </span>
                   {canManageContracts && (
                     <>
                       <button
@@ -1488,13 +1492,15 @@ export const PrintingContractsView: React.FC = () => {
                       >
                         Allocate
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveModal({ type: 'activation', contractId: selectedContract.id })}
-                        className="inline-flex min-h-8 items-center rounded bg-brand-600 px-2.5 text-2xs font-bold text-white hover:bg-brand-500"
-                      >
-                        Request Approval
-                      </button>
+                      {!selectedContract.customerSignedAt && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveModal({ type: 'sign', contractId: selectedContract.id })}
+                          className="inline-flex min-h-8 items-center rounded bg-brand-600 px-2.5 text-2xs font-bold text-white hover:bg-brand-500"
+                        >
+                          Request Customer Signature
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
@@ -1938,9 +1944,6 @@ export const PrintingContractsView: React.FC = () => {
       )}
       {activeModal?.type === 'fund' && activeContract && (
         <FundContractModal contract={activeContract} onClose={() => setActiveModal(null)} />
-      )}
-      {activeModal?.type === 'activation' && activeContract && (
-        <ActivationRequestModal contract={activeContract} onClose={() => setActiveModal(null)} />
       )}
       {activeModal?.type === 'cancel' && activeContract && (
         <CancelContractModal contract={activeContract} onClose={() => setActiveModal(null)} />
