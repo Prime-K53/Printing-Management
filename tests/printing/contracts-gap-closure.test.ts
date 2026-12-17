@@ -19,6 +19,7 @@ import {
   topUpContract,
   updateExamPaperStatus,
 } from '../../src/server/services/printingRecordsService.ts';
+import { approveApprovalRequest } from '../../src/server/services/approvalService.ts';
 import { recordWalletDeposit } from '../../src/server/services/customerWalletService.ts';
 
 /**
@@ -267,19 +268,60 @@ test('G-03 activation requires acceptance, then approval, then funding', async (
       'ACTIVATION_APPROVAL_REQUIRED'
     );
 
-    // The activation-request producer exists now (previously nothing created these).
+    // Non-admin requesters raise the internal approval; Administrators do not.
+    const members: Array<{ id: number; username: string; role: string }> =
+      await ctx.db.withSystemDb(async (tx: any) => {
+        const r = await tx.query(
+          `SELECT u.id, u.username, m.role
+             FROM company_memberships m
+             JOIN users u ON u.id = m.user_id
+            WHERE m.company_id = $1 AND m.is_active = TRUE
+            ORDER BY m.role, u.id`,
+          [ctx.companyId]
+        );
+        return r.rows as Array<{ id: number; username: string; role: string }>;
+      });
+    const requesterRow = members.find(m => m.username === 'bookkeeper') ?? members.find(m => m.role !== 'Administrator');
+    const deciderRow =
+      members.find(m => m.username === 'accountant' && m.id !== requesterRow?.id) ??
+      members.find(m => m.role === 'Accountant' && m.id !== requesterRow?.id);
+    assert.ok(requesterRow && deciderRow, 'demo needs a non-admin requester and a different decider');
+    const requester = { userId: requesterRow.id, username: requesterRow.username, role: requesterRow.role } as ActorContext;
+    const decider = { userId: deciderRow.id, username: deciderRow.username, role: deciderRow.role } as ActorContext;
+
     const req = await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
-      requestContractActivation(tx, ctx.companyId, ctx.actor, id, { reason: 'ready' })
+      requestContractActivation(tx, ctx.companyId, requester, id, { reason: 'ready' })
     );
     assert.equal(req.status, 'pending');
 
-    await ctx.db.withCompanyDb(ctx.companyId, async (tx: any) => {
-      await tx.query(
-        `UPDATE approval_requests SET status = 'approved', decided_by = $2, decided_at = NOW()
-          WHERE company_id = $1 AND id = $2 AND status = 'pending'`,
-        [ctx.companyId, req.requestId]
+    // Re-submitting must return the same pending request, not queue a duplicate.
+    const duplicate = await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
+      requestContractActivation(tx, ctx.companyId, requester, id, { reason: 'ready' })
+    );
+    assert.equal(duplicate.requestId, req.requestId);
+    const pendingCount = await ctx.db.withCompanyDb(ctx.companyId, async (tx: any) => {
+      const r = await tx.query(
+        `SELECT COUNT(*)::int AS c FROM approval_requests
+          WHERE company_id = $1 AND action_type = 'contract_activation'
+            AND entity_id = $2 AND status = 'pending'`,
+        [ctx.companyId, id]
       );
+      return Number((r.rows as any[])[0].c);
     });
+    assert.equal(pendingCount, 1, 'duplicate activation request must not create a second pending row');
+
+    // The requester cannot approve their own request.
+    await expectCode(
+      () => ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
+        approveApprovalRequest(tx, ctx.companyId, requester, req.requestId, 'self')
+      ),
+      'SELF_APPROVAL_FORBIDDEN'
+    );
+
+    // A different user with approvals:decide can approve it.
+    await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
+      approveApprovalRequest(tx, ctx.companyId, decider, req.requestId, 'Approved for activation')
+    );
 
     await expectCode(
       () => ctx.db.withCompanyDb(ctx.companyId, (tx: any) => activatePrintingContract(tx, ctx.companyId, ctx.actor, id)),
@@ -301,6 +343,71 @@ test('G-03 activation requires acceptance, then approval, then funding', async (
       activatePrintingContract(tx, ctx.companyId, ctx.actor, id)
     );
     assert.equal(again.status, 'active');
+  } finally {
+    await ctx.db.close();
+  }
+});
+
+test('Administrators cannot raise internal contract-activation approvals', async () => {
+  const ctx = await setup();
+  try {
+    const created = await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
+      createPrintingContract(tx, ctx.companyId, ctx.actor, baseInput(ctx) as any)
+    );
+    const id = Number(created.contractId);
+
+    await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
+      recordContractAcceptance(tx, ctx.companyId, ctx.actor, id, {
+        method: 'drawn',
+        signerName: 'Admin Signer',
+        documentVersion: 'v1',
+        outcome: 'accepted',
+      })
+    );
+
+    await expectCode(
+      () => ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
+        requestContractActivation(tx, ctx.companyId, ctx.actor, id, { reason: 'ready' })
+      ),
+      'ADMIN_INTERNAL_APPROVAL_FORBIDDEN'
+    );
+
+    const pendingCount = await ctx.db.withCompanyDb(ctx.companyId, async (tx: any) => {
+      const r = await tx.query(
+        `SELECT COUNT(*)::int AS c FROM approval_requests
+          WHERE company_id = $1 AND action_type = 'contract_activation'
+            AND entity_id = $2 AND status = 'pending'`,
+        [ctx.companyId, id]
+      );
+      return Number((r.rows as any[])[0].c);
+    });
+    assert.equal(pendingCount, 0, 'Admin must not create an internal activation request');
+  } finally {
+    await ctx.db.close();
+  }
+});
+
+test('Administrators cannot approve their own request (maker-checker)', async () => {
+  const ctx = await setup();
+  try {
+    const inserted = await ctx.db.withCompanyDb(ctx.companyId, async (tx: any) => {
+      const r = await tx.query(
+        `INSERT INTO approval_requests
+           (company_id, action_type, entity_type, entity_id, amount, requested_by,
+            status, payload_json, business_date, payload_hash)
+         VALUES ($1, 'invoice', 'invoice', 2, 100.0000, $2, 'pending', '{}'::jsonb, CURRENT_DATE, repeat('a', 64))
+         RETURNING id`,
+        [ctx.companyId, ctx.actor.userId]
+      );
+      return Number(r.rows[0].id);
+    });
+
+    await expectCode(
+      () => ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
+        approveApprovalRequest(tx, ctx.companyId, ctx.actor, inserted, 'self')
+      ),
+      'SELF_APPROVAL_FORBIDDEN'
+    );
   } finally {
     await ctx.db.close();
   }

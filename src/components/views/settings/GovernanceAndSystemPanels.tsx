@@ -145,6 +145,8 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
   const canDecideApprovals = hasPermission('approvals:decide');
   const canReadApprovals = hasPermission('approvals:read');
   const canWriteAdmin = hasPermission('admin:write');
+  // Maker-checker: the requester cannot approve their own request.
+  const isOwnApprovalRequest = (req: ApprovalRequest) => req.requested_by === user?.id;
 
   const loadUsersAndMatrix = useCallback(async () => {
     setLoadingAccess(true);
@@ -623,24 +625,32 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
                         <td>{req.requested_by_name || `User #${req.requested_by}`}</td>
                         <td className="text-right">
                           <div className="inline-flex items-center gap-1.5">
-                            <Button
-                              variant="emerald"
-                              size="sm"
-                              disabled={!canDecideApprovals}
-                              loading={decidingId === req.id}
-                              onClick={() => void handleDecideApproval(req.id, 'approve')}
-                            >
-                              Approve
-                            </Button>
-                            <Button
-                              variant="danger"
-                              size="sm"
-                              disabled={!canDecideApprovals}
-                              loading={decidingId === req.id}
-                              onClick={() => void handleDecideApproval(req.id, 'reject')}
-                            >
-                              Reject
-                            </Button>
+                            {isOwnApprovalRequest(req) ? (
+                              <span className="text-2xs text-slate-500 dark:text-slate-400">
+                                Requested by you — awaiting another approver
+                              </span>
+                            ) : (
+                              <>
+                                <Button
+                                  variant="emerald"
+                                  size="sm"
+                                  disabled={!canDecideApprovals}
+                                  loading={decidingId === req.id}
+                                  onClick={() => void handleDecideApproval(req.id, 'approve')}
+                                >
+                                  Approve
+                                </Button>
+                                <Button
+                                  variant="danger"
+                                  size="sm"
+                                  disabled={!canDecideApprovals}
+                                  loading={decidingId === req.id}
+                                  onClick={() => void handleDecideApproval(req.id, 'reject')}
+                                >
+                                  Reject
+                                </Button>
+                              </>
+                            )}
                           </div>
                         </td>
                       </tr>

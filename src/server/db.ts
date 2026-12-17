@@ -520,18 +520,22 @@ async function seedDemoWorkspaceIfEmpty(db: ServerDatabase): Promise<void> {
         outcome: 'accepted',
       });
 
-      // 4. Create and approve the activation request.
-      const activationRequest = await requestContractActivation(tx, compA.companyId, adminActor, draft.contractId, {
+      // 4. Create and approve the activation request. Administrators do not raise
+      //    internal approvals (maker-checker + customer-approval rule), so the
+      //    request is raised by the Bookkeeper and approved by the Accountant.
+      const seedRequester = { userId: bookkeeperId, username: 'bookkeeper', role: 'Bookkeeper' as const };
+      const seedDecider = { userId: accountantId, username: 'accountant', role: 'Accountant' as const };
+      const activationRequest = await requestContractActivation(tx, compA.companyId, seedRequester, draft.contractId, {
         reason: 'Seed contract activation',
         amount: '3000.0000',
       });
 
       await tx.query(
         `UPDATE approval_requests
-            SET status = 'approved', decided_by = $2, decided_at = NOW(),
+            SET status = 'approved', decided_by = $3, decided_at = NOW(),
                 decision_note = 'Approved during seed'
           WHERE company_id = $1 AND id = $2 AND status = 'pending'`,
-        [compA.companyId, activationRequest.requestId]
+        [compA.companyId, activationRequest.requestId, seedDecider.userId]
       );
 
       // 5. Activate — now reachable because funding, acceptance and approval exist.

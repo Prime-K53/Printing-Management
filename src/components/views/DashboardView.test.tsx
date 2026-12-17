@@ -187,8 +187,13 @@ describe('DashboardView (desktop)', () => {
     expect(await screen.findByText('Unpaid Invoices')).toBeInTheDocument();
     expect(screen.getByText('6 open · 2 overdue')).toBeInTheDocument();
     expect(screen.getByText('Overdue Balance')).toBeInTheDocument();
-    expect(container.textContent).toContain('K9,850');
-    expect(container.textContent).toContain('K3,200.00');
+    expect(container.textContent).toContain('K9.8k');
+    expect(container.textContent).toContain('K3.2k');
+    // All four desktop KPI values use compact money (with full values in titles).
+    expect(container.textContent).toContain('K5.4k'); // Total Revenue
+    expect(container.textContent).toContain('K3.3k'); // Gross Profit footer
+    expect(container.textContent).toContain('-K1.4M'); // Net Operating Income
+    expect(container.textContent).toContain('K86.2k'); // Liquid Business Funds
 
     // KPI grid should no longer show Cost of Goods Sold card (the donut chart slice keeps its COGS label).
     expect(screen.queryByText('BOM & material cost')).not.toBeInTheDocument();

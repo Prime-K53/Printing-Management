@@ -663,7 +663,7 @@ export const DashboardView: React.FC = () => {
             loading={loading && !overview}
             value={
               <span title={formatCurrency(totalIncome, currency)}>
-                {formatCurrency(totalIncome, currency, { decimals: 0 })}
+                {formatCompactMoney(totalIncome, currency)}
               </span>
             }
             onClick={canReadReports ? () => setCurrentView('reports') : undefined}
@@ -677,8 +677,11 @@ export const DashboardView: React.FC = () => {
             footer={
               <div className="kpi-meta-row">
                 <span>Gross Profit{totalIncome > 0 ? ` (${((grossProfit / totalIncome) * 100).toFixed(1)}% margin)` : ''}</span>
-                <span className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100">
-                  {formatCurrency(grossProfit, currency)}
+                <span
+                  title={formatCurrency(grossProfit, currency)}
+                  className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100"
+                >
+                  {formatCompactMoney(grossProfit, currency)}
                 </span>
               </div>
             }
@@ -687,12 +690,12 @@ export const DashboardView: React.FC = () => {
           <StatCard
             variant="glass"
             label="Unpaid Invoices"
-            tone="amber"
+            tone="rose"
             icon={<FileText className="w-4 h-4" />}
             loading={loading && !overview}
             value={
               <span title={formatCurrency(unpaidInvoicesTotal, currency)}>
-                {formatCurrency(unpaidInvoicesTotal, currency, { decimals: 0 })}
+                {formatCompactMoney(unpaidInvoicesTotal, currency)}
               </span>
             }
             onClick={canReadInvoices ? () => setCurrentView('invoices') : undefined}
@@ -700,8 +703,11 @@ export const DashboardView: React.FC = () => {
             footer={
               <div className="kpi-meta-row">
                 <span>{overdueInvoicesTotal !== null ? 'Overdue Balance' : 'Open Receivables (A/R)'}</span>
-                <span className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100">
-                  {formatCurrency(overdueInvoicesTotal ?? totalAr, currency)}
+                <span
+                  title={formatCurrency(overdueInvoicesTotal ?? totalAr, currency)}
+                  className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100"
+                >
+                  {formatCompactMoney(overdueInvoicesTotal ?? totalAr, currency)}
                 </span>
               </div>
             }
@@ -715,7 +721,7 @@ export const DashboardView: React.FC = () => {
             loading={loading && !overview}
             value={
               <span title={formatCurrency(netIncome, currency)}>
-                {formatCurrency(netIncome, currency, { decimals: 0 })}
+                {formatCompactMoney(netIncome, currency)}
               </span>
             }
             onClick={canReadReports ? () => setCurrentView('reports') : undefined}
@@ -731,8 +737,11 @@ export const DashboardView: React.FC = () => {
             footer={
               <div className="kpi-meta-row">
                 <span>Total Outflows</span>
-                <span className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100">
-                  {formatCurrency(totalCogs + totalExpenses, currency)}
+                <span
+                  title={formatCurrency(totalCogs + totalExpenses, currency)}
+                  className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100"
+                >
+                  {formatCompactMoney(totalCogs + totalExpenses, currency)}
                 </span>
               </div>
             }
@@ -746,7 +755,7 @@ export const DashboardView: React.FC = () => {
             loading={loading && !overview}
             value={
               <span title={formatCurrency(totalCash, currency)}>
-                {formatCurrency(totalCash, currency, { decimals: 0 })}
+                {formatCompactMoney(totalCash, currency)}
               </span>
             }
             onClick={() => setCurrentView('banking')}
@@ -769,8 +778,11 @@ export const DashboardView: React.FC = () => {
             footer={
               <div className="kpi-meta-row">
                 <span>Less: Card / Short-Term Debt</span>
-                <span className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100">
-                  {formatCurrency(creditCardDebt, currency)}
+                <span
+                  title={formatCurrency(creditCardDebt, currency)}
+                  className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100"
+                >
+                  {formatCompactMoney(creditCardDebt, currency)}
                 </span>
               </div>
             }

@@ -649,16 +649,48 @@ export async function requestContractActivation(
     throw new AccountingError(409, 'Only draft contracts can be submitted for activation', 'CONTRACT_NOT_DRAFT');
   }
 
+  // Administrators do not raise internal activation approvals: the customer's
+  // acceptance/signature is the approval for contract activation.
+  if (actor.role === 'Administrator') {
+    throw new AccountingError(
+      409,
+      'Administrators cannot raise internal activation approvals. Customer acceptance/signature is required for contract activation.',
+      'ADMIN_INTERNAL_APPROVAL_FORBIDDEN'
+    );
+  }
+
   const reason = String(input.reason || '').trim() || 'Contract activation';
   const payload = input.payload ?? { contractId, reason };
   const payloadHash = crypto.createHash('sha256').update(stableStringify(payload)).digest('hex');
   const todayRes = await tx.query<{ today: string }>(`SELECT CURRENT_DATE::TEXT AS today`);
 
+  // One pending activation request per contract: a retry/re-submit returns the
+  // existing request instead of queuing a duplicate.
+  const existingRes = await tx.query<{ id: number }>(
+    `SELECT id FROM approval_requests
+      WHERE company_id = $1
+        AND action_type = 'contract_activation'
+        AND entity_type = 'printing_contract'
+        AND entity_id = $2
+        AND status = 'pending'
+      LIMIT 1`,
+    [companyId, contractId]
+  );
+  if (existingRes.rows.length > 0) {
+    return { requestId: Number(existingRes.rows[0].id), status: 'pending' as const };
+  }
+
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO approval_requests (
        company_id, action_type, entity_type, entity_id, amount, requested_by,
        status, payload_json, business_date, payload_hash
-     ) VALUES ($1, 'contract_activation', 'printing_contract', $2, $3, $4, 'pending', $5::jsonb, $6::DATE, $7)
+     ) VALUES (
+       $1, 'contract_activation', 'printing_contract', $2, $3, $4, 'pending',
+       $5::jsonb, $6::DATE, $7
+     )
+     ON CONFLICT (company_id, action_type, entity_type, entity_id)
+       WHERE status = 'pending' AND entity_id IS NOT NULL
+       DO NOTHING
      RETURNING id`,
     [
       companyId,
@@ -670,6 +702,24 @@ export async function requestContractActivation(
       payloadHash,
     ]
   );
+
+  if (ins.rows.length === 0) {
+    // Lost a race with a concurrent request: return the existing pending row.
+    const existing = await tx.query<{ id: number }>(
+      `SELECT id FROM approval_requests
+        WHERE company_id = $1
+          AND action_type = 'contract_activation'
+          AND entity_type = 'printing_contract'
+          AND entity_id = $2
+          AND status = 'pending'
+        LIMIT 1`,
+      [companyId, contractId]
+    );
+    if (existing.rows.length === 0) {
+      throw new AccountingError(409, 'Activation approval is already being processed', 'APPROVAL_DUPLICATE');
+    }
+    return { requestId: Number(existing.rows[0].id), status: 'pending' as const };
+  }
 
   const requestId = Number(ins.rows[0].id);
 

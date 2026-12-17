@@ -226,6 +226,9 @@ export const FinanceControlsView: React.FC = () => {
   const currency = companyProfile.currency || 'MWK';
   const canReadApprovals = hasPermission('approvals:read');
   const canDecideApprovals = hasPermission('approvals:decide');
+  // Maker-checker: the requester can never approve their own request, so the
+  // queue must not offer Approve/Reject to them.
+  const isOwnApprovalRequest = (request: ApprovalRequest) => request.requested_by === user?.id;
   const canClosePeriods = hasPermission('periods:close');
   const canScheduleReports = hasPermission('reports:schedule');
   const canReadReports = hasPermission('reports:read');
@@ -815,23 +818,29 @@ export const FinanceControlsView: React.FC = () => {
                   actions={
                     r.status === 'pending' ? (
                       <div className="flex flex-wrap gap-1.5">
-                        {canDecideApprovals && (
-                          <>
-                            <button
-                              className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-2xs font-semibold text-white"
-                              onClick={() => void decide(r, 'approve')}
-                            >
-                              <CheckCircle2 size={12} /> Approve
-                            </button>
-                            <button
-                              className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-1 text-2xs font-semibold text-white"
-                              onClick={() => void decide(r, 'reject')}
-                            >
-                              <XCircle size={12} /> Reject
-                            </button>
-                          </>
+                        {isOwnApprovalRequest(r) ? (
+                          <span className="text-2xs text-slate-500 dark:text-slate-400">
+                            Requested by you — awaiting another approver
+                          </span>
+                        ) : (
+                          canDecideApprovals && (
+                            <>
+                              <button
+                                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-2xs font-semibold text-white"
+                                onClick={() => void decide(r, 'approve')}
+                              >
+                                <CheckCircle2 size={12} /> Approve
+                              </button>
+                              <button
+                                className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-1 text-2xs font-semibold text-white"
+                                onClick={() => void decide(r, 'reject')}
+                              >
+                                <XCircle size={12} /> Reject
+                              </button>
+                            </>
+                          )
                         )}
-                        {canReadApprovals && (
+                        {isOwnApprovalRequest(r) && (
                           <button
                             className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-2xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
                             onClick={() => void cancelApproval(r)}
@@ -876,23 +885,29 @@ export const FinanceControlsView: React.FC = () => {
                       <td className="text-right">
                         {r.status === 'pending' && (
                           <div className="flex justify-end gap-1">
-                            {canDecideApprovals && (
-                              <>
-                                <button
-                                  className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-2xs font-semibold text-white"
-                                  onClick={() => void decide(r, 'approve')}
-                                >
-                                  <CheckCircle2 size={12} /> Approve
-                                </button>
-                                <button
-                                  className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-1 text-2xs font-semibold text-white"
-                                  onClick={() => void decide(r, 'reject')}
-                                >
-                                  <XCircle size={12} /> Reject
-                                </button>
-                              </>
+                            {isOwnApprovalRequest(r) ? (
+                              <span className="text-2xs text-slate-500 dark:text-slate-400">
+                                Requested by you — awaiting another approver
+                              </span>
+                            ) : (
+                              canDecideApprovals && (
+                                <>
+                                  <button
+                                    className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-2xs font-semibold text-white"
+                                    onClick={() => void decide(r, 'approve')}
+                                  >
+                                    <CheckCircle2 size={12} /> Approve
+                                  </button>
+                                  <button
+                                    className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-1 text-2xs font-semibold text-white"
+                                    onClick={() => void decide(r, 'reject')}
+                                  >
+                                    <XCircle size={12} /> Reject
+                                  </button>
+                                </>
+                              )
                             )}
-                            {canReadApprovals && (
+                            {isOwnApprovalRequest(r) && (
                               <button
                                 className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-2xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
                                 onClick={() => void cancelApproval(r)}

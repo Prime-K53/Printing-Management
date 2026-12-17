@@ -147,15 +147,12 @@ export const NewContractModal: React.FC<{
     printedPagesPerLearner: 18,
     ...over,
   });
-  const [schoolZone, setSchoolZone] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
   const [expectedCandidates, setExpectedCandidates] = useState<number>(0);
   const [sittings, setSittings] = useState('Once Off');
   const [pricingModel, setPricingModel] = useState<'' | 'per_candidate'>('');
   const [chargePerCandidate, setChargePerCandidate] = useState<number>(0);
   const [taxHandling, setTaxHandling] = useState('');
   const [discount, setDiscount] = useState('');
-  const [urgentFee, setUrgentFee] = useState('');
   const [pricingNotes, setPricingNotes] = useState('');
   const [assessmentRows, setAssessmentRows] = useState<DraftContractAssessmentRow[]>([
     newAssessmentRow({
@@ -173,16 +170,9 @@ export const NewContractModal: React.FC<{
       printedPagesPerLearner: 26,
     }),
   ]);
-  const [paperSize, setPaperSize] = useState('');
-  const [paperType, setPaperType] = useState('');
-  const [paperWeight, setPaperWeight] = useState('');
-  const [colour, setColour] = useState('');
   const [sides, setSides] = useState('');
-  const [orientation, setOrientation] = useState('');
   const [pagesPerCopy, setPagesPerCopy] = useState<number>(0);
   const [copies, setCopies] = useState<number>(0);
-  const [finishing, setFinishing] = useState('');
-  const [packaging, setPackaging] = useState('');
   const [specNotes, setSpecNotes] = useState('');
   const [deliveryMethod, setDeliveryMethod] = useState('');
   const [deliveryTimeline, setDeliveryTimeline] = useState('');
@@ -233,27 +223,17 @@ export const NewContractModal: React.FC<{
     setContractSubmitError(null);
     setDepositBankAccountId('');
     setContractNotes('');
-    setSchoolZone('');
-    setCustomerPhone('');
     setExpectedCandidates(0);
     setSittings('Once Off');
     setPricingModel('');
     setChargePerCandidate(0);
     setTaxHandling('');
     setDiscount('');
-    setUrgentFee('');
     setPricingNotes('');
     setAssessmentRows(defaultAssessmentRows());
-    setPaperSize('');
-    setPaperType('');
-    setPaperWeight('');
-    setColour('');
     setSides('');
-    setOrientation('');
     setPagesPerCopy(0);
     setCopies(0);
-    setFinishing('');
-    setPackaging('');
     setSpecNotes('');
     setDeliveryMethod('');
     setDeliveryTimeline('');
@@ -267,27 +247,17 @@ export const NewContractModal: React.FC<{
     title.trim() !== '2026 School Term Examination Printing Retainer' ||
     academicYear.trim() !== '2026' ||
     contractNotes.trim() !== '' ||
-    schoolZone.trim() !== '' ||
-    customerPhone.trim() !== '' ||
     expectedCandidates > 0 ||
     pricingModel !== '' ||
     chargePerCandidate > 0 ||
     taxHandling !== '' ||
     discount.trim() !== '' ||
-    urgentFee.trim() !== '' ||
     pricingNotes.trim() !== '' ||
     JSON.stringify(assessmentRows.map(({ id: _id, ...r }) => r)) !==
       JSON.stringify(defaultAssessmentRows().map(({ id: _id, ...r }) => r)) ||
-    paperSize !== '' ||
-    paperType !== '' ||
-    paperWeight !== '' ||
-    colour !== '' ||
     sides !== '' ||
-    orientation !== '' ||
     pagesPerCopy > 0 ||
     copies > 0 ||
-    finishing !== '' ||
-    packaging !== '' ||
     specNotes.trim() !== '' ||
     deliveryMethod !== '' ||
     deliveryTimeline !== '' ||
@@ -445,26 +415,16 @@ export const NewContractModal: React.FC<{
     // Persist the extended sections that have no dedicated columns as a
     // structured, readable block appended to the contract notes.
     const detailLines = [
-      schoolZone && `School zone: ${schoolZone}`,
-      customerPhone && `Customer phone: ${customerPhone}`,
       learnersPerAssessment > 0 && `Expected candidates: ${learnersPerAssessment}`,
       `Sittings: ${sittings}`,
       pricingModel === 'per_candidate' &&
         `Pricing: ${formatCurrency(chargePerCandidate, currency)} per candidate`,
       taxHandling && `Tax handling: ${taxHandling}`,
       discount && `Discount: ${discount}`,
-      urgentFee && `Urgent fee: ${urgentFee}`,
       pricingNotes && `Pricing notes: ${pricingNotes}`,
-      (paperSize || paperType || paperWeight) &&
-        `Paper: ${[paperSize, paperType, paperWeight && `${paperWeight}gsm`]
-          .filter(Boolean)
-          .join(' · ')}`,
-      (colour || sides || orientation) &&
-        `Print: ${[colour, sides, orientation].filter(Boolean).join(' · ')}`,
+      sides && `Print: ${sides}`,
       pagesPerCopy > 0 && `Pages per copy: ${pagesPerCopy}`,
       copies > 0 && `Copies: ${copies}`,
-      finishing && `Finishing: ${finishing}`,
-      packaging && `Packaging: ${packaging}`,
       specNotes && `Specification notes: ${specNotes}`,
       deliveryMethod && `Delivery method: ${deliveryMethod}`,
       deliveryTimeline && `Delivery timeline: ${deliveryTimeline}`,
@@ -489,27 +449,17 @@ export const NewContractModal: React.FC<{
         depositBankAccountId,
         assessments,
         notes: composedNotes || contractNotes,
-        schoolZone,
-        customerPhone,
         expectedCandidates: learnersPerAssessment,
         sittings,
         pricingModel,
         chargePerCandidate,
         taxHandling,
         discount,
-        urgentFee,
         pricingNotes,
         printSpec: {
-          paperSize,
-          paperType,
-          paperWeight,
-          colour,
           sides,
-          orientation,
           pagesPerCopy,
           copies,
-          finishing,
-          packaging,
           notes: specNotes,
         },
         delivery: {
@@ -645,14 +595,6 @@ export const NewContractModal: React.FC<{
                     compact
                   />
                   <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">School zone</label>
-                    <input type="text" value={schoolZone} onChange={e => setSchoolZone(e.target.value)} placeholder="e.g. Mankhamba ZONE" className="app-input" />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Customer phone</label>
-                    <input type="text" value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} placeholder="e.g. 265899233626" className="app-input" />
-                  </div>
-                  <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Academic year</label>
                     <input type="text" value={academicYear} onChange={e => setAcademicYear(e.target.value)} placeholder="e.g. 2026/27 (blank = from period)" className="app-input app-input-mono" />
                   </div>
@@ -698,10 +640,6 @@ export const NewContractModal: React.FC<{
                   <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Discount</label>
                     <input type="text" value={discount} onChange={e => setDiscount(e.target.value)} placeholder="e.g. 5% for 500+ candidates" className="app-input" />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Urgent fee</label>
-                    <input type="text" value={urgentFee} onChange={e => setUrgentFee(e.target.value)} placeholder="e.g. 10% express surcharge" className="app-input" />
                   </div>
                 </div>
                 <div className="space-y-1">
@@ -976,7 +914,7 @@ export const NewContractModal: React.FC<{
                         <Plus className="h-3.5 w-3.5" /> Add assessment
                       </button>
                       <div className="font-mono text-2xs text-ink-3">
-                        Entitlement {assessmentRows.length}/5 · {paperSize || 'A4'} · {sides || 'Duplex'} · Total{' '}
+                        Entitlement {assessmentRows.length}/5 · {sides || 'Duplex'} · Total{' '}
                         <span className="font-bold text-success">
                           {formatCurrency(effectiveContractTotal, currency)}
                         </span>
@@ -1026,39 +964,10 @@ export const NewContractModal: React.FC<{
                 <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Printing Specification</h3>
                 <div className="grid grid-cols-1 min-[600px]:grid-cols-3 gap-4">
                   <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Paper size</label>
-                    <select value={paperSize} onChange={e => setPaperSize(e.target.value)} className="app-input">
-                      <option value="">Select…</option>
-                      {['A4', 'A3', 'A5', 'Legal', 'Letter'].map(s => <option key={s}>{s}</option>)}
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Paper type</label>
-                    <input type="text" value={paperType} onChange={e => setPaperType(e.target.value)} placeholder="e.g. Bond, Art, Manilla" className="app-input" />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Paper weight (gsm)</label>
-                    <input type="text" value={paperWeight} onChange={e => setPaperWeight(e.target.value)} placeholder="e.g. 80" className="app-input app-input-mono min-w-0" />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Colour</label>
-                    <select value={colour} onChange={e => setColour(e.target.value)} className="app-input">
-                      <option value="">Select…</option>
-                      {['Black & White', 'Full Colour', 'Two Colour'].map(s => <option key={s}>{s}</option>)}
-                    </select>
-                  </div>
-                  <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Sides</label>
                     <select value={sides} onChange={e => setSides(e.target.value)} className="app-input">
                       <option value="">Select…</option>
                       {['Single-Sided', 'Duplex'].map(s => <option key={s}>{s}</option>)}
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Orientation</label>
-                    <select value={orientation} onChange={e => setOrientation(e.target.value)} className="app-input">
-                      <option value="">Select…</option>
-                      {['Portrait', 'Landscape'].map(s => <option key={s}>{s}</option>)}
                     </select>
                   </div>
                   <div className="space-y-1">
@@ -1068,14 +977,6 @@ export const NewContractModal: React.FC<{
                   <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Copies</label>
                     <input type="number" min="0" value={copies} onChange={e => setCopies(parseInt(e.target.value) || 0)} placeholder="e.g. 500" className="app-input app-input-mono min-w-0" />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Finishing</label>
-                    <input type="text" value={finishing} onChange={e => setFinishing(e.target.value)} placeholder="e.g. Stapling, Binding, Lamination" className="app-input" />
-                  </div>
-                  <div className="space-y-1 min-[600px]:col-span-2">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Packaging (print)</label>
-                    <input type="text" value={packaging} onChange={e => setPackaging(e.target.value)} placeholder="e.g. Boxed per class" className="app-input" />
                   </div>
                 </div>
                 <div className="space-y-1">
@@ -1142,22 +1043,10 @@ export const NewContractModal: React.FC<{
                       {customerById.get(String(schoolCustomerId))?.companyName || '—'}
                     </span>
                   </div>
-                  {schoolZone && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-ink-3">Zone</span>
-                      <span className="truncate text-2xs text-ink-2">{schoolZone}</span>
-                    </div>
-                  )}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-ink-3">Period</span>
                     <span className="font-mono text-2xs text-ink-2">
                       {startDate} → {endDate}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-ink-3">Format</span>
-                    <span className="font-mono text-2xs text-ink-2">
-                      {paperSize || 'A4'} · {sides || 'Duplex'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
