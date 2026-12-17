@@ -141,6 +141,41 @@ function mapRequest(row: Record<string, unknown>): ApprovalRequestRow {
 }
 
 /**
+ * Payload fingerprint for maker-checker binding: volatile transport keys
+ * (approvalRequestId / idempotencyKey) are excluded so a legitimate retry of
+ * the approved document hashes identically, while any business-field edit
+ * (lines, discount, amounts) changes the hash.
+ */
+function cleanApprovalPayload(p: unknown): unknown {
+  if (p && typeof p === 'object' && !Array.isArray(p)) {
+    const { approvalRequestId: _a, idempotencyKey: _k, ...rest } = p as Record<string, unknown>;
+    return rest;
+  }
+  return p;
+}
+
+function hashApprovalPayload(input: {
+  actionType: string;
+  entityType: string;
+  amount: bigint;
+  businessDate: string;
+  payload: unknown;
+}): string {
+  return crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        actionType: input.actionType,
+        entityType: input.entityType,
+        amount: formatDecimal4(input.amount),
+        businessDate: input.businessDate,
+        payload: cleanApprovalPayload(input.payload),
+      })
+    )
+    .digest('hex');
+}
+
+/**
  * Exact amount used for maker-checker threshold evaluation.
  * Multiplies 6-decimal quantities by 4-decimal rates without floating point.
  */
@@ -333,6 +368,30 @@ export async function evaluateApprovalGate(
         'APPROVAL_NOT_APPROVED'
       );
     }
+    // The retry must present the payload that was approved. Without this check
+    // a maker could get a discounted total approved, then post the same
+    // approval against an edited payload (e.g. discount removed) — the
+    // approved amount and the posted document would silently diverge.
+    if (input.payload !== undefined && input.payload !== null && request.payload_hash) {
+      const retryBusinessDate =
+        input.businessDate && /^\d{4}-\d{2}-\d{2}$/.test(input.businessDate)
+          ? input.businessDate
+          : request.business_date;
+      const retryHash = hashApprovalPayload({
+        actionType: input.actionType,
+        entityType: input.entityType,
+        amount: input.amount,
+        businessDate: retryBusinessDate,
+        payload: input.payload,
+      });
+      if (retryHash !== request.payload_hash) {
+        throw new AccountingError(
+          409,
+          `Approval request #${request.id} was approved for a different payload or amount. Resubmit the approved document exactly as requested, or cancel the approval and raise a new request.`,
+          'APPROVAL_PAYLOAD_MISMATCH'
+        );
+      }
+    }
     return { requiresApproval: false, request };
   }
 
@@ -356,18 +415,13 @@ export async function evaluateApprovalGate(
   const businessDate = input.businessDate && /^\d{4}-\d{2}-\d{2}$/.test(input.businessDate)
     ? input.businessDate
     : todayIsoDate();
-  const payloadHash = crypto
-    .createHash('sha256')
-    .update(
-      JSON.stringify({
-        actionType: input.actionType,
-        entityType: input.entityType,
-        amount: formatDecimal4(input.amount),
-        businessDate,
-        payload: input.payload ?? null,
-      })
-    )
-    .digest('hex');
+  const payloadHash = hashApprovalPayload({
+    actionType: input.actionType,
+    entityType: input.entityType,
+    amount: input.amount,
+    businessDate,
+    payload: input.payload ?? null,
+  });
 
   const providedKey = input.idempotencyKey?.trim();
   const idempotencyKey = (providedKey || `auto-${payloadHash.slice(0, 56)}`).slice(0, 128);

@@ -464,6 +464,63 @@ async function main() {
       return `Historical reporting open balance USD ${reportingOpen} (Jan rates), mixed=true`;
     });
 
+    await runTest('Approval discount binding', 'Approved invoice retry must keep discount; edited retry is rejected', async () => {
+      const accountant = new CookieHttpClient(`http://127.0.0.1:${addr.port}`);
+      const acctLogin = await accountant.request('POST', '/api/auth/login', { body: { identifier: 'accountant', password: 'PrintingAdmin#2026' } });
+      assert.equal(acctLogin.status, 200, acctLogin.text);
+
+      const policy = await admin.request('PUT', '/api/approvals/policies', {
+        body: { actionType: 'invoice', thresholdAmount: 100, isEnabled: true },
+      });
+      assert.equal(policy.status, 200, policy.text);
+
+      const discountedBody = {
+        customerId,
+        invoiceDate: today,
+        taxRate: 0,
+        discountType: 'amount',
+        discountValue: '12',
+        lines: [
+          { description: 'Approval discount lines A', quantity: 10, rate: 32, taxable: true },
+          { description: 'Approval discount lines B', quantity: 1, rate: 14, taxable: true },
+        ],
+        idempotencyKey: `gap-approval-disc-${stamp}`,
+      };
+      const first = await admin.request('POST', '/api/invoices', { body: discountedBody });
+      assert.equal(first.status, 202, `Expected approval-required 202, got ${first.status}: ${first.text}`);
+      assert.equal(first.json.approvalRequired, true);
+      const approvalId = Number(first.json.approvalRequest.id);
+      assert.ok(approvalId > 0, 'Expected approval request id');
+
+      const approve = await accountant.request('POST', `/api/approvals/${approvalId}/approve`, { body: { note: 'approved for gap test' } });
+      assert.equal(approve.status, 200, approve.text);
+
+      // Retry exactly as approved (same payload + approvalRequestId): discount survives.
+      const retry = await admin.request('POST', '/api/invoices', { body: { ...discountedBody, approvalRequestId: approvalId } });
+      assert.equal(retry.status, 201, retry.text);
+      assert.equal(Number(retry.json.invoice.total), 322, `Expected discounted total 322, got ${retry.json.invoice.total}`);
+      assert.equal(Number(retry.json.invoice.discountAmount), 12);
+
+      // Negative: approve a second discounted invoice, then retry WITHOUT the
+      // discount — the gate must reject the edited payload instead of posting 334.
+      const secondBody = { ...discountedBody, idempotencyKey: `gap-approval-disc2-${stamp}` };
+      const first2 = await admin.request('POST', '/api/invoices', { body: secondBody });
+      assert.equal(first2.status, 202, first2.text);
+      const approvalId2 = Number(first2.json.approvalRequest.id);
+      const approve2 = await accountant.request('POST', `/api/approvals/${approvalId2}/approve`, { body: { note: 'approved for gap test 2' } });
+      assert.equal(approve2.status, 200, approve2.text);
+      const { discountType: _dt, discountValue: _dv, ...strippedBody } = secondBody as any;
+      const tampered = await admin.request('POST', '/api/invoices', { body: { ...strippedBody, approvalRequestId: approvalId2 } });
+      assert.equal(tampered.status, 409, `Expected payload-mismatch 409, got ${tampered.status}: ${tampered.text}`);
+      assert.equal(tampered.json.code, 'APPROVAL_PAYLOAD_MISMATCH');
+
+      const disable = await admin.request('PUT', '/api/approvals/policies', {
+        body: { actionType: 'invoice', thresholdAmount: 100, isEnabled: false },
+      });
+      assert.equal(disable.status, 200, disable.text);
+      return 'Approved discount preserved on retry; edited retry rejected with APPROVAL_PAYLOAD_MISMATCH';
+    });
+
     await runTest('Commercial health', 'GET /commercial-health returns named operational checks', async () => {
       const res = await admin.request('GET', '/api/commercial-health');
       assert.equal(res.status, 200, res.text);

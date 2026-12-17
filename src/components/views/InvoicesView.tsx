@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { downloadSafeCsv } from '../../utils/csv';
 import { excelApi } from '../../services/excelApi';
@@ -1310,6 +1310,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   const [docCurrency, setDocCurrency] = useState(baseCurrency);
   const [docExchangeRate, setDocExchangeRate] = useState('1');
   const [docDefaultsNotice, setDocDefaultsNotice] = useState<string | null>(null);
+  const [docDiscountMode, setDocDiscountMode] = useState<'K' | '%'>('K');
+  const [docDiscountValue, setDocDiscountValue] = useState('');
+  const [docOtherCharges, setDocOtherCharges] = useState('');
+  const [docPendingApprovalId, setDocPendingApprovalId] = useState<number | null>(null);
+  const [docApprovalNotice, setDocApprovalNotice] = useState<string | null>(null);
+  const docIdemRef = useRef<string>('');
   const [docDepositAcctId, setDocDepositAcctId] = useState<number>(0);
   const [docNotes, setDocNotes] = useState('');
   const [docLines, setDocLines] = useState<
@@ -1774,6 +1780,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     setDocLines([{ itemId: '', description: '', quantity: '1', rate: '0', unitCost: '0', taxable: true }]);
     setDocNotes('');
     setDocDefaultsNotice(null);
+    setDocDiscountValue('');
+    setDocDiscountMode('K');
+    setDocOtherCharges('');
+    setDocPendingApprovalId(null);
+    setDocApprovalNotice(null);
+    docIdemRef.current = newIdemKey();
     // Tax rate / currency / FX are populated from server defaults for the
     // selected customer by the effect above (not reset to base here).
     setIsDocModalOpen(true);
@@ -1824,17 +1836,31 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
           isSalesReceipt: docMode === 'sales_receipt',
           depositToAccountId: docMode === 'sales_receipt' ? docDepositAcctId : undefined,
           taxRate: docTaxRate.trim() === '' ? '0' : docTaxRate,
+          ...(Number(docDiscountValue) > 0
+            ? {
+                discountType: docDiscountMode === '%' ? 'percent' : 'amount',
+                discountValue: String(Math.max(0, Number(docDiscountValue) || 0)),
+              }
+            : {}),
+          ...(Number(docOtherCharges) > 0 ? { otherCharges: String(Math.max(0, Number(docOtherCharges) || 0)) } : {}),
           currencyCode: docCurrency,
           exchangeRate: docCurrency === baseCurrency ? 1 : Number(docExchangeRate || 1),
           notes: docNotes || undefined,
           lines: payloadLines,
-          idempotencyKey: newIdemKey(),
+          idempotencyKey: docIdemRef.current || newIdemKey(),
+          ...(docPendingApprovalId ? { approvalRequestId: docPendingApprovalId } : {}),
         });
         if ((inv as any).approvalRequired) {
+          const reqId = Number((inv as any).approvalRequest?.id);
+          if (Number.isInteger(reqId) && reqId > 0) setDocPendingApprovalId(reqId);
+          setDocApprovalNotice(
+            `Approval requested${Number.isInteger(reqId) && reqId > 0 ? ` (#${reqId})` : ''} — once approved, click Create again to post exactly this document (lines, discount and charges are kept).`
+          );
           triggerShortcutNotice((inv as any).message || 'Invoice requires approval before posting.');
-          setActiveTab('invoices');
           return;
         }
+        setDocPendingApprovalId(null);
+        setDocApprovalNotice(null);
         triggerShortcutNotice(
           `${docMode === 'sales_receipt' ? 'Sales Receipt' : 'Invoice'} ${inv.invoiceNumber} posted to General Ledger`
         );
@@ -4134,6 +4160,46 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 {docDefaultsNotice && <p className="mt-1 text-2xs text-amber-600 dark:text-amber-400">{docDefaultsNotice}</p>}
               </FormField>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <FormField label="Discount">
+                <div className="flex items-center gap-2">
+                  <div className="seg" role="group" aria-label="Discount type">
+                    {(['K', '%'] as const).map(m => (
+                      <button
+                        key={m}
+                        type="button"
+                        aria-pressed={docDiscountMode === m}
+                        onClick={() => setDocDiscountMode(m)}
+                        className={docDiscountMode === m ? 'on' : ''}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={docDiscountMode === '%' ? 100 : undefined}
+                    step="any"
+                    value={docDiscountValue}
+                    onChange={e => setDocDiscountValue(e.target.value)}
+                    placeholder={docDiscountMode === '%' ? '0%' : '0.00'}
+                    aria-label="Discount value"
+                    className="app-input app-input-mono"
+                  />
+                </div>
+              </FormField>
+              <FormField label="Other Charges">
+                <input type="number" min={0} step="any" value={docOtherCharges} onChange={e => setDocOtherCharges(e.target.value)} placeholder="0.00" className="app-input app-input-mono" />
+              </FormField>
+            </div>
+
+            {docApprovalNotice && (
+              <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-caption text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
+                {docApprovalNotice}
+              </div>
+            )}
 
             {docMode !== 'estimate' && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

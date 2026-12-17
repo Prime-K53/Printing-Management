@@ -204,6 +204,11 @@ export const NewInvoiceModal: React.FC<{
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Maker-checker: when the server demands approval it creates no document;
+  // we keep the form (lines, discount, charges) and the approval id so the
+  // retry posts exactly what was approved instead of a fresh manual re-entry.
+  const [pendingApprovalId, setPendingApprovalId] = useState<number | null>(null);
+  const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
 
   const [customerId, setCustomerId] = useState<string>('');
   const {
@@ -346,6 +351,8 @@ export const NewInvoiceModal: React.FC<{
     setAiError(null);
     setAiApplyConfirm(false);
     setQuickPrintOpen(false);
+    setPendingApprovalId(null);
+    setApprovalNotice(null);
     idemKeyRef.current = newIdempotencyKey();
     setLoading(true);
     // Show the real next document number (read-only preview; does not consume it).
@@ -849,6 +856,8 @@ export const NewInvoiceModal: React.FC<{
           dateLabel: date,
         },
       });
+      setPendingApprovalId(null);
+      setApprovalNotice(null);
       idemKeyRef.current = newIdempotencyKey();
       setIsNewInvoiceOpen(false);
     } catch (e: any) {
@@ -936,6 +945,7 @@ export const NewInvoiceModal: React.FC<{
         notes: withBranchNote(notes, selectedBranch),
         lines: payloadLines,
         idempotencyKey: idemKeyRef.current,
+        ...(pendingApprovalId ? { approvalRequestId: pendingApprovalId } : {}),
       };
       if (!isSalesReceipt && invoiceNumber.trim()) payload.invoiceNumber = invoiceNumber.trim();
       if (isSalesReceipt) payload.depositToAccountId = Number(bankAccountId);
@@ -943,9 +953,14 @@ export const NewInvoiceModal: React.FC<{
 
       const inv = await commercialApi.createInvoice(payload);
       if ((inv as any).approvalRequired) {
+        const reqId = Number((inv as any).approvalRequest?.id);
+        if (Number.isInteger(reqId) && reqId > 0) setPendingApprovalId(reqId);
+        setApprovalNotice(
+          `Approval requested${Number.isInteger(reqId) && reqId > 0 ? ` (#${reqId})` : ''} — this document needs maker-checker approval before posting. Once approved, click Save & Finalise again: your lines, discount and charges are kept exactly as approved.`
+        );
         triggerShortcutNotice?.((inv as any).message || 'This invoice requires approval before it is posted.');
-        idemKeyRef.current = newIdempotencyKey();
-        setIsNewInvoiceOpen(false);
+        // Keep the modal open with the form intact and the same idempotency
+        // key: the retry must post the approved payload, not a re-entry.
         return;
       }
 
@@ -1000,6 +1015,8 @@ export const NewInvoiceModal: React.FC<{
           dateLabel: date,
         },
       });
+      setPendingApprovalId(null);
+      setApprovalNotice(null);
       idemKeyRef.current = newIdempotencyKey();
       setIsNewInvoiceOpen(false);
     } catch (err: any) {
@@ -1801,6 +1818,12 @@ export const NewInvoiceModal: React.FC<{
           </div>
         </section>
       </div>
+
+      {approvalNotice && (
+        <div role="status" className="border-t border-amber-200 bg-amber-50 px-5 py-2 text-caption text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
+          {approvalNotice}
+        </div>
+      )}
 
       {error && (
         <div role="alert" aria-live="assertive" className="border-t border-rose-200 bg-rose-50 px-5 py-2 text-caption text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">
