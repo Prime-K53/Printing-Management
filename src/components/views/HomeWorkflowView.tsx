@@ -178,7 +178,7 @@ const FlowTile: React.FC<{
 const QUICK_KEYS: Array<{ label: string; key: string }> = [
   { label: 'New invoice', key: 'Alt+N' },
   { label: 'Enter bill', key: 'Alt+B' },
-  { label: 'Write check', key: 'Alt+W' },
+  { label: 'Create quote', key: 'Alt+Q' },
   { label: 'Payroll', key: 'Alt+P' },
   { label: 'Reports', key: 'Alt+R' },
   { label: 'Command palette', key: 'Ctrl+K' },
@@ -192,6 +192,7 @@ export const HomeWorkflowView: React.FC = () => {
   const {
     setCurrentView,
     setIsNewInvoiceOpen,
+    setNewInvoiceMode,
     setIsReceivePaymentOpen,
     setIsEnterBillOpen,
     setIsPayBillsOpen,
@@ -271,6 +272,10 @@ export const HomeWorkflowView: React.FC = () => {
         setIsPosModalOpen(true);
         return;
       case 'activities.invoice':
+        setIsNewInvoiceOpen(true);
+        return;
+      case 'activities.quote':
+        setNewInvoiceMode('quote');
         setIsNewInvoiceOpen(true);
         return;
       case 'activities.receive-payment':
@@ -656,7 +661,6 @@ export const HomeWorkflowView: React.FC = () => {
             label="Write Checks"
             meta="Manual disbursement"
             tone="brand"
-            shortcut="Alt+W"
             onClick={() => setIsWriteCheckOpen(true)}
           />
         </FlowCanvas>

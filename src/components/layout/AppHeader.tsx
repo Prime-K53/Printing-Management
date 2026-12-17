@@ -55,6 +55,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     setCurrentView,
     companyProfile,
     setIsNewInvoiceOpen,
+    setNewInvoiceMode,
     setIsEnterBillOpen,
     setIsPayBillsOpen,
     setIsWriteCheckOpen,
@@ -184,6 +185,10 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
         setCurrentView('payroll');
         return;
       case 'activities.invoice':
+        setIsNewInvoiceOpen(true);
+        return;
+      case 'activities.quote':
+        setNewInvoiceMode('quote');
         setIsNewInvoiceOpen(true);
         return;
       case 'activities.receive-payment':

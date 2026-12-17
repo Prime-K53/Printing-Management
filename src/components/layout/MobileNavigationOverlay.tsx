@@ -58,6 +58,7 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
     updateCompanyProfile,
     setIsCommandPaletteOpen,
     setIsNewInvoiceOpen,
+    setNewInvoiceMode,
     setIsReceivePaymentOpen,
     setIsEnterBillOpen,
     setIsWriteCheckOpen,
@@ -172,6 +173,10 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
         setIsPosModalOpen(true);
         return;
       case 'activities.invoice':
+        setIsNewInvoiceOpen(true);
+        return;
+      case 'activities.quote':
+        setNewInvoiceMode('quote');
         setIsNewInvoiceOpen(true);
         return;
       case 'activities.receive-payment':

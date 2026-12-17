@@ -12,7 +12,7 @@ const DASHBOARD_QUICK_ACTION_IDS = [
   'invoice',
   'receive-payment',
   'enter-bill',
-  'write-check',
+  'create-quote',
   'pos',
   'reconcile',
 ];

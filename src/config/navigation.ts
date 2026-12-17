@@ -18,6 +18,7 @@ import {
   Receipt,
   RefreshCw,
   Scale,
+  ScrollText,
   Server,
   Settings,
   Shield,
@@ -62,6 +63,7 @@ export type HeaderActionId =
   | 'activities.enter-bill'
   | 'activities.pay-bills'
   | 'activities.write-check'
+  | 'activities.quote'
   | 'activities.statements'
   | 'activities.payroll'
   | 'activities.pos'
@@ -245,7 +247,6 @@ export const HEADER_MENUS: HeaderMenuDefinition[] = [
         id: 'activities-write-check',
         label: 'Write Checks',
         icon: CreditCard,
-        shortcut: 'Alt+W',
         action: 'activities.write-check',
       },
       {
@@ -445,13 +446,13 @@ export const QUICK_ACTIONS: QuickActionDefinition[] = [
     shortcut: 'Alt+B',
   },
   {
-    id: 'write-check',
-    label: 'Write Check',
-    shortLabel: 'Write Check',
-    icon: CreditCard,
-    action: 'activities.write-check',
+    id: 'create-quote',
+    label: 'Create Quote',
+    shortLabel: 'Quote',
+    icon: ScrollText,
+    action: 'activities.quote',
     tone: 'default',
-    shortcut: 'Alt+W',
+    shortcut: 'Alt+Q',
   },
   {
     id: 'payroll',
@@ -502,7 +503,7 @@ export interface HelpShortcut {
 export const HELP_SHORTCUTS: HelpShortcut[] = [
   { label: 'New Invoice', shortcut: 'Alt+N' },
   { label: 'Enter Bill', shortcut: 'Alt+B' },
-  { label: 'Write Check', shortcut: 'Alt+W' },
+  { label: 'Create Quote', shortcut: 'Alt+Q' },
   { label: 'Payroll Center', shortcut: 'Alt+P' },
   { label: 'Global Search', shortcut: 'Ctrl+K' },
   { label: 'Toggle Theme', shortcut: 'Alt+D' },

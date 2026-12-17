@@ -104,7 +104,7 @@ export const CommandPalette: React.FC = () => {
     {
       id: 'act-check',
       title: 'Write Check',
-      subtitle: 'Shortcut: Alt+W',
+      subtitle: 'Manual disbursement check',
       icon: CreditCard,
       handler: () => {
         setIsWriteCheckOpen(true);

@@ -2010,10 +2010,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         e.preventDefault();
         setIsEnterBillOpen(true);
         triggerShortcutNoticeRef.current('Enter Vendor Bill dialog opened (Alt+B)', 'info');
-      } else if (e.altKey && (e.key === 'w' || e.key === 'W')) {
+      } else if (e.altKey && (e.key === 'q' || e.key === 'Q')) {
         e.preventDefault();
-        setIsWriteCheckOpen(true);
-        triggerShortcutNoticeRef.current('Write Check dialog opened (Alt+W)', 'info');
+        setNewInvoiceMode('quote');
+        setIsNewInvoiceOpen(true);
+        triggerShortcutNoticeRef.current('New Quote dialog opened (Alt+Q)', 'info');
       } else if (e.altKey && (e.key === 'p' || e.key === 'P')) {
         e.preventDefault();
         setCurrentView('payroll');
