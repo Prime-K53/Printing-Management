@@ -1523,7 +1523,7 @@ export const BankingRegisterView: React.FC = () => {
                   downloadSafeCsv(
                     `statement-${selectedBankAcct.accountCode || selectedBankAcct.glAccountId}-${stmtStartDate}-to-${stmtEndDate}.csv`,
                     ['Date', 'Reference', 'Payee / Description', 'Offset Account', 'Inflow', 'Outflow', 'Running Balance', 'Cleared'],
-                    statement.entries.map(e => [
+                    (statement.entries ?? []).map(e => [
                       e.date,
                       e.refNumber || e.type,
                       e.payee,
@@ -1587,13 +1587,13 @@ export const BankingRegisterView: React.FC = () => {
               </div>
 
               {isCompactCardLayout ? (
-                statement.entries.length === 0 ? (
+                (statement.entries ?? []).length === 0 ? (
                   <div className="px-4 py-8 text-center font-sans text-xs text-slate-400">
                     No posted transactions between {stmtStartDate} and {stmtEndDate}.
                   </div>
                 ) : (
                   <div className="compact-txn-list">
-                    {statement.entries.map(entry => {
+                    {(statement.entries ?? []).map(entry => {
                       const statusTone: CompactStatusTone = entry.reconciliationId
                         ? 'paid'
                         : entry.cleared
@@ -1643,14 +1643,14 @@ export const BankingRegisterView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="font-mono">
-                    {statement.entries.length === 0 ? (
+                    {(statement.entries ?? []).length === 0 ? (
                       <tr>
                         <td colSpan={8} className="px-4 py-8 text-center font-sans text-slate-400">
                           No posted transactions between {stmtStartDate} and {stmtEndDate}.
                         </td>
                       </tr>
                     ) : (
-                      statement.entries.map(entry => (
+                      (statement.entries ?? []).map(entry => (
                         <tr key={entry.id}>
                           <td className="whitespace-nowrap">{entry.date}</td>
                           <td className="whitespace-nowrap text-slate-500">{entry.refNumber || entry.type}</td>

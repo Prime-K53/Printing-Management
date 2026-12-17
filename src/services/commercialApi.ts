@@ -1305,10 +1305,44 @@ export const commercialApi = {
     glAccountId: number,
     params: { startDate?: string; endDate?: string } = {}
   ): Promise<ApiAccountStatement> {
-    const d = await requestJson<{ statement: ApiAccountStatement }>(
+    const d = await requestJson<{ statement: any }>(
       `/api/banking/accounts/${glAccountId}/statement${buildQuery(params)}`
     );
-    return d.statement;
+    // Backend contract: { account, period, summary, transactions }.
+    // Adapt to the flat view shape { ..., summary fields, entries } so the
+    // BankingRegisterView never reads entries off the wrong key.
+    const raw = d.statement ?? {};
+    const summary = raw.summary ?? {};
+    const rawEntries: any[] = Array.isArray(raw.transactions) ? raw.transactions : Array.isArray(raw.entries) ? raw.entries : [];
+    return {
+      account: raw.account,
+      startDate: raw.period?.startDate ?? raw.startDate ?? null,
+      endDate: raw.period?.endDate ?? raw.endDate ?? null,
+      openingBalance: Number(summary.openingBalance ?? raw.openingBalance ?? 0),
+      totalInflows: Number(summary.totalInflows ?? raw.totalInflows ?? 0),
+      totalOutflows: Number(summary.totalOutflows ?? raw.totalOutflows ?? 0),
+      netChange: Number(summary.netChange ?? raw.netChange ?? 0),
+      closingBalance: Number(summary.closingBalance ?? raw.closingBalance ?? 0),
+      glBalance: Number(summary.glClosingBalance ?? summary.glBalance ?? raw.glBalance ?? 0),
+      isReconciledToGl: Boolean(summary.isReconciledToGl ?? raw.isReconciledToGl ?? true),
+      entries: rawEntries.map((e: any) => ({
+        id: Number(e.id),
+        date: e.date || '',
+        payee: e.payee || '',
+        type: e.type || '',
+        refNumber: e.refNumber || '',
+        memo: e.memo || '',
+        category: e.category || '',
+        offsetAccountName: e.offsetAccountName || '',
+        inflow: Number(e.inflow ?? 0),
+        outflow: Number(e.outflow ?? 0),
+        netAmount: Number(e.netAmount ?? e.amount ?? (Number(e.inflow ?? 0) - Number(e.outflow ?? 0))),
+        runningBalance: Number(e.runningBalance ?? 0),
+        cleared: Boolean(e.cleared),
+        reconciliationId: e.reconciliationId != null ? Number(e.reconciliationId) : null,
+        journalTxnId: e.journalTxnId != null ? Number(e.journalTxnId) : null,
+      })),
+    };
   },
   async listBankTransactions(params: { accountId?: number; status?: string } = {}): Promise<ApiBankTransaction[]> {
     const d = await requestJson<{ transactions: ApiBankTransaction[] }>(`/api/banking/transactions${buildQuery(params)}`);
