@@ -325,12 +325,13 @@ const ModalLoadingFallback: React.FC<{ label: string; onDismiss: () => void }> =
 
 class ViewErrorBoundary extends React.Component<
   { viewKey: string; onHome: () => void; children: React.ReactNode },
-  { error: Error | null; prevViewKey: string; retryCount: number }
+  { error: Error | null; prevViewKey: string; retryCount: number; stack: string | null }
 > {
   state = {
     error: null as Error | null,
     prevViewKey: this.props.viewKey,
     retryCount: 0,
+    stack: null as string | null,
   };
 
   static getDerivedStateFromError(error: Error) {
@@ -339,16 +340,17 @@ class ViewErrorBoundary extends React.Component<
 
   static getDerivedStateFromProps(
     props: { viewKey: string },
-    state: { error: Error | null; prevViewKey: string }
+    state: { error: Error | null; prevViewKey: string; stack: string | null }
   ) {
     if (props.viewKey !== state.prevViewKey) {
-      return { error: null, prevViewKey: props.viewKey };
+      return { error: null, prevViewKey: props.viewKey, stack: null };
     }
     return null;
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error('[View Error Boundary]', this.props.viewKey, error, info.componentStack);
+    this.setState({ stack: info.componentStack ?? null });
   }
 
   render() {
@@ -375,6 +377,16 @@ class ViewErrorBoundary extends React.Component<
               <pre className="max-h-28 overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap text-rose-700 dark:border-white/10 dark:bg-slate-950 dark:text-rose-300">
                 {this.state.error.message}
               </pre>
+              {this.state.stack && (
+                <details className="rounded-xl border border-slate-200 bg-slate-50 dark:border-white/10 dark:bg-slate-950">
+                  <summary className="cursor-pointer px-3 py-2 text-2xs font-semibold text-slate-500">
+                    Error details (component stack) — include this when reporting
+                  </summary>
+                  <pre className="max-h-40 overflow-auto px-3 pb-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap text-slate-500 dark:text-slate-400">
+                    {`[${this.props.viewKey}] ${this.state.stack}`}
+                  </pre>
+                </details>
+              )}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
