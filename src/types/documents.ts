@@ -112,6 +112,7 @@ export interface GenerateWorkflowInvoicePayload {
   postgresExamBatchId?: number | null;
   postgresExamPaperIds?: number[] | null;
   postgresPrintingJobId?: number | null;
+  autoDeliverCompleted?: boolean;
 }
 
 export interface DocumentAttachmentSummary {
@@ -785,7 +786,9 @@ export function mapExamBatchToPreviewModel(params: {
   const subtotal = Math.round(lines.reduce((s, l) => s + l.amount, 0) * 100) / 100;
   const totalCost = Math.round(papers.reduce((s, p) => s + (p.materialCost || 0), 0) * 100) / 100;
   const allInvoiced = papers.every(p => p.status === 'invoiced');
-  const allDelivered = papers.every(p => p.status === 'delivered' || p.status === 'invoiced');
+  const allCompletedOrDelivered = papers.every(p =>
+    ['completed', 'qc_passed', 'packed', 'dispatched', 'delivered', 'invoiced'].includes(p.status)
+  );
   const linkedInvPaper = papers.find(p => p.invoiceId || p.backendInvoiceId || p.linkedInvoiceNumber);
 
   const today = new Date().toISOString().slice(0, 10);
@@ -797,7 +800,7 @@ export function mapExamBatchToPreviewModel(params: {
   return {
     kind: 'exam_batch',
     id: lead ? lead.id : 'exam-batch',
-    documentNumber: lead ? `${lead.jobNumber}${papers.length > 1 ? ` (+${papers.length - 1})` : ''}` : 'EXAM-SHEET',
+    documentNumber: lead ? lead.jobNumber : 'EXAM-SHEET',
     title: 'EXAMINATION PRODUCTION & BILLING SHEET',
     status: allInvoiced ? 'invoiced' : lead?.status || 'queued',
     documentDate: lead?.productionDate || today,
@@ -860,9 +863,9 @@ export function mapExamBatchToPreviewModel(params: {
           invoiceNumber: linkedInvPaper.linkedInvoiceNumber,
         }
       : undefined,
-    canGenerateInvoice: allDelivered && uninvoicedPapers.length > 0,
+    canGenerateInvoice: allCompletedOrDelivered && uninvoicedPapers.length > 0,
     generateInvoiceInput:
-      allDelivered && uninvoicedPapers.length > 0
+      allCompletedOrDelivered && uninvoicedPapers.length > 0
         ? {
             sourceKind: 'exam_batch',
             sourceRef: lead?.jobNumber || 'exam-batch',
@@ -884,6 +887,7 @@ export function mapExamBatchToPreviewModel(params: {
             postgresExamPaperIds: uninvoicedPapers
               .map(p => p.backendId)
               .filter((id): id is number => typeof id === 'number'),
+            autoDeliverCompleted: true,
             lines: lines.map(l => ({
               description: l.description,
               quantity: l.quantity,

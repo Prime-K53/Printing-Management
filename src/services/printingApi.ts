@@ -329,6 +329,12 @@ export const printingApi = {
     totalAssessments: number;
     depositBankAccountId: number;
     notes?: string | null;
+    expectedCandidates?: number | null;
+    assessmentTypeId?: string | null;
+    assessmentTypeName?: string | null;
+    pricingModel?: string | null;
+    chargePerCandidate?: string | number | null;
+    printSides?: string | null;
     renewalOfContractId?: number | null;
     idempotencyKey?: string | null;
     assessments: Array<{
@@ -338,6 +344,9 @@ export const printingApi = {
       agreedAmount: string | number;
       rawPaperItemId?: number | null;
       rawTonerItemId?: number | null;
+      learnersCount?: number | null;
+      pagesPerLearner?: number | null;
+      sheetsPerLearner?: number | null;
       estimatedSheets?: string | number | null;
       estimatedImpressions?: string | number | null;
       paperCost?: string | number | null;
@@ -728,7 +737,16 @@ export const printingApi = {
   async completeContractAssessment(
     id: number,
     assessmentNumber: number,
-    payload: { examBatchNote?: string | null; linkedInvoiceId?: number | null; idempotencyKey?: string | null } = {}
+    payload: {
+      examBatchNote?: string | null;
+      linkedInvoiceId?: number | null;
+      actualPagesPerLearner?: number | null;
+      actualSheetsPerLearner?: number | null;
+      wastageSheets?: number | null;
+      wastagePrintedPages?: number | null;
+      copies?: number | null;
+      idempotencyKey?: string | null;
+    } = {}
   ): Promise<any> {
     const d = await requestJson<{ contract: any }>(
       `/api/printing/contracts/${id}/assessments/${assessmentNumber}/complete`,
@@ -1047,6 +1065,30 @@ export const printingApi = {
       `/api/printing/exam-batches${buildQuery(params)}`
     );
     return d.batches || [];
+  },
+
+  /** Complete production for an examination class batch with exact pages, sheets & wastage. */
+  async completeExamClassProduction(
+    batchId: number,
+    payload: {
+      actualPagesPerLearner: number;
+      actualSheetsPerLearner: number;
+      wastageSheets: number;
+      wastagePrintedPages: number;
+      notes?: string | null;
+      idempotencyKey?: string | null;
+    }
+  ): Promise<any> {
+    const d = await requestJson<{ result: any }>(
+      `/api/printing/exam-classes/${batchId}/complete-production`,
+      {
+        method: 'POST',
+        headers: idempotencyHeaders(payload.idempotencyKey),
+        body: JSON.stringify(payload),
+      }
+    );
+    emitAccountingUpdated();
+    return d.result;
   },
 
   /** Freeze the approved production specification for a batch. */

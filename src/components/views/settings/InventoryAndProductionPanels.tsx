@@ -2,6 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useAccounting } from '../../../context/AccountingContext';
 import { FinishingOptionRow, settingsApi, UnitOfMeasureRow, WarehouseRow } from '../../../services/settingsApi';
+import {
+  ContractAssessmentTypeSetting,
+  DEFAULT_MASTER_SETTINGS,
+} from '../../../shared/settingsSchema';
 import { Button, StatusBadge } from '../../common/ui';
 import {
   FieldRow,
@@ -628,6 +632,139 @@ export const InventoryAndProductionPanels: React.FC<SettingsPanelProps> = ({
               onChange={v => setProdForm({ ...prodForm, autoConsumeMaterialOnCompletion: v })}
             />
           </div>
+        </SectionCard>
+
+        <SectionCard
+          title="Contract Assessment Types (Page-Based Pricing)"
+          subtitle="Define assessment sizes in pages per learner and the fixed amount charged per learner. New Printing Contracts pick from this list."
+          actions={
+            canEdit ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                icon={<Plus className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  const existing = prodForm.assessmentTypes ?? DEFAULT_MASTER_SETTINGS.production.assessmentTypes;
+                  const nextIdx = existing.length + 1;
+                  const added: ContractAssessmentTypeSetting = {
+                    id: `assess_${Date.now()}_${nextIdx}`,
+                    name: `${nextIdx * 2 + 2} pages`,
+                    pagesPerLearner: Math.max(4, nextIdx * 2 + 2),
+                    amountPerLearner: 1000,
+                  };
+                  setProdForm({
+                    ...prodForm,
+                    assessmentTypes: [...existing, added],
+                  });
+                }}
+              >
+                Add Assessment Type
+              </Button>
+            ) : undefined
+          }
+        >
+          {(() => {
+            const rows: ContractAssessmentTypeSetting[] =
+              prodForm.assessmentTypes ?? DEFAULT_MASTER_SETTINGS.production.assessmentTypes;
+            return (
+              <div className="surface overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="data-table data-table-compact">
+                    <thead>
+                      <tr>
+                        <th>Assessment Type Name</th>
+                        <th className="w-36 text-right">Pages / Learner</th>
+                        <th className="w-44 text-right">Amount / Learner ({currency})</th>
+                        {canEdit && <th className="w-16 text-right">Remove</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.length === 0 ? (
+                        <tr>
+                          <td colSpan={canEdit ? 4 : 3} className="py-6 text-center text-xs text-slate-500">
+                            No assessment types configured. Click “Add Assessment Type” to add one.
+                          </td>
+                        </tr>
+                      ) : (
+                        rows.map((item, idx) => (
+                          <tr key={item.id || idx}>
+                            <td>
+                              <input
+                                type="text"
+                                aria-label={`Assessment type name ${idx + 1}`}
+                                value={item.name}
+                                disabled={!canEdit}
+                                placeholder="e.g. Four pages"
+                                onChange={e => {
+                                  const next = rows.map((r, i) =>
+                                    i === idx ? { ...r, name: e.target.value } : r
+                                  );
+                                  setProdForm({ ...prodForm, assessmentTypes: next });
+                                }}
+                                className="app-input w-full"
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min={1}
+                                step={1}
+                                aria-label={`Pages per learner ${idx + 1}`}
+                                value={item.pagesPerLearner}
+                                disabled={!canEdit}
+                                onChange={e => {
+                                  const pages = Math.max(1, Math.trunc(Number(e.target.value) || 1));
+                                  const next = rows.map((r, i) =>
+                                    i === idx ? { ...r, pagesPerLearner: pages } : r
+                                  );
+                                  setProdForm({ ...prodForm, assessmentTypes: next });
+                                }}
+                                className="app-input w-full text-right font-mono tabular-nums"
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min={0}
+                                step="0.01"
+                                aria-label={`Amount per learner ${idx + 1}`}
+                                value={item.amountPerLearner}
+                                disabled={!canEdit}
+                                onChange={e => {
+                                  const amt = Math.max(0, Number(e.target.value) || 0);
+                                  const next = rows.map((r, i) =>
+                                    i === idx ? { ...r, amountPerLearner: amt } : r
+                                  );
+                                  setProdForm({ ...prodForm, assessmentTypes: next });
+                                }}
+                                className="app-input w-full text-right font-mono tabular-nums"
+                              />
+                            </td>
+                            {canEdit && (
+                              <td className="text-right">
+                                <button
+                                  type="button"
+                                  aria-label={`Remove assessment type ${item.name || idx + 1}`}
+                                  onClick={() => {
+                                    const next = rows.filter((_, i) => i !== idx);
+                                    setProdForm({ ...prodForm, assessmentTypes: next });
+                                  }}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-400 hover:bg-danger/10 hover:text-danger"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            )}
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </SectionCard>
 
         <SectionSaveBar

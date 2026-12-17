@@ -183,6 +183,8 @@ export type ExamPaperStatus =
 export interface ExamPaper {
   id: string;
   backendId?: number;
+  batchId?: number;
+  examBatchGroupId?: number;
   jobNumber: string;
   schoolCustomerId: string;
   assessmentName: string;
@@ -192,6 +194,8 @@ export interface ExamPaper {
   subjectName: string;
   pages: number;
   sheetsPerLearner?: number;
+  actualPagesPerLearner?: number;
+  actualSheetsPerLearner?: number;
   copies: number;
   teacherCopies?: number; // D3: fixed at 2 free teacher copies per paper
   plannedProductionQuantity?: number; // D3: learner quantity + teacher copies
@@ -225,6 +229,7 @@ export interface ExamPaper {
   goodCopies?: number;
   spoiledCopies?: number;
   wasteSheets?: number;
+  wastePages?: number;
   startedAt?: string;
   completedAt?: string;
   packedAt?: string;
@@ -253,6 +258,14 @@ export interface ContractAssessmentMilestone {
   agreedAmount: number; // Revenue deducted for this assessment
   rawPaperItemId?: string;
   rawTonerItemId?: string;
+  learnersCount?: number;
+  pagesPerLearner?: number;
+  sheetsPerLearner?: number;
+  actualPagesPerLearner?: number;
+  actualSheetsPerLearner?: number;
+  wasteSheets?: number;
+  wastePages?: number;
+  completionReceiptNumber?: string;
   estimatedSheets: number;
   estimatedImpressions: number;
   paperCost: number;
@@ -316,6 +329,8 @@ export interface PrintingContract {
   schoolZone?: string;
   customerPhone?: string;
   expectedCandidates?: number;
+  assessmentTypeId?: string;
+  assessmentTypeName?: string;
   sittings?: string;
   pricingModel?: string;
   chargePerCandidate?: number;

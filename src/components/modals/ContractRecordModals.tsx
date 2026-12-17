@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Calendar, CheckCircle2, Upload } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { AlertCircle, Calendar, CheckCircle2, Upload } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
 import { documentsApi } from '../../services/documentsApi';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
@@ -233,33 +233,170 @@ export const EditAssessmentModal: React.FC<{
 /* ------------------------------------------------- Complete assessment */
 export const CompleteAssessmentModal: React.FC<{
   target: DeductionTarget;
+  contract?: PrintingContract;
   onClose: () => void;
-}> = ({ target, onClose }) => {
-  const { completeContractAssessment, triggerShortcutNotice, companyProfile } = useAccounting();
+  onCompletedReceipt?: (
+    updatedContract: PrintingContract | undefined,
+    assessmentNumber: number,
+    meta: {
+      actualPagesPerLearner: number;
+      actualSheetsPerLearner: number;
+      wastageSheets: number;
+      wastagePrintedPages: number;
+      examBatchNote: string;
+    }
+  ) => void;
+}> = ({ target, contract, onClose, onCompletedReceipt }) => {
+  const {
+    completeContractAssessment,
+    triggerShortcutNotice,
+    companyProfile,
+    inventoryItems,
+    getRawUsageUnitCost,
+  } = useAccounting();
   const currency = companyProfile.currency || 'K';
+  const copies = useMemo(() => {
+    const lc = target.milestone.learnersCount ?? contract?.expectedCandidates ?? 0;
+    return lc > 0 ? Math.trunc(lc) : 1;
+  }, [target.milestone.learnersCount, contract?.expectedCandidates]);
+
+  const initialPagesPerLearner = useMemo(() => {
+    if (target.milestone.pagesPerLearner && target.milestone.pagesPerLearner >= 1) {
+      return String(Math.trunc(target.milestone.pagesPerLearner));
+    }
+    if (copies > 0 && target.milestone.estimatedImpressions > 0) {
+      return String(Math.max(1, Math.round(target.milestone.estimatedImpressions / copies)));
+    }
+    return '4';
+  }, [target.milestone.pagesPerLearner, target.milestone.estimatedImpressions, copies]);
+
+  const initialSheetsPerLearner = useMemo(() => {
+    if (target.milestone.sheetsPerLearner && target.milestone.sheetsPerLearner >= 1) {
+      return String(Math.trunc(target.milestone.sheetsPerLearner));
+    }
+    if (copies > 0 && target.milestone.estimatedSheets > 0) {
+      return String(Math.max(1, Math.round(target.milestone.estimatedSheets / copies)));
+    }
+    return '2';
+  }, [target.milestone.sheetsPerLearner, target.milestone.estimatedSheets, copies]);
+
+  const [pagesPerLearnerInput, setPagesPerLearnerInput] = useState(initialPagesPerLearner);
+  const [sheetsPerLearnerInput, setSheetsPerLearnerInput] = useState(initialSheetsPerLearner);
+  const [wasteSheetsInput, setWasteSheetsInput] = useState('0');
+  const [wastePagesInput, setWastePagesInput] = useState('0');
   const [examBatchNote, setExamBatchNote] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const idem = useStableIdempotencyKey('contract-complete-assessment');
 
-  const handleDeduct = async (e: React.FormEvent) => {
+  const rawMaterials = useMemo(
+    () => (inventoryItems || []).filter(i => i.type === 'raw_material'),
+    [inventoryItems]
+  );
+  const paperItem = rawMaterials.find(i => i.id === target.milestone.rawPaperItemId);
+  const tonerItem = rawMaterials.find(i => i.id === target.milestone.rawTonerItemId);
+  const paperUnitCost = target.milestone.rawPaperItemId
+    ? getRawUsageUnitCost(target.milestone.rawPaperItemId)
+    : 0;
+  const tonerUnitCost = target.milestone.rawTonerItemId
+    ? getRawUsageUnitCost(target.milestone.rawTonerItemId)
+    : 0;
+
+  const preview = useMemo(() => {
+    const pagesPerLearner = Math.max(0, Math.trunc(Number(pagesPerLearnerInput) || 0));
+    const sheetsPerLearner = Math.max(0, Math.trunc(Number(sheetsPerLearnerInput) || 0));
+    const wasteSheets = Math.max(0, Math.trunc(Number(wasteSheetsInput) || 0));
+    const wastePages = Math.max(0, Math.trunc(Number(wastePagesInput) || 0));
+    const goodSheets = copies * sheetsPerLearner;
+    const goodPages = copies * pagesPerLearner;
+    const totalSheets = goodSheets + wasteSheets;
+    const totalPrintedPages = goodPages + wastePages;
+    const estPaperCost = Math.round(totalSheets * paperUnitCost * 100) / 100;
+    const estTonerCost = Math.round(totalPrintedPages * tonerUnitCost * 100) / 100;
+    const wasteCost = Math.round((wasteSheets * paperUnitCost + wastePages * tonerUnitCost) * 100) / 100;
+    const totalMatCost = Math.round((estPaperCost + estTonerCost) * 100) / 100;
+    const estProfit = Math.round((target.milestone.agreedAmount - totalMatCost) * 100) / 100;
+    return {
+      pagesPerLearner,
+      sheetsPerLearner,
+      wasteSheets,
+      wastePages,
+      goodSheets,
+      goodPages,
+      totalSheets,
+      totalPrintedPages,
+      estPaperCost,
+      estTonerCost,
+      wasteCost,
+      totalMatCost,
+      estProfit,
+    };
+  }, [
+    pagesPerLearnerInput,
+    sheetsPerLearnerInput,
+    wasteSheetsInput,
+    wastePagesInput,
+    copies,
+    paperUnitCost,
+    tonerUnitCost,
+    target.milestone.agreedAmount,
+  ]);
+
+  const handleCompleteProduction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
+    setFormError(null);
+    const actualPages = Number(pagesPerLearnerInput);
+    const actualSheets = Number(sheetsPerLearnerInput);
+    const wastageSheets = Number(wasteSheetsInput || '0');
+    const wastagePages = Number(wastePagesInput || '0');
+    if (!Number.isInteger(actualPages) || actualPages < 1) {
+      setFormError('Exact printed pages per learner must be a whole number of at least 1.');
+      return;
+    }
+    if (!Number.isInteger(actualSheets) || actualSheets < 1) {
+      setFormError('Exact sheets per learner must be a whole number of at least 1.');
+      return;
+    }
+    if (!Number.isInteger(wastageSheets) || wastageSheets < 0 || !Number.isInteger(wastagePages) || wastagePages < 0) {
+      setFormError('Wasted sheets and wasted printed pages must be non-negative whole numbers.');
+      return;
+    }
+
     setBusy(true);
     try {
-      await completeContractAssessment(
+      const updated = await completeContractAssessment(
         target.contractId,
         target.milestone.assessmentNumber,
         examBatchNote,
         undefined,
-        idem.get()
+        idem.get(),
+        {
+          actualPagesPerLearner: actualPages,
+          actualSheetsPerLearner: actualSheets,
+          wastageSheets,
+          wastagePrintedPages: wastagePages,
+          copies,
+        }
       );
       idem.clear();
+      const receiptNo =
+        updated?.assessments?.find(a => a.assessmentNumber === target.milestone.assessmentNumber)
+          ?.completionReceiptNumber ||
+        `CR-${contract?.contractNumber || target.contractId}-${target.milestone.assessmentNumber}`;
       triggerShortcutNotice(
-        `Completed ${target.milestone.label} and deducted ${formatCurrency(target.milestone.agreedAmount, currency)}!`
+        `Completed production for ${target.milestone.label} and generated completion receipt ${receiptNo}.`
       );
       onClose();
+      onCompletedReceipt?.(updated, target.milestone.assessmentNumber, {
+        actualPagesPerLearner: actualPages,
+        actualSheetsPerLearner: actualSheets,
+        wastageSheets,
+        wastagePrintedPages: wastagePages,
+        examBatchNote,
+      });
     } catch (err: any) {
-      triggerShortcutNotice(mutationErrorMessage(err, 'Failed to complete assessment'), 'error');
+      triggerShortcutNotice(mutationErrorMessage(err, 'Failed to complete assessment production'), 'error');
     } finally {
       setBusy(false);
     }
@@ -271,66 +408,170 @@ export const CompleteAssessmentModal: React.FC<{
     onClose={() => {
       if (!busy) onClose();
     }}
-    size="md"
+    size="3xl"
     titleId="complete-assessment-title"
   >
     <ModalHeader
-      title="Complete Assessment"
-      subtitle="Deduct the agreed sum from the prepaid retainer"
+      title={`Complete Production — ${target.milestone.label}`}
+      subtitle={`${contract?.contractNumber ? `${contract.contractNumber} · ` : ''}Scheduled ${target.milestone.scheduledDate} · ${copies.toLocaleString()} learner copies · Issues Completion Receipt`}
       icon={<CheckCircle2 className="h-4 w-4" />}
-      tone="brand"
+      tone="emerald"
       onClose={() => {
         if (!busy) onClose();
       }}
       titleId="complete-assessment-title"
     />
-    <form onSubmit={handleDeduct} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-body">
-        <div className="modal-paper space-y-1 p-3.5">
-          <div className="text-body font-semibold text-ink-heading">
-            {target.milestone.label}
+    <form onSubmit={handleCompleteProduction} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-body">
+        {formError && (
+          <div role="alert" className="flex items-start gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs font-medium text-danger">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{formError}</span>
           </div>
-          <div className="font-mono text-2xs text-ink-2 dark:text-ink-3">
-            Scheduled {target.milestone.scheduledDate}
+        )}
+
+        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
+          <div>
+            <label htmlFor="contract-complete-pages-per-learner" className="app-label">
+              Exact Printed Pages per Learner *
+            </label>
+            <input
+              id="contract-complete-pages-per-learner"
+              type="number"
+              min={1}
+              step={1}
+              value={pagesPerLearnerInput}
+              onChange={e => setPagesPerLearnerInput(e.target.value)}
+              className="app-input app-input-mono mt-1 text-right tabular-nums"
+              required
+            />
+            <p className="mt-1 text-2xs text-ink-3">
+              Calculates exact toner impressions ({copies.toLocaleString()} learners).
+            </p>
           </div>
-          <div className="pt-1 text-ink-2 dark:text-ink-3">
-            Agreed deduction from the school prepaid lump sum
+          <div>
+            <label htmlFor="contract-complete-sheets-per-learner" className="app-label">
+              Exact Sheets per Learner *
+            </label>
+            <input
+              id="contract-complete-sheets-per-learner"
+              type="number"
+              min={1}
+              step={1}
+              value={sheetsPerLearnerInput}
+              onChange={e => setSheetsPerLearnerInput(e.target.value)}
+              className="app-input app-input-mono mt-1 text-right tabular-nums"
+              required
+            />
+            <p className="mt-1 text-2xs text-ink-3">
+              Calculates exact physical sheets deducted from paper inventory.
+            </p>
           </div>
-          <div className="font-mono text-xl font-semibold tabular-nums text-success">
-            -{formatCurrency(target.milestone.agreedAmount, currency)}
+          <div>
+            <label htmlFor="contract-complete-waste-sheets" className="app-label">
+              Wasted Papers (Sheets) *
+            </label>
+            <input
+              id="contract-complete-waste-sheets"
+              type="number"
+              min={0}
+              step={1}
+              value={wasteSheetsInput}
+              onChange={e => setWasteSheetsInput(e.target.value)}
+              className="app-input app-input-mono mt-1 text-right tabular-nums"
+              required
+            />
+            <p className="mt-1 text-2xs text-ink-3">
+              Spoiled or jammed sheets added to total paper deduction.
+            </p>
           </div>
-          <div className="text-2xs font-mono text-ink-2 dark:text-ink-2 pt-1">
-            Material Cost: {formatCurrency(target.milestone.totalCost || 0, currency)} · Est. Profit:{' '}
-            <strong className="text-success">
-              {formatCurrency(
-                target.milestone.profit ??
-                  target.milestone.agreedAmount -
-                    (target.milestone.totalCost || 0),
-                currency
-              )}
-            </strong>
+          <div>
+            <label htmlFor="contract-complete-waste-pages" className="app-label">
+              Wasted Printed Pages (Toner) *
+            </label>
+            <input
+              id="contract-complete-waste-pages"
+              type="number"
+              min={0}
+              step={1}
+              value={wastePagesInput}
+              onChange={e => setWastePagesInput(e.target.value)}
+              className="app-input app-input-mono mt-1 text-right tabular-nums"
+              required
+            />
+            <p className="mt-1 text-2xs text-ink-3">
+              Spoiled printed impressions added to total toner deduction.
+            </p>
           </div>
         </div>
 
         <div className="space-y-1">
           <label htmlFor="deduction-exam-note" className="app-label">
-            Completed Examination Batch Note
+            Production &amp; Wastage Notes (optional)
           </label>
           <textarea
             id="deduction-exam-note"
             value={examBatchNote}
             onChange={e => setExamBatchNote(e.target.value)}
-            placeholder="e.g. Delivered 1,240 booklets across Form 1–4; signed off by Senior Master."
-            rows={3}
+            placeholder="e.g. Press counter verified; booklets sealed and handed over."
+            rows={2}
             className="app-input resize-none py-2"
           />
         </div>
 
+        <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
+          <div className="rounded-xl border border-hairline bg-paper-subtle p-3.5 dark:border-white/10 dark:bg-white/[0.03]">
+            <div className="text-2xs font-semibold uppercase tracking-wider text-ink-3">
+              Paper Inventory Deduction
+            </div>
+            <div className="mt-1 font-mono text-lg font-bold text-ink-heading">
+              {preview.totalSheets.toLocaleString()} sheets
+            </div>
+            <div className="mt-1 space-y-0.5 font-mono text-2xs text-ink-3">
+              <div>Item: {paperItem ? paperItem.name : 'Not linked (usage tracked)'}</div>
+              <div>Good: {preview.goodSheets.toLocaleString()} sh ({preview.sheetsPerLearner} × {copies})</div>
+              <div>Wastage: +{preview.wasteSheets.toLocaleString()} sh</div>
+              <div className="font-semibold text-warning">Cost: {formatCurrency(preview.estPaperCost, currency)}</div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-hairline bg-paper-subtle p-3.5 dark:border-white/10 dark:bg-white/[0.03]">
+            <div className="text-2xs font-semibold uppercase tracking-wider text-ink-3">
+              Toner Inventory Deduction
+            </div>
+            <div className="mt-1 font-mono text-lg font-bold text-ink-heading">
+              {preview.totalPrintedPages.toLocaleString()} pages
+            </div>
+            <div className="mt-1 space-y-0.5 font-mono text-2xs text-ink-3">
+              <div>Item: {tonerItem ? tonerItem.name : 'Not linked (usage tracked)'}</div>
+              <div>Good: {preview.goodPages.toLocaleString()} pp ({preview.pagesPerLearner} × {copies})</div>
+              <div>Wastage: +{preview.wastePages.toLocaleString()} pp</div>
+              <div className="font-semibold text-warning">Cost: {formatCurrency(preview.estTonerCost, currency)}</div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-success/30 bg-success/5 p-3.5 dark:border-success/20 dark:bg-success/10">
+            <div className="text-2xs font-semibold uppercase tracking-wider text-success">
+              Retainer &amp; Wastage Summary
+            </div>
+            <div className="mt-1 font-mono text-lg font-bold text-success tabular-nums">
+              -{formatCurrency(target.milestone.agreedAmount, currency)}
+            </div>
+            <div className="mt-1 space-y-0.5 font-mono text-2xs text-ink-2">
+              <div>Waste Cost: {formatCurrency(preview.wasteCost, currency)}</div>
+              <div>Total Material Cost: {formatCurrency(preview.totalMatCost, currency)}</div>
+              <div className="font-semibold text-success">
+                Est. Profit: {formatCurrency(preview.estProfit, currency)}
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div className="text-2xs text-ink-3">
-          Automatically recognises printing sales revenue from unearned contract balance.
+          Deducts paper &amp; toner from inventory, recognises unearned contract revenue, and issues a Completion Receipt (no invoice).
         </div>
 
         <div className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-3 dark:border-white/10">
-          <span className="modal-status">Posts unearned revenue to sales revenue</span>
+          <span className="modal-status">Generates Completion Receipt (CR)</span>
           <div className="flex items-center gap-2.5">
             <button
               type="button"
@@ -345,7 +586,7 @@ export const CompleteAssessmentModal: React.FC<{
               disabled={busy}
               className="btn modal-btn-primary"
             >
-              {busy ? 'Deducting…' : 'Confirm & Deduct Amount'}
+              {busy ? 'Completing Production…' : 'Confirm & Complete Production'}
             </button>
           </div>
         </div>

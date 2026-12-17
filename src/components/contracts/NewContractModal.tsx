@@ -7,6 +7,7 @@ import { ModalHeader, ModalShell } from '../common/ui';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
 import { FinancialAccountSelector } from '../common/FinancialAccountSelector';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import { DEFAULT_MASTER_SETTINGS } from '../../shared/settingsSchema';
 import type { ContractAssessmentMilestone } from '../../types/accounting';
 import {
   ArrowLeft,
@@ -60,6 +61,8 @@ export const NewContractModal: React.FC<{
     getRawUsageUnitCost,
     triggerShortcutNotice,
     showTransactionSuccess,
+    masterSettings,
+    openSettingsDestination,
   } = useAccounting();
   const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
@@ -147,8 +150,23 @@ export const NewContractModal: React.FC<{
     printedPagesPerLearner: 18,
     ...over,
   });
+  const assessmentTypes = useMemo(
+    () =>
+      masterSettings?.production?.assessmentTypes?.length
+        ? masterSettings.production.assessmentTypes
+        : DEFAULT_MASTER_SETTINGS.production.assessmentTypes,
+    [masterSettings?.production?.assessmentTypes]
+  );
+  const [selectedAssessmentTypeId, setSelectedAssessmentTypeId] = useState<string>('');
+  const selectedAssessmentType = useMemo(
+    () => assessmentTypes.find(t => t.id === selectedAssessmentTypeId) || null,
+    [assessmentTypes, selectedAssessmentTypeId]
+  );
+  const computeSheetsForPages = (pages: number, currentSides: string) => {
+    const cleanPages = Math.max(1, Math.trunc(Number(pages) || 1));
+    return currentSides === 'Single-Sided' ? cleanPages : Math.ceil(cleanPages / 2);
+  };
   const [expectedCandidates, setExpectedCandidates] = useState<number>(0);
-  const [sittings, setSittings] = useState('Once Off');
   const [pricingModel, setPricingModel] = useState<'' | 'per_candidate'>('');
   const [chargePerCandidate, setChargePerCandidate] = useState<number>(0);
   const [taxHandling, setTaxHandling] = useState('');
@@ -223,8 +241,8 @@ export const NewContractModal: React.FC<{
     setContractSubmitError(null);
     setDepositBankAccountId('');
     setContractNotes('');
+    setSelectedAssessmentTypeId('');
     setExpectedCandidates(0);
-    setSittings('Once Off');
     setPricingModel('');
     setChargePerCandidate(0);
     setTaxHandling('');
@@ -247,6 +265,7 @@ export const NewContractModal: React.FC<{
     title.trim() !== '2026 School Term Examination Printing Retainer' ||
     academicYear.trim() !== '2026' ||
     contractNotes.trim() !== '' ||
+    selectedAssessmentTypeId !== '' ||
     expectedCandidates > 0 ||
     pricingModel !== '' ||
     chargePerCandidate > 0 ||
@@ -317,18 +336,92 @@ export const NewContractModal: React.FC<{
     };
   }, [assessmentRows, learnersPerAssessment, paperUnitCost, tonerUnitCost, effectiveContractTotal]);
 
+  const applyAssessmentTypeToRows = (
+    typeId: string,
+    currentSides = sides,
+    currentModel = pricingModel,
+    rowCount = assessmentRows.length
+  ) => {
+    const found = assessmentTypes.find(t => t.id === typeId);
+    if (!found) return;
+    const calcSheets = computeSheetsForPages(found.pagesPerLearner, currentSides);
+    const calcPages = Math.max(1, Math.trunc(found.pagesPerLearner));
+    const unitRate = Math.max(0, Number(found.amountPerLearner) || 0);
+    setAssessmentRows(prev =>
+      prev.map(row => ({
+        ...row,
+        pricePerLearner: unitRate,
+        sheetsPerLearner: calcSheets,
+        printedPagesPerLearner: calcPages,
+      }))
+    );
+    setPagesPerCopy(calcPages);
+    if (currentModel === 'per_candidate') {
+      setChargePerCandidate(Math.round(unitRate * rowCount * 100) / 100);
+    }
+  };
+
+  const handleAssessmentTypeChange = (typeId: string) => {
+    setSelectedAssessmentTypeId(typeId);
+    if (typeId) {
+      applyAssessmentTypeToRows(typeId, sides, pricingModel, assessmentRows.length);
+    }
+  };
+
+  const handlePricingModelChange = (nextModel: '' | 'per_candidate') => {
+    setPricingModel(nextModel);
+    if (selectedAssessmentType) {
+      const unitRate = Math.max(0, Number(selectedAssessmentType.amountPerLearner) || 0);
+      if (nextModel === 'per_candidate') {
+        setChargePerCandidate(Math.round(unitRate * assessmentRows.length * 100) / 100);
+      } else {
+        setAssessmentRows(prev => prev.map(r => ({ ...r, pricePerLearner: unitRate })));
+      }
+    } else if (nextModel === 'per_candidate') {
+      const sumRates = assessmentRows.reduce((s, r) => s + Math.max(0, Number(r.pricePerLearner) || 0), 0);
+      if (chargePerCandidate <= 0 && sumRates > 0) {
+        setChargePerCandidate(Math.round(sumRates * 100) / 100);
+      }
+    }
+  };
+
+  const handleSidesChange = (nextSides: string) => {
+    setSides(nextSides);
+    if (selectedAssessmentType) {
+      const calcSheets = computeSheetsForPages(selectedAssessmentType.pagesPerLearner, nextSides);
+      setAssessmentRows(prev => prev.map(r => ({ ...r, sheetsPerLearner: calcSheets })));
+    }
+  };
+
   const handleAddAssessmentRow = () => {
     if (assessmentRows.length >= 5) return;
     const last = assessmentRows[assessmentRows.length - 1];
-    setAssessmentRows(prev => [
-      ...prev,
+    const nextRows = [
+      ...assessmentRows,
       newAssessmentRow({
-        className: `Assessment ${prev.length + 1}`,
-        pricePerLearner: last?.pricePerLearner ?? 12.0,
-        sheetsPerLearner: last?.sheetsPerLearner ?? 10,
-        printedPagesPerLearner: last?.printedPagesPerLearner ?? 18,
+        className: `Assessment ${assessmentRows.length + 1}`,
+        pricePerLearner: selectedAssessmentType ? selectedAssessmentType.amountPerLearner : (last?.pricePerLearner ?? 12.0),
+        sheetsPerLearner: selectedAssessmentType
+          ? computeSheetsForPages(selectedAssessmentType.pagesPerLearner, sides)
+          : (last?.sheetsPerLearner ?? 10),
+        printedPagesPerLearner: selectedAssessmentType
+          ? selectedAssessmentType.pagesPerLearner
+          : (last?.printedPagesPerLearner ?? 18),
       }),
-    ]);
+    ];
+    setAssessmentRows(nextRows);
+    if (selectedAssessmentType && pricingModel === 'per_candidate') {
+      setChargePerCandidate(Math.round(selectedAssessmentType.amountPerLearner * nextRows.length * 100) / 100);
+    }
+  };
+
+  const handleRemoveAssessmentRow = (rowId: string) => {
+    if (assessmentRows.length <= 2) return;
+    const nextRows = assessmentRows.filter(x => x.id !== rowId);
+    setAssessmentRows(nextRows);
+    if (selectedAssessmentType && pricingModel === 'per_candidate') {
+      setChargePerCandidate(Math.round(selectedAssessmentType.amountPerLearner * nextRows.length * 100) / 100);
+    }
   };
 
   const handleUpdateAssessmentRow = (
@@ -402,6 +495,9 @@ export const NewContractModal: React.FC<{
         agreedAmount: amount,
         rawPaperItemId: draftPaperItemId || undefined,
         rawTonerItemId: draftTonerItemId || undefined,
+        learnersCount: learnersPerAssessment,
+        pagesPerLearner: pagesPerLrnr,
+        sheetsPerLearner: sheetsPerLrnr,
         estimatedSheets,
         estimatedImpressions,
         paperCost: pCost,
@@ -416,7 +512,7 @@ export const NewContractModal: React.FC<{
     // structured, readable block appended to the contract notes.
     const detailLines = [
       learnersPerAssessment > 0 && `Expected candidates: ${learnersPerAssessment}`,
-      `Sittings: ${sittings}`,
+      selectedAssessmentType && `Assessment type: ${selectedAssessmentType.name} (${selectedAssessmentType.pagesPerLearner} pp · ${formatCurrency(selectedAssessmentType.amountPerLearner, currency)}/lrnr)`,
       pricingModel === 'per_candidate' &&
         `Pricing: ${formatCurrency(chargePerCandidate, currency)} per candidate`,
       taxHandling && `Tax handling: ${taxHandling}`,
@@ -450,7 +546,8 @@ export const NewContractModal: React.FC<{
         assessments,
         notes: composedNotes || contractNotes,
         expectedCandidates: learnersPerAssessment,
-        sittings,
+        assessmentTypeId: selectedAssessmentType?.id || undefined,
+        assessmentTypeName: selectedAssessmentType?.name || undefined,
         pricingModel,
         chargePerCandidate,
         taxHandling,
@@ -610,8 +707,37 @@ export const NewContractModal: React.FC<{
                     <input id="contract-expected-candidates" type="number" min="0" step="1" value={expectedCandidates} onChange={e => setExpectedCandidates(Math.max(0, parseInt(e.target.value, 10) || 0))} placeholder="e.g. 450" className="app-input app-input-mono min-w-0" />
                   </div>
                   <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Sittings</label>
-                    <input type="text" value={sittings} onChange={e => setSittings(e.target.value)} placeholder="e.g. Once Off / Morning + Afternoon" className="app-input" />
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="contract-assessment-type" className="font-semibold text-ink-2 dark:text-ink-2">Assessment type</label>
+                      {openSettingsDestination && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            resetNewContractForm();
+                            onClose();
+                            openSettingsDestination('production_manufacturing');
+                          }}
+                          className="inline-flex items-center gap-1 text-2xs font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                        >
+                          <SlidersHorizontal className="h-3 w-3" />
+                          View Settings
+                        </button>
+                      )}
+                    </div>
+                    <select
+                      id="contract-assessment-type"
+                      aria-label="Assessment type"
+                      value={selectedAssessmentTypeId}
+                      onChange={e => handleAssessmentTypeChange(e.target.value)}
+                      className="app-input"
+                    >
+                      <option value="">-- Select Assessment Type --</option>
+                      {assessmentTypes.map(at => (
+                        <option key={at.id} value={at.id}>
+                          {at.name} ({at.pagesPerLearner} pages · {formatCurrency(at.amountPerLearner, currency)}/lrnr)
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               </section>
@@ -621,16 +747,35 @@ export const NewContractModal: React.FC<{
                 <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Pricing Rules</h3>
                 <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Pricing model</label>
-                    <select value={pricingModel} onChange={e => setPricingModel(e.target.value as '' | 'per_candidate')} className="app-input">
+                    <label htmlFor="contract-pricing-model" className="font-semibold text-ink-2 dark:text-ink-2">Pricing model</label>
+                    <select
+                      id="contract-pricing-model"
+                      aria-label="Pricing model"
+                      value={pricingModel}
+                      onChange={e => handlePricingModelChange(e.target.value as '' | 'per_candidate')}
+                      className="app-input"
+                    >
                       <option value="">Per-assessment rate per learner</option>
                       <option value="per_candidate">Charge per candidate</option>
                     </select>
                   </div>
                   {pricingModel === 'per_candidate' && (
                     <div className="space-y-1">
-                      <label className="font-semibold text-ink-2 dark:text-ink-2">Charge per candidate ({currencySymbol})</label>
-                      <input type="number" step="0.01" min="0" value={chargePerCandidate} onChange={e => setChargePerCandidate(parseFloat(e.target.value) || 0)} className="app-input app-input-mono min-w-0" />
+                      <label htmlFor="contract-charge-per-candidate" className="font-semibold text-ink-2 dark:text-ink-2">Charge per candidate ({currencySymbol})</label>
+                      <input
+                        id="contract-charge-per-candidate"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={chargePerCandidate}
+                        onChange={e => setChargePerCandidate(parseFloat(e.target.value) || 0)}
+                        className="app-input app-input-mono min-w-0"
+                      />
+                      {selectedAssessmentType && (
+                        <p className="text-2xs text-ink-3">
+                          Auto: {formatCurrency(selectedAssessmentType.amountPerLearner, currency)} × {assessmentRows.length} assessments = {formatCurrency(selectedAssessmentType.amountPerLearner * assessmentRows.length, currency)}
+                        </p>
+                      )}
                     </div>
                   )}
                   <div className="space-y-1">
@@ -740,7 +885,7 @@ export const NewContractModal: React.FC<{
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => setAssessmentRows(prev => prev.filter(x => x.id !== row.id))}
+                                  onClick={() => handleRemoveAssessmentRow(row.id)}
                                   disabled={assessmentRows.length <= 2}
                                   aria-label={`Remove assessment row ${idx + 1}`}
                                   className="mt-5 rounded p-1.5 text-ink-4 hover:bg-danger/10 hover:text-danger disabled:opacity-30 dark:hover:bg-danger/10"
@@ -889,7 +1034,7 @@ export const NewContractModal: React.FC<{
                                 <td className="text-right">
                                   <button
                                     type="button"
-                                    onClick={() => setAssessmentRows(prev => prev.filter(x => x.id !== row.id))}
+                                    onClick={() => handleRemoveAssessmentRow(row.id)}
                                     disabled={assessmentRows.length <= 2}
                                     aria-label={`Remove assessment row ${idx + 1}`}
                                     className="rounded p-1 text-ink-4 hover:bg-danger/10 hover:text-danger disabled:opacity-30 dark:hover:bg-danger/10"
@@ -964,8 +1109,8 @@ export const NewContractModal: React.FC<{
                 <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Printing Specification</h3>
                 <div className="grid grid-cols-1 min-[600px]:grid-cols-3 gap-4">
                   <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Sides</label>
-                    <select value={sides} onChange={e => setSides(e.target.value)} className="app-input">
+                    <label htmlFor="contract-print-sides" className="font-semibold text-ink-2 dark:text-ink-2">Sides</label>
+                    <select id="contract-print-sides" value={sides} onChange={e => handleSidesChange(e.target.value)} className="app-input">
                       <option value="">Select…</option>
                       {['Single-Sided', 'Duplex'].map(s => <option key={s}>{s}</option>)}
                     </select>

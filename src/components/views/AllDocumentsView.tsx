@@ -298,7 +298,7 @@ export const AllDocumentsView: React.FC = () => {
       const allInvoiced = group.every(p => p.status === 'invoiced');
       const linked = group.find(p => p.backendInvoiceId || p.invoiceId || p.linkedInvoiceNumber);
       const classRevenue = Math.round(lead.learnersCount * lead.pricePerLearner * 100) / 100;
-      const docNum = `${lead.jobNumber}${group.length > 1 ? ` (+${group.length - 1})` : ''}`;
+      const docNum = lead.jobNumber;
       if (seenDocNumbers.has(docNum.trim().toLowerCase())) continue;
 
       list.push({

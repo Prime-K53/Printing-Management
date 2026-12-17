@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
-import { printingApi } from '../../services/printingApi';
 import { useAuth } from '../../context/AuthContext';
 import { ExamPaper } from '../../types/accounting';
 import { documentsApi } from '../../services/documentsApi';
@@ -15,7 +14,6 @@ import { appDialog } from '../../design-system';
 import { printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
 import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import { AdvancedActionsMenu } from '../actions/AdvancedActionsMenu';
-import { ExamGroupWorkflowModal } from './ExamGroupWorkflowModal';
 import { SendDocumentModal } from '../modals/SendDocumentModal';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
 import { PageShell, PageHeader, MetricTile, ModalShell, ModalHeader, ModalBody, MobileRecordCard } from '../common/ui';
@@ -27,7 +25,6 @@ import {
   openInvoiceRecord,
   type GenericRecordOpenTarget,
 } from '../../services/recordNavigation';
-import { useExamGroupSelection } from '../../hooks/useExamGroupSelection';
 import { resolveActions } from '../../actions/evaluateActions';
 import type { ActionEligibilityContext, AdvancedActionDefinition } from '../../actions/types';
 import {
@@ -89,6 +86,7 @@ export const ExaminationView: React.FC = () => {
     reprintExamPaper,
     getExamPaperEvents,
     getExamReconciliation,
+    completeExamClassProduction,
     createConsolidatedSchoolInvoice,
     linkExamPapersInvoice,
     getRawUsageUnitCost,
@@ -102,6 +100,7 @@ export const ExaminationView: React.FC = () => {
   const { activeCompany, hasPermission, authenticated, permissions } = useAuth();
   const canReadCosts = hasPermission('exams:view_confidential');
   const canCreateExam = hasPermission('exams:create');
+  const canCompleteProduction = hasPermission('exams:produce') && hasPermission('exams:qc');
   const [importExcelOpen, setImportExcelOpen] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
 
@@ -275,38 +274,19 @@ export const ExaminationView: React.FC = () => {
   const [reconciliation, setReconciliation] = useState<any>(null);
   const [reconciliationOpen, setReconciliationOpen] = useState(false);
 
+  // Complete Class Production modal state (exact printed pages, sheets & wastage per class)
+  const [completeTargetClassKey, setCompleteTargetClassKey] = useState<string | null>(null);
+  const [completePagesPerLearner, setCompletePagesPerLearner] = useState('');
+  const [completeSheetsPerLearner, setCompleteSheetsPerLearner] = useState('');
+  const [completeWasteSheets, setCompleteWasteSheets] = useState('0');
+  const [completeWastePages, setCompleteWastePages] = useState('0');
+  const [completeNotes, setCompleteNotes] = useState('');
+  const [completeSubmitting, setCompleteSubmitting] = useState(false);
+  const [completeError, setCompleteError] = useState<string | null>(null);
+
   // Consolidated Invoice Confirmation Modal
   const [isInvoiceReviewOpen, setIsInvoiceReviewOpen] = useState(false);
   const [invoiceIncludeTax, setInvoiceIncludeTax] = useState(false);
-  // One-click batch production & invoicing: the group is resolved from the
-  // *selected examination batch's* persisted exam_batch_group_id (server
-  // authority), never from the school or a global "most recent" id.
-  const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
-  const [examBatches, setExamBatches] = useState<any[]>([]);
-  const { group: resolvedGroup, status: groupStatus, error: groupError } = useExamGroupSelection(selectedBatchId);
-  const [workflowGroupId, setWorkflowGroupId] = useState<number | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setSelectedBatchId(null);
-    setExamBatches([]);
-    const sid =
-      selectedSchoolFilter !== 'all' && /^\d+$/.test(selectedSchoolFilter)
-        ? Number(selectedSchoolFilter)
-        : null;
-    if (sid == null) return;
-    (async () => {
-      try {
-        const list = await printingApi.listExamBatches({ schoolCustomerId: sid });
-        if (!cancelled) setExamBatches(Array.isArray(list) ? list : []);
-      } catch {
-        if (!cancelled) setExamBatches([]);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedSchoolFilter]);
   const [selectedContractId, setSelectedContractId] = useState('');
   const [selectedAssessmentNumber, setSelectedAssessmentNumber] = useState<number | ''>('');
   const [invoiceNotes, setInvoiceNotes] = useState('');
@@ -343,10 +323,13 @@ export const ExaminationView: React.FC = () => {
 
   // Class-level Summary Grouping (Pricing is PER LEARNER in each class, NOT per subject!)
   const classSummaries = useMemo(() => {
+    const PENDING_PROD = new Set(['queued', 'reserved', 'printing', 'qc_hold']);
+    const DONE_PROD = new Set(['completed', 'qc_passed', 'packed', 'dispatched', 'delivered', 'invoiced']);
     const groups = new Map<
       string,
       {
         key: string;
+        batchId?: number;
         schoolCustomerId: string;
         schoolName: string;
         assessmentName: string;
@@ -355,6 +338,8 @@ export const ExaminationView: React.FC = () => {
         pricePerLearner: number;
         classRevenue: number;
         totalPages: number;
+        estPackPages: number;
+        estSheetsPerLearner: number;
         totalSheets: number;
         totalImpressions: number;
         totalPaperCost: number;
@@ -363,11 +348,24 @@ export const ExaminationView: React.FC = () => {
         realProfit: number;
         papers: ExamPaper[];
         allInvoiced: boolean;
+        allCompleted: boolean;
+        hasPendingProduction: boolean;
+        actualPagesPerLearner?: number | null;
+        actualSheetsPerLearner?: number | null;
+        totalWasteSheets: number;
+        totalWastePages: number;
       }
     >();
 
     filteredPapers.forEach(p => {
       const key = `${p.schoolCustomerId}__${p.assessmentName}__${p.className}`;
+      const div = p.printSide === 'Duplex' ? 2 : 1;
+      const paperSheetsPerLearner =
+        p.sheetsPerLearner && p.sheetsPerLearner > 0
+          ? p.sheetsPerLearner
+          : Math.ceil((p.pages || 1) / div);
+      const paperPackPages = (p.pages || 0) * (p.learnersCount || 0);
+      const isCancelledOrReprint = p.status === 'cancelled' || p.status === 'reprinted';
       const existing = groups.get(key);
       if (!existing) {
         const schoolName =
@@ -375,6 +373,7 @@ export const ExaminationView: React.FC = () => {
         const classRev = p.learnersCount * p.pricePerLearner;
         groups.set(key, {
           key,
+          batchId: p.batchId,
           schoolCustomerId: p.schoolCustomerId,
           schoolName,
           assessmentName: p.assessmentName,
@@ -383,6 +382,8 @@ export const ExaminationView: React.FC = () => {
           pricePerLearner: p.pricePerLearner,
           classRevenue: classRev,
           totalPages: p.pages,
+          estPackPages: paperPackPages,
+          estSheetsPerLearner: paperSheetsPerLearner,
           totalSheets: p.sheetsUsed,
           totalImpressions: p.impressionsUsed,
           totalPaperCost: p.paperCost,
@@ -391,9 +392,18 @@ export const ExaminationView: React.FC = () => {
           realProfit: classRev - p.materialCost,
           papers: [p],
           allInvoiced: p.status === 'invoiced',
+          allCompleted: !isCancelledOrReprint && DONE_PROD.has(p.status),
+          hasPendingProduction: !isCancelledOrReprint && PENDING_PROD.has(p.status),
+          actualPagesPerLearner: p.actualPagesPerLearner ?? null,
+          actualSheetsPerLearner: p.actualSheetsPerLearner ?? null,
+          totalWasteSheets: Number(p.wasteSheets || 0),
+          totalWastePages: Number(p.wastePages || 0),
         });
       } else {
+        if (!existing.batchId && p.batchId) existing.batchId = p.batchId;
         existing.totalPages += p.pages;
+        existing.estPackPages += paperPackPages;
+        existing.estSheetsPerLearner += paperSheetsPerLearner;
         existing.totalSheets += p.sheetsUsed;
         existing.totalImpressions += p.impressionsUsed;
         existing.totalPaperCost += p.paperCost;
@@ -402,6 +412,18 @@ export const ExaminationView: React.FC = () => {
         existing.realProfit = existing.classRevenue - existing.totalMaterialCost;
         existing.papers.push(p);
         if (p.status !== 'invoiced') existing.allInvoiced = false;
+        if (!isCancelledOrReprint) {
+          if (!DONE_PROD.has(p.status)) existing.allCompleted = false;
+          if (PENDING_PROD.has(p.status)) existing.hasPendingProduction = true;
+        }
+        if (p.actualPagesPerLearner != null && existing.actualPagesPerLearner == null) {
+          existing.actualPagesPerLearner = p.actualPagesPerLearner;
+        }
+        if (p.actualSheetsPerLearner != null && existing.actualSheetsPerLearner == null) {
+          existing.actualSheetsPerLearner = p.actualSheetsPerLearner;
+        }
+        existing.totalWasteSheets += Number(p.wasteSheets || 0);
+        existing.totalWastePages += Number(p.wastePages || 0);
       }
     });
 
@@ -550,21 +572,23 @@ export const ExaminationView: React.FC = () => {
     );
   }, [printingContracts, activeConsolidatedSchoolId]);
 
+  const INVOICE_READY_STATUSES = ['completed', 'qc_passed', 'packed', 'dispatched', 'delivered'];
+
   const togglePaperSelection = (paper: ExamPaper) => {
-    if (paper.status !== 'delivered') return;
+    if (!INVOICE_READY_STATUSES.includes(paper.status)) return;
     setSelectedPaperIds(prev =>
       prev.includes(paper.id) ? prev.filter(id => id !== paper.id) : [...prev, paper.id]
     );
   };
 
   const handleSelectReadyForSchool = (schoolId: string) => {
-    const deliveredIds = examPapers
-      .filter(p => p.schoolCustomerId === schoolId && p.status === 'delivered')
+    const readyIds = examPapers
+      .filter(p => p.schoolCustomerId === schoolId && INVOICE_READY_STATUSES.includes(p.status))
       .map(p => p.id);
-    setSelectedPaperIds(deliveredIds);
-    if (deliveredIds.length === 0) {
+    setSelectedPaperIds(readyIds);
+    if (readyIds.length === 0) {
       triggerShortcutNotice(
-        'No delivered, uninvoiced examination papers are ready for this school.',
+        'No completed or delivered, uninvoiced examination papers are ready for this school.',
         'warning'
       );
     }
@@ -715,6 +739,17 @@ export const ExaminationView: React.FC = () => {
       const totalSheetsQueued = created.reduce((s, p) => s + (p.sheetsUsed || 0), 0);
       const totalMatCost = created.reduce((s, p) => s + (p.materialCost || 0), 0);
       const batchCps = totalSheetsQueued > 0 ? totalMatCost / totalSheetsQueued : 0;
+      const classRevMap = new Map<string, number>();
+      created.forEach(p => {
+        const clsKey = `${p.assessmentName}__${p.className}`;
+        if (!classRevMap.has(clsKey)) {
+          classRevMap.set(clsKey, Number(p.learnersCount || 0) * Number(p.pricePerLearner || 0));
+        }
+      });
+      const totalBatchBilling =
+        classRevMap.size > 0
+          ? Array.from(classRevMap.values()).reduce((s, v) => s + v, 0)
+          : batchPreview.revenue;
       triggerShortcutNotice(
         `Server confirmed ${created.length} class examination job(s) in the production queue.`
       );
@@ -722,12 +757,8 @@ export const ExaminationView: React.FC = () => {
         title: 'Examination Batch Scheduled Successfully',
         subtitle: `${created.length} class exam pack${created.length === 1 ? '' : 's'} queued in production.`,
         documentType: 'Examination Batch',
-        documentNumber: created[0]?.jobNumber
-          ? created.length > 1
-            ? `${created[0].jobNumber} (+${created.length - 1})`
-            : created[0].jobNumber
-          : assessmentName,
-        amountLabel: canReadCosts && totalMatCost > 0 ? formatCurrency(totalMatCost, currency) : undefined,
+        documentNumber: created[0]?.jobNumber || assessmentName,
+        amountLabel: formatCurrency(totalBatchBilling, currency),
         statusLabel: 'Queued',
         details: [
           { label: 'School', value: school?.companyName || '—', emphasis: true },
@@ -737,6 +768,7 @@ export const ExaminationView: React.FC = () => {
           { label: 'Total Learners', value: batchPreview.totalLearners.toLocaleString(), mono: true },
           { label: 'Production Date', value: productionDate, mono: true },
           ...(totalSheetsQueued > 0 ? [{ label: 'Est. Sheets', value: totalSheetsQueued.toLocaleString(), mono: true }] : []),
+          ...(canReadCosts && totalMatCost > 0 ? [{ label: 'Est. Material Cost', value: formatCurrency(totalMatCost, currency), mono: true }] : []),
           ...(canReadCosts && batchCps > 0 ? [{ label: 'Avg. CPS', value: `${currencySymbol}${batchCps.toFixed(4)}/sh`, mono: true }] : []),
         ],
         onPreview: created.length > 0 ? () => openExamSheetPreview(created) : undefined,
@@ -749,6 +781,133 @@ export const ExaminationView: React.FC = () => {
       triggerShortcutNotice(msg, 'error');
     } finally {
       setBatchSubmitting(false);
+    }
+  };
+
+  const completeTargetClass = useMemo(
+    () => classSummaries.find(c => c.key === completeTargetClassKey) ?? null,
+    [classSummaries, completeTargetClassKey]
+  );
+
+  const openCompleteProductionModal = (cls: (typeof classSummaries)[number]) => {
+    setCompleteTargetClassKey(cls.key);
+    setCompletePagesPerLearner(String(cls.actualPagesPerLearner ?? Math.max(1, cls.totalPages || 1)));
+    setCompleteSheetsPerLearner(String(cls.actualSheetsPerLearner ?? Math.max(1, cls.estSheetsPerLearner || 1)));
+    setCompleteWasteSheets('0');
+    setCompleteWastePages('0');
+    setCompleteNotes('');
+    setCompleteError(null);
+  };
+
+  const completePreview = useMemo(() => {
+    if (!completeTargetClass) return null;
+    const leadPaper = completeTargetClass.papers[0];
+    const learners = completeTargetClass.learnersCount;
+    const teacherCopies = leadPaper?.teacherCopies ?? 2;
+    const productionCopies = leadPaper?.plannedProductionQuantity ?? (learners + teacherCopies);
+    const pagesPerLearner = Math.max(0, Math.trunc(Number(completePagesPerLearner) || 0));
+    const sheetsPerLearner = Math.max(0, Math.trunc(Number(completeSheetsPerLearner) || 0));
+    const wasteSheets = Math.max(0, Math.trunc(Number(completeWasteSheets) || 0));
+    const wastePages = Math.max(0, Math.trunc(Number(completeWastePages) || 0));
+    const goodSheets = sheetsPerLearner * productionCopies;
+    const totalSheets = goodSheets + wasteSheets;
+    const goodPrintedPages = pagesPerLearner * productionCopies;
+    const totalPrintedPages = goodPrintedPages + wastePages;
+    const paperItemId = leadPaper?.rawPaperItemId || rawPaperItemId;
+    const tonerItemId = leadPaper?.rawTonerItemId || rawTonerItemId;
+    const pCostUnit = paperItemId ? getRawUsageUnitCost(paperItemId) : 0;
+    const tCostUnit = tonerItemId ? getRawUsageUnitCost(tonerItemId) : 0;
+    const goodPaperCost = goodSheets * pCostUnit;
+    const wastePaperCost = wasteSheets * pCostUnit;
+    const goodTonerCost = goodPrintedPages * tCostUnit;
+    const wasteTonerCost = wastePages * tCostUnit;
+    return {
+      learners,
+      teacherCopies,
+      productionCopies,
+      pagesPerLearner,
+      sheetsPerLearner,
+      wasteSheets,
+      wastePages,
+      goodSheets,
+      totalSheets,
+      goodPrintedPages,
+      totalPrintedPages,
+      goodPaperCost,
+      wastePaperCost,
+      goodTonerCost,
+      wasteTonerCost,
+      totalPaperCost: goodPaperCost + wastePaperCost,
+      totalTonerCost: goodTonerCost + wasteTonerCost,
+      totalMaterialCost: goodPaperCost + wastePaperCost + goodTonerCost + wasteTonerCost,
+      totalWasteCost: wastePaperCost + wasteTonerCost,
+      paperItemName: inventoryItems.find(i => i.id === paperItemId)?.name || 'Raw Paper',
+      tonerItemName: inventoryItems.find(i => i.id === tonerItemId)?.name || 'Raw Toner',
+    };
+  }, [
+    completeTargetClass,
+    completePagesPerLearner,
+    completeSheetsPerLearner,
+    completeWasteSheets,
+    completeWastePages,
+    rawPaperItemId,
+    rawTonerItemId,
+    getRawUsageUnitCost,
+    inventoryItems,
+  ]);
+
+  const handleConfirmCompleteClassProduction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!completeTargetClass || !completePreview) return;
+    setCompleteError(null);
+    const batchId =
+      completeTargetClass.batchId ??
+      completeTargetClass.papers.find(p => p.batchId != null)?.batchId;
+    if (!batchId) {
+      setCompleteError('This class does not have an associated server batch ID.');
+      return;
+    }
+    const pages = Number(completePagesPerLearner);
+    const sheets = Number(completeSheetsPerLearner);
+    const wasteSheets = Number(completeWasteSheets || 0);
+    const wastePages = Number(completeWastePages || 0);
+    if (!Number.isInteger(pages) || pages <= 0) {
+      setCompleteError('Exact printed pages per learner must be a positive whole number.');
+      return;
+    }
+    if (!Number.isInteger(sheets) || sheets <= 0) {
+      setCompleteError('Exact sheets per learner must be a positive whole number.');
+      return;
+    }
+    if (!Number.isInteger(wasteSheets) || wasteSheets < 0) {
+      setCompleteError('Wasted paper sheets must be a non-negative whole number.');
+      return;
+    }
+    if (!Number.isInteger(wastePages) || wastePages < 0) {
+      setCompleteError('Wasted printed pages must be a non-negative whole number.');
+      return;
+    }
+
+    setCompleteSubmitting(true);
+    try {
+      await completeExamClassProduction(batchId, {
+        actualPagesPerLearner: pages,
+        actualSheetsPerLearner: sheets,
+        wastageSheets: wasteSheets,
+        wastagePrintedPages: wastePages,
+        notes: completeNotes.trim() || undefined,
+      });
+      triggerShortcutNotice(
+        `Completed ${completeTargetClass.className} and deducted ${completePreview.totalSheets.toLocaleString()} sheets & ${completePreview.totalPrintedPages.toLocaleString()} printed pages from inventory.`,
+        'success'
+      );
+      setCompleteTargetClassKey(null);
+    } catch (err: any) {
+      const msg = err?.message || 'Could not complete class production.';
+      setCompleteError(msg);
+      triggerShortcutNotice(msg, 'error');
+    } finally {
+      setCompleteSubmitting(false);
     }
   };
 
@@ -970,11 +1129,11 @@ export const ExaminationView: React.FC = () => {
   const queuedOrPrintingCount = examPapers.filter(
     p => p.status === 'queued' || p.status === 'printing'
   ).length;
-  const readyToInvoiceCount = examPapers.filter(p => p.status === 'delivered').length;
+  const readyToInvoiceCount = examPapers.filter(p => INVOICE_READY_STATUSES.includes(p.status)).length;
   const readyClassRevenue = useMemo(() => {
     const m = new Map<string, number>();
     examPapers
-      .filter(p => p.status === 'delivered')
+      .filter(p => INVOICE_READY_STATUSES.includes(p.status))
       .forEach(p => {
         const k = `${p.schoolCustomerId}__${p.assessmentName}__${p.className}`;
         if (!m.has(k)) m.set(k, p.learnersCount * p.pricePerLearner);
@@ -1031,7 +1190,9 @@ export const ExaminationView: React.FC = () => {
   });
 
   const renderClassActions = (cls: any) => {
-    const uninvoicedIds = cls.papers.filter((p: any) => p.status === 'delivered').map((p: any) => p.id);
+    const uninvoicedIds = cls.papers
+      .filter((p: any) => INVOICE_READY_STATUSES.includes(p.status))
+      .map((p: any) => p.id);
     const defs: AdvancedActionDefinition<any>[] = [
       {
         id: 'exam.preview-class-sheet',
@@ -1043,6 +1204,17 @@ export const ExaminationView: React.FC = () => {
         execute: async () => openExamSheetPreview(cls.papers),
       },
     ];
+    if (cls.hasPendingProduction) {
+      defs.push({
+        id: 'exam.complete-class-production',
+        label: 'Complete Production',
+        icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />,
+        group: 'process',
+        groupLabel: 'Production',
+        requiredPermission: 'exams:produce',
+        execute: async () => openCompleteProductionModal(cls),
+      });
+    }
     if (uninvoicedIds.length > 0) {
       defs.push({
         id: 'exam.select-class-papers',
@@ -1062,7 +1234,7 @@ export const ExaminationView: React.FC = () => {
         requiredPermission: 'exams:invoice',
         execute: async () => handleOpenConsolidatedReview(uninvoicedIds),
       });
-    } else {
+    } else if (cls.allInvoiced) {
       defs.push({
         id: 'exam.preview-linked-invoice',
         label: 'Preview Linked Invoice',
@@ -1211,8 +1383,8 @@ export const ExaminationView: React.FC = () => {
     if (['completed', 'qc_passed', 'packed', 'dispatched'].includes(paper.status)) {
       defs.push({ id: 'exam.deliver-paper', label: 'Record Delivery to School', icon: <Truck className="w-3.5 h-3.5 text-blue-600" />, group: 'process', groupLabel: 'Delivery', requiredPermission: 'exams:deliver', execute: async () => { try { await deliverExamPaper(paper.id); triggerShortcutNotice(`Recorded delivery for ${paper.jobNumber}`); } catch (err: any) { triggerShortcutNotice(err?.message || 'The server rejected the delivery.', 'error'); } } });
     }
-    if (paper.status === 'delivered') {
-      defs.push({ id: 'exam.select-school-ready', label: 'Select All Delivered for School', icon: <Layers className="w-3.5 h-3.5 text-blue-600" />, group: 'process', groupLabel: 'Actions', requiredPermission: 'exams:view', execute: async () => handleSelectReadyForSchool(paper.schoolCustomerId) });
+    if (INVOICE_READY_STATUSES.includes(paper.status)) {
+      defs.push({ id: 'exam.select-school-ready', label: 'Select All Ready for School', icon: <Layers className="w-3.5 h-3.5 text-blue-600" />, group: 'process', groupLabel: 'Actions', requiredPermission: 'exams:view', execute: async () => handleSelectReadyForSchool(paper.schoolCustomerId) });
       defs.push({ id: 'exam.invoice-now', label: 'Invoice This Paper Now', icon: <FileText className="w-3.5 h-3.5 text-emerald-600" />, group: 'process', groupLabel: 'Actions', requiredPermission: 'exams:invoice', execute: async () => handleOpenConsolidatedReview([paper.id]) });
     } else if (paper.status === 'invoiced') {
       defs.push({ id: 'exam.preview-linked-invoice', label: 'Preview Linked Invoice', icon: <FileText className="w-3.5 h-3.5 text-blue-600" />, group: 'view', groupLabel: 'Document', requiredPermission: 'invoices:read', execute: async () => openLinkedInvoicePreview(paper) });
@@ -1383,49 +1555,8 @@ export const ExaminationView: React.FC = () => {
               </span>
             </div>
             <p className="mt-0.5 text-2xs text-slate-500 dark:text-slate-400">
-              Each row is a school examination batch. Select a school batch to view its classes and subject page counts.
+              Open a school examination batch to inspect each class pack, complete class production with exact paper/toner actuals &amp; wastage, and generate the sales invoice.
             </p>
-          </div>
-
-          <div className="flex flex-col items-stretch gap-1.5 min-[600px]:items-end">
-            <div className="flex flex-col gap-2 min-[600px]:flex-row min-[600px]:flex-wrap min-[600px]:items-center">
-              <span className="text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Batch workflow</span>
-              <select
-                value={selectedBatchId ?? ''}
-                onChange={e => setSelectedBatchId(e.target.value ? Number(e.target.value) : null)}
-                className="app-input h-9 min-[600px]:h-8 w-full min-[600px]:w-auto min-[600px]:min-w-[230px] min-[600px]:max-w-[320px] text-xs"
-                aria-label="Select examination batch"
-              >
-                <option value="">Select examination batch…</option>
-                {examBatches.map(b => (
-                  <option key={b.backendId} value={b.backendId}>{b.className} · {b.assessmentName}</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => { if (resolvedGroup) setWorkflowGroupId(resolvedGroup.examBatchGroupId); }}
-                disabled={!resolvedGroup}
-                title={
-                  groupError
-                    ? groupError
-                    : groupStatus === 'empty'
-                    ? selectedBatchId == null ? 'Select an examination batch first.' : 'The selected examination batch has not been prepared into a production group.'
-                    : undefined
-                }
-                className="btn btn-secondary btn-sm w-full min-[600px]:w-auto disabled:opacity-50"
-              >
-                <Printer className="h-3.5 w-3.5" /> Generate Production &amp; Invoice
-              </button>
-            </div>
-            {(groupError || (groupStatus === 'empty' && selectedBatchId != null)) && (
-              <div className="text-2xs text-slate-500 dark:text-slate-400">
-                {groupError ? (
-                  <span className="text-rose-600 dark:text-rose-400">{groupError}</span>
-                ) : (
-                  'Selected batch is not prepared into a production group yet.'
-                )}
-              </div>
-            )}
           </div>
         </div>
 
@@ -1644,7 +1775,21 @@ export const ExaminationView: React.FC = () => {
         const batchMargin = selectedSchoolBatch.totalBilling > 0
           ? (selectedSchoolBatch.totalProfit / selectedSchoolBatch.totalBilling) * 100
           : 0;
-        const deliveredInBatch = selectedSchoolBatch.papers.filter(p => p.status === 'delivered');
+        const activeBatchPapers = selectedSchoolBatch.papers.filter(
+          p => !['cancelled', 'reprinted'].includes(p.status)
+        );
+        const uninvoicedReadyPapers = activeBatchPapers.filter(p =>
+          INVOICE_READY_STATUSES.includes(p.status)
+        );
+        const uninvoicedActivePapers = activeBatchPapers.filter(p => p.status !== 'invoiced');
+        const completedClassesCount = selectedSchoolBatch.classes.filter(
+          c => c.allCompleted && !c.hasPendingProduction
+        ).length;
+        const allClassesCompleted =
+          uninvoicedActivePapers.length > 0 &&
+          selectedSchoolBatch.classes.length > 0 &&
+          completedClassesCount === selectedSchoolBatch.classes.length;
+        const allBatchInvoiced = activeBatchPapers.length > 0 && uninvoicedActivePapers.length === 0;
         const activeClass = selectedClassQueue;
         const activeClassPapers = activeClass?.papers ?? [];
         const activeClassMargin = activeClass && activeClass.classRevenue > 0
@@ -1674,7 +1819,7 @@ export const ExaminationView: React.FC = () => {
                       <span>·</span>
                       <span>{selectedSchoolBatch.classes.length} Class{selectedSchoolBatch.classes.length === 1 ? '' : 'es'}</span>
                       <span>·</span>
-                      <span>{selectedSchoolBatch.papers.length} Subject{selectedSchoolBatch.papers.length === 1 ? '' : 's'}</span>
+                      <span>{completedClassesCount}/{selectedSchoolBatch.classes.length} Completed</span>
                       <span>·</span>
                       <span className="font-mono">{selectedSchoolBatch.totalLearners.toLocaleString()} Learners</span>
                     </div>
@@ -1689,41 +1834,67 @@ export const ExaminationView: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSendBatchOpen(true)}
-                    className="btn btn-primary btn-sm"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>Send Batch</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openExamSheetPreview(selectedSchoolBatch.papers)}
-                    className="btn btn-secondary btn-sm"
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                    <span>Preview Sheet</span>
-                  </button>
-                  {deliveredInBatch.length > 0 && (
+                <div className="flex flex-col items-end gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        setSelectedPaperIds(deliveredInBatch.map(p => p.id));
-                        handleOpenConsolidatedReview();
-                      }}
+                      onClick={() => setSendBatchOpen(true)}
                       className="btn btn-secondary btn-sm"
                     >
-                      <FileText className="h-3.5 w-3.5" />
-                      <span>Invoice Ready ({deliveredInBatch.length})</span>
+                      <Send className="h-3.5 w-3.5" />
+                      <span>Send Batch</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => openExamSheetPreview(selectedSchoolBatch.papers)}
+                      className="btn btn-secondary btn-sm"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>Preview Sheet</span>
+                    </button>
+                    {allBatchInvoiced ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openLinkedInvoicePreview(
+                            activeBatchPapers.find(p => p.backendInvoiceId || p.invoiceId) ||
+                              activeBatchPapers[0]
+                          )
+                        }
+                        className="btn btn-primary btn-sm"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        <span>Preview Sales Invoice</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!allClassesCompleted}
+                        onClick={() =>
+                          handleOpenConsolidatedReview(uninvoicedReadyPapers.map(p => p.id))
+                        }
+                        title={
+                          allClassesCompleted
+                            ? 'Convert this completed batch into a sales invoice'
+                            : 'Complete production for all classes before generating a sales invoice'
+                        }
+                        className="btn btn-primary btn-sm disabled:opacity-50"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        <span>Generate Sales Invoice</span>
+                      </button>
+                    )}
+                  </div>
+                  {!allBatchInvoiced && !allClassesCompleted && (
+                    <span className="text-2xs text-slate-500 dark:text-slate-400">
+                      Complete production for all classes ({completedClassesCount}/{selectedSchoolBatch.classes.length}) to convert this batch into a sales invoice.
+                    </span>
                   )}
                 </div>
               </div>
             </div>
 
-            {/* Two-Column Master-Detail: Left = Classes list, Right = Selected class's subjects & page counts */}
+            {/* Two-Column Master-Detail: Left = Classes list, Right = Selected class preview & production details */}
             <div className="grid grid-cols-1 gap-4 min-[900px]:grid-cols-12">
               {/* Left Column: Classes in this School Batch */}
               <div className="min-[900px]:col-span-5 space-y-4">
@@ -1734,7 +1905,7 @@ export const ExaminationView: React.FC = () => {
                         Classes ({selectedSchoolBatch.classes.length})
                       </h3>
                       <p className="text-2xs text-slate-500 dark:text-slate-400">
-                        Select a class to inspect its subjects and pages.
+                        Select a class to view its pack estimate or complete production.
                       </p>
                     </div>
                   </div>
@@ -1760,16 +1931,26 @@ export const ExaminationView: React.FC = () => {
                           }`}
                         >
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="font-semibold text-slate-900 dark:text-white truncate">
                                 {cls.className}
                               </span>
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:bg-white/10 dark:text-slate-200">
-                                {cls.papers.length} subject{cls.papers.length === 1 ? '' : 's'}
-                              </span>
+                              {cls.allInvoiced ? (
+                                <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:bg-teal-500/15 dark:text-teal-300">
+                                  Invoiced
+                                </span>
+                              ) : cls.allCompleted && !cls.hasPendingProduction ? (
+                                <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                  Completed
+                                </span>
+                              ) : (
+                                <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                                  Pending
+                                </span>
+                              )}
                             </div>
                             <div className="mt-1 text-2xs text-slate-500 dark:text-slate-400 font-mono">
-                              {cls.learnersCount} learners × {formatCurrency(cls.pricePerLearner, currency)} · {cls.totalPages} pp total
+                              {cls.learnersCount} learners × {formatCurrency(cls.pricePerLearner, currency)} · {cls.estPackPages.toLocaleString()} est. pack pp ({cls.totalPages} pp/lrnr)
                             </div>
                           </div>
                           <div className="flex shrink-0 items-center gap-2">
@@ -1781,6 +1962,20 @@ export const ExaminationView: React.FC = () => {
                                 {cls.totalSheets.toLocaleString()} shts
                               </div>
                             </div>
+                            {cls.hasPendingProduction && canCompleteProduction && (
+                              <button
+                                type="button"
+                                onClick={e => {
+                                  e.stopPropagation();
+                                  setSelectedClassQueueKey(cls.key);
+                                  openCompleteProductionModal(cls);
+                                }}
+                                className="btn btn-primary btn-xs whitespace-nowrap"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                <span>Complete</span>
+                              </button>
+                            )}
                             <div onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
                               {renderClassActions(cls)}
                             </div>
@@ -1820,7 +2015,7 @@ export const ExaminationView: React.FC = () => {
                 </section>
               </div>
 
-              {/* Right Column: Subjects & Page Counts for the Selected Class */}
+              {/* Right Column: Class Preview, Est. Pages per Class Pack & Papers */}
               <div className="min-[900px]:col-span-7 space-y-4">
                 {activeClass ? (
                   <section className="surface overflow-hidden">
@@ -1828,17 +2023,17 @@ export const ExaminationView: React.FC = () => {
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                            {activeClass.className} — Subjects
+                            {activeClass.className} — Class Preview
                           </h3>
                           <span className="rounded-md bg-brand-50 px-2 py-0.5 font-mono text-2xs font-semibold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
-                            {activeClassPapers.length} subject{activeClassPapers.length === 1 ? '' : 's'}
+                            {activeClass.estPackPages.toLocaleString()} est. pages / pack
                           </span>
                           <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-2xs font-medium text-slate-700 dark:bg-white/10 dark:text-slate-200">
-                            {activeClass.totalPages} pages total
+                            {activeClass.totalPages} pp/learner
                           </span>
                         </div>
                         <p className="mt-0.5 text-2xs text-slate-500 dark:text-slate-400">
-                          {activeClass.learnersCount} learners @ {formatCurrency(activeClass.pricePerLearner, currency)}/learner · Click a subject for details.
+                          {activeClass.learnersCount} learners @ {formatCurrency(activeClass.pricePerLearner, currency)}/learner · Est. {activeClass.estSheetsPerLearner} shts/learner
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1850,12 +2045,22 @@ export const ExaminationView: React.FC = () => {
                           <Eye className="h-3.5 w-3.5" />
                           <span>Preview Class</span>
                         </button>
+                        {activeClass.hasPendingProduction && canCompleteProduction && (
+                          <button
+                            type="button"
+                            onClick={() => openCompleteProductionModal(activeClass)}
+                            className="btn btn-primary btn-sm"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>Complete Production</span>
+                          </button>
+                        )}
                         {selectedPapers.length > 0 && (
                           <button
                             type="button"
                             onClick={() => handleOpenConsolidatedReview()}
                             disabled={hasMultipleSchoolsSelected}
-                            className="btn btn-primary btn-sm disabled:opacity-50"
+                            className="btn btn-secondary btn-sm disabled:opacity-50"
                           >
                             <FileText className="h-3.5 w-3.5" />
                             <span>Invoice Selected ({selectedPapers.length})</span>
@@ -1863,6 +2068,55 @@ export const ExaminationView: React.FC = () => {
                         )}
                       </div>
                     </div>
+
+                    {/* Class Pack Estimate & Actuals Strip */}
+                    <div className="grid grid-cols-2 gap-2.5 border-b border-slate-200 bg-slate-50/60 px-4 py-3 min-[600px]:grid-cols-4 dark:border-white/[0.08] dark:bg-white/[0.02]">
+                      <div>
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Est. Pages / Pack
+                        </div>
+                        <div className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                          {activeClass.estPackPages.toLocaleString()} pp
+                        </div>
+                        <div className="text-2xs font-mono text-slate-400">
+                          {activeClass.totalPages} pp × {activeClass.learnersCount} learners
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Sheets / Learner
+                        </div>
+                        <div className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                          {(activeClass.actualSheetsPerLearner ?? activeClass.estSheetsPerLearner).toLocaleString()} shts
+                        </div>
+                        <div className="text-2xs font-mono text-slate-400">
+                          {activeClass.actualSheetsPerLearner != null ? 'Actual recorded' : 'Estimated'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Pages / Learner
+                        </div>
+                        <div className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                          {(activeClass.actualPagesPerLearner ?? activeClass.totalPages).toLocaleString()} pp
+                        </div>
+                        <div className="text-2xs font-mono text-slate-400">
+                          {activeClass.actualPagesPerLearner != null ? 'Actual recorded' : 'Estimated'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Wastage Recorded
+                        </div>
+                        <div className="mt-0.5 font-mono text-sm font-bold text-amber-700 dark:text-amber-300">
+                          {activeClass.totalWasteSheets.toLocaleString()} sh · {activeClass.totalWastePages.toLocaleString()} pp
+                        </div>
+                        <div className="text-2xs font-mono text-slate-400">
+                          Paper · Printed pages
+                        </div>
+                      </div>
+                    </div>
+
                     {isMobileLayout ? (
                       <div className="record-card-list p-3">
                         {activeClassPapers.length === 0 ? (
@@ -1872,7 +2126,7 @@ export const ExaminationView: React.FC = () => {
                         ) : (
                           activeClassPapers.map(paper => {
                             const isSelected = selectedPaperIds.includes(paper.id);
-                            const canSelect = paper.status === 'delivered';
+                            const canSelect = INVOICE_READY_STATUSES.includes(paper.status);
                             return (
                               <MobileRecordCard
                                 key={paper.id}
@@ -1929,7 +2183,7 @@ export const ExaminationView: React.FC = () => {
                         <tbody>
                           {activeClassPapers.map(paper => {
                             const isSelected = selectedPaperIds.includes(paper.id);
-                            const canSelect = paper.status === 'delivered';
+                            const canSelect = INVOICE_READY_STATUSES.includes(paper.status);
                             const isHighlighted = highlightedPaperId === String(paper.id);
                             return (
                               <tr
@@ -1955,7 +2209,7 @@ export const ExaminationView: React.FC = () => {
                                     disabled={!canSelect}
                                     onChange={() => togglePaperSelection(paper)}
                                     className="h-4 w-4 rounded border-slate-300 text-teal-600 disabled:opacity-30"
-                                    title={canSelect ? 'Select for consolidated school invoice' : 'Delivered papers only can be invoiced'}
+                                    title={canSelect ? 'Select for consolidated school invoice' : 'Completed or delivered papers only can be invoiced'}
                                   />
                                 </td>
                                 <td>
@@ -2009,7 +2263,7 @@ export const ExaminationView: React.FC = () => {
                       <div className="flex flex-wrap items-center gap-3 text-2xs text-slate-600 dark:text-slate-300 font-mono">
                         <span><strong>{activeClassPapers.length}</strong> subject{activeClassPapers.length === 1 ? '' : 's'}</span>
                         <span>·</span>
-                        <span><strong>{activeClass.totalPages}</strong> total pages</span>
+                        <span><strong>{activeClass.estPackPages.toLocaleString()}</strong> est. pack pages</span>
                         <span>·</span>
                         <span><strong>{activeClass.totalSheets.toLocaleString()}</strong> sheets</span>
                       </div>
@@ -2028,7 +2282,7 @@ export const ExaminationView: React.FC = () => {
                   </section>
                 ) : (
                   <section className="surface flex min-h-[260px] items-center justify-center p-8 text-center text-caption text-slate-500 dark:text-slate-400">
-                    Select a class on the left to view its subjects and page counts.
+                    Select a class on the left to preview its pages per class pack and complete production.
                   </section>
                 )}
               </div>
@@ -2802,8 +3056,224 @@ export const ExaminationView: React.FC = () => {
           </footer>
         </ModalShell>
       )}
-      {workflowGroupId != null && (
-        <ExamGroupWorkflowModal groupId={workflowGroupId} onClose={() => setWorkflowGroupId(null)} />
+      {/* Complete Class Production Modal (Exact Printed Pages, Sheets & Wastage) */}
+      {completeTargetClass && completePreview && (
+        <ModalShell
+          open
+          onClose={() => {
+            if (!completeSubmitting) setCompleteTargetClassKey(null);
+          }}
+          size="3xl"
+          titleId="exam-complete-class-title"
+        >
+          <ModalHeader
+            titleId="exam-complete-class-title"
+            title={`Complete Production — ${completeTargetClass.className}`}
+            subtitle={`${completeTargetClass.schoolName} · ${completeTargetClass.assessmentName} · ${completePreview.learners} learners + ${completePreview.teacherCopies} teacher (${completePreview.productionCopies} total copies)`}
+            icon={<CheckCircle2 className="h-4 w-4" />}
+            tone="emerald"
+            onClose={() => {
+              if (!completeSubmitting) setCompleteTargetClassKey(null);
+            }}
+          />
+          <form id="exam-complete-class-form" onSubmit={handleConfirmCompleteClassProduction} className="flex min-h-0 flex-1 flex-col">
+            <ModalBody>
+              <div className="space-y-4">
+                {completeError && (
+                  <div role="alert" className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{completeError}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
+                  <div>
+                    <label htmlFor="complete-pages-per-learner" className="app-label">
+                      Exact Printed Pages per Learner *
+                    </label>
+                    <input
+                      id="complete-pages-per-learner"
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={completePagesPerLearner}
+                      onChange={e => setCompletePagesPerLearner(e.target.value)}
+                      className="app-input app-input-mono mt-1 text-right tabular-nums"
+                      required
+                    />
+                    <p className="mt-1 text-2xs text-slate-500 dark:text-slate-400">
+                      Used to calculate exact toner impressions ({completePreview.productionCopies} copies).
+                    </p>
+                  </div>
+                  <div>
+                    <label htmlFor="complete-sheets-per-learner" className="app-label">
+                      Exact Sheets per Learner *
+                    </label>
+                    <input
+                      id="complete-sheets-per-learner"
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={completeSheetsPerLearner}
+                      onChange={e => setCompleteSheetsPerLearner(e.target.value)}
+                      className="app-input app-input-mono mt-1 text-right tabular-nums"
+                      required
+                    />
+                    <p className="mt-1 text-2xs text-slate-500 dark:text-slate-400">
+                      Used to calculate exact physical sheets deducted from paper inventory.
+                    </p>
+                  </div>
+                  <div>
+                    <label htmlFor="complete-waste-sheets" className="app-label">
+                      Wasted Papers (Sheets) *
+                    </label>
+                    <input
+                      id="complete-waste-sheets"
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={completeWasteSheets}
+                      onChange={e => setCompleteWasteSheets(e.target.value)}
+                      className="app-input app-input-mono mt-1 text-right tabular-nums"
+                      required
+                    />
+                    <p className="mt-1 text-2xs text-slate-500 dark:text-slate-400">
+                      Spoiled or jammed sheets added to total paper inventory deduction.
+                    </p>
+                  </div>
+                  <div>
+                    <label htmlFor="complete-waste-pages" className="app-label">
+                      Wasted Printed Pages (Toner) *
+                    </label>
+                    <input
+                      id="complete-waste-pages"
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={completeWastePages}
+                      onChange={e => setCompleteWastePages(e.target.value)}
+                      className="app-input app-input-mono mt-1 text-right tabular-nums"
+                      required
+                    />
+                    <p className="mt-1 text-2xs text-slate-500 dark:text-slate-400">
+                      Spoiled printed impressions added to total toner inventory deduction.
+                    </p>
+                  </div>
+                </div>
+
+                <label className="block">
+                  <span className="app-label">Production &amp; Wastage Notes (optional)</span>
+                  <input
+                    id="complete-notes"
+                    type="text"
+                    value={completeNotes}
+                    onChange={e => setCompleteNotes(e.target.value)}
+                    placeholder="e.g. Press counter verified, staple finisher clear"
+                    className="app-input mt-1"
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-white/10 dark:bg-white/[0.03]">
+                    <div className="text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Paper Inventory Deduction
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white">
+                      {completePreview.totalSheets.toLocaleString()} sheets
+                    </div>
+                    <div className="mt-1 space-y-0.5 font-mono text-2xs text-slate-500 dark:text-slate-400">
+                      <div>Item: {completePreview.paperItemName}</div>
+                      <div>Good: {completePreview.goodSheets.toLocaleString()} sh ({completePreview.sheetsPerLearner} × {completePreview.productionCopies})</div>
+                      <div>Wastage: +{completePreview.wasteSheets.toLocaleString()} sh</div>
+                      {canReadCosts && (
+                        <div className="font-semibold text-amber-700 dark:text-amber-300">
+                          Cost: {formatCurrency(completePreview.totalPaperCost, currency)}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-white/10 dark:bg-white/[0.03]">
+                    <div className="text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Toner Inventory Deduction
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white">
+                      {completePreview.totalPrintedPages.toLocaleString()} pages
+                    </div>
+                    <div className="mt-1 space-y-0.5 font-mono text-2xs text-slate-500 dark:text-slate-400">
+                      <div>Item: {completePreview.tonerItemName}</div>
+                      <div>Good: {completePreview.goodPrintedPages.toLocaleString()} pp ({completePreview.pagesPerLearner} × {completePreview.productionCopies})</div>
+                      <div>Wastage: +{completePreview.wastePages.toLocaleString()} pp</div>
+                      {canReadCosts && (
+                        <div className="font-semibold text-amber-700 dark:text-amber-300">
+                          Cost: {formatCurrency(completePreview.totalTonerCost, currency)}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 dark:border-amber-500/20 dark:bg-amber-500/10">
+                    <div className="text-2xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                      Wastage Summary
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-bold text-amber-800 dark:text-amber-200">
+                      {completePreview.wasteSheets.toLocaleString()} sh · {completePreview.wastePages.toLocaleString()} pp
+                    </div>
+                    <div className="mt-1 space-y-0.5 font-mono text-2xs text-amber-700/90 dark:text-amber-300/90">
+                      <div>
+                        Sheet waste rate:{' '}
+                        {completePreview.totalSheets > 0
+                          ? ((completePreview.wasteSheets / completePreview.totalSheets) * 100).toFixed(2)
+                          : '0.00'}
+                        %
+                      </div>
+                      <div>
+                        Page waste rate:{' '}
+                        {completePreview.totalPrintedPages > 0
+                          ? ((completePreview.wastePages / completePreview.totalPrintedPages) * 100).toFixed(2)
+                          : '0.00'}
+                        %
+                      </div>
+                      {canReadCosts && (
+                        <div className="font-semibold">
+                          Waste Cost: {formatCurrency(completePreview.totalWasteCost, currency)}
+                        </div>
+                      )}
+                      {canReadCosts && (
+                        <div className="font-semibold text-slate-900 dark:text-white">
+                          Total Material: {formatCurrency(completePreview.totalMaterialCost, currency)}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </ModalBody>
+            <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-[22px] py-3.5 dark:border-white/10">
+              <span className="modal-status">
+                Deducts {completePreview.totalSheets.toLocaleString()} sheets &amp; {completePreview.totalPrintedPages.toLocaleString()} impressions from inventory
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={completeSubmitting}
+                  onClick={() => setCompleteTargetClassKey(null)}
+                  className="btn btn-secondary modal-btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  form="exam-complete-class-form"
+                  disabled={completeSubmitting}
+                  className="btn modal-btn-primary disabled:opacity-50"
+                >
+                  {completeSubmitting ? 'Recording & Deducting…' : 'Confirm & Deduct Inventory'}
+                </button>
+              </div>
+            </footer>
+          </form>
+        </ModalShell>
       )}
 
       <TransactionDetailDrawer

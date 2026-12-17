@@ -43,6 +43,7 @@ import {
   approveExamBatchSpecification,
   cancelExamPaper,
   completeContractAssessment,
+  completeExamClassProduction,
   createExamBatch,
   createExamReprint,
   createPrintingContract,
@@ -756,6 +757,12 @@ export function createPrintingRouter(db: ServerDatabase): Router {
           totalAssessments: Number(req.body?.totalAssessments),
           depositBankAccountId: Number(req.body?.depositBankAccountId),
           notes: req.body?.notes ?? null,
+          expectedCandidates: req.body?.expectedCandidates != null ? Number(req.body.expectedCandidates) : null,
+          assessmentTypeId: req.body?.assessmentTypeId ?? null,
+          assessmentTypeName: req.body?.assessmentTypeName ?? null,
+          pricingModel: req.body?.pricingModel ?? null,
+          chargePerCandidate: req.body?.chargePerCandidate ?? null,
+          printSides: req.body?.printSides ?? null,
           renewalOfContractId: req.body?.renewalOfContractId ?? null,
           assessments: Array.isArray(req.body?.assessments) ? req.body.assessments : [],
           idempotencyKey,
@@ -1507,6 +1514,11 @@ export function createPrintingRouter(db: ServerDatabase): Router {
             assessmentNumber,
             examBatchNote: req.body?.examBatchNote ?? null,
             linkedInvoiceId: req.body?.linkedInvoiceId != null ? Number(req.body.linkedInvoiceId) : null,
+            actualPagesPerLearner: req.body?.actualPagesPerLearner != null ? Number(req.body.actualPagesPerLearner) : null,
+            actualSheetsPerLearner: req.body?.actualSheetsPerLearner != null ? Number(req.body.actualSheetsPerLearner) : null,
+            wastageSheets: req.body?.wastageSheets != null ? Number(req.body.wastageSheets) : null,
+            wastagePrintedPages: req.body?.wastagePrintedPages != null ? Number(req.body.wastagePrintedPages) : null,
+            copies: req.body?.copies != null ? Number(req.body.copies) : null,
           },
           200,
           contract => ({ contract }),
@@ -1514,6 +1526,11 @@ export function createPrintingRouter(db: ServerDatabase): Router {
             const out = await completeContractAssessment(tx, req.auth!.companyId, toActor(req), id, assessmentNumber, {
               examBatchNote: req.body?.examBatchNote ?? null,
               linkedInvoiceId: req.body?.linkedInvoiceId != null ? Number(req.body.linkedInvoiceId) : null,
+              actualPagesPerLearner: req.body?.actualPagesPerLearner != null ? Number(req.body.actualPagesPerLearner) : null,
+              actualSheetsPerLearner: req.body?.actualSheetsPerLearner != null ? Number(req.body.actualSheetsPerLearner) : null,
+              wastageSheets: req.body?.wastageSheets != null ? Number(req.body.wastageSheets) : null,
+              wastagePrintedPages: req.body?.wastagePrintedPages != null ? Number(req.body.wastagePrintedPages) : null,
+              copies: req.body?.copies != null ? Number(req.body.copies) : null,
             });
             await syncContractAssessmentReminders(tx, req.auth!.companyId, id, {
               actor: toActor(req),
@@ -1835,6 +1852,36 @@ export function createPrintingRouter(db: ServerDatabase): Router {
       return handlePrintingError(res, err);
     }
   });
+
+  // Complete production for one examination class batch with exact pages, sheets & wastage
+  router.post(
+    '/printing/exam-classes/:batchId/complete-production',
+    requirePermission('exams:produce'),
+    requirePermission('exams:qc'),
+    async (req: Request, res: Response) => {
+      try {
+        const batchId = Number(req.params.batchId);
+        if (!Number.isInteger(batchId) || batchId <= 0) {
+          return res.status(400).json({ error: 'Invalid exam class batch id' });
+        }
+        const idempotencyKey =
+          (req.headers['idempotency-key'] as string | undefined) || req.body?.idempotencyKey || null;
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          completeExamClassProduction(tx, req.auth!.companyId, toActor(req), batchId, {
+            actualPagesPerLearner: Number(req.body?.actualPagesPerLearner),
+            actualSheetsPerLearner: Number(req.body?.actualSheetsPerLearner),
+            wastageSheets: Number(req.body?.wastageSheets ?? 0),
+            wastagePrintedPages: Number(req.body?.wastagePrintedPages ?? 0),
+            notes: req.body?.notes ?? null,
+            idempotencyKey,
+          })
+        );
+        return res.json({ result });
+      } catch (err) {
+        return handlePrintingError(res, err);
+      }
+    }
+  );
 
   // Authoritative examination reconciliation (read-only).
   router.get('/printing/exam-reconciliation', requirePermission('exams:view'), async (req: Request, res: Response) => {

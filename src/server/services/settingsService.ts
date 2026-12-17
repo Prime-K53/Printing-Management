@@ -379,6 +379,14 @@ export async function readMasterSettingsBundle(
         'printing.manual_selling_price_per_sheet',
         prodJson.manualSellingPricePerSheet ?? 0
       ),
+      assessmentTypes: Array.isArray(prodJson.assessmentTypes)
+        ? prodJson.assessmentTypes.map((a: any, idx: number) => ({
+            id: String(a?.id || `assess_${idx + 1}`).slice(0, 64),
+            name: String(a?.name || '').slice(0, 120),
+            pagesPerLearner: Math.max(1, Math.trunc(Number(a?.pagesPerLearner) || 4)),
+            amountPerLearner: Math.max(0, Number(a?.amountPerLearner) || 0),
+          })).filter((a: any) => a.name.trim().length > 0)
+        : DEFAULT_MASTER_SETTINGS.production.assessmentTypes,
     },
     finishing: sec('finishing', DEFAULT_MASTER_SETTINGS.finishing),
     profitMarkups: sec('profitMarkups', DEFAULT_MASTER_SETTINGS.profitMarkups),
@@ -842,6 +850,17 @@ export async function updateSettingsSection(
       );
       await upsertSettingKey(tx, companyId, 'printing.extra_typing_finishing_per_page', String(extraTyping));
       await upsertSettingKey(tx, companyId, 'printing.manual_selling_price_per_sheet', String(perSheet));
+      const assessmentTypes = Array.isArray(patch.assessmentTypes)
+        ? patch.assessmentTypes
+            .slice(0, 50)
+            .map((a: any, idx: number) => ({
+              id: strVal(a?.id, `assess_${Date.now()}_${idx + 1}`, 64).replace(/[^a-zA-Z0-9_-]/g, '_') || `assess_${idx + 1}`,
+              name: strVal(a?.name, '', 120).trim(),
+              pagesPerLearner: Math.trunc(clampNum(a?.pagesPerLearner, 1, 10_000, 4)),
+              amountPerLearner: clampNum(a?.amountPerLearner, 0, 100_000_000, 0),
+            }))
+            .filter((a: any) => a.name.length > 0)
+        : beforeAll.production.assessmentTypes;
       const next = {
         defaultWastageAllowancePct: clampNum(
           patch.defaultWastageAllowancePct,
@@ -868,6 +887,7 @@ export async function updateSettingsSection(
         jobCostingMethod: patch.jobCostingMethod === 'standard' ? 'standard' : 'actual',
         extraTypingFinishingPerPage: extraTyping,
         manualSellingPricePerSheet: perSheet,
+        assessmentTypes,
       };
       await upsertSettingKey(tx, companyId, `${SECTION_SETTING_PREFIX}production`, JSON.stringify(next));
       break;

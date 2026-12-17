@@ -596,6 +596,13 @@ export interface LocationsSettings {
   multiSiteEnabled: boolean;
 }
 
+export interface ContractAssessmentTypeSetting {
+  id: string;
+  name: string;
+  pagesPerLearner: number;
+  amountPerLearner: number;
+}
+
 export interface ProductionSettings {
   defaultWastageAllowancePct: number;
   requireBomCheckBeforeStart: boolean;
@@ -606,6 +613,7 @@ export interface ProductionSettings {
   jobCostingMethod: 'actual' | 'standard';
   extraTypingFinishingPerPage: number;
   manualSellingPricePerSheet: number;
+  assessmentTypes: ContractAssessmentTypeSetting[];
 }
 
 export interface FinishingSettings {
@@ -967,6 +975,13 @@ export const DEFAULT_MASTER_SETTINGS: Omit<MasterSettingsBundle, 'organization' 
     jobCostingMethod: 'actual',
     extraTypingFinishingPerPage: 0,
     manualSellingPricePerSheet: 0,
+    assessmentTypes: [
+      { id: 'assess_4p', name: 'Four pages', pagesPerLearner: 4, amountPerLearner: 1000 },
+      { id: 'assess_6p', name: 'Six pages', pagesPerLearner: 6, amountPerLearner: 1500 },
+      { id: 'assess_8p', name: 'Eight pages', pagesPerLearner: 8, amountPerLearner: 2000 },
+      { id: 'assess_10p', name: '10 pages', pagesPerLearner: 10, amountPerLearner: 2500 },
+      { id: 'assess_12p_plus', name: '12 or more pages per learner', pagesPerLearner: 12, amountPerLearner: 3000 },
+    ],
   },
   finishing: {
     requireFinishingApprovalForCustom: false,

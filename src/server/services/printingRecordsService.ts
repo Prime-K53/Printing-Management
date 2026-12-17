@@ -16,11 +16,14 @@ import {
   createDeliveryNote,
   createPrintingJob,
   issueJobMaterials,
+  recordMaterialConsumptionAndWaste,
   recordProductionOperation,
   recordQualityInspection,
   reserveJobMaterials,
+  returnUnusedMaterials,
 } from './productionService.ts';
-import { divRoundBigInt, resolveUnifiedNumberingConfig, resolveWorkflowAccounts } from './commercialHelpers.ts';
+import { divRoundBigInt, formatDecimal6, parseDecimal6, resolveUnifiedNumberingConfig, resolveWorkflowAccounts } from './commercialHelpers.ts';
+import { allocateFifoForIssue } from './fifoLotService.ts';
 import { formatUnifiedDocumentNumber } from '../../shared/settingsSchema.ts';
 import { createInvoiceOrSalesReceipt } from './salesService.ts';
 import { readMasterSettingsBundle } from './settingsService.ts';
@@ -232,6 +235,9 @@ export interface ContractAssessmentInput {
   agreedAmount: string | number;
   rawPaperItemId?: number | null;
   rawTonerItemId?: number | null;
+  learnersCount?: number | null;
+  pagesPerLearner?: number | null;
+  sheetsPerLearner?: number | null;
   estimatedSheets?: string | number | null;
   estimatedImpressions?: string | number | null;
   paperCost?: string | number | null;
@@ -248,6 +254,12 @@ export interface CreatePrintingContractInput {
   totalAssessments: number;
   depositBankAccountId: number;
   notes?: string | null;
+  expectedCandidates?: number | null;
+  assessmentTypeId?: string | null;
+  assessmentTypeName?: string | null;
+  pricingModel?: string | null;
+  chargePerCandidate?: string | number | null;
+  printSides?: string | null;
   assessments: ContractAssessmentInput[];
   renewalOfContractId?: number | null;
   idempotencyKey?: string | null;
@@ -427,15 +439,32 @@ export async function createPrintingContract(
   // (D-1 / G-05).
   const contractNumber = await nextPrintingNumber(tx, companyId, 'contract', 'CTR-', 4);
 
+  const expectedCandidatesVal =
+    input.expectedCandidates != null && Number.isFinite(Number(input.expectedCandidates))
+      ? Math.max(0, Math.trunc(Number(input.expectedCandidates)))
+      : null;
+  const assessmentTypeIdVal = input.assessmentTypeId ? String(input.assessmentTypeId).trim().slice(0, 80) : null;
+  const assessmentTypeNameVal = input.assessmentTypeName ? String(input.assessmentTypeName).trim().slice(0, 160) : null;
+  const pricingModelVal = input.pricingModel ? String(input.pricingModel).trim().slice(0, 32) : null;
+  const chargePerCandidateVal =
+    input.chargePerCandidate != null && Number.isFinite(Number(input.chargePerCandidate))
+      ? formatDecimal4(parseDecimal4(input.chargePerCandidate))
+      : null;
+  const printSidesVal = input.printSides ? String(input.printSides).trim().slice(0, 32) : null;
+
   const contractIns = await tx.query<{ id: number }>(
     `INSERT INTO printing_contracts (
        company_id, contract_number, school_customer_id, title, academic_year,
        start_date, end_date, total_prepaid_amount, total_assessments,
        remaining_balance, completed_assessments, deposit_bank_account_id,
        liability_account_id, deposit_journal_txn_id, status, notes,
+       expected_candidates, assessment_type_id, assessment_type_name,
+       pricing_model, charge_per_candidate, print_sides,
        renewal_of_contract_id, activated_at, activated_by
      ) VALUES ($1, $2, $3, $4, $5, $6::DATE, $7::DATE, $8::NUMERIC(19,4), $9,
-               $8::NUMERIC(19,4), 0, $10, $11, NULL, 'draft', $12, $13, NULL, NULL)
+               $8::NUMERIC(19,4), 0, $10, $11, NULL, 'draft', $12,
+               $14, $15, $16, $17, $18::NUMERIC(19,4), $19,
+               $13, NULL, NULL)
      RETURNING id`,
     [
       companyId,
@@ -451,6 +480,12 @@ export async function createPrintingContract(
       liabilityAccountId,
       input.notes ?? null,
       input.renewalOfContractId ?? null,
+      expectedCandidatesVal,
+      assessmentTypeIdVal,
+      assessmentTypeNameVal,
+      pricingModelVal,
+      chargePerCandidateVal,
+      printSidesVal,
     ]
   );
   const contractId = Number(contractIns.rows[0].id);
@@ -458,13 +493,25 @@ export async function createPrintingContract(
   for (const a of assessments) {
     const paperCost = parseDecimal4(a.paperCost ?? 0);
     const tonerCost = parseDecimal4(a.tonerCost ?? 0);
+    const rowLearners =
+      a.learnersCount != null && Number.isFinite(Number(a.learnersCount))
+        ? Math.max(0, Math.trunc(Number(a.learnersCount)))
+        : expectedCandidatesVal;
+    const rowPages =
+      a.pagesPerLearner != null && Number.isFinite(Number(a.pagesPerLearner)) && Number(a.pagesPerLearner) >= 1
+        ? Math.trunc(Number(a.pagesPerLearner))
+        : null;
+    const rowSheets =
+      a.sheetsPerLearner != null && Number.isFinite(Number(a.sheetsPerLearner)) && Number(a.sheetsPerLearner) >= 1
+        ? Math.trunc(Number(a.sheetsPerLearner))
+        : null;
     await tx.query(
       `INSERT INTO contract_assessment_milestones (
          company_id, contract_id, assessment_number, label, scheduled_date, agreed_amount,
-         raw_paper_item_id, raw_toner_item_id, estimated_sheets, estimated_impressions,
-         paper_cost, toner_cost, status
-       ) VALUES ($1, $2, $3, $4, $5::DATE, $6::NUMERIC(19,4), $7, $8, $9::NUMERIC(19,6),
-                 $10::NUMERIC(19,6), $11::NUMERIC(19,4), $12::NUMERIC(19,4), 'pending')`,
+         raw_paper_item_id, raw_toner_item_id, learners_count, pages_per_learner, sheets_per_learner,
+         estimated_sheets, estimated_impressions, paper_cost, toner_cost, status
+       ) VALUES ($1, $2, $3, $4, $5::DATE, $6::NUMERIC(19,4), $7, $8, $9, $10, $11,
+                 $12::NUMERIC(19,6), $13::NUMERIC(19,6), $14::NUMERIC(19,4), $15::NUMERIC(19,4), 'pending')`,
       [
         companyId,
         contractId,
@@ -474,6 +521,9 @@ export async function createPrintingContract(
         formatDecimal4(parseDecimal4(a.agreedAmount ?? 0)),
         a.rawPaperItemId ? Number(a.rawPaperItemId) : null,
         a.rawTonerItemId ? Number(a.rawTonerItemId) : null,
+        rowLearners,
+        rowPages,
+        rowSheets,
         formatDecimal4(parseDecimal4(a.estimatedSheets ?? 0)),
         formatDecimal4(parseDecimal4(a.estimatedImpressions ?? 0)),
         formatDecimal4(paperCost),
@@ -2006,14 +2056,14 @@ export async function createExamBatch(
 
       const ins = await tx.query<{ id: number }>(
         `INSERT INTO exam_papers (
-           company_id, batch_id, job_number, subject_name, pages, copies,
+           company_id, batch_id, job_number, subject_name, pages, sheets_per_learner, copies,
            teacher_copies, planned_production_quantity, billable_quantity,
            raw_paper_item_id, raw_toner_item_id, paper_spec_id, print_side, binding_type,
            sheets_used, impressions_used, paper_cost, toner_cost, status, production_date,
            notes, paper_size, printing_item_id, machine_id, created_by, queued_at,
            cost_status, cost_warnings
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-                   0, 0, 0, 0, 'queued', $15::DATE, $16, $17, $18, $19, $20, NOW(),
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+                   0, 0, 0, 0, 'queued', $16::DATE, $17, $18, $19, $20, $21, NOW(),
                    'estimated', '[]'::jsonb)
          RETURNING id`,
         [
@@ -2022,6 +2072,7 @@ export async function createExamBatch(
           jobNumber,
           subjectName,
           pages,
+          p.sheetsPerLearner != null ? Number(p.sheetsPerLearner) : null,
           copies,
           teacherCopies,
           plannedQty,
@@ -2117,6 +2168,8 @@ paper: { ...p, rawPaperItemId, rawTonerItemId },
       createdPapers.push({
         id: String(paperId),
         backendId: paperId,
+        batchId,
+        examBatchGroupId,
         jobNumber,
         subjectName,
         className,
@@ -2124,7 +2177,11 @@ paper: { ...p, rawPaperItemId, rawTonerItemId },
         learnersCount,
         pricePerLearner,
         pages,
+        sheetsPerLearner: p.sheetsPerLearner != null ? Number(p.sheetsPerLearner) : undefined,
         copies,
+        teacherCopies,
+        plannedProductionQuantity: plannedQty,
+        billableQuantity: billableQty,
         paperSize,
         printSide,
         bindingType,
@@ -2936,6 +2993,12 @@ type ContractRow = {
   liability_account_id: number;
   status: string;
   notes: string | null;
+  expected_candidates?: number | null;
+  assessment_type_id?: string | null;
+  assessment_type_name?: string | null;
+  pricing_model?: string | null;
+  charge_per_candidate?: string | null;
+  print_sides?: string | null;
   activated_at?: string | null;
   activated_by?: number | null;
   completed_at?: string | null;
@@ -2965,6 +3028,14 @@ type MilestoneRow = {
   agreed_amount: string;
   raw_paper_item_id: number | null;
   raw_toner_item_id: number | null;
+  learners_count?: number | null;
+  pages_per_learner?: number | null;
+  sheets_per_learner?: number | null;
+  actual_pages_per_learner?: number | null;
+  actual_sheets_per_learner?: number | null;
+  waste_sheets?: string | null;
+  waste_pages?: string | null;
+  completion_receipt_number?: string | null;
   estimated_sheets: string;
   estimated_impressions: string;
   paper_cost: string;
@@ -3000,6 +3071,8 @@ async function loadContract(
             unallocated_amount::text AS unallocated_amount,
             allocated_amount::text AS allocated_amount,
             credit_balance, status, notes,
+            expected_candidates, assessment_type_id, assessment_type_name,
+            pricing_model, charge_per_candidate::text AS charge_per_candidate, print_sides,
             activated_at, activated_by, completed_at, completed_by,
             suspended_at, suspended_by, suspension_reason,
             resumed_at, resumed_by, renewal_of_contract_id, customer_acceptance_id,
@@ -3022,8 +3095,12 @@ async function loadContract(
 async function loadMilestones(tx: Transaction, companyId: number, contractId: number): Promise<MilestoneRow[]> {
   const res = await tx.query<MilestoneRow>(
     `SELECT id, contract_id, assessment_number, label, scheduled_date::text AS scheduled_date,
-            agreed_amount, raw_paper_item_id, raw_toner_item_id, estimated_sheets,
-            estimated_impressions, paper_cost, toner_cost, total_cost, profit, status,
+            agreed_amount, raw_paper_item_id, raw_toner_item_id,
+            learners_count, pages_per_learner, sheets_per_learner,
+            actual_pages_per_learner, actual_sheets_per_learner,
+            waste_sheets::text AS waste_sheets, waste_pages::text AS waste_pages,
+            completion_receipt_number,
+            estimated_sheets, estimated_impressions, paper_cost, toner_cost, total_cost, profit, status,
             completed_date::text AS completed_date, journal_txn_id, linked_invoice_id,
             linked_invoice_number, exam_batch_note
        FROM contract_assessment_milestones
@@ -3043,6 +3120,14 @@ function serializeMilestone(m: MilestoneRow) {
     agreedAmount: toNum(m.agreed_amount),
     rawPaperItemId: m.raw_paper_item_id != null ? String(m.raw_paper_item_id) : undefined,
     rawTonerItemId: m.raw_toner_item_id != null ? String(m.raw_toner_item_id) : undefined,
+    learnersCount: m.learners_count != null ? Number(m.learners_count) : undefined,
+    pagesPerLearner: m.pages_per_learner != null ? Number(m.pages_per_learner) : undefined,
+    sheetsPerLearner: m.sheets_per_learner != null ? Number(m.sheets_per_learner) : undefined,
+    actualPagesPerLearner: m.actual_pages_per_learner != null ? Number(m.actual_pages_per_learner) : undefined,
+    actualSheetsPerLearner: m.actual_sheets_per_learner != null ? Number(m.actual_sheets_per_learner) : undefined,
+    wasteSheets: m.waste_sheets != null ? toNum(m.waste_sheets) : 0,
+    wastePages: m.waste_pages != null ? toNum(m.waste_pages) : 0,
+    completionReceiptNumber: m.completion_receipt_number ?? undefined,
     estimatedSheets: toNum(m.estimated_sheets),
     estimatedImpressions: toNum(m.estimated_impressions),
     paperCost: toNum(m.paper_cost),
@@ -3082,6 +3167,12 @@ async function hydrateContract(
     liabilityAccountId: Number(row.liability_account_id),
     status: row.status,
     notes: row.notes ?? undefined,
+    expectedCandidates: row.expected_candidates != null ? Number(row.expected_candidates) : undefined,
+    assessmentTypeId: row.assessment_type_id ?? undefined,
+    assessmentTypeName: row.assessment_type_name ?? undefined,
+    pricingModel: row.pricing_model ?? undefined,
+    chargePerCandidate: row.charge_per_candidate != null ? toNum(row.charge_per_candidate) : undefined,
+    printSpec: row.print_sides ? { sides: row.print_sides } : undefined,
     activatedAt: row.activated_at ?? undefined,
     activatedBy: row.activated_by != null ? Number(row.activated_by) : undefined,
     completedAt: row.completed_at ?? undefined,
@@ -3121,6 +3212,8 @@ export async function listPrintingContracts(tx: Transaction, companyId: number) 
             unallocated_amount::text AS unallocated_amount,
             allocated_amount::text AS allocated_amount,
             credit_balance, status, notes,
+            expected_candidates, assessment_type_id, assessment_type_name,
+            pricing_model, charge_per_candidate::text AS charge_per_candidate, print_sides,
             activated_at, activated_by, completed_at, completed_by,
             suspended_at, suspended_by, suspension_reason,
             resumed_at, resumed_by, renewal_of_contract_id, customer_acceptance_id,
@@ -3140,8 +3233,12 @@ export async function listPrintingContracts(tx: Transaction, companyId: number) 
   const milestones = await tx.query<MilestoneRow & { contract_id: number }>(
     `SELECT id, contract_id, assessment_number, label,
             scheduled_date::text AS scheduled_date, agreed_amount,
-            raw_paper_item_id, raw_toner_item_id, estimated_sheets,
-            estimated_impressions, paper_cost, toner_cost, total_cost, profit, status,
+            raw_paper_item_id, raw_toner_item_id,
+            learners_count, pages_per_learner, sheets_per_learner,
+            actual_pages_per_learner, actual_sheets_per_learner,
+            waste_sheets::text AS waste_sheets, waste_pages::text AS waste_pages,
+            completion_receipt_number,
+            estimated_sheets, estimated_impressions, paper_cost, toner_cost, total_cost, profit, status,
             completed_date::text AS completed_date, journal_txn_id, linked_invoice_id,
             linked_invoice_number, exam_batch_note
        FROM contract_assessment_milestones
@@ -4127,15 +4224,40 @@ export async function completeContractAssessment(
   actor: ActorContext,
   contractId: number,
   assessmentNumber: number,
-  options: { examBatchNote?: string | null; linkedInvoiceId?: number | null } = {}
+  options: {
+    examBatchNote?: string | null;
+    linkedInvoiceId?: number | null;
+    actualPagesPerLearner?: number | null;
+    actualSheetsPerLearner?: number | null;
+    wastageSheets?: number | null;
+    wastagePrintedPages?: number | null;
+    copies?: number | null;
+  } = {}
 ) {
   const row = await loadContract(tx, companyId, contractId, true);
   if (row.status !== 'active') {
     throw new AccountingError(400, 'Contract is not active', 'CONTRACT_NOT_ACTIVE');
   }
 
-  const ms = await tx.query<{ id: number; status: string; agreed_amount: string }>(
-    `SELECT id, status, agreed_amount
+  const ms = await tx.query<{
+    id: number;
+    status: string;
+    agreed_amount: string;
+    raw_paper_item_id: number | null;
+    raw_toner_item_id: number | null;
+    learners_count: number | null;
+    pages_per_learner: number | null;
+    sheets_per_learner: number | null;
+    estimated_sheets: string;
+    estimated_impressions: string;
+    paper_cost: string;
+    toner_cost: string;
+  }>(
+    `SELECT id, status, agreed_amount,
+            raw_paper_item_id, raw_toner_item_id,
+            learners_count, pages_per_learner, sheets_per_learner,
+            estimated_sheets::text, estimated_impressions::text,
+            paper_cost::text, toner_cost::text
        FROM contract_assessment_milestones
       WHERE company_id = $1 AND contract_id = $2 AND assessment_number = $3
       FOR UPDATE`,
@@ -4190,6 +4312,193 @@ export async function completeContractAssessment(
     journalTxnId = posted.transaction.id;
   }
 
+  const hasProductionActuals =
+    options.actualPagesPerLearner != null ||
+    options.actualSheetsPerLearner != null ||
+    options.wastageSheets != null ||
+    options.wastagePrintedPages != null;
+
+  let actualPages: number | null = milestone.pages_per_learner != null ? Number(milestone.pages_per_learner) : null;
+  let actualSheets: number | null = milestone.sheets_per_learner != null ? Number(milestone.sheets_per_learner) : null;
+  let wasteSheets = 0;
+  let wastePages = 0;
+  let totalPaperSheets = Number(milestone.estimated_sheets || 0);
+  let totalTonerPages = Number(milestone.estimated_impressions || 0);
+  let actualPaperCost4 = parseDecimal4(milestone.paper_cost ?? 0);
+  let actualTonerCost4 = parseDecimal4(milestone.toner_cost ?? 0);
+  const completionReceiptNumber = `CR-${row.contract_number}-${assessmentNumber}`;
+
+  if (hasProductionActuals) {
+    actualPages = Math.trunc(Number(options.actualPagesPerLearner ?? milestone.pages_per_learner ?? 0));
+    actualSheets = Math.trunc(Number(options.actualSheetsPerLearner ?? milestone.sheets_per_learner ?? 0));
+    if (!Number.isInteger(actualPages) || actualPages < 1) {
+      throw new AccountingError(400, 'actualPagesPerLearner must be an integer >= 1', 'INVALID_ACTUAL_PAGES');
+    }
+    if (!Number.isInteger(actualSheets) || actualSheets < 1) {
+      throw new AccountingError(400, 'actualSheetsPerLearner must be an integer >= 1', 'INVALID_ACTUAL_SHEETS');
+    }
+    wasteSheets = options.wastageSheets != null ? Math.trunc(Number(options.wastageSheets)) : 0;
+    wastePages = options.wastagePrintedPages != null ? Math.trunc(Number(options.wastagePrintedPages)) : 0;
+    if (!Number.isInteger(wasteSheets) || wasteSheets < 0 || !Number.isInteger(wastePages) || wastePages < 0) {
+      throw new AccountingError(400, 'Wastage sheets and pages must be non-negative integers', 'INVALID_WASTAGE');
+    }
+
+    const copies =
+      options.copies != null && Number.isFinite(Number(options.copies)) && Number(options.copies) > 0
+        ? Math.trunc(Number(options.copies))
+        : Number(milestone.learners_count || 0) > 0
+          ? Number(milestone.learners_count)
+          : Number(row.expected_candidates || 0) > 0
+            ? Number(row.expected_candidates)
+            : 1;
+
+    const goodSheets = copies * actualSheets;
+    totalPaperSheets = goodSheets + wasteSheets;
+    const goodPages = copies * actualPages;
+    totalTonerPages = goodPages + wastePages;
+
+    const ctx = await resolveWorkflowAccounts(tx, companyId, actor);
+    const creditByAssetAcct = new Map<number, bigint>();
+    let totalGoodCost4 = 0n;
+    let totalWasteCost4 = 0n;
+
+    const consumeInventory = async (
+      itemId: number | null,
+      totalQty: number,
+      wasteQty: number,
+      roleLabel: string
+    ): Promise<bigint> => {
+      if (!itemId || totalQty <= 0) return 0n;
+      const itemRes = await tx.query<{
+        id: number;
+        name: string;
+        on_hand: string;
+        reserved_qty: string | null;
+        asset_account_id: number | null;
+      }>(
+        `SELECT id, name, on_hand::text, reserved_qty::text, asset_account_id
+           FROM inventory_items
+          WHERE company_id = $1 AND id = $2
+          FOR UPDATE`,
+        [companyId, itemId]
+      );
+      if (itemRes.rows.length === 0) {
+        throw new AccountingError(404, `${roleLabel} inventory item not found`, 'INVENTORY_ITEM_NOT_FOUND');
+      }
+      const item = itemRes.rows[0];
+      const qty6 = parseDecimal6(totalQty);
+      const onHand6 = parseDecimal6(item.on_hand);
+      const reserved6 = parseDecimal6(item.reserved_qty ?? 0);
+      if (onHand6 < qty6 || onHand6 - reserved6 < qty6) {
+        throw new AccountingError(
+          409,
+          `Insufficient stock for "${item.name}" (available: ${formatDecimal6(onHand6 - reserved6)}, required: ${formatDecimal6(qty6)})`,
+          'INSUFFICIENT_STOCK'
+        );
+      }
+
+      const fifoIssue = await allocateFifoForIssue(tx, companyId, actor, {
+        itemId: Number(item.id),
+        quantityBase: formatDecimal6(qty6),
+        sourceType: 'contract_assessment',
+        sourceId: milestone.id,
+      });
+      const usageUnitCost6 = parseDecimal6(fifoIssue.unitCostBase);
+      const issueCost4 = parseDecimal4(fifoIssue.totalCost);
+      const nextOnHand6 = onHand6 - qty6;
+
+      await tx.query(
+        `UPDATE inventory_items
+            SET on_hand = $3::NUMERIC(19,6)
+          WHERE company_id = $1 AND id = $2`,
+        [companyId, Number(item.id), formatDecimal6(nextOnHand6)]
+      );
+
+      await tx.query(
+        `INSERT INTO inventory_movements (
+           company_id, item_id, movement_type, quantity_delta, unit_cost,
+           balance_qty, balance_avg_cost, source_type, source_id
+         ) VALUES ($1, $2, 'production_consume', $3::NUMERIC(19,6), $4::NUMERIC(19,6), $5::NUMERIC(19,6), $6::NUMERIC(19,6), 'contract_assessment', $7)`,
+        [
+          companyId,
+          Number(item.id),
+          formatDecimal6(-qty6),
+          formatDecimal6(usageUnitCost6),
+          formatDecimal6(nextOnHand6),
+          formatDecimal6(usageUnitCost6),
+          milestone.id,
+        ]
+      );
+
+      if (issueCost4 > 0n) {
+        const assetAcct = Number(item.asset_account_id) || ctx.inventory1200;
+        creditByAssetAcct.set(assetAcct, (creditByAssetAcct.get(assetAcct) ?? 0n) + issueCost4);
+        const itemWasteCost4 =
+          wasteQty > 0 && totalQty > 0
+            ? divRoundBigInt(issueCost4 * BigInt(wasteQty), BigInt(totalQty), ctx.roundingMode)
+            : 0n;
+        const clampedWasteCost4 = itemWasteCost4 > issueCost4 ? issueCost4 : itemWasteCost4;
+        totalWasteCost4 += clampedWasteCost4;
+        totalGoodCost4 += issueCost4 - clampedWasteCost4;
+      }
+      return issueCost4;
+    };
+
+    if (milestone.raw_paper_item_id && totalPaperSheets > 0) {
+      actualPaperCost4 = await consumeInventory(
+        Number(milestone.raw_paper_item_id),
+        totalPaperSheets,
+        wasteSheets,
+        'Paper'
+      );
+    }
+    if (milestone.raw_toner_item_id && totalTonerPages > 0) {
+      actualTonerCost4 = await consumeInventory(
+        Number(milestone.raw_toner_item_id),
+        totalTonerPages,
+        wastePages,
+        'Toner'
+      );
+    }
+
+    const totalMaterialCost4 = totalGoodCost4 + totalWasteCost4;
+    if (totalMaterialCost4 > 0n && creditByAssetAcct.size > 0) {
+      const matLines: Array<{ accountId: number; debit?: string; credit?: string; description: string }> = [];
+      if (totalGoodCost4 > 0n) {
+        matLines.push({
+          accountId: ctx.cogs5000,
+          debit: formatDecimal4(totalGoodCost4),
+          description: `Contract ${row.contract_number} assessment #${assessmentNumber} production materials`,
+        });
+      }
+      if (totalWasteCost4 > 0n) {
+        matLines.push({
+          accountId: ctx.spoilageVariance5100,
+          debit: formatDecimal4(totalWasteCost4),
+          description: `Contract ${row.contract_number} assessment #${assessmentNumber} production wastage`,
+        });
+      }
+      for (const [assetAcct, creditAmt] of creditByAssetAcct.entries()) {
+        if (creditAmt <= 0n) continue;
+        matLines.push({
+          accountId: assetAcct,
+          credit: formatDecimal4(creditAmt),
+          description: `Consume raw materials for ${row.contract_number} #${assessmentNumber}`,
+        });
+      }
+      await postJournalEntry(tx, companyId, actor, {
+        txnDate: today,
+        description: `Contract ${row.contract_number} — assessment #${assessmentNumber} material consumption`,
+        memo: `Inventory FIFO deduction (${totalPaperSheets} sh, ${totalTonerPages} pp, waste ${wasteSheets} sh / ${wastePages} pp)`,
+        reference: completionReceiptNumber,
+        sourceType: 'printing_contract',
+        sourceId: contractId,
+        idempotencyKey: `contract-complete-mat-${contractId}-${assessmentNumber}`,
+        lines: matLines,
+      });
+    }
+  }
+
   const nextRemaining = remaining - deduction;
   const nextCompleted = Number(row.completed_assessments) + 1;
   const allDone = nextCompleted >= Number(row.total_assessments);
@@ -4214,16 +4523,34 @@ export async function completeContractAssessment(
     `UPDATE contract_assessment_milestones
         SET status = 'completed', completed_date = $1::DATE,
             completed_at = NOW(), completed_by = $6,
-            exam_batch_note = $2, journal_txn_id = $3, linked_invoice_id = $4
+            exam_batch_note = $2, journal_txn_id = $3, linked_invoice_id = $4,
+            actual_pages_per_learner = $8,
+            actual_sheets_per_learner = $9,
+            waste_sheets = $10::NUMERIC(19,6),
+            waste_pages = $11::NUMERIC(19,6),
+            estimated_sheets = $12::NUMERIC(19,6),
+            estimated_impressions = $13::NUMERIC(19,6),
+            paper_cost = $14::NUMERIC(19,4),
+            toner_cost = $15::NUMERIC(19,4),
+            completion_receipt_number = $16
       WHERE company_id = $5 AND id = $7`,
     [
       today,
-      options.examBatchNote ?? `Assessment #${assessmentNumber} completed & deducted`,
+      options.examBatchNote ?? `Assessment #${assessmentNumber} production completed (${completionReceiptNumber})`,
       journalTxnId,
       options.linkedInvoiceId != null ? Number(options.linkedInvoiceId) : null,
       companyId,
       actor.userId,
       milestone.id,
+      actualPages,
+      actualSheets,
+      formatDecimal6(parseDecimal6(wasteSheets)),
+      formatDecimal6(parseDecimal6(wastePages)),
+      formatDecimal6(parseDecimal6(totalPaperSheets)),
+      formatDecimal6(parseDecimal6(totalTonerPages)),
+      formatDecimal4(actualPaperCost4),
+      formatDecimal4(actualTonerCost4),
+      completionReceiptNumber,
     ]
   );
 
@@ -4257,10 +4584,15 @@ export async function completeContractAssessment(
     oldValues: { assessmentNumber, status: 'pending' },
     newValues: {
       status: 'completed',
+      completionReceiptNumber,
       deduction: formatDecimal4(deduction),
       remainingBalance: formatDecimal4(nextRemaining),
       completedAssessments: nextCompleted,
       journalTransactionId: journalTxnId,
+      actualPagesPerLearner: actualPages,
+      actualSheetsPerLearner: actualSheets,
+      wasteSheets,
+      wastePages,
       creditBalance: creditBalance ? formatDecimal4(nextRemaining) : null,
     },
   });
@@ -4545,6 +4877,8 @@ export async function listContractWalletTransactions(
 
 type ExamPaperRow = {
   id: number;
+  batch_id: number;
+  exam_batch_group_id: number | null;
   job_number: string;
   school_customer_id: number;
   contract_id: number | null;
@@ -4555,6 +4889,9 @@ type ExamPaperRow = {
   price_per_learner: string;
   subject_name: string;
   pages: number;
+  sheets_per_learner: number | null;
+  actual_pages_per_learner: number | null;
+  actual_sheets_per_learner: number | null;
   copies: number;
   teacher_copies: number | null;
   planned_production_quantity: number | null;
@@ -4586,6 +4923,7 @@ type ExamPaperRow = {
   good_copies: number;
   spoiled_copies: number;
   waste_sheets: string;
+  waste_pages: string;
   cost_status: string;
   cost_warnings: any;
   started_at: string | null;
@@ -4605,10 +4943,11 @@ type ExamPaperRow = {
 };
 
 const EXAM_PAPER_SELECT = `
-  SELECT p.id, p.job_number,
+  SELECT p.id, p.batch_id, b.exam_batch_group_id, p.job_number,
          b.school_customer_id, b.contract_id, b.assessment_number,
          b.assessment_name, b.class_name, b.learners_count, b.price_per_learner,
-         p.subject_name, p.pages, p.copies,
+         p.subject_name, p.pages, p.sheets_per_learner,
+         p.actual_pages_per_learner, p.actual_sheets_per_learner, p.copies,
          p.teacher_copies, p.planned_production_quantity, p.billable_quantity,
          p.accepted_learner_quantity, p.damaged_teacher_copies, p.damaged_learner_copies,
          p.replacement_teacher_copies, p.replacement_learner_copies,
@@ -4618,7 +4957,7 @@ const EXAM_PAPER_SELECT = `
          p.sheets_used, p.impressions_used, p.paper_cost, p.toner_cost, p.material_cost,
          p.status, p.production_date::text AS production_date, p.invoice_id,
          p.delivery_note_id, p.qc_status, p.qc_approved_copies, p.good_copies,
-         p.spoiled_copies, p.waste_sheets, p.cost_status, p.cost_warnings,
+         p.spoiled_copies, p.waste_sheets, p.waste_pages, p.cost_status, p.cost_warnings,
          p.started_at::text AS started_at, p.completed_at::text AS completed_at,
          p.packed_at::text AS packed_at, p.dispatched_at::text AS dispatched_at,
          p.delivered_at::text AS delivered_at, p.cancelled_at::text AS cancelled_at,
@@ -4635,6 +4974,8 @@ function serializeExamPaper(r: ExamPaperRow) {
   return {
     id: String(r.id),
     backendId: Number(r.id),
+    batchId: Number(r.batch_id),
+    examBatchGroupId: r.exam_batch_group_id != null ? Number(r.exam_batch_group_id) : undefined,
     jobNumber: r.job_number,
     schoolCustomerId: String(r.school_customer_id),
     assessmentName: r.assessment_name,
@@ -4643,6 +4984,9 @@ function serializeExamPaper(r: ExamPaperRow) {
     pricePerLearner,
     subjectName: r.subject_name,
     pages: Number(r.pages),
+    sheetsPerLearner: r.sheets_per_learner != null ? Number(r.sheets_per_learner) : undefined,
+    actualPagesPerLearner: r.actual_pages_per_learner != null ? Number(r.actual_pages_per_learner) : undefined,
+    actualSheetsPerLearner: r.actual_sheets_per_learner != null ? Number(r.actual_sheets_per_learner) : undefined,
     copies: Number(r.copies),
     teacherCopies: r.teacher_copies != null ? Number(r.teacher_copies) : undefined,
     plannedProductionQuantity: r.planned_production_quantity != null ? Number(r.planned_production_quantity) : undefined,
@@ -4679,6 +5023,7 @@ function serializeExamPaper(r: ExamPaperRow) {
     goodCopies: Number(r.good_copies),
     spoiledCopies: Number(r.spoiled_copies),
     wasteSheets: toNum(r.waste_sheets),
+    wastePages: toNum(r.waste_pages),
     costStatus: r.cost_status,
     costWarnings: Array.isArray(r.cost_warnings) ? r.cost_warnings : [],
     startedAt: r.started_at ?? undefined,
@@ -5257,6 +5602,527 @@ export async function updateExamPaperStatus(
   });
 
   return { paperId, jobNumber: paper.job_number, status: nextStatus, productionJobId, journalTxnId };
+}
+
+export interface CompleteExamClassProductionInput {
+  actualPagesPerLearner: number;
+  actualSheetsPerLearner: number;
+  wastageSheets: number;
+  wastagePrintedPages: number;
+  notes?: string | null;
+  idempotencyKey?: string | null;
+}
+
+/**
+ * Complete production for an examination class batch using exact printed pages
+ * per learner, exact sheets per learner, and exact sheet / printed-page wastage.
+ * Deducts both good and wastage quantities from raw material inventory via FIFO,
+ * posts the WIP journal entries, records actual consumption & waste on the linked
+ * production job, and marks all active class papers completed/QC-passed.
+ */
+export async function completeExamClassProduction(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  batchId: number,
+  input: CompleteExamClassProductionInput
+) {
+  if (!hasPermission(actor.role, 'exams:produce') || !hasPermission(actor.role, 'exams:qc')) {
+    throw new AccountingError(
+      403,
+      'Completing class production requires both exams:produce and exams:qc permissions',
+      'EXAMS_PRODUCTION_PERMISSION_REQUIRED'
+    );
+  }
+
+  const actualPagesPerLearner = Number(input.actualPagesPerLearner);
+  const actualSheetsPerLearner = Number(input.actualSheetsPerLearner);
+  const wastageSheets = Number(input.wastageSheets ?? 0);
+  const wastagePrintedPages = Number(input.wastagePrintedPages ?? 0);
+
+  if (!Number.isInteger(actualPagesPerLearner) || actualPagesPerLearner <= 0) {
+    throw new AccountingError(400, 'Exact printed pages per learner must be a positive integer', 'INVALID_ACTUAL_PAGES');
+  }
+  if (!Number.isInteger(actualSheetsPerLearner) || actualSheetsPerLearner <= 0) {
+    throw new AccountingError(400, 'Exact sheets per learner must be a positive integer', 'INVALID_ACTUAL_SHEETS');
+  }
+  if (!Number.isFinite(wastageSheets) || wastageSheets < 0 || !Number.isInteger(wastageSheets)) {
+    throw new AccountingError(400, 'Wastage sheets must be a non-negative integer', 'INVALID_WASTAGE_SHEETS');
+  }
+  if (!Number.isFinite(wastagePrintedPages) || wastagePrintedPages < 0 || !Number.isInteger(wastagePrintedPages)) {
+    throw new AccountingError(400, 'Wasted printed pages must be a non-negative integer', 'INVALID_WASTAGE_PAGES');
+  }
+
+  const route = `exam_class_complete_${batchId}`;
+  const claim = await claimPrintingIdempotency(
+    tx,
+    companyId,
+    route,
+    input.idempotencyKey,
+    actor.userId,
+    { batchId, actualPagesPerLearner, actualSheetsPerLearner, wastageSheets, wastagePrintedPages }
+  );
+  if (claim.replay) return claim.replay.body.result;
+
+  const batchRes = await tx.query<{
+    id: number;
+    assessment_name: string;
+    class_name: string;
+    learners_count: number;
+    status: string;
+  }>(
+    `SELECT id, assessment_name, class_name, learners_count, status
+       FROM exam_assessment_batches
+      WHERE company_id = $1 AND id = $2
+      FOR UPDATE`,
+    [companyId, batchId]
+  );
+  if (batchRes.rows.length === 0) {
+    throw new AccountingError(404, 'Examination class batch not found in active company', 'EXAM_BATCH_NOT_FOUND');
+  }
+  const batch = batchRes.rows[0];
+
+  const papersRes = await tx.query<{
+    id: number;
+    batch_id: number;
+    job_number: string;
+    status: string;
+    pages: number;
+    copies: number;
+    teacher_copies: number | null;
+    planned_production_quantity: number | null;
+    production_job_id: number | null;
+    raw_paper_item_id: number;
+    raw_toner_item_id: number;
+    sheets_used: string;
+    impressions_used: string;
+  }>(
+    `SELECT id, batch_id, job_number, status, pages, copies,
+            teacher_copies, planned_production_quantity, production_job_id,
+            raw_paper_item_id, raw_toner_item_id,
+            sheets_used::text, impressions_used::text
+       FROM exam_papers
+      WHERE company_id = $1 AND batch_id = $2
+        AND status NOT IN ('cancelled', 'reprinted')
+      ORDER BY id ASC
+      FOR UPDATE`,
+    [companyId, batchId]
+  );
+  if (papersRes.rows.length === 0) {
+    throw new AccountingError(400, 'No active examination papers found for this class batch', 'NO_PAPERS');
+  }
+
+  for (const p of papersRes.rows) {
+    if (p.status === 'qc_hold') {
+      throw new AccountingError(409, `Paper ${p.job_number} is on QC hold and must be resolved first`, 'QC_HOLD_UNRESOLVED');
+    }
+    if (!['queued', 'reserved', 'printing'].includes(p.status)) {
+      throw new AccountingError(
+        409,
+        `Class ${batch.class_name} production is already ${p.status}`,
+        'EXAM_CLASS_ALREADY_COMPLETED'
+      );
+    }
+    if (!p.production_job_id) {
+      throw new AccountingError(409, `Paper ${p.job_number} has no linked production job`, 'EXAM_PRODUCTION_JOB_MISSING');
+    }
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const paperCount = papersRes.rows.length;
+  const totalPlannedSheets = papersRes.rows.reduce((s, r) => s + Math.max(1, Number(r.sheets_used || 1)), 0);
+  const totalPlannedImp = papersRes.rows.reduce((s, r) => s + Math.max(1, Number(r.impressions_used || 1)), 0);
+
+  let remWasteSheets = wastageSheets;
+  let remWastePages = wastagePrintedPages;
+  let totalGoodSheetsClass = 0;
+  let totalGoodPagesClass = 0;
+  let totalDeductedSheetsClass = 0;
+  let totalDeductedPagesClass = 0;
+  let totalPaperCostClass4 = 0n;
+  let totalTonerCostClass4 = 0n;
+  const updatedPaperIds: number[] = [];
+
+  for (let idx = 0; idx < paperCount; idx++) {
+    const p = papersRes.rows[idx];
+    const jobId = Number(p.production_job_id);
+    const teacherCopies = p.teacher_copies != null ? Number(p.teacher_copies) : 2;
+    const copies = Number(p.copies);
+    const productionCopies =
+      p.planned_production_quantity != null ? Number(p.planned_production_quantity) : copies + teacherCopies;
+
+    // For a single-pack class batch (the normal case), assign 100% of entered actuals
+    // and wastage directly; if multiple subject papers exist, allocate wastage & totals
+    // proportionally so the class sum matches the user's exact figures.
+    const isLast = idx === paperCount - 1;
+    let paperGoodSheets: number;
+    let paperGoodImp: number;
+    if (paperCount === 1) {
+      paperGoodSheets = actualSheetsPerLearner * productionCopies;
+      paperGoodImp = actualPagesPerLearner * productionCopies;
+    } else {
+      const sheetWeight = Math.max(1, Number(p.sheets_used || 1)) / totalPlannedSheets;
+      const impWeight = Math.max(1, Number(p.impressions_used || 1)) / totalPlannedImp;
+      const classGoodSheetsTotal = actualSheetsPerLearner * productionCopies;
+      const classGoodImpTotal = actualPagesPerLearner * productionCopies;
+      paperGoodSheets = isLast
+        ? Math.max(1, classGoodSheetsTotal - totalGoodSheetsClass)
+        : Math.max(1, Math.round(classGoodSheetsTotal * sheetWeight));
+      paperGoodImp = isLast
+        ? Math.max(1, classGoodImpTotal - totalGoodPagesClass)
+        : Math.max(1, Math.round(classGoodImpTotal * impWeight));
+    }
+
+    const paperWasteSheets = isLast
+      ? remWasteSheets
+      : Math.min(remWasteSheets, Math.round((wastageSheets * Math.max(1, Number(p.sheets_used || 1))) / totalPlannedSheets));
+    remWasteSheets -= paperWasteSheets;
+
+    const paperWastePages = isLast
+      ? remWastePages
+      : Math.min(remWastePages, Math.round((wastagePrintedPages * Math.max(1, Number(p.impressions_used || 1))) / totalPlannedImp));
+    remWastePages -= paperWastePages;
+
+    const targetPaperQty = paperGoodSheets + paperWasteSheets;
+    const targetTonerQty = paperGoodImp + paperWastePages;
+
+    const jobRowRes = await tx.query<{
+      id: number;
+      budget_approved_at: string | null;
+      produced_good_qty: string;
+      actual_material_cost: string;
+    }>(
+      `SELECT id, budget_approved_at::text, produced_good_qty::text, actual_material_cost::text
+         FROM printing_jobs
+        WHERE company_id = $1 AND id = $2
+        FOR UPDATE`,
+      [companyId, jobId]
+    );
+    if (jobRowRes.rows.length === 0) {
+      throw new AccountingError(409, `Linked production job ${jobId} not found`, 'EXAM_PRODUCTION_JOB_MISSING');
+    }
+    const jobRow = jobRowRes.rows[0];
+    if (!jobRow.budget_approved_at) {
+      await approveJobBudget(tx, companyId, actor, jobId);
+    }
+
+    const reqsRes = await tx.query<{
+      id: number;
+      raw_material_item_id: number;
+      material_role: string;
+      issued_usage_qty: string;
+      reserved_usage_qty: string;
+      actual_good_usage_qty: string;
+      waste_usage_qty: string;
+      issued_avg_unit_cost: string;
+    }>(
+      `SELECT id, raw_material_item_id, material_role,
+              issued_usage_qty::text, reserved_usage_qty::text,
+              actual_good_usage_qty::text, waste_usage_qty::text,
+              issued_avg_unit_cost::text
+         FROM job_material_requirements
+        WHERE company_id = $1 AND printing_job_id = $2
+        ORDER BY id ASC
+        FOR UPDATE`,
+      [companyId, jobId]
+    );
+
+    const paperReq = reqsRes.rows.find(r => r.material_role === 'paper' || Number(r.raw_material_item_id) === Number(p.raw_paper_item_id));
+    const tonerReq = reqsRes.rows.find(r => r.material_role === 'toner' || Number(r.raw_material_item_id) === Number(p.raw_toner_item_id));
+
+    const issueLines: Array<{ requirementId: number; issueUsageQty: string }> = [];
+    const returnLines: Array<{ requirementId: number; returnUsageQty: string }> = [];
+
+    if (paperReq) {
+      const prevPaperIssued6 = parseDecimal6(paperReq.issued_usage_qty);
+      const targetPaper6 = parseDecimal6(targetPaperQty);
+      if (targetPaper6 > prevPaperIssued6) {
+        issueLines.push({ requirementId: Number(paperReq.id), issueUsageQty: formatDecimal6(targetPaper6 - prevPaperIssued6) });
+      } else if (prevPaperIssued6 > targetPaper6) {
+        returnLines.push({ requirementId: Number(paperReq.id), returnUsageQty: formatDecimal6(prevPaperIssued6 - targetPaper6) });
+      }
+    }
+    if (tonerReq) {
+      const prevTonerIssued6 = parseDecimal6(tonerReq.issued_usage_qty);
+      const targetToner6 = parseDecimal6(targetTonerQty);
+      if (targetToner6 > prevTonerIssued6) {
+        issueLines.push({ requirementId: Number(tonerReq.id), issueUsageQty: formatDecimal6(targetToner6 - prevTonerIssued6) });
+      } else if (prevTonerIssued6 > targetToner6) {
+        returnLines.push({ requirementId: Number(tonerReq.id), returnUsageQty: formatDecimal6(prevTonerIssued6 - targetToner6) });
+      }
+    }
+
+    let journalTxnId: number | null = null;
+    if (issueLines.length > 0) {
+      const issued = await issueJobMaterials(tx, companyId, actor, jobId, {
+        issueDate: today,
+        lines: issueLines,
+        idempotencyKey: input.idempotencyKey ? `${input.idempotencyKey}:issue:${jobId}` : `exam-class-issue-${batchId}-${jobId}-${Date.now()}`,
+      });
+      journalTxnId = issued.journalTxnId;
+    }
+    if (returnLines.length > 0) {
+      await returnUnusedMaterials(tx, companyId, actor, jobId, {
+        returnDate: today,
+        lines: returnLines,
+        idempotencyKey: input.idempotencyKey ? `${input.idempotencyKey}:return:${jobId}` : `exam-class-return-${batchId}-${jobId}-${Date.now()}`,
+      });
+    }
+
+    // Release any leftover material reservation if actual issued < originally reserved.
+    for (const req of reqsRes.rows) {
+      const curReq = await tx.query<{ reserved_usage_qty: string; raw_material_item_id: number }>(
+        `SELECT reserved_usage_qty::text, raw_material_item_id FROM job_material_requirements WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+        [companyId, Number(req.id)]
+      );
+      const leftoverRes6 = parseDecimal6(curReq.rows[0]?.reserved_usage_qty ?? 0);
+      if (leftoverRes6 > 0n) {
+        await tx.query(
+          `UPDATE job_material_requirements SET reserved_usage_qty = 0 WHERE company_id = $1 AND id = $2`,
+          [companyId, Number(req.id)]
+        );
+        await tx.query(
+          `UPDATE inventory_items
+              SET reserved_qty = GREATEST(0, COALESCE(reserved_qty, 0) - $3::NUMERIC(19,6))
+            WHERE company_id = $1 AND id = $2`,
+          [companyId, Number(curReq.rows[0].raw_material_item_id), formatDecimal6(leftoverRes6)]
+        );
+      }
+    }
+
+    // Record exact good consumption and wastage on job material requirements.
+    const consumptionLines: Array<{
+      requirementId: number;
+      actualGoodUsageQty: number;
+      wasteUsageQty: number;
+      wasteReason?: string | null;
+    }> = [];
+    if (paperReq) {
+      const deltaGood = Math.max(0, paperGoodSheets - Number(paperReq.actual_good_usage_qty || 0));
+      const deltaWaste = Math.max(0, paperWasteSheets - Number(paperReq.waste_usage_qty || 0));
+      if (deltaGood > 0 || deltaWaste > 0) {
+        consumptionLines.push({
+          requirementId: Number(paperReq.id),
+          actualGoodUsageQty: deltaGood,
+          wasteUsageQty: deltaWaste,
+          wasteReason: paperWasteSheets > 0 ? 'Examination class production paper wastage' : null,
+        });
+      }
+    }
+    if (tonerReq) {
+      const deltaGood = Math.max(0, paperGoodImp - Number(tonerReq.actual_good_usage_qty || 0));
+      const deltaWaste = Math.max(0, paperWastePages - Number(tonerReq.waste_usage_qty || 0));
+      if (deltaGood > 0 || deltaWaste > 0) {
+        consumptionLines.push({
+          requirementId: Number(tonerReq.id),
+          actualGoodUsageQty: deltaGood,
+          wasteUsageQty: deltaWaste,
+          wasteReason: paperWastePages > 0 ? 'Examination class production printed page wastage' : null,
+        });
+      }
+    }
+    if (consumptionLines.length > 0) {
+      await recordMaterialConsumptionAndWaste(tx, companyId, actor, jobId, {
+        lines: consumptionLines,
+        idempotencyKey: input.idempotencyKey ? `${input.idempotencyKey}:consume:${jobId}` : `exam-class-consume-${batchId}-${jobId}-${Date.now()}`,
+      });
+    }
+
+    // Record press operation & QC inspection if not already produced.
+    const freshJobRes = await tx.query<{ produced_good_qty: string; actual_material_cost: string }>(
+      `SELECT produced_good_qty::text, actual_material_cost::text
+         FROM printing_jobs WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+      [companyId, jobId]
+    );
+    const freshJob = freshJobRes.rows[0];
+    if (Number(freshJob.produced_good_qty) <= 0) {
+      await recordProductionOperation(tx, companyId, actor, jobId, {
+        stage: 'press_run',
+        producedQtyAdded: productionCopies,
+        goodSheets: paperGoodSheets,
+        spoilageSheets: paperWasteSheets,
+        impressionsRun: targetTonerQty,
+        operationDate: today,
+        notes: input.notes ?? `Examination class production completed (${batch.class_name})`,
+      });
+    }
+    await recordQualityInspection(tx, companyId, actor, jobId, {
+      sampleSize: productionCopies,
+      defectCount: 0,
+      registrationOk: true,
+      printDensityOk: true,
+      bindingOk: true,
+      disposition: 'approved',
+      approvedQty: productionCopies,
+      notes: input.notes ?? `Exact actuals verified (${actualPagesPerLearner} pp, ${actualSheetsPerLearner} shts/learner)`,
+    });
+
+    // Compute exact FIFO-backed paper & toner cost aligned with job.actual_material_cost (WIP).
+    const freshReqs = await tx.query<{
+      material_role: string;
+      issued_usage_qty: string;
+      issued_avg_unit_cost: string;
+    }>(
+      `SELECT material_role, issued_usage_qty::text, issued_avg_unit_cost::text
+         FROM job_material_requirements
+        WHERE company_id = $1 AND printing_job_id = $2`,
+      [companyId, jobId]
+    );
+    const fp = freshReqs.rows.find(r => r.material_role === 'paper');
+    const ft = freshReqs.rows.find(r => r.material_role === 'toner');
+    const jobActualMat4 = parseDecimal4(freshJob.actual_material_cost);
+    const rawPaperCost4 = fp
+      ? divRoundBigInt(parseDecimal6(fp.issued_usage_qty) * parseDecimal6(fp.issued_avg_unit_cost), 100000000n, 'HALF_EVEN')
+      : 0n;
+    const paperCost4 = rawPaperCost4 > jobActualMat4 ? jobActualMat4 : rawPaperCost4;
+    const tonerCost4 = jobActualMat4 - paperCost4;
+
+    await tx.query(
+      `UPDATE printing_jobs
+          SET pages = $3,
+              sheets_used = $4::NUMERIC(19,6),
+              impressions_used = $5::NUMERIC(19,6),
+              paper_cost = $6::NUMERIC(19,4),
+              toner_cost = $7::NUMERIC(19,4),
+              updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, jobId, actualPagesPerLearner, targetPaperQty, targetTonerQty, formatDecimal4(paperCost4), formatDecimal4(tonerCost4)]
+    );
+
+    const acceptedLearnerQty = Math.max(0, productionCopies - teacherCopies);
+    const effectivePagesPerPaper = paperCount === 1 ? actualPagesPerLearner : Math.max(1, Math.round(paperGoodImp / Math.max(1, productionCopies)));
+    const effectiveSheetsPerPaper = paperCount === 1 ? actualSheetsPerLearner : Math.max(1, Math.round(paperGoodSheets / Math.max(1, productionCopies)));
+
+    await tx.query(
+      `UPDATE exam_papers
+          SET pages = $3,
+              sheets_per_learner = COALESCE(sheets_per_learner, $4),
+              actual_pages_per_learner = $3,
+              actual_sheets_per_learner = $4,
+              sheets_used = $5::NUMERIC(19,6),
+              impressions_used = $6::NUMERIC(19,6),
+              waste_sheets = $7::NUMERIC(19,6),
+              waste_pages = $8::NUMERIC(19,6),
+              paper_cost = $9::NUMERIC(19,4),
+              toner_cost = $10::NUMERIC(19,4),
+              cost_status = 'authoritative',
+              cost_warnings = '[]'::jsonb,
+              status = 'completed',
+              qc_status = 'passed',
+              qc_approved_copies = $11,
+              good_copies = $11,
+              spoiled_copies = 0,
+              accepted_learner_quantity = $12,
+              billable_quantity = $12,
+              started_at = COALESCE(started_at, NOW()),
+              completed_at = COALESCE(completed_at, NOW()),
+              qc_notes = COALESCE($13, qc_notes),
+              updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [
+        companyId,
+        Number(p.id),
+        effectivePagesPerPaper,
+        effectiveSheetsPerPaper,
+        targetPaperQty,
+        targetTonerQty,
+        paperWasteSheets,
+        paperWastePages,
+        formatDecimal4(paperCost4),
+        formatDecimal4(tonerCost4),
+        productionCopies,
+        acceptedLearnerQty,
+        input.notes?.trim() || null,
+      ]
+    );
+
+    await insertExamPaperEvent(tx, {
+      companyId,
+      batchId,
+      paperId: Number(p.id),
+      eventType: 'production_completed',
+      fromStatus: p.status,
+      toStatus: 'completed',
+      actorUserId: actor.userId,
+      reason: input.notes?.trim() || 'Class production completed with exact paper, toner and wastage inventory deduction',
+      quantityDelta: productionCopies,
+      journalTxnId,
+      idempotencyKey: input.idempotencyKey ? `${input.idempotencyKey}:event:${p.id}` : null,
+      metadata: {
+        actualPagesPerLearner: effectivePagesPerPaper,
+        actualSheetsPerLearner: effectiveSheetsPerPaper,
+        goodSheets: paperGoodSheets,
+        wastageSheets: paperWasteSheets,
+        totalSheetsDeducted: targetPaperQty,
+        goodPrintedPages: paperGoodImp,
+        wastagePrintedPages: paperWastePages,
+        totalImpressionsDeducted: targetTonerQty,
+        paperCost: toMoneyNumber(paperCost4),
+        tonerCost: toMoneyNumber(tonerCost4),
+        totalMaterialCost: toMoneyNumber(jobActualMat4),
+      },
+    });
+
+    totalGoodSheetsClass += paperGoodSheets;
+    totalGoodPagesClass += paperGoodImp;
+    totalDeductedSheetsClass += targetPaperQty;
+    totalDeductedPagesClass += targetTonerQty;
+    totalPaperCostClass4 += paperCost4;
+    totalTonerCostClass4 += tonerCost4;
+    updatedPaperIds.push(Number(p.id));
+  }
+
+  await tx.query(
+    `UPDATE exam_assessment_batches
+        SET status = 'completed',
+            total_paper_cost = COALESCE((SELECT SUM(paper_cost) FROM exam_papers WHERE company_id = $1 AND batch_id = $2), 0),
+            total_toner_cost = COALESCE((SELECT SUM(toner_cost) FROM exam_papers WHERE company_id = $1 AND batch_id = $2), 0)
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, batchId]
+  );
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'EXAM_CLASS_PRODUCTION_COMPLETED',
+    tableName: 'exam_assessment_batches',
+    recordId: batchId,
+    newValues: {
+      className: batch.class_name,
+      actualPagesPerLearner,
+      actualSheetsPerLearner,
+      wastageSheets,
+      wastagePrintedPages,
+      totalGoodSheets: totalGoodSheetsClass,
+      totalDeductedSheets: totalDeductedSheetsClass,
+      totalGoodPrintedPages: totalGoodPagesClass,
+      totalDeductedPrintedPages: totalDeductedPagesClass,
+      paperCost: toMoneyNumber(totalPaperCostClass4),
+      tonerCost: toMoneyNumber(totalTonerCostClass4),
+      paperIds: updatedPaperIds,
+    },
+  });
+
+  const result = {
+    batchId,
+    className: batch.class_name,
+    actualPagesPerLearner,
+    actualSheetsPerLearner,
+    wastageSheets,
+    wastagePrintedPages,
+    totalGoodSheets: totalGoodSheetsClass,
+    totalDeductedSheets: totalDeductedSheetsClass,
+    totalGoodPrintedPages: totalGoodPagesClass,
+    totalDeductedPrintedPages: totalDeductedPagesClass,
+    paperCost: toMoneyNumber(totalPaperCostClass4),
+    tonerCost: toMoneyNumber(totalTonerCostClass4),
+    totalMaterialCost: toMoneyNumber(totalPaperCostClass4 + totalTonerCostClass4),
+    paperIds: updatedPaperIds,
+  };
+
+  await completePrintingIdempotency(tx, companyId, route, input.idempotencyKey, 200, { result });
+  return result;
 }
 
 /**

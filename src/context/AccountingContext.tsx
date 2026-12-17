@@ -566,6 +566,17 @@ interface AccountingContextType {
       qcNotes?: string | null;
     }
   ) => Promise<void>;
+  completeExamClassProduction: (
+    batchId: number,
+    payload: {
+      actualPagesPerLearner: number;
+      actualSheetsPerLearner: number;
+      wastageSheets: number;
+      wastagePrintedPages: number;
+      notes?: string | null;
+      idempotencyKey?: string | null;
+    }
+  ) => Promise<any>;
   deliverExamPaper: (
     paperId: string,
     input?: {
@@ -696,8 +707,15 @@ interface AccountingContextType {
     assessmentNumber: number,
     examBatchNote?: string,
     linkedInvoiceId?: string,
-    idempotencyKey?: string | null
-  ) => Promise<void>;
+    idempotencyKey?: string | null,
+    productionActuals?: {
+      actualPagesPerLearner?: number;
+      actualSheetsPerLearner?: number;
+      wastageSheets?: number;
+      wastagePrintedPages?: number;
+      copies?: number;
+    }
+  ) => Promise<PrintingContract | undefined>;
   getAssessmentActualStats: (contractId: string, assessmentNumber: number) => AssessmentActualStats;
   linkQuickPrintInvoice: (
     jobId: string,
@@ -1512,6 +1530,12 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     depositBankAccountId: String(b.depositBankAccountId ?? ''),
     status: (b.status ?? 'draft') as PrintingContract['status'],
     notes: b.notes ?? undefined,
+    expectedCandidates: b.expectedCandidates != null ? Number(b.expectedCandidates) : undefined,
+    assessmentTypeId: b.assessmentTypeId ?? undefined,
+    assessmentTypeName: b.assessmentTypeName ?? undefined,
+    pricingModel: b.pricingModel ?? undefined,
+    chargePerCandidate: b.chargePerCandidate != null ? Number(b.chargePerCandidate) : undefined,
+    printSpec: b.printSpec ?? undefined,
     activatedAt: b.activatedAt ?? undefined,
     activatedBy: b.activatedBy != null ? Number(b.activatedBy) : undefined,
     completedAt: b.completedAt ?? undefined,
@@ -1542,6 +1566,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       agreedAmount: Number(a.agreedAmount ?? 0),
       rawPaperItemId: a.rawPaperItemId != null ? String(a.rawPaperItemId) : undefined,
       rawTonerItemId: a.rawTonerItemId != null ? String(a.rawTonerItemId) : undefined,
+      learnersCount: a.learnersCount != null ? Number(a.learnersCount) : undefined,
+      pagesPerLearner: a.pagesPerLearner != null ? Number(a.pagesPerLearner) : undefined,
+      sheetsPerLearner: a.sheetsPerLearner != null ? Number(a.sheetsPerLearner) : undefined,
+      actualPagesPerLearner: a.actualPagesPerLearner != null ? Number(a.actualPagesPerLearner) : undefined,
+      actualSheetsPerLearner: a.actualSheetsPerLearner != null ? Number(a.actualSheetsPerLearner) : undefined,
+      wasteSheets: a.wasteSheets != null ? Number(a.wasteSheets) : 0,
+      wastePages: a.wastePages != null ? Number(a.wastePages) : 0,
+      completionReceiptNumber: a.completionReceiptNumber ?? undefined,
       estimatedSheets: Number(a.estimatedSheets ?? 0),
       estimatedImpressions: Number(a.estimatedImpressions ?? 0),
       paperCost: Number(a.paperCost ?? 0),
@@ -1559,6 +1591,8 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   const mapApiExamPaper = (p: any): ExamPaper => ({
     id: String(p.backendId ?? p.id),
     backendId: Number(p.backendId ?? p.id),
+    batchId: p.batchId != null ? Number(p.batchId) : undefined,
+    examBatchGroupId: p.examBatchGroupId != null ? Number(p.examBatchGroupId) : undefined,
     jobNumber: p.jobNumber,
     schoolCustomerId: String(p.schoolCustomerId),
     assessmentName: p.assessmentName,
@@ -1567,7 +1601,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     pricePerLearner: Number(p.pricePerLearner ?? 0),
     subjectName: p.subjectName,
     pages: Number(p.pages ?? 0),
+    sheetsPerLearner: p.sheetsPerLearner != null ? Number(p.sheetsPerLearner) : undefined,
+    actualPagesPerLearner: p.actualPagesPerLearner != null ? Number(p.actualPagesPerLearner) : undefined,
+    actualSheetsPerLearner: p.actualSheetsPerLearner != null ? Number(p.actualSheetsPerLearner) : undefined,
     copies: Number(p.copies ?? 0),
+    teacherCopies: p.teacherCopies != null ? Number(p.teacherCopies) : undefined,
+    plannedProductionQuantity: p.plannedProductionQuantity != null ? Number(p.plannedProductionQuantity) : undefined,
+    billableQuantity: p.billableQuantity != null ? Number(p.billableQuantity) : undefined,
+    acceptedLearnerQuantity: p.acceptedLearnerQuantity != null ? Number(p.acceptedLearnerQuantity) : undefined,
     paperSize: (p.paperSize ?? 'A4') as ExamPaper['paperSize'],
     printSide: (p.printSide ?? 'Single-Sided') as ExamPaper['printSide'],
     bindingType: (p.bindingType ?? 'Stapled') as ExamPaper['bindingType'],
@@ -1592,6 +1633,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     goodCopies: Number(p.goodCopies ?? 0),
     spoiledCopies: Number(p.spoiledCopies ?? 0),
     wasteSheets: Number(p.wasteSheets ?? 0),
+    wastePages: Number(p.wastePages ?? 0),
     startedAt: p.startedAt,
     completedAt: p.completedAt,
     deliveredAt: p.deliveredAt,
@@ -2823,7 +2865,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         ...paperData,
         id: String(sp.backendId),
         backendId: Number(sp.backendId),
+        batchId: sp.batchId != null ? Number(sp.batchId) : undefined,
+        examBatchGroupId: sp.examBatchGroupId != null ? Number(sp.examBatchGroupId) : undefined,
         jobNumber: sp.jobNumber,
+        sheetsPerLearner: sp.sheetsPerLearner != null ? Number(sp.sheetsPerLearner) : paperData.sheetsPerLearner,
+        teacherCopies: sp.teacherCopies != null ? Number(sp.teacherCopies) : paperData.teacherCopies,
+        plannedProductionQuantity:
+          sp.plannedProductionQuantity != null ? Number(sp.plannedProductionQuantity) : paperData.plannedProductionQuantity,
+        billableQuantity: sp.billableQuantity != null ? Number(sp.billableQuantity) : paperData.billableQuantity,
         paperSize: sp.paperSize ?? paperData.paperSize,
         printingItemId: sp.printingItemId ?? paperData.printingItemId,
         productionJobId: sp.productionJobId,
@@ -2987,6 +3036,31 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     );
   };
 
+  const completeExamClassProduction = async (
+    batchId: number,
+    payload: {
+      actualPagesPerLearner: number;
+      actualSheetsPerLearner: number;
+      wastageSheets: number;
+      wastagePrintedPages: number;
+      notes?: string | null;
+      idempotencyKey?: string | null;
+    }
+  ) => {
+    const result = await printingApi.completeExamClassProduction(batchId, {
+      ...payload,
+      idempotencyKey: payload.idempotencyKey ?? `exam-class-complete-${batchId}-${Date.now()}`,
+    });
+    await refreshExamPapersFromBackend();
+    await logAuditAction(
+      'COMPLETE_EXAM_CLASS_PRODUCTION',
+      'ExamAssessmentBatch',
+      String(batchId),
+      `Completed production for ${result?.className || `batch ${batchId}`}: ${payload.actualPagesPerLearner} pp/learner, ${payload.actualSheetsPerLearner} shts/learner, waste ${payload.wastageSheets} shts / ${payload.wastagePrintedPages} pp`
+    );
+    return result;
+  };
+
   const deliverExamPaper = async (
     paperId: string,
     input: {
@@ -3085,11 +3159,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     if (selectedPapers.length === 0) return null;
 
     // Invoice eligibility is a server rule, mirrored here for UX. A paper must
-    // have been produced, QC-approved and delivered before it can be billed.
-    const notDelivered = selectedPapers.filter(p => p.status !== 'delivered');
-    if (notDelivered.length > 0) {
+    // have completed production (or been delivered) before it can be converted
+    // into a Sales Invoice.
+    const notCompleted = selectedPapers.filter(
+      p => !['completed', 'qc_passed', 'packed', 'dispatched', 'delivered'].includes(p.status)
+    );
+    if (notCompleted.length > 0) {
       throw new Error(
-        `Cannot invoice ${notDelivered.length} examination paper(s) before delivery: ${notDelivered
+        `Cannot invoice ${notCompleted.length} examination paper(s) before completing production: ${notCompleted
           .map(p => `${p.jobNumber} (${p.status})`)
           .join(', ')}`
       );
@@ -3198,6 +3275,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           .sort((a, b) => Number(a) - Number(b))
           .join('-')}`,
         postgresExamPaperIds: selectedPapers.map(p => Number(p.backendId)),
+        autoDeliverCompleted: true,
         postgresContractId: contract?.backendId,
         postgresMilestoneNumber: contract ? options?.assessmentNumber : undefined,
         lines: lines.map(l => ({
@@ -3421,6 +3499,12 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         totalAssessments: contractData.totalAssessments,
         depositBankAccountId: backendBankAccountId,
         notes: contractData.notes ?? null,
+        expectedCandidates: contractData.expectedCandidates ?? null,
+        assessmentTypeId: contractData.assessmentTypeId ?? null,
+        assessmentTypeName: contractData.assessmentTypeName ?? null,
+        pricingModel: contractData.pricingModel ?? null,
+        chargePerCandidate: contractData.chargePerCandidate ?? null,
+        printSides: contractData.printSpec?.sides ?? null,
         idempotencyKey,
         assessments: enrichedAssessments.map(a => ({
           assessmentNumber: a.assessmentNumber,
@@ -3429,6 +3513,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
           agreedAmount: a.agreedAmount,
           rawPaperItemId: toBackendId(a.rawPaperItemId),
           rawTonerItemId: toBackendId(a.rawTonerItemId),
+          learnersCount: a.learnersCount ?? contractData.expectedCandidates ?? null,
+          pagesPerLearner: a.pagesPerLearner ?? null,
+          sheetsPerLearner: a.sheetsPerLearner ?? null,
           estimatedSheets: a.estimatedSheets,
           estimatedImpressions: a.estimatedImpressions,
           paperCost: a.paperCost,
@@ -3599,15 +3686,22 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     assessmentNumber: number,
     examBatchNote?: string,
     linkedInvoiceId?: string,
-    idempotencyKey?: string | null
-  ) => {
+    idempotencyKey?: string | null,
+    productionActuals?: {
+      actualPagesPerLearner?: number;
+      actualSheetsPerLearner?: number;
+      wastageSheets?: number;
+      wastagePrintedPages?: number;
+      copies?: number;
+    }
+  ): Promise<PrintingContract | undefined> => {
     const targetContract = printingContracts.find(c => c.id === contractId);
-    if (!targetContract) return;
+    if (!targetContract) return undefined;
 
     const milestone = targetContract.assessments.find(
       a => a.assessmentNumber === assessmentNumber && a.status === 'pending'
     );
-    if (!milestone) return;
+    if (!milestone) return undefined;
 
     const today = new Date().toISOString().split('T')[0];
     const deduction = Math.min(milestone.agreedAmount, targetContract.remainingBalance);
@@ -3615,44 +3709,72 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     const nextCompleted = targetContract.completedAssessments + 1;
     const isExhausted = nextCompleted >= targetContract.totalAssessments || nextRemaining <= 0;
 
+    let completedContractResult: PrintingContract | undefined;
+
     if (targetContract.backendId) {
       // Backend-authoritative: the server posts the deduction/journal and
       // local state changes only after it confirms. A rejection throws so
       // callers never report a deduction that did not happen.
+      let apiUpdated: any;
       try {
-        await printingApi.completeContractAssessment(targetContract.backendId, assessmentNumber, {
+        apiUpdated = await printingApi.completeContractAssessment(targetContract.backendId, assessmentNumber, {
           examBatchNote: examBatchNote || null,
           linkedInvoiceId: toBackendId(linkedInvoiceId),
+          actualPagesPerLearner: productionActuals?.actualPagesPerLearner ?? null,
+          actualSheetsPerLearner: productionActuals?.actualSheetsPerLearner ?? null,
+          wastageSheets: productionActuals?.wastageSheets ?? null,
+          wastagePrintedPages: productionActuals?.wastagePrintedPages ?? null,
+          copies: productionActuals?.copies ?? null,
           idempotencyKey: idempotencyKey ?? undefined,
         });
       } catch (err) {
         await refreshPrintingContractsFromBackend().catch(() => undefined);
         throw err;
       }
-      await refreshPrintingContractsFromBackend();
+      await Promise.all([
+        refreshPrintingContractsFromBackend(),
+        refreshInventoryFromBackend(),
+      ]);
+      completedContractResult = apiUpdated ? mapApiContract(apiUpdated) : undefined;
     } else {
-      setPrintingContracts(prev =>
-        prev.map(c => {
-          if (c.id !== contractId) return c;
-          return {
-            ...c,
-            remainingBalance: nextRemaining,
-            completedAssessments: nextCompleted,
-            status: isExhausted ? 'exhausted' : 'active',
-            assessments: c.assessments.map(a =>
-              a.assessmentNumber === assessmentNumber
-                ? {
-                    ...a,
-                    status: 'completed',
-                    completedDate: today,
-                    examBatchNote: examBatchNote || `Assessment #${assessmentNumber} completed & deducted`,
-                    linkedInvoiceId,
-                  }
-                : a
-            ),
-          };
-        })
-      );
+      const receiptNo = `CR-${targetContract.contractNumber}-${assessmentNumber}`;
+      const actualCopies =
+        productionActuals?.copies ??
+        milestone.learnersCount ??
+        targetContract.expectedCandidates ??
+        1;
+      const actualPages = productionActuals?.actualPagesPerLearner ?? milestone.pagesPerLearner;
+      const actualSheets = productionActuals?.actualSheetsPerLearner ?? milestone.sheetsPerLearner;
+      const wasteSh = productionActuals?.wastageSheets ?? 0;
+      const wastePg = productionActuals?.wastagePrintedPages ?? 0;
+      const updatedContract: PrintingContract = {
+        ...targetContract,
+        remainingBalance: nextRemaining,
+        completedAssessments: nextCompleted,
+        status: isExhausted ? 'exhausted' : 'active',
+        assessments: targetContract.assessments.map(a =>
+          a.assessmentNumber === assessmentNumber
+            ? {
+                ...a,
+                status: 'completed',
+                completedDate: today,
+                completionReceiptNumber: receiptNo,
+                actualPagesPerLearner: actualPages,
+                actualSheetsPerLearner: actualSheets,
+                wasteSheets: wasteSh,
+                wastePages: wastePg,
+                estimatedSheets:
+                  actualSheets != null ? actualCopies * actualSheets + wasteSh : a.estimatedSheets,
+                estimatedImpressions:
+                  actualPages != null ? actualCopies * actualPages + wastePg : a.estimatedImpressions,
+                examBatchNote: examBatchNote || `Assessment #${assessmentNumber} production completed (${receiptNo})`,
+                linkedInvoiceId,
+              }
+            : a
+        ),
+      };
+      setPrintingContracts(prev => prev.map(c => (c.id === contractId ? updatedContract : c)));
+      completedContractResult = updatedContract;
 
       // Recognize Revenue from Prepaid Retainer (local contracts only):
       // Debit 2250 Unearned Contract Revenue (-deduction)
@@ -3708,6 +3830,8 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       contractId,
       `Deducted ${getCurrencySymbol(companyProfile.currency)}${deduction.toFixed(2)} on ${targetContract.contractNumber} Assessment #${assessmentNumber}. Remaining balance: ${getCurrencySymbol(companyProfile.currency)}${nextRemaining.toFixed(2)}`
     );
+
+    return completedContractResult;
   };
 
   const linkContractDepositInvoice = async (
@@ -4967,6 +5091,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         updateExamPaper,
         editExamPaper,
         updateExamPaperStatus,
+        completeExamClassProduction,
         deliverExamPaper,
         deleteExamPaper,
         cancelExamPaper,

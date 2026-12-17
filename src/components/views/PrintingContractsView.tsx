@@ -441,10 +441,24 @@ export const PrintingContractsView: React.FC = () => {
       triggerShortcutNotice(contractMutationErrorMessage(err, 'Failed to build the completion receipt preview'), 'error');
       return;
     }
+    const actualPagesVal = item.actualPagesPerLearner ?? item.pagesPerLearner;
+    const actualSheetsVal = item.actualSheetsPerLearner ?? item.sheetsPerLearner;
+    const actualsSummary =
+      actualPagesVal || actualSheetsVal || item.wasteSheets || item.wastePages
+        ? [
+            actualPagesVal ? `${actualPagesVal} pp/lrnr` : null,
+            actualSheetsVal ? `${actualSheetsVal} sh/lrnr` : null,
+            item.wasteSheets || item.wastePages
+              ? `Waste: ${item.wasteSheets || 0} sh / ${item.wastePages || 0} pp`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : undefined;
     openPrimePreview(
       'CONTRACT_COMPLETION_RECEIPT',
       {
-        receiptNumber: `CR-${contract.contractNumber}-${item.assessmentNumber}`,
+        receiptNumber: item.completionReceiptNumber || `CR-${contract.contractNumber}-${item.assessmentNumber}`,
         contractNumber: contract.contractNumber,
         date: contract.startDate,
         version: 1,
@@ -454,6 +468,7 @@ export const PrintingContractsView: React.FC = () => {
         academicYear: contract.academicYear,
         item: {
           assessmentName: item.label,
+          grade: actualsSummary,
           consumedAt: item.completedDate,
           unitPrice: item.agreedAmount,
         },
@@ -469,10 +484,11 @@ export const PrintingContractsView: React.FC = () => {
         walletBalanceAfter: 0,
         walletTransactionId: '',
         ledgerEntryId: '',
+        notes: item.examBatchNote,
         contentHash: hash,
         companyName: activeCompany?.name,
       },
-      `Completion Receipt · ${contract.contractNumber}`
+      `Completion Receipt · ${item.completionReceiptNumber || contract.contractNumber}`
     );
   };
 
@@ -681,7 +697,7 @@ export const PrintingContractsView: React.FC = () => {
     ];
     if (!contract.depositInvoiceId && !contract.depositBackendInvoiceId && canInvoice) defs.push({ id: 'generate-retainer-inv', label: 'Generate Retainer Invoice', icon: <FileText className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Invoice', requiredPermission: 'invoices:write', execute: async () => handleGenerateRetainerInvoice(contract) });
     if (contract.depositInvoiceId || contract.depositBackendInvoiceId) defs.push({ id: 'preview-retainer-inv', label: `Preview Retainer Invoice${contract.depositInvoiceNumber ? ` (${contract.depositInvoiceNumber})` : ''}`, icon: <FileText className="w-3.5 h-3.5 text-brand-600" />, group: 'view', groupLabel: 'Invoice', requiredPermission: 'invoices:read', execute: async () => openLinkedInvoiceByRef({ invoiceId: contract.depositInvoiceId, backendInvoiceId: contract.depositBackendInvoiceId, invoiceNumber: contract.depositInvoiceNumber }) });
-    if (nextPending) defs.push({ id: 'deduct-next', label: `Complete & Deduct Assessment #${nextPending.assessmentNumber}`, icon: <CheckCircle2 className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Assessment', requiredPermission: 'printing:write', execute: async () => { setDeductionTarget({ contractId: contract.id, milestone: nextPending }); } });
+    if (nextPending) defs.push({ id: 'deduct-next', label: `Complete Production — Assessment #${nextPending.assessmentNumber}`, icon: <CheckCircle2 className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Assessment', requiredPermission: 'printing:write', execute: async () => { setDeductionTarget({ contractId: contract.id, milestone: nextPending }); } });
     defs.push({ id: 'open-exams', label: 'Open Examination Module', icon: <BookOpen className="w-3.5 h-3.5 text-brand-600" />, group: 'view', groupLabel: 'Contract', requiredPermission: 'printing:read', execute: async () => setCurrentView('examinations') });
     defs.push({ id: 'copy-contract', label: 'Copy Contract #', icon: <Copy className="w-3.5 h-3.5" />, group: 'admin', groupLabel: 'Other', requiredPermission: 'printing:read', execute: async () => { await navigator.clipboard?.writeText(contract.contractNumber); triggerShortcutNotice(`Copied ${contract.contractNumber}`); } });
     defs.push({ id: 'contract.view', label: 'View Contract', icon: <Eye className="w-3.5 h-3.5 text-ink-2" />, group: 'view', groupLabel: 'Contract', requiredPermission: 'printing:read', execute: async () => setSelectedContractId(contract.id) });
@@ -794,30 +810,55 @@ export const PrintingContractsView: React.FC = () => {
     );
   };
 
-  const buildMilestoneActionDefs = (selectedContract: any, milestone: any, profit: number, canInvoice: boolean, defaultPaperId: any, defaultTonerId: any): AdvancedActionDefinition<any>[] => {
+  const buildMilestoneActionDefs = (selectedContract: any, milestone: any, profit: number, _canInvoice: boolean, defaultPaperId: any, defaultTonerId: any): AdvancedActionDefinition<any>[] => {
     const defs: AdvancedActionDefinition<any>[] = [];
-    if (!milestone.linkedInvoiceId && !milestone.backendInvoiceId && canInvoice) defs.push({ id: 'generate-milestone-inv', label: `Generate Assessment Invoice (${formatCurrency(milestone.agreedAmount, currency)})`, icon: <FileText className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Invoice', requiredPermission: 'invoices:write', execute: async () => handleGenerateMilestoneInvoice(selectedContract, milestone) });
     if (milestone.linkedInvoiceId || milestone.backendInvoiceId) defs.push({ id: 'preview-milestone-inv', label: `Preview Linked Invoice${milestone.linkedInvoiceNumber ? ` (${milestone.linkedInvoiceNumber})` : ''}`, icon: <FileText className="w-3.5 h-3.5 text-brand-600" />, group: 'view', groupLabel: 'Invoice', requiredPermission: 'invoices:read', execute: async () => openLinkedInvoiceByRef({ invoiceId: milestone.linkedInvoiceId, backendInvoiceId: milestone.backendInvoiceId, invoiceNumber: milestone.linkedInvoiceNumber }) });
     defs.push({ id: 'edit-date-costing', label: 'Edit Date & Paper/Toner Calculation', icon: <SlidersHorizontal className="w-3.5 h-3.5 text-brand-600" />, group: 'admin', groupLabel: 'Assessment', requiredPermission: 'printing:write', execute: async () => setEditTarget({ contractId: selectedContract.id, assessmentNumber: milestone.assessmentNumber, label: milestone.label, scheduledDate: milestone.scheduledDate, agreedAmount: milestone.agreedAmount, rawPaperItemId: milestone.rawPaperItemId || defaultPaperId, rawTonerItemId: milestone.rawTonerItemId || defaultTonerId, estimatedSheets: milestone.estimatedSheets || 0, estimatedImpressions: milestone.estimatedImpressions || 0 }) });
-    if (milestone.status === 'pending') defs.push({ id: 'complete-deduct', label: `Mark Completed & Deduct ${formatCurrency(milestone.agreedAmount, currency)}`, icon: <CheckCircle2 className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Assessment', requiredPermission: 'printing:write', execute: async () => { setDeductionTarget({ contractId: selectedContract.id, milestone }); } });
+    if (milestone.status === 'pending') defs.push({ id: 'complete-deduct', label: `Complete Production (${formatCurrency(milestone.agreedAmount, currency)})`, icon: <CheckCircle2 className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Assessment', requiredPermission: 'printing:write', execute: async () => { setDeductionTarget({ contractId: selectedContract.id, milestone }); } });
     if (milestone.status === 'completed') defs.push({ id: 'preview-assessment-receipt', label: 'Preview Completion Receipt', icon: <ReceiptText className="w-3.5 h-3.5 text-success" />, group: 'view', groupLabel: 'Assessment', requiredPermission: 'printing:read', execute: async () => openReceiptPreview(selectedContract, milestone) });
     defs.push({ id: 'go-exam-jobs', label: 'Open Examination Jobs', icon: <BookOpen className="w-3.5 h-3.5 text-brand-600" />, group: 'view', groupLabel: 'Assessment', requiredPermission: 'printing:read', execute: async () => setCurrentView('examinations') });
     defs.push({ id: 'copy-milestone', label: 'Copy Milestone Summary', icon: <Copy className="w-3.5 h-3.5" />, group: 'admin', groupLabel: 'Other', requiredPermission: 'printing:read', execute: async () => { await navigator.clipboard?.writeText(`${selectedContract.contractNumber} - ${milestone.label} (${milestone.scheduledDate} · Amt ${formatCurrency(milestone.agreedAmount, currency)} · Profit ${formatCurrency(profit, currency)})`); triggerShortcutNotice('Copied assessment milestone details'); } });
     return defs;
   };
 
-  const renderMilestoneActions = (selectedContract: any, milestone: any, profit: number, canInvoice: boolean, defaultPaperId: any, defaultTonerId: any) => {
+  const renderMilestoneActions = (selectedContract: any, milestone: any, profit: number, canInvoiceFlag: boolean, defaultPaperId: any, defaultTonerId: any) => {
     const ctx = buildContractActionContext(milestone, null);
-    const resolved = resolveActions(buildMilestoneActionDefs(selectedContract, milestone, profit, canInvoice, defaultPaperId, defaultTonerId), ctx);
-    if (resolved.length === 0) return null;
+    const resolved = resolveActions(buildMilestoneActionDefs(selectedContract, milestone, profit, canInvoiceFlag, defaultPaperId, defaultTonerId), ctx);
+    const canWritePrinting = permissions.includes('printing:write') || canManageContracts;
+    const inlineButton =
+      milestone.status === 'pending' && canWritePrinting ? (
+        <button
+          type="button"
+          onClick={() => setDeductionTarget({ contractId: selectedContract.id, milestone })}
+          className="inline-flex min-h-7 items-center gap-1 rounded-md bg-success px-2.5 py-1 text-2xs font-bold text-white shadow-xs transition hover:opacity-90"
+        >
+          <CheckCircle2 className="h-3 w-3" />
+          <span>Complete Production</span>
+        </button>
+      ) : milestone.status === 'completed' ? (
+        <button
+          type="button"
+          onClick={() => void openReceiptPreview(selectedContract, milestone)}
+          className="inline-flex min-h-7 items-center gap-1 rounded-md border border-success/40 bg-success/10 px-2.5 py-1 text-2xs font-semibold text-success transition hover:bg-success/20"
+        >
+          <ReceiptText className="h-3 w-3" />
+          <span>Completion Receipt</span>
+        </button>
+      ) : null;
+    if (!inlineButton && resolved.length === 0) return null;
     return (
-      <AdvancedActionsMenu<any>
-        label={`Actions for Assessment #${milestone.assessmentNumber}`}
-        actions={resolved}
-        executionContext={ctx}
-        idempotencyRecordKey={milestone.id || milestone.assessmentNumber}
-        notify={(msg, tone) => triggerShortcutNotice(msg, tone)}
-      />
+      <div className="inline-flex items-center justify-end gap-1.5">
+        {inlineButton}
+        {resolved.length > 0 && (
+          <AdvancedActionsMenu<any>
+            label={`Actions for Assessment #${milestone.assessmentNumber}`}
+            actions={resolved}
+            executionContext={ctx}
+            idempotencyRecordKey={milestone.id || milestone.assessmentNumber}
+            notify={(msg, tone) => triggerShortcutNotice(msg, tone)}
+          />
+        )}
+      </div>
     );
   };
 
@@ -1879,6 +1920,16 @@ export const PrintingContractsView: React.FC = () => {
                             <Clock className="w-3.5 h-3.5" /> Pending
                           </span>
                         )}
+                        {milestone.completionReceiptNumber && (
+                          <div className="mt-0.5 font-mono text-[11px] font-semibold text-success">
+                            {milestone.completionReceiptNumber}
+                          </div>
+                        )}
+                        {(milestone.wasteSheets || milestone.wastePages) ? (
+                          <div className="mt-0.5 font-mono text-[10px] text-ink-3">
+                            Waste: {milestone.wasteSheets || 0} sh · {milestone.wastePages || 0} pp
+                          </div>
+                        ) : null}
                         {milestone.linkedInvoiceNumber && (
                           <div className="mt-0.5">
                             <RecordNumberLink
@@ -1951,7 +2002,30 @@ export const PrintingContractsView: React.FC = () => {
       {editTarget && <EditAssessmentModal target={editTarget} onClose={() => setEditTarget(null)} />}
 
       {deductionTarget && (
-        <CompleteAssessmentModal target={deductionTarget} onClose={() => setDeductionTarget(null)} />
+        <CompleteAssessmentModal
+          target={deductionTarget}
+          contract={printingContracts.find(c => c.id === deductionTarget.contractId)}
+          onClose={() => setDeductionTarget(null)}
+          onCompletedReceipt={(updatedContract, completedAssessmentNumber, meta) => {
+            const baseContract =
+              updatedContract ||
+              printingContracts.find(c => c.id === deductionTarget.contractId);
+            if (!baseContract) return;
+            const completedMilestone =
+              baseContract.assessments.find(a => a.assessmentNumber === completedAssessmentNumber) || {
+                ...deductionTarget.milestone,
+                status: 'completed' as const,
+                completedDate: new Date().toISOString().split('T')[0],
+                completionReceiptNumber: `CR-${baseContract.contractNumber}-${completedAssessmentNumber}`,
+                actualPagesPerLearner: meta.actualPagesPerLearner,
+                actualSheetsPerLearner: meta.actualSheetsPerLearner,
+                wasteSheets: meta.wastageSheets,
+                wastePages: meta.wastagePrintedPages,
+                examBatchNote: meta.examBatchNote || undefined,
+              };
+            void openReceiptPreview(baseContract, completedMilestone);
+          }}
+        />
       )}
       {isAttachModalOpen && selectedContract && (
         <AttachContractModal contract={selectedContract} onClose={() => setIsAttachModalOpen(false)} />

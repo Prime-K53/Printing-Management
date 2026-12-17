@@ -11,7 +11,7 @@ import {
   InvoiceLineInput,
   listInvoices,
 } from './salesService.ts';
-import { linkExamPapersToInvoice } from './printingRecordsService.ts';
+import { deliverExamPaper, linkExamPapersToInvoice } from './printingRecordsService.ts';
 import { linkQuickPrintJobToInvoice } from './productionService.ts';
 import { extractBranchNameFromNotes } from './customerService.ts';
 
@@ -2797,6 +2797,7 @@ export interface WorkflowInvoiceGenerationInput {
   postgresExamBatchGroupId?: number | null;
   postgresExamPaperIds?: number[] | null;
   postgresPrintingJobId?: number | null;
+  autoDeliverCompleted?: boolean;
 }
 
 export async function generateInvoiceFromWorkflow(
@@ -2928,6 +2929,28 @@ export async function generateInvoiceFromWorkflow(
       [companyId, Number(input.postgresExamBatchGroupId)]
     );
     examPaperIds = groupPapers.rows.map(r => Number(r.id));
+  }
+
+  // When converting a completed batch into a Sales Invoice, deliver any
+  // completed / QC-passed / packed / dispatched papers atomically so the
+  // attested delivery note + WIP -> COGS invariants remain satisfied.
+  if (input.autoDeliverCompleted && examPaperIds.length > 0) {
+    const pStatuses = await tx.query<{ id: number; status: string }>(
+      `SELECT id, status FROM exam_papers
+        WHERE company_id = $1 AND id = ANY($2::BIGINT[])
+        ORDER BY id ASC
+        FOR UPDATE`,
+      [companyId, examPaperIds]
+    );
+    for (const ps of pStatuses.rows) {
+      if (['completed', 'qc_passed', 'packed', 'dispatched'].includes(ps.status)) {
+        await deliverExamPaper(tx, companyId, actor, Number(ps.id), {
+          dispatchDate: input.invoiceDate ?? null,
+          notes: input.notes ?? 'Auto-delivered upon Sales Invoice conversion',
+          reuseExisting: true,
+        });
+      }
+    }
   }
 
   const created = await createInvoiceOrSalesReceipt(tx, companyId, actor, {
