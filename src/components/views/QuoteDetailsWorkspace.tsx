@@ -312,6 +312,10 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
 
   const draftTotal = (ls: LineDraft[]) => {
     const gross = ls.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.rate) || 0), 0);
+    const taxableGross = ls.reduce(
+      (s, l) => s + (l.taxable === false ? 0 : (Number(l.quantity) || 0) * (Number(l.rate) || 0)),
+      0
+    );
     const rawDisc = Math.max(0, Number(revDiscountValue) || 0);
     const disc =
       rawDisc <= 0
@@ -319,8 +323,10 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
         : Math.min(gross, revDiscountMode === '%' ? (gross * Math.min(100, rawDisc)) / 100 : rawDisc);
     const other = Math.max(0, Number(revOtherCharges) || 0);
     const net = Math.max(0, gross - disc + other);
+    // Discount (and other charges) apply pro-rata; only the taxable share is taxed.
+    const taxableNet = gross > 0 ? Math.max(0, (net * taxableGross) / gross) : 0;
     const taxRate = Number(q.tax_rate || 0) / 100;
-    return net + net * Math.max(0, taxRate);
+    return net + taxableNet * Math.max(0, taxRate);
   };
 
   const handleAddVersion = (e: React.FormEvent) => {
@@ -336,6 +342,7 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
           description: l.description,
           quantity: l.quantity,
           rate: l.rate,
+          taxable: l.taxable !== false,
           unitCost: l.unitCost !== undefined && String(l.unitCost).trim() !== '' ? l.unitCost : undefined,
           itemId: l.itemId ?? null,
           variantId: l.variantId ?? null,
@@ -754,6 +761,9 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
                                         )}
                                         {l.preDeliveryInvoiceAllowed && deposit <= 0 && (
                                           <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">Milestone billing</span>
+                                        )}
+                                        {l.taxable === false && (
+                                          <span className="rounded bg-slate-200 px-1.5 py-0.5 font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">Tax-exempt line</span>
                                         )}
                                       </div>
                                       {specText && <div className="mt-1 text-2xs text-slate-500 dark:text-slate-400">{specText}</div>}

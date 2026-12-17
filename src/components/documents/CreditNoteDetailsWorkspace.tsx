@@ -50,6 +50,7 @@ export interface CreditNoteDetailsWorkspaceProps {
   onBack: () => void;
   onRefresh: () => void;
   onApplyCredit?: (creditMemoId: number) => void;
+  onReverseApplication?: (application: { id: number; invoiceId: number; amount: string }) => void;
   moreActionsNode?: React.ReactNode;
 }
 
@@ -62,6 +63,7 @@ export const CreditNoteDetailsWorkspace: React.FC<CreditNoteDetailsWorkspaceProp
   onBack,
   onRefresh,
   onApplyCredit,
+  onReverseApplication,
   moreActionsNode,
 }) => {
   const { companyProfile, setCurrentView } = useAccounting();
@@ -289,8 +291,10 @@ export const CreditNoteDetailsWorkspace: React.FC<CreditNoteDetailsWorkspaceProp
                             <th>Invoice</th>
                             <th>Applied Date</th>
                             <th>Invoice Status</th>
+                            <th>Application</th>
                             <th className="text-right">Invoice Total</th>
                             <th className="text-right">Applied Amount</th>
+                            {permissions.canReverseApplication && onReverseApplication && <th className="text-right">Action</th>}
                           </tr>
                         </thead>
                         <tbody>
@@ -312,10 +316,33 @@ export const CreditNoteDetailsWorkspace: React.FC<CreditNoteDetailsWorkspaceProp
                               <td>
                                 <StatusBadge tone={docStatusTone(a.invoiceStatus)}>{humanizeStatus(a.invoiceStatus)}</StatusBadge>
                               </td>
+                              <td>
+                                <StatusBadge tone={a.status === 'reversed' ? 'danger' : 'success'}>
+                                  {a.status === 'reversed' ? `Reversed${a.reversedAt ? ` · ${fmtDate(a.reversedAt)}` : ''}` : 'Applied'}
+                                </StatusBadge>
+                                {a.status === 'reversed' && a.reversalReason && (
+                                  <div className="mt-0.5 text-2xs text-slate-500">{a.reversalReason}</div>
+                                )}
+                              </td>
                               <td className="text-right font-mono tabular-nums">{fmtMoney(a.invoiceTotal)}</td>
                               <td className="text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
                                 {fmtMoney(a.amount)}
                               </td>
+                              {permissions.canReverseApplication && onReverseApplication && (
+                                <td className="text-right">
+                                  {a.status === 'applied' ? (
+                                    <Button
+                                      size="sm"
+                                      variant="danger"
+                                      onClick={() => onReverseApplication({ id: a.id, invoiceId: a.invoiceId, amount: a.amount })}
+                                    >
+                                      Reverse application
+                                    </Button>
+                                  ) : (
+                                    <span className="text-2xs text-slate-400">—</span>
+                                  )}
+                                </td>
+                              )}
                             </tr>
                           ))}
                         </tbody>

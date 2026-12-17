@@ -10,6 +10,7 @@ import {
   NotificationTickSummary,
   processDueNotificationsForCompany,
 } from './services/notificationEngineService.ts';
+import { runDueRecurringInvoices, syncOverdueInvoices } from './services/salesService.ts';
 
 let nodemailer: any = null;
 try {
@@ -294,7 +295,26 @@ async function releaseTenantLease(
   }
 }
 
-/** Earliest pending tenant work: next report schedule or next email retry. */
+/** Earliest active recurring-invoice next_due for one tenant (scheduler arming). */
+export async function getNextDueRecurringInvoiceAt(
+  db: ServerDatabase,
+  companyId: number
+): Promise<Date | null> {
+  return db.withCompanyDb(companyId, async (tx: any) => {
+    const res = await tx.query(
+      `SELECT MIN(next_due)::text AS next_due
+         FROM recurring_invoices
+        WHERE company_id = $1 AND is_active = TRUE AND paused_at IS NULL`,
+      [companyId]
+    ).catch(() => ({ rows: [] as any[] }));
+    const value = res.rows[0]?.next_due;
+    if (!value) return null;
+    const at = new Date(`${String(value).slice(0, 10)}T00:00:00.000Z`);
+    return Number.isNaN(at.getTime()) ? null : at;
+  });
+}
+
+/** Earliest pending tenant work: next report schedule, recurring invoice, or next email retry. */
 export async function getTenantNextWorkAt(
   db: ServerDatabase,
   companyId: number
@@ -310,12 +330,30 @@ export async function getTenantNextWorkAt(
     const emailValue = emailRes.rows[0]?.next_attempt_at;
     const emailAt = emailValue ? new Date(emailValue) : null;
     const notifAt = await getNextDueNotificationAt(tx, companyId).catch(() => null);
-    const candidates = [reportAt, emailAt, notifAt].filter(
+    const recurringRes = await tx.query(
+      `SELECT MIN(next_due)::text AS next_due
+         FROM recurring_invoices
+        WHERE company_id = $1 AND is_active = TRUE AND paused_at IS NULL`,
+      [companyId]
+    ).catch(() => ({ rows: [] as any[] }));
+    const recurringValue = recurringRes.rows[0]?.next_due;
+    const recurringAt = recurringValue
+      ? new Date(`${String(recurringValue).slice(0, 10)}T00:00:00.000Z`)
+      : null;
+    const candidates = [reportAt, emailAt, notifAt, recurringAt].filter(
       (value): value is Date => value instanceof Date && !Number.isNaN(value.getTime())
     );
     if (candidates.length === 0) return null;
     return candidates.reduce((earliest, value) => (value < earliest ? value : earliest));
   });
+}
+
+export interface RecurringTickSummary {
+  runDate: string;
+  generatedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  pendingApprovalCount: number;
 }
 
 export interface TenantTickResult {
@@ -324,6 +362,8 @@ export interface TenantTickResult {
   reportRuns: Array<{ scheduleId: number; name: string; status: string; runId?: number }>;
   email: EmailDeliverySummary | null;
   notifications: NotificationTickSummary | null;
+  recurring: RecurringTickSummary | null;
+  overdueSynced: number;
   nextRunAt: string | null;
   error: string | null;
 }
@@ -345,6 +385,8 @@ export async function runTenantTick(
       reportRuns: [],
       email: null,
       notifications: null,
+      recurring: null,
+      overdueSynced: 0,
       nextRunAt: null,
       error: null,
     };
@@ -354,12 +396,47 @@ export async function runTenantTick(
   let reportRuns: TenantTickResult['reportRuns'] = [];
   let email: EmailDeliverySummary | null = null;
   let notifications: NotificationTickSummary | null = null;
+  let recurring: RecurringTickSummary | null = null;
+  let overdueSynced = 0;
   try {
     const actor = await getTenantSchedulerActor(db, companyId);
     if (actor) {
       reportRuns = await db.withCompanyDb(companyId, (tx: any) =>
         runDueReportSchedules(tx, companyId, actor, now)
       );
+      // Overdue invoice sync (sent/partial past due -> overdue) so aged AR is
+      // visible even when nobody opens the invoice list.
+      try {
+        overdueSynced = await db.withCompanyDb(companyId, (tx: any) =>
+          syncOverdueInvoices(tx, companyId)
+        );
+      } catch (err) {
+        console.error('[Scheduler] overdue invoice sync failed for company', companyId, err);
+      }
+      // Due recurring invoices under the same per-tenant lease. skipAttemptedToday
+      // prevents re-logging skipped/failed schedules on every tick; the manual
+      // run-due route remains the forced-retry path.
+      try {
+        const run = await db.withCompanyDb(companyId, (tx: any) =>
+          runDueRecurringInvoices(tx, companyId, actor, now.toISOString().slice(0, 10), {
+            skipAttemptedToday: true,
+          })
+        );
+        recurring = {
+          runDate: run.runDate,
+          generatedCount: run.generatedCount,
+          skippedCount: run.skippedCount,
+          failedCount: run.failedCount,
+          pendingApprovalCount: run.pendingApprovalCount,
+        };
+        if (run.failedCount > 0) {
+          console.error(
+            `[Scheduler] recurring invoices for company ${companyId}: ${run.failedCount} failed, ${run.skippedCount} skipped on ${run.runDate}`
+          );
+        }
+      } catch (err) {
+        console.error('[Scheduler] recurring invoice run failed for company', companyId, err);
+      }
     }
     // Operational anomaly detection (low stock, wastage, delays, unprofitable jobs).
     try {
@@ -398,7 +475,7 @@ export async function runTenantTick(
     console.error('[Scheduler] failed to compute next tenant wake-up', companyId, err);
   }
 
-  return { companyId, leased: true, reportRuns, email, notifications, nextRunAt, error };
+  return { companyId, leased: true, reportRuns, email, notifications, recurring, overdueSynced, nextRunAt, error };
 }
 
 /** Run every active tenant once (compatibility/admin entry point). */

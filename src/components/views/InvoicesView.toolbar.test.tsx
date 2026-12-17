@@ -66,6 +66,10 @@ import { accountingApi } from '../../services/accountingApi';
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.spyOn(commercialApi, 'listInvoices').mockResolvedValue([] as any);
+  vi.spyOn(commercialApi, 'listInvoicesPaginated').mockResolvedValue({
+    invoices: [],
+    pagination: { total: 0, limit: 200, offset: 0, page: 1, totalPages: 1, hasMore: false },
+  } as any);
   vi.spyOn(commercialApi, 'listPayments').mockResolvedValue([] as any);
   vi.spyOn(commercialApi, 'listCreditMemos').mockResolvedValue([] as any);
   vi.spyOn(commercialApi, 'listRecurringInvoices').mockResolvedValue([] as any);

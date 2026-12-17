@@ -282,6 +282,7 @@ export async function getCustomerCreditProfile(
     reportingUnappliedCreditMemos: toMoneyNumber(exposure.reportingUnappliedCreditMemos4),
     reportingUnappliedReceipts: toMoneyNumber(exposure.reportingUnappliedReceipts4),
     reportingRate: Number(formatDecimal6(exposure.reportingRate6)),
+    reportingRateMode: exposure.reportingRateMode,
     mixedCurrenciesDetected: exposure.mixedCurrenciesDetected,
     availableCredit: available4 !== null ? toMoneyNumber(available4) : null,
     overLimit: limit4 !== null && exposure.exposure4 > limit4,
@@ -334,6 +335,7 @@ export async function createCustomer(
   // allowing distinct companies to share a contact person name (e.g. "John Banda").
   const normalizedEmail = input.email?.trim() || null;
   const normalizedPhone = input.phone?.trim() || null;
+  const normalizedTaxReg = input.taxRegistrationNumber?.trim() || null;
   const dupRes = await tx.query<{ id: number; name: string; company_name: string; email: string | null; phone: string | null }>(
     `SELECT id, name, company_name, email, phone
        FROM customers
@@ -342,9 +344,11 @@ export async function createCustomer(
           LOWER(company_name) = LOWER($2)
           OR ($3::VARCHAR IS NOT NULL AND email IS NOT NULL AND LOWER(email) = LOWER($3::VARCHAR))
           OR ($4::VARCHAR IS NOT NULL AND phone IS NOT NULL AND phone = $4::VARCHAR)
+          OR ($5::VARCHAR IS NOT NULL AND tax_registration_number IS NOT NULL
+              AND tax_registration_number = $5::VARCHAR)
         )
       LIMIT 1`,
-    [companyId, companyName, normalizedEmail, normalizedPhone]
+    [companyId, companyName, normalizedEmail, normalizedPhone, normalizedTaxReg]
   );
   if (dupRes.rows.length > 0) {
     throw new AccountingError(
@@ -744,6 +748,42 @@ export async function updateCustomer(
         throw new AccountingError(404, 'Referring customer not found', 'CUSTOMER_NOT_FOUND');
       }
       nextReferredById = candidateId;
+    }
+  }
+
+  // Business-key duplicate guard on update (email / phone / tax registration),
+  // matching createCustomer. DB unique indexes (migration 0131) back this up.
+  const nextEmailForDup =
+    updates.email !== undefined ? String(updates.email || '').trim() || null : row.email ? String(row.email).trim() || null : null;
+  const nextPhoneForDup =
+    updates.phone !== undefined ? String(updates.phone || '').trim() || null : row.phone ? String(row.phone).trim() || null : null;
+  const nextTaxRegForDup =
+    updates.taxRegistrationNumber !== undefined
+      ? String(updates.taxRegistrationNumber || '').trim() || null
+      : row.tax_registration_number
+        ? String(row.tax_registration_number).trim() || null
+        : null;
+  if (nextEmailForDup || nextPhoneForDup || nextTaxRegForDup) {
+    const dupBusRes = await tx.query<{ id: number; company_name: string; name: string }>(
+      `SELECT id, company_name, name
+         FROM customers
+        WHERE company_id = $1
+          AND id <> $2
+          AND (
+            ($3::VARCHAR IS NOT NULL AND email IS NOT NULL AND LOWER(email) = LOWER($3::VARCHAR))
+            OR ($4::VARCHAR IS NOT NULL AND phone IS NOT NULL AND phone = $4::VARCHAR)
+            OR ($5::VARCHAR IS NOT NULL AND tax_registration_number IS NOT NULL
+                AND tax_registration_number = $5::VARCHAR)
+          )
+        LIMIT 1`,
+      [companyId, customerId, nextEmailForDup, nextPhoneForDup, nextTaxRegForDup]
+    );
+    if (dupBusRes.rows.length > 0) {
+      throw new AccountingError(
+        409,
+        `Another customer already uses that email, phone, or tax registration: "${dupBusRes.rows[0].company_name || dupBusRes.rows[0].name}" (ID: ${dupBusRes.rows[0].id})`,
+        'DUPLICATE_CUSTOMER'
+      );
     }
   }
 
@@ -6934,7 +6974,8 @@ export async function pauseRecurringInvoice(
   companyId: number,
   actor: ActorContext,
   recurringId: number,
-  version?: number
+  version?: number,
+  reason?: string | null
 ) {
   const cur = await tx.query<any>(
     `SELECT id, is_active, paused_at, COALESCE(version, 1) AS version
@@ -6959,6 +7000,7 @@ export async function pauseRecurringInvoice(
     action: 'RECURRING_INVOICE_PAUSED',
     tableName: 'recurring_invoices',
     recordId: recurringId,
+    newValues: reason?.trim() ? { reason: reason.trim() } : undefined,
   });
   const all = await listRecurringInvoices(tx, companyId);
   return all.find(r => r.id === recurringId)!;
@@ -6969,7 +7011,8 @@ export async function resumeRecurringInvoice(
   companyId: number,
   actor: ActorContext,
   recurringId: number,
-  version?: number
+  version?: number,
+  nextRunDate?: string | null
 ) {
   const cur = await tx.query<any>(
     `SELECT r.id, COALESCE(r.version, 1) AS version, c.customer_status, c.company_name
@@ -6986,12 +7029,26 @@ export async function resumeRecurringInvoice(
   if (existing.customer_status === 'blocked' || existing.customer_status === 'inactive') {
     throw new AccountingError(409, `Cannot resume schedule while customer ${existing.company_name} is ${existing.customer_status}`, 'CUSTOMER_BLOCKED');
   }
-  await tx.query(
-    `UPDATE recurring_invoices
-        SET is_active = TRUE, paused_at = NULL, version = COALESCE(version, 1) + 1, updated_at = NOW()
-      WHERE company_id = $1 AND id = $2`,
-    [companyId, recurringId]
-  );
+  const validatedNextRunDate =
+    nextRunDate !== undefined && nextRunDate !== null && String(nextRunDate).trim() !== ''
+      ? assertIsoDate(String(nextRunDate).trim(), 'nextRunDate')
+      : null;
+  if (validatedNextRunDate) {
+    await tx.query(
+      `UPDATE recurring_invoices
+          SET is_active = TRUE, paused_at = NULL, next_due = $3::DATE,
+              version = COALESCE(version, 1) + 1, updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, recurringId, validatedNextRunDate]
+    );
+  } else {
+    await tx.query(
+      `UPDATE recurring_invoices
+          SET is_active = TRUE, paused_at = NULL, version = COALESCE(version, 1) + 1, updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, recurringId]
+    );
+  }
   await writeAuditLog(tx, {
     companyId,
     actorUserId: actor.userId,
@@ -6999,6 +7056,7 @@ export async function resumeRecurringInvoice(
     action: 'RECURRING_INVOICE_RESUMED',
     tableName: 'recurring_invoices',
     recordId: recurringId,
+    newValues: validatedNextRunDate ? { nextRunDate: validatedNextRunDate } : undefined,
   });
   const all = await listRecurringInvoices(tx, companyId);
   return all.find(r => r.id === recurringId)!;

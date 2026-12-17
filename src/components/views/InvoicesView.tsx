@@ -1306,9 +1306,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   const [docNumberLoading, setDocNumberLoading] = useState(false);
   const [docCustomerId, setDocCustomerId] = useState<number>(0);
   const [docDate, setDocDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [docTaxRate, setDocTaxRate] = useState('16');
-  const [docCurrency, setDocCurrency] = useState('MWK');
+  const [docTaxRate, setDocTaxRate] = useState('');
+  const [docCurrency, setDocCurrency] = useState(baseCurrency);
   const [docExchangeRate, setDocExchangeRate] = useState('1');
+  const [docDefaultsNotice, setDocDefaultsNotice] = useState<string | null>(null);
   const [docDepositAcctId, setDocDepositAcctId] = useState<number>(0);
   const [docNotes, setDocNotes] = useState('');
   const [docLines, setDocLines] = useState<
@@ -1320,7 +1321,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   const [pmtDate, setPmtDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [pmtMethod, setPmtMethod] = useState('ACH / Wire');
   const [pmtDepositAcctId, setPmtDepositAcctId] = useState<number>(0);
-  const [pmtCurrency, setPmtCurrency] = useState('MWK');
+  const [pmtCurrency, setPmtCurrency] = useState(baseCurrency);
   const [pmtExchangeRate, setPmtExchangeRate] = useState('1');
   const [pmtRef, setPmtRef] = useState('');
   const [pmtAmount, setPmtAmount] = useState('');
@@ -1331,7 +1332,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   const [cmDescription, setCmDescription] = useState('Print quality allowance / return');
   const [cmQuantity, setCmQuantity] = useState('1');
   const [cmRate, setCmRate] = useState('0');
-  const [cmTaxRate, setCmTaxRate] = useState('16');
+  const [cmTaxRate, setCmTaxRate] = useState('');
   const [cmMemo, setCmMemo] = useState('');
 
   const [applyCmTarget, setApplyCmTarget] = useState<any | null>(null);
@@ -1345,7 +1346,8 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   const [recDesc, setRecDesc] = useState('Monthly School Printing Retainer');
   const [recQty, setRecQty] = useState('1');
   const [recRate, setRecRate] = useState('2500');
-  const [recTaxRate, setRecTaxRate] = useState('16');
+  const [recTaxRate, setRecTaxRate] = useState('');
+  const [editingRecurring, setEditingRecurring] = useState<any | null>(null);
   const [sendDoc, setSendDoc] = useState<SendDocumentPayload | null>(null);
   const [exportingExcel, setExportingExcel] = useState(false);
 
@@ -1362,12 +1364,83 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     }
   }, [triggerShortcutNotice]);
 
+  // Invoice/credit-memo/recurring defaults come from the server
+  // (GET /invoices/defaults): customer currency + FX snapshot, company tax
+  // rate zeroed for exempt customers, payment terms. Never hard-coded.
+  useEffect(() => {
+    if (!isDocModalOpen || !docCustomerId) return;
+    let cancelled = false;
+    commercialApi
+      .getInvoiceDefaults(docCustomerId)
+      .then(d => {
+        if (cancelled || !d) return;
+        setDocTaxRate(String(d.taxRate ?? 0));
+        if (d.currencyCode) setDocCurrency(String(d.currencyCode));
+        setDocExchangeRate(String(d.exchangeRate ?? 1));
+        setDocDefaultsNotice(
+          d.fxMissing
+            ? 'No FX rate found for this customer currency — enter the rate manually before saving.'
+            : d.isTaxExempt
+              ? `Customer is tax-exempt${d.taxExemptionReason ? ` (${d.taxExemptionReason})` : ''}; tax rate set to 0%.`
+              : null
+        );
+      })
+      .catch(() => {
+        /* keep manually entered values */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDocModalOpen, docCustomerId]);
+
+  useEffect(() => {
+    if (!isCreditMemoOpen || !cmCustomerId) return;
+    let cancelled = false;
+    commercialApi
+      .getInvoiceDefaults(cmCustomerId)
+      .then(d => {
+        if (!cancelled && d) setCmTaxRate(String(d.taxRate ?? 0));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isCreditMemoOpen, cmCustomerId]);
+
+  useEffect(() => {
+    if (!isRecurringModalOpen || !recCustomerId || editingRecurring) return;
+    let cancelled = false;
+    commercialApi
+      .getInvoiceDefaults(recCustomerId)
+      .then(d => {
+        if (!cancelled && d) setRecTaxRate(String(d.taxRate ?? 0));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isRecurringModalOpen, recCustomerId, editingRecurring]);
+
+  // Invoices are fetched through the paginated endpoint (bounded pages),
+  // then the grid's client filters/sorts/paging apply as before.
+  const fetchInvoicesViaPagination = useCallback(async (): Promise<ApiInvoice[]> => {
+    const all: ApiInvoice[] = [];
+    let page = 1;
+    for (;;) {
+      const res = await commercialApi.listInvoicesPaginated({ page, limit: 200 });
+      all.push(...res.invoices);
+      if (!res.pagination || !res.pagination.hasMore || page >= 50) break;
+      page += 1;
+    }
+    return all;
+  }, []);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
       const [invList, pmtList, cmList, recList, commResp, custList, invItems, acctList, arAging] = await Promise.all([
-        commercialApi.listInvoices(),
+        fetchInvoicesViaPagination(),
         commercialApi.listPayments(),
         commercialApi.listCreditMemos(),
         commercialApi.listRecurringInvoices(),
@@ -1404,7 +1477,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     } finally {
       setLoading(false);
     }
-  }, [activeCompany?.id, docCustomerId, triggerShortcutNotice]);
+  }, [activeCompany?.id, docCustomerId, fetchInvoicesViaPagination, triggerShortcutNotice]);
 
   const openWorkspace = useCallback(async (id: number) => {
     if (openingRef.current) return;
@@ -1700,8 +1773,9 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     setDocDepositAcctId(0);
     setDocLines([{ itemId: '', description: '', quantity: '1', rate: '0', unitCost: '0', taxable: true }]);
     setDocNotes('');
-    setDocCurrency(baseCurrency);
-    setDocExchangeRate('1');
+    setDocDefaultsNotice(null);
+    // Tax rate / currency / FX are populated from server defaults for the
+    // selected customer by the effect above (not reset to base here).
     setIsDocModalOpen(true);
   };
 
@@ -1749,7 +1823,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
           invoiceDate: docDate,
           isSalesReceipt: docMode === 'sales_receipt',
           depositToAccountId: docMode === 'sales_receipt' ? docDepositAcctId : undefined,
-          taxRate: docTaxRate || '0',
+          taxRate: docTaxRate.trim() === '' ? '0' : docTaxRate,
           currencyCode: docCurrency,
           exchangeRate: docCurrency === baseCurrency ? 1 : Number(docExchangeRate || 1),
           notes: docNotes || undefined,
@@ -1920,23 +1994,137 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     }
   };
 
+  const handleReverseCreditApplication = async (application: { id: number; invoiceId: number; amount: string }) => {
+    if (!cmOpenId) return;
+    const reason = await appDialog.prompt({
+      title: 'Reverse credit application',
+      message: `Reverse the ${formatCurrency(Number(application.amount || 0), baseCurrency)} application from this credit note? The invoice balance and customer credit will be restored.`,
+      label: 'Reversal reason (optional)',
+      placeholder: 'Reason for reversal…',
+      confirmLabel: 'Reverse Application',
+      destructive: true,
+      multiline: true,
+    });
+    if (reason === null) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await commercialApi.reverseCreditMemoApplication(cmOpenId, {
+        applicationId: application.id,
+        invoiceId: application.invoiceId,
+        reason: reason.trim() || undefined,
+      });
+      triggerShortcutNotice('Credit application reversed');
+      await loadData();
+      await openCreditMemoWorkspace(cmOpenId, true);
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to reverse credit application', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openEditRecurring = (r: any) => {
+    const firstLine = Array.isArray(r.lines) && r.lines.length > 0 ? r.lines[0] : null;
+    setEditingRecurring(r);
+    setRecCustomerId(Number(r.customerId) || 0);
+    setRecFreq(r.frequency || 'monthly');
+    setRecStartDate(String(r.nextDue || '').slice(0, 10) || new Date().toISOString().slice(0, 10));
+    setRecDesc(String(firstLine?.description || ''));
+    setRecQty(firstLine ? String(firstLine.quantity ?? '1') : '1');
+    setRecRate(firstLine ? String(firstLine.rate ?? '0') : '0');
+    setRecTaxRate(r.taxRate != null ? String(r.taxRate) : '');
+    setIsRecurringModalOpen(true);
+  };
+
   const handleCreateRecurring = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setErrorMsg(null);
     try {
-      await commercialApi.createRecurringInvoice({
-        customerId: recCustomerId,
-        frequency: recFreq,
-        startDate: recStartDate,
-        taxRate: recTaxRate || '0',
-        lines: [{ description: recDesc, quantity: recQty || '1', rate: recRate || '0', taxable: true }],
-      });
-      triggerShortcutNotice('Recurring invoice schedule saved');
+      if (editingRecurring) {
+        await commercialApi.updateRecurringInvoice(Number(editingRecurring.id), {
+          version: editingRecurring.version,
+          frequency: recFreq,
+          nextDue: recStartDate,
+          taxRate: recTaxRate.trim() === '' ? '0' : recTaxRate,
+          lines: [{ description: recDesc, quantity: recQty || '1', rate: recRate || '0', taxable: true }],
+        });
+        triggerShortcutNotice('Recurring invoice schedule updated');
+      } else {
+        await commercialApi.createRecurringInvoice({
+          customerId: recCustomerId,
+          frequency: recFreq,
+          startDate: recStartDate,
+          taxRate: recTaxRate.trim() === '' ? '0' : recTaxRate,
+          lines: [{ description: recDesc, quantity: recQty || '1', rate: recRate || '0', taxable: true }],
+        });
+        triggerShortcutNotice('Recurring invoice schedule saved');
+      }
+      setEditingRecurring(null);
       setIsRecurringModalOpen(false);
       await loadData();
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to create recurring invoice');
+      setErrorMsg(err?.message || 'Failed to save recurring invoice');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePauseRecurring = async (r: any) => {
+    const reason = await appDialog.prompt({
+      title: `Pause schedule for ${r.customerName}`,
+      message: 'Paused schedules generate no invoices until resumed. Provide an optional reason.',
+      label: 'Pause reason (optional)',
+      placeholder: 'Reason for pausing…',
+      confirmLabel: 'Pause Schedule',
+      destructive: true,
+      multiline: true,
+    });
+    if (reason === null) return;
+    setBusy(true);
+    try {
+      await commercialApi.pauseRecurringInvoice(Number(r.id), {
+        version: r.version,
+        reason: reason.trim() || undefined,
+      });
+      triggerShortcutNotice('Recurring schedule paused');
+      await loadData();
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to pause schedule', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResumeRecurring = async (r: any) => {
+    setBusy(true);
+    try {
+      await commercialApi.resumeRecurringInvoice(Number(r.id), { version: r.version });
+      triggerShortcutNotice('Recurring schedule resumed');
+      await loadData();
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to resume schedule', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteRecurring = async (r: any) => {
+    const ok = await appDialog.confirm({
+      title: 'Delete recurring schedule',
+      message: `Delete the ${String(r.frequency || '').replace(/_/g, ' ')} schedule for ${r.customerName}? Past generated invoices are kept; the schedule will no longer run.`,
+      confirmLabel: 'Delete Schedule',
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await commercialApi.deleteRecurringInvoice(Number(r.id));
+      triggerShortcutNotice('Recurring schedule deleted');
+      await loadData();
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to delete schedule', 'error');
     } finally {
       setBusy(false);
     }
@@ -2824,6 +3012,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
             setCmWorkspaceError(null);
           }}
           onRefresh={() => void openCreditMemoWorkspace(cmOpenId, true)}
+          onReverseApplication={(application) => void handleReverseCreditApplication(application)}
           onApplyCredit={(id) => {
             const cm = creditMemos.find((c) => c.id === id);
             if (!cm) return;
@@ -3577,7 +3766,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                       <Button
                         variant="primary"
                         size="sm"
-                        onClick={() => setIsRecurringModalOpen(true)}
+                        onClick={() => {
+                          setEditingRecurring(null);
+                          setIsRecurringModalOpen(true);
+                        }}
                         icon={<Plus className="w-3.5 h-3.5" />}
                       >
                         New Schedule
@@ -3597,11 +3789,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                         <th className="hidden min-[900px]:table-cell">LAST GENERATED</th>
                         <th className="text-right">GENERATED</th>
                         <th>STATUS</th>
+                        {canWrite && <th className="text-right">ACTIONS</th>}
                       </tr>
                     </thead>
                     <tbody className="font-mono">
                       {filteredRecurring.length === 0 ? (
-                        <tr><td colSpan={6} className="px-4 py-10 text-center text-slate-500 font-sans">{recurringList.length === 0 ? 'No recurring invoice schedules configured.' : 'No recurring schedules match your search.'}</td></tr>
+                        <tr><td colSpan={canWrite ? 7 : 6} className="px-4 py-10 text-center text-slate-500 font-sans">{recurringList.length === 0 ? 'No recurring invoice schedules configured.' : 'No recurring schedules match your search.'}</td></tr>
                       ) : (
                         filteredRecurring.map(r => (
                           <tr key={r.id}>
@@ -3611,10 +3804,26 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                             <td className="hidden min-[900px]:table-cell text-slate-500">{r.lastGeneratedDate || '—'}</td>
                             <td className="text-right tabular-nums">{r.generatedCount}</td>
                             <td className="font-sans">
-                              <StatusBadge tone={r.isActive ? 'success' : 'neutral'}>
-                                {r.isActive ? 'Active' : 'Completed'}
+                              <StatusBadge tone={r.isPaused ? 'warning' : r.isActive ? 'success' : 'neutral'}>
+                                {r.isPaused ? 'Paused' : r.isActive ? 'Active' : 'Completed'}
                               </StatusBadge>
+                              {r.lastRunStatus && r.lastRunStatus !== 'generated' && (
+                                <div className="mt-0.5 text-2xs text-slate-500">Last run: {r.lastRunStatus}{r.lastRunError ? ` — ${r.lastRunError}` : ''}</div>
+                              )}
                             </td>
+                            {canWrite && (
+                              <td className="font-sans">
+                                <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => openEditRecurring(r)}>Edit</Button>
+                                  {r.isPaused ? (
+                                    <Button size="sm" variant="primary" disabled={busy} onClick={() => void handleResumeRecurring(r)}>Resume</Button>
+                                  ) : (
+                                    <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handlePauseRecurring(r)}>Pause</Button>
+                                  )}
+                                  <Button size="sm" variant="danger" disabled={busy} onClick={() => void handleDeleteRecurring(r)}>Delete</Button>
+                                </div>
+                              </td>
+                            )}
                           </tr>
                         ))
                       )}
@@ -3636,12 +3845,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                         recordId={`recurring-${r.id}`}
                         primaryId={r.customerName}
                         badge={
-                          <CompactStatusPill tone={r.isActive ? 'paid' : 'neutral'}>
-                            {r.isActive ? 'Active' : 'Completed'}
+                          <CompactStatusPill tone={r.isPaused ? 'partial' : r.isActive ? 'paid' : 'neutral'}>
+                            {r.isPaused ? 'Paused' : r.isActive ? 'Active' : 'Completed'}
                           </CompactStatusPill>
                         }
                         amount={`${r.generatedCount} runs`}
-                        amountTone={r.isActive ? 'open' : 'paid'}
+                        amountTone={r.isPaused ? 'paid' : r.isActive ? 'open' : 'paid'}
                         subtitle={<span className="capitalize">{r.frequency} schedule</span>}
                         meta={
                           <>
@@ -3649,6 +3858,19 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                             <span aria-hidden="true">·</span>
                             <span>Last {r.lastGeneratedDate ? formatCompactTxnDate(r.lastGeneratedDate) : '—'}</span>
                           </>
+                        }
+                        actions={
+                          canWrite ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Button size="sm" variant="secondary" disabled={busy} onClick={() => openEditRecurring(r)}>Edit</Button>
+                              {r.isPaused ? (
+                                <Button size="sm" variant="primary" disabled={busy} onClick={() => void handleResumeRecurring(r)}>Resume</Button>
+                              ) : (
+                                <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handlePauseRecurring(r)}>Pause</Button>
+                              )}
+                              <Button size="sm" variant="danger" disabled={busy} onClick={() => void handleDeleteRecurring(r)}>Delete</Button>
+                            </div>
+                          ) : undefined
                         }
                       />
                     ))}
@@ -3909,6 +4131,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
               </FormField>
               <FormField label="Tax Rate (%)">
                 <input type="number" step="0.01" value={docTaxRate} onChange={e => setDocTaxRate(e.target.value)} className="app-input app-input-mono" />
+                {docDefaultsNotice && <p className="mt-1 text-2xs text-amber-600 dark:text-amber-400">{docDefaultsNotice}</p>}
               </FormField>
             </div>
 
@@ -4168,13 +4391,24 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
         </form>
       </ModalShell>
 
-      <ModalShell open={isRecurringModalOpen} onClose={() => setIsRecurringModalOpen(false)} size="md" titleId="ar-recurring-modal-title">
+      <ModalShell
+        open={isRecurringModalOpen}
+        onClose={() => {
+          setIsRecurringModalOpen(false);
+          setEditingRecurring(null);
+        }}
+        size="md"
+        titleId="ar-recurring-modal-title"
+      >
         <ModalHeader
           titleId="ar-recurring-modal-title"
-          title="New Recurring Invoice Schedule"
+          title={editingRecurring ? 'Edit Recurring Invoice Schedule' : 'New Recurring Invoice Schedule'}
           icon={<Repeat className="h-4 w-4" />}
           tone="brand"
-          onClose={() => setIsRecurringModalOpen(false)}
+          onClose={() => {
+            setIsRecurringModalOpen(false);
+            setEditingRecurring(null);
+          }}
         />
         <form id="ar-recurring-form" onSubmit={handleCreateRecurring} className="flex min-h-0 flex-1 flex-col">
           <ModalBody>
@@ -4207,9 +4441,12 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
             </div>
           </ModalBody>
           <ModalFooter
-            onCancel={() => setIsRecurringModalOpen(false)}
+            onCancel={() => {
+              setIsRecurringModalOpen(false);
+              setEditingRecurring(null);
+            }}
             form="ar-recurring-form"
-            submitLabel="Save Schedule"
+            submitLabel={editingRecurring ? 'Save Changes' : 'Save Schedule'}
             busy={busy}
           />
         </form>

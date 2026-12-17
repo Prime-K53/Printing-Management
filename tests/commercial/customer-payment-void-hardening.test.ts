@@ -141,7 +141,9 @@ async function main() {
     const afterA = await invOf(invA.id);
     record('A2 partial invoice amount_paid restored', Number(afterA.amountPaidNum ?? afterA.amount_paid ?? 0) === 0, `paid=${afterA.amountPaidNum}`);
     record('A2 partial invoice balance restored', Number(afterA.balanceDueNum ?? afterA.balance_due ?? 0) === 1000, `bal=${afterA.balanceDueNum}`);
-    record('A2 partial invoice status sent', afterA.status === 'sent', `status=${afterA.status}`);
+    // Restored to open: 'sent' normally, or 'overdue' once the 2026-12-01 due
+    // date has passed and lazy overdue sync has run on the list read.
+    record('A2 partial invoice status sent/overdue', afterA.status === 'sent' || afterA.status === 'overdue', `status=${afterA.status}`);
     record('A2 partial allocations preserved (1)', (await allocCount(pPartial.id)) === allocPartialBefore && allocPartialBefore === 1);
     record('A2 partial no duplicate reversal', (await reversalCount(pPartial.journalTxnId)) === 1);
     record('A2 partial reversal balanced', await journalBalanced(r.json.reversalJournalId));

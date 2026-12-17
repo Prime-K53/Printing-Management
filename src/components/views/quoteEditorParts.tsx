@@ -13,6 +13,8 @@ export type LineDraft = {
   description: string;
   quantity: string;
   rate: string;
+  /** Per-line taxability. Undefined defaults to taxable (true). */
+  taxable?: boolean;
   unitCost?: string;
   itemId?: number | null;
   variantId?: number | null;
@@ -36,6 +38,7 @@ export const emptyLine = (): LineDraft => ({
   description: '',
   quantity: '1',
   rate: '0',
+  taxable: true,
   unitCost: '',
   itemId: null,
   variantId: null,
@@ -192,6 +195,7 @@ export function LineEditor({ lines, onChange, onAdd, onRemove, catalogItems = []
                 </span>
               )}
               {Number(l.depositPercent || 0) > 0 && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">Deposit {l.depositPercent}%</span>}
+              {l.taxable === false && <span className="rounded bg-slate-200 px-1.5 py-0.5 font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">Tax-exempt line</span>}
             </div>
             <details className="text-2xs">
               <summary className="cursor-pointer font-semibold text-slate-500">Print specs / milestone</summary>
@@ -203,6 +207,15 @@ export function LineEditor({ lines, onChange, onAdd, onRemove, catalogItems = []
                 <input value={l.printSpec?.artworkProofStatus || ''} onChange={e => setSpec(i, { artworkProofStatus: e.target.value })} placeholder="Artwork/proof status" className="app-input" />
                 <label className="flex items-center gap-2 px-1 text-slate-600 dark:text-slate-300">
                   <input type="checkbox" checked={Boolean(l.preDeliveryInvoiceAllowed) || Number(l.depositPercent || 0) > 0} onChange={e => onChange(i, { preDeliveryInvoiceAllowed: e.target.checked })} /> Allow pre-delivery/milestone billing
+                </label>
+                <label className="flex items-center gap-2 px-1 text-slate-600 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={l.taxable !== false}
+                    aria-label={`Taxable for revision line ${i + 1}`}
+                    onChange={e => onChange(i, { taxable: e.target.checked })}
+                  />{' '}
+                  Taxable line
                 </label>
               </div>
             </details>

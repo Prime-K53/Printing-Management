@@ -1821,7 +1821,7 @@ export async function completeAndInvoiceSalesOrder(
           String(b.sol.description || so.sales_order_number).slice(0, 200),
           copiesInt,
           formatDecimal4(activeQty4),
-          completeDelivery ? formatDecimal4(activeQty4) : formatDecimal4(parseDecimal4(b.sol.qty_delivered ?? 0)),
+          formatDecimal4(activeQty4),
           formatDecimal6(sheetsUsed6),
           formatDecimal6(impressionsUsed6),
           formatDecimal4(paperCost4),
@@ -1835,6 +1835,11 @@ export async function completeAndInvoiceSalesOrder(
           `Auto-completed via ${so.sales_order_number} / ${createdInv.invoice.invoiceNumber}`,
         ]
       );
+      // NOTE: delivered_qty above is intentionally the active quantity even
+      // when the DN stays Prepared: production is complete at invoice time and
+      // ck_pjobs_qty_pipeline requires invoiced_qty <= delivered_qty (same
+      // pattern as productionService final-invoice sync). Physical DN/POD
+      // state remains tracked on delivery_notes, not the job pipeline.
       jobId = Number(pjIns.rows[0].id);
       if (wo) {
         await tx.query(
@@ -1848,7 +1853,7 @@ export async function completeAndInvoiceSalesOrder(
             SET status = 'completed',
                 invoice_id = COALESCE(invoice_id, $3),
                 produced_good_qty = ordered_qty,
-                delivered_qty = CASE WHEN $6 THEN ordered_qty ELSE delivered_qty END,
+                delivered_qty = GREATEST(delivered_qty, ordered_qty),
                 invoiced_qty = ordered_qty,
                 actual_material_cost = actual_material_cost + $4::NUMERIC(19,4),
                 actual_waste_cost = actual_waste_cost + $5::NUMERIC(19,4)

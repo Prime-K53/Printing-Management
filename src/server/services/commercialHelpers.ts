@@ -761,6 +761,8 @@ export interface CustomerCreditExposure {
   reportingUnappliedCreditMemos4: bigint;
   reportingUnappliedReceipts4: bigint;
   reportingExposure4: bigint;
+  /** 'historical' = per-document FX at document date; 'current' = today's aggregate rate; 'base' = reporting currency is the base currency. */
+  reportingRateMode: 'historical' | 'current' | 'base';
   mixedCurrenciesDetected: boolean;
 }
 
@@ -798,8 +800,10 @@ export async function getCustomerCreditExposure(
     exchange_rate: string | null;
     balance_due: string;
     foreign_balance_due: string | null;
+    invoice_date: string | null;
   }>(
-    `SELECT currency_code, exchange_rate::text, balance_due::text, foreign_balance_due::text
+    `SELECT currency_code, exchange_rate::text, balance_due::text, foreign_balance_due::text,
+            invoice_date::text AS invoice_date
        FROM invoices
       WHERE company_id = $1 AND customer_id = $2
         AND is_sales_receipt = FALSE
@@ -811,8 +815,10 @@ export async function getCustomerCreditExposure(
     exchange_rate: string | null;
     remaining_credit: string;
     foreign_remaining_credit: string | null;
+    credit_date: string | null;
   }>(
-    `SELECT currency_code, exchange_rate::text, remaining_credit::text, foreign_remaining_credit::text
+    `SELECT currency_code, exchange_rate::text, remaining_credit::text, foreign_remaining_credit::text,
+            credit_date::text AS credit_date
        FROM credit_memos
       WHERE company_id = $1 AND customer_id = $2 AND status <> 'voided'`,
     [companyId, customerId]
@@ -821,8 +827,9 @@ export async function getCustomerCreditExposure(
     currency_code: string | null;
     exchange_rate: string | null;
     unapplied: string;
+    payment_date: string | null;
   }>(
-    `SELECT p.currency_code, p.exchange_rate::text,
+    `SELECT p.currency_code, p.exchange_rate::text, p.payment_date::text AS payment_date,
             (p.amount - COALESCE(alloc.alloc_sum, 0))::NUMERIC(19,4)::text AS unapplied
        FROM payments p
        LEFT JOIN (
@@ -837,45 +844,13 @@ export async function getCustomerCreditExposure(
 
   const distinctCurrencies = new Set<string>();
   let openInvoiceBalance4 = 0n;
-  for (const row of openInv.rows) {
-    const docCurr = String(row.currency_code || baseCurrencyCode).trim().toUpperCase();
-    distinctCurrencies.add(docCurr);
-    const storedBase4 = parseDecimal4(row.balance_due);
-    if (storedBase4 > 0n) {
-      openInvoiceBalance4 += storedBase4;
-    } else if (row.foreign_balance_due !== null && docCurr !== baseCurrencyCode) {
-      const f4 = parseDecimal4(row.foreign_balance_due);
-      const r6 = parseDecimal6(row.exchange_rate || '1');
-      openInvoiceBalance4 += f4 > 0n && r6 > 0n ? convertForeign4ToBase4(f4, r6, 'HALF_EVEN') : storedBase4;
-    } else {
-      openInvoiceBalance4 += storedBase4;
-    }
-  }
+  let reportingOpenInvoiceBalance4 = 0n;
+  let reportingUnappliedCreditMemos4 = 0n;
+  let reportingUnappliedReceipts4 = 0n;
 
-  let unappliedCreditMemos4 = 0n;
-  for (const row of openCm.rows) {
-    const docCurr = String(row.currency_code || baseCurrencyCode).trim().toUpperCase();
-    distinctCurrencies.add(docCurr);
-    const storedBase4 = parseDecimal4(row.remaining_credit);
-    if (storedBase4 > 0n) {
-      unappliedCreditMemos4 += storedBase4;
-    } else if (row.foreign_remaining_credit !== null && docCurr !== baseCurrencyCode) {
-      const f4 = parseDecimal4(row.foreign_remaining_credit);
-      const r6 = parseDecimal6(row.exchange_rate || '1');
-      unappliedCreditMemos4 += f4 > 0n && r6 > 0n ? convertForeign4ToBase4(f4, r6, 'HALF_EVEN') : storedBase4;
-    } else {
-      unappliedCreditMemos4 += storedBase4;
-    }
-  }
-
-  let unappliedReceipts4 = 0n;
-  for (const row of unappliedPmt.rows) {
-    if (row.currency_code) distinctCurrencies.add(String(row.currency_code).trim().toUpperCase());
-    unappliedReceipts4 += parseDecimal4(row.unapplied);
-  }
-
-  const exposure4 = openInvoiceBalance4 - unappliedCreditMemos4 - unappliedReceipts4;
-
+  // Historical reporting conversion: each document converts at the reporting->base
+  // FX rate effective on its own document date, not today's rate applied to the
+  // aggregate. Rates are cached per document date for this call.
   let reportingRate6 = 1000000n;
   if (reportingCurrencyCode !== baseCurrencyCode) {
     try {
@@ -885,16 +860,129 @@ export async function getCustomerCreditExposure(
       reportingRate6 = 1000000n;
     }
   }
+  const reportingRateCache = new Map<string, bigint>();
+  const reportingRateAt = async (docDate: string | null | undefined): Promise<bigint> => {
+    if (reportingCurrencyCode === baseCurrencyCode) return 1000000n;
+    const key = docDate ? String(docDate).slice(0, 10) : '';
+    const cached = reportingRateCache.get(key);
+    if (cached !== undefined) return cached;
+    let rate6 = reportingRate6;
+    if (key) {
+      try {
+        const fx = await resolveExchangeRate6(tx, companyId, reportingCurrencyCode, baseCurrencyCode, key);
+        if (fx.rate6 > 0n) rate6 = fx.rate6;
+      } catch {
+        // Fall back to today's rate for this document date.
+      }
+    }
+    reportingRateCache.set(key, rate6);
+    return rate6;
+  };
+  const toReportingHistorical = async (
+    base4: bigint,
+    docCurr: string,
+    docRateStr: string | null,
+    foreign4Known: bigint | null,
+    docDate: string | null | undefined
+  ): Promise<bigint> => {
+    if (reportingCurrencyCode === baseCurrencyCode) return base4;
+    let foreign4: bigint;
+    if (foreign4Known !== null) {
+      foreign4 = foreign4Known;
+    } else if (docCurr === baseCurrencyCode) {
+      foreign4 = base4;
+    } else {
+      const r6 = parseDecimal6(docRateStr || '1');
+      foreign4 = r6 > 0n ? divRoundBigInt(base4 * 1000000n, r6, 'HALF_EVEN') : base4;
+    }
+    if (docCurr === reportingCurrencyCode) return foreign4;
+    const rateAt6 = await reportingRateAt(docDate);
+    // foreign -> base via the document's stored snapshot, then base -> reporting
+    // at the reporting rate effective on the document date.
+    const docRate6 = docCurr === baseCurrencyCode ? 1000000n : parseDecimal6(docRateStr || '1');
+    const baseEquivalent4 =
+      docRate6 === 1000000n ? foreign4 : divRoundBigInt(foreign4 * docRate6, 1000000n, 'HALF_EVEN');
+    return rateAt6 > 0n ? divRoundBigInt(baseEquivalent4 * 1000000n, rateAt6, 'HALF_EVEN') : baseEquivalent4;
+  };
 
-  const toReporting = (base4: bigint): bigint =>
-    reportingCurrencyCode === baseCurrencyCode || reportingRate6 === 1000000n
-      ? base4
-      : divRoundBigInt(base4 * 1000000n, reportingRate6, 'HALF_EVEN');
+  for (const row of openInv.rows) {
+    const docCurr = String(row.currency_code || baseCurrencyCode).trim().toUpperCase();
+    distinctCurrencies.add(docCurr);
+    const storedBase4 = parseDecimal4(row.balance_due);
+    let contrib4: bigint;
+    if (storedBase4 > 0n) {
+      contrib4 = storedBase4;
+    } else if (row.foreign_balance_due !== null && docCurr !== baseCurrencyCode) {
+      const f4 = parseDecimal4(row.foreign_balance_due);
+      const r6 = parseDecimal6(row.exchange_rate || '1');
+      contrib4 = f4 > 0n && r6 > 0n ? convertForeign4ToBase4(f4, r6, 'HALF_EVEN') : storedBase4;
+    } else {
+      contrib4 = storedBase4;
+    }
+    openInvoiceBalance4 += contrib4;
+    const foreignKnown4 =
+      row.foreign_balance_due !== null && docCurr !== baseCurrencyCode
+        ? parseDecimal4(row.foreign_balance_due)
+        : null;
+    reportingOpenInvoiceBalance4 += await toReportingHistorical(
+      contrib4,
+      docCurr,
+      row.exchange_rate,
+      foreignKnown4,
+      row.invoice_date
+    );
+  }
 
-  const reportingOpenInvoiceBalance4 = toReporting(openInvoiceBalance4);
-  const reportingUnappliedCreditMemos4 = toReporting(unappliedCreditMemos4);
-  const reportingUnappliedReceipts4 = toReporting(unappliedReceipts4);
+  let unappliedCreditMemos4 = 0n;
+  for (const row of openCm.rows) {
+    const docCurr = String(row.currency_code || baseCurrencyCode).trim().toUpperCase();
+    distinctCurrencies.add(docCurr);
+    const storedBase4 = parseDecimal4(row.remaining_credit);
+    let contrib4: bigint;
+    if (storedBase4 > 0n) {
+      contrib4 = storedBase4;
+    } else if (row.foreign_remaining_credit !== null && docCurr !== baseCurrencyCode) {
+      const f4 = parseDecimal4(row.foreign_remaining_credit);
+      const r6 = parseDecimal6(row.exchange_rate || '1');
+      contrib4 = f4 > 0n && r6 > 0n ? convertForeign4ToBase4(f4, r6, 'HALF_EVEN') : storedBase4;
+    } else {
+      contrib4 = storedBase4;
+    }
+    unappliedCreditMemos4 += contrib4;
+    const foreignKnown4 =
+      row.foreign_remaining_credit !== null && docCurr !== baseCurrencyCode
+        ? parseDecimal4(row.foreign_remaining_credit)
+        : null;
+    reportingUnappliedCreditMemos4 += await toReportingHistorical(
+      contrib4,
+      docCurr,
+      row.exchange_rate,
+      foreignKnown4,
+      row.credit_date
+    );
+  }
+
+  let unappliedReceipts4 = 0n;
+  for (const row of unappliedPmt.rows) {
+    const docCurr = row.currency_code
+      ? String(row.currency_code).trim().toUpperCase()
+      : baseCurrencyCode;
+    if (row.currency_code) distinctCurrencies.add(docCurr);
+    const contrib4 = parseDecimal4(row.unapplied);
+    unappliedReceipts4 += contrib4;
+    reportingUnappliedReceipts4 += await toReportingHistorical(
+      contrib4,
+      docCurr,
+      row.exchange_rate,
+      null,
+      row.payment_date
+    );
+  }
+
+  const exposure4 = openInvoiceBalance4 - unappliedCreditMemos4 - unappliedReceipts4;
   const reportingExposure4 = reportingOpenInvoiceBalance4 - reportingUnappliedCreditMemos4 - reportingUnappliedReceipts4;
+  const reportingRateMode: CustomerCreditExposure['reportingRateMode'] =
+    reportingCurrencyCode === baseCurrencyCode ? 'base' : 'historical';
 
   return {
     openInvoiceBalance4,
@@ -908,6 +996,7 @@ export async function getCustomerCreditExposure(
     reportingUnappliedCreditMemos4,
     reportingUnappliedReceipts4,
     reportingExposure4,
+    reportingRateMode,
     mixedCurrenciesDetected: distinctCurrencies.size > 1,
   };
 }

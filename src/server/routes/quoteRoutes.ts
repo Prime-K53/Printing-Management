@@ -58,10 +58,9 @@ export function createQuoteRouter(db: ServerDatabase): Router {
       const customerId = req.query.customerId ? Number(req.query.customerId) : undefined;
       if (pagination.enabled || pagination.search || status || customerId) {
         const result = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
-          quoteService.listQuotesPaginated(tx, req.auth!.companyId, includeCosts, {
+          quoteService.listQuotesPaginated(tx, req.auth!.companyId, includeCosts, pagination, {
             status,
             customerId,
-            pagination,
           })
         );
         return res.json({

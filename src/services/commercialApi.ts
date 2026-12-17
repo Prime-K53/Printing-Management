@@ -737,6 +737,43 @@ export const commercialApi = {
     const d = await requestJson<{ invoices: any[] }>(`/api/invoices${buildQuery(params)}`);
     return d.invoices.map(normalizeInvoice);
   },
+  async listInvoicesPaginated(params: {
+    customerId?: number;
+    isSalesReceipt?: boolean;
+    startDate?: string;
+    endDate?: string;
+    status?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  } = {}): Promise<{ invoices: ApiInvoice[]; pagination: any }> {
+    const d = await requestJson<{ invoices: any[]; pagination?: any }>(
+      `/api/invoices${buildQuery({ ...params, paginated: 'true' })}`
+    );
+    return { invoices: (d.invoices || []).map(normalizeInvoice), pagination: d.pagination ?? null };
+  },
+  async getInvoiceDefaults(customerId?: number | null) {
+    const d = await requestJson<{ defaults: any }>(
+      `/api/invoices/defaults${buildQuery({ customerId: customerId && customerId > 0 ? customerId : undefined })}`
+    );
+    return d.defaults;
+  },
+  async getCustomerReconciliation(customerId?: number) {
+    return requestJson<{ mismatches: any[]; ok: boolean }>(
+      `/api/customers/reconciliation${buildQuery({ customerId })}`
+    );
+  },
+  async recalculateCustomerBalance(customerId: number) {
+    const d = await requestJson<{ customerId: number; balance: string }>(
+      `/api/customers/${customerId}/recalculate-balance`,
+      { method: 'POST', body: JSON.stringify({}) }
+    );
+    emitAccountingUpdated();
+    return d;
+  },
+  async getCommercialHealth() {
+    return requestJson<{ health: any }>('/api/commercial-health');
+  },
   async getInvoiceWorkspace(id: number, params: { includeCosts?: boolean; includeProduction?: boolean; includeAudit?: boolean; includeDelivery?: boolean } = {}): Promise<any> {
     const d = await requestJson<{ workspace: any }>(`/api/invoices/${id}/workspace${buildQuery({
       includeCosts: params.includeCosts ? 'true' : undefined,
@@ -887,6 +924,17 @@ export const commercialApi = {
     emitAccountingUpdated();
     return d.creditMemo;
   },
+  async reverseCreditMemoApplication(
+    id: number,
+    payload: { applicationId?: number; invoiceId?: number; amount?: number | string; reason?: string }
+  ) {
+    const d = await requestJson<any>(`/api/credit-memos/${id}/reverse-application`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    emitAccountingUpdated();
+    return d;
+  },
   async listEstimates() {
     const d = await requestJson<{ costDetailsIncluded: boolean; estimates: any[] }>('/api/estimates');
     return d;
@@ -925,6 +973,37 @@ export const commercialApi = {
     });
     emitAccountingUpdated();
     return d;
+  },
+  async updateRecurringInvoice(id: number, payload: any) {
+    const d = await requestJson<{ recurringInvoice: any }>(`/api/recurring-invoices/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    return d.recurringInvoice;
+  },
+  async pauseRecurringInvoice(id: number, payload: { version?: number; reason?: string } = {}) {
+    const d = await requestJson<{ recurringInvoice: any }>(`/api/recurring-invoices/${id}/pause`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return d.recurringInvoice;
+  },
+  async resumeRecurringInvoice(id: number, payload: { version?: number; nextRunDate?: string } = {}) {
+    const d = await requestJson<{ recurringInvoice: any }>(`/api/recurring-invoices/${id}/resume`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return d.recurringInvoice;
+  },
+  async deleteRecurringInvoice(id: number) {
+    const d = await requestJson<any>(`/api/recurring-invoices/${id}`, { method: 'DELETE' });
+    return d;
+  },
+  async listRecurringInvoiceRuns(id: number, limit?: number) {
+    const d = await requestJson<{ runs: any[] }>(
+      `/api/recurring-invoices/${id}/runs${buildQuery({ limit })}`
+    );
+    return d.runs;
   },
   async getCommunications() {
     return requestJson<any>('/api/communications');
@@ -1694,6 +1773,7 @@ export const commercialApi = {
       driverName?: string | null;
       vehicleReg?: string | null;
       recipientName?: string | null;
+      completeDelivery?: boolean;
       wastageLines?: Array<{
         salesOrderLineId?: number | null;
         rawMaterialItemId: number;

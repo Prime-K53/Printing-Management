@@ -76,6 +76,7 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
   const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState('');
   const [recipientName, setRecipientName] = useState('');
+  const [completeDelivery, setCompleteDelivery] = useState(false);
   const [notes, setNotes] = useState('');
   const [wastageMap, setWastageMap] = useState<Record<string, WastageEntryState>>({});
 
@@ -92,6 +93,7 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
     setLoadError(null);
     setWastageMap({});
     setNotes('');
+    setCompleteDelivery(false);
     setInvoiceDate(new Date().toISOString().slice(0, 10));
 
     const canReuseInitial =
@@ -189,6 +191,16 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
     () => billableLines.some(l => l.remainingDeliverQty > 1e-6),
     [billableLines]
   );
+
+  // When every billable line is already delivered, completing delivery at
+  // invoice time is the natural default (marks the DN Delivered with POD).
+  useEffect(() => {
+    if (!open || !so) return;
+    if (!hasRemainingDelivery && billableLines.length > 0) {
+      setCompleteDelivery(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, so?.id]);
 
   // Aggregate raw material usage (planned + waste) to validate stock upfront accurately
   const rawMaterialRollup = useMemo(() => {
@@ -346,6 +358,7 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
         recipientName: recipientName.trim() || null,
         notes: notes.trim() || null,
         wastageLines,
+        completeDelivery,
         idempotencyKey: idempotencyKeyRef.current,
       });
 
@@ -353,8 +366,18 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
         Number(res.wastage?.totalWasteCost || 0) > 0
           ? ` · Wastage posted (${fmtMoney(Number(res.wastage.totalWasteCost))})`
           : '';
+      const dnStatusLabel =
+        String(res.deliveryNote?.status || '').toLowerCase() === 'delivered'
+          ? 'Delivered'
+          : String(res.deliveryNote?.status || '').toLowerCase() === 'prepared'
+            ? 'Prepared'
+            : res.deliveryNote?.status
+              ? String(res.deliveryNote.status).replace(/_/g, ' ')
+              : completeDelivery
+                ? 'Delivered'
+                : 'Prepared';
       const dnNote = res.deliveryNote?.deliveryNumber
-        ? ` · ${res.deliveryNote.deliveryNumber} created (Prepared)`
+        ? ` · ${res.deliveryNote.deliveryNumber} created (${dnStatusLabel})`
         : '';
       triggerShortcutNotice(
         `Invoice ${res.invoice?.invoiceNumber || ''} created${dnNote}${wasteNote}.`,
@@ -388,8 +411,8 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
         }
         subtitle={
           customer?.name
-            ? `${customer.name} · Record BOM wastage, deduct stock, generate a Prepared delivery note, and create the invoice in one step.`
-            : 'Record BOM raw material wastage, generate a Prepared delivery note, and create the invoice in one step.'
+            ? `${customer.name} · Record BOM wastage, deduct stock, ${completeDelivery ? 'mark delivery Delivered (POD), and create' : 'generate a Prepared delivery note, and create'} the invoice in one step.`
+            : `Record BOM raw material wastage, ${completeDelivery ? 'mark delivery Delivered (POD), and create' : 'generate a Prepared delivery note, and create'} the invoice in one step.`
         }
         icon={<FileText className="h-4 w-4" />}
         tone="emerald"
@@ -721,6 +744,29 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
               </FormField>
             </div>
 
+            <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 dark:border-white/[0.06] dark:bg-white/[0.03]">
+              <label className="flex cursor-pointer items-start gap-2.5 text-xs text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={completeDelivery}
+                  disabled={alreadyInvoiced || submitting}
+                  aria-label="Complete delivery at invoice time"
+                  onChange={ev => {
+                    resetIdempotency();
+                    setCompleteDelivery(ev.target.checked);
+                  }}
+                />
+                <span>
+                  <span className="font-semibold">Complete delivery now (proof of delivery)</span>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    Marks the delivery note <strong>Delivered</strong> with POD/status history at invoice time and
+                    avoids double stock deduction. Leave unchecked to invoice before delivery (DN stays Prepared).
+                  </span>
+                </span>
+              </label>
+            </div>
+
             <FormField label="Notes (optional)">
               <Textarea
                 rows={2}
@@ -749,13 +795,19 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
             <SummaryRow
               label="Fulfilment Action"
               value={
-                !hasRemainingDelivery
-                  ? 'Already Delivered'
-                  : activePendingDn
-                    ? `Complete ${activePendingDn.deliveryNumber}`
-                    : 'Create & Deliver 1 DN'
+                completeDelivery
+                  ? !hasRemainingDelivery
+                    ? 'Mark Delivered (POD) & Invoice'
+                    : activePendingDn
+                      ? `Deliver ${activePendingDn.deliveryNumber} & Invoice`
+                      : 'Create, Deliver & Invoice'
+                  : !hasRemainingDelivery
+                    ? 'Already Delivered — Invoice (Prepared DN)'
+                    : activePendingDn
+                      ? `Complete ${activePendingDn.deliveryNumber} (Prepared) & Invoice`
+                      : 'Create Prepared DN & Invoice'
               }
-              tone={hasRemainingDelivery ? 'emerald' : 'neutral'}
+              tone={completeDelivery ? 'emerald' : hasRemainingDelivery ? 'emerald' : 'neutral'}
             />
             {costSummary.costsVisible && (
               <>
@@ -783,7 +835,11 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
                 Single-Click Atomic Posting
               </div>
               <ul className="list-disc space-y-1 pl-4">
-                <li>Marks Fulfilment Progress 100% delivered without creating duplicate DNs.</li>
+                <li>
+                  {completeDelivery
+                    ? 'Marks fulfilment 100% delivered (POD) without creating duplicate DNs or double-deducting stock.'
+                    : 'Invoices before delivery: the DN stays Prepared for later dispatch/POD.'}
+                </li>
                 <li>Deducts planned BOM usage + wastage once and logs spoilage GL & reports.</li>
                 <li>Posts the final Invoice and blocks duplicate invoicing for this order.</li>
               </ul>
@@ -797,11 +853,17 @@ export const SalesOrderCompleteInvoiceModal: React.FC<SalesOrderCompleteInvoiceM
           <ModalStatus>
             {alreadyInvoiced
               ? 'Order already invoiced — duplicate creation blocked.'
-              : hasRemainingDelivery
-                ? activePendingDn
-                  ? `Will deliver ${activePendingDn.deliveryNumber}, deduct wastage, and post invoice.`
-                  : 'Will create 1 delivered DN, deduct BOM + wastage, and post invoice.'
-                : 'Will deduct BOM + wastage and post final invoice.'}
+              : completeDelivery
+                ? hasRemainingDelivery
+                  ? activePendingDn
+                    ? `Will mark ${activePendingDn.deliveryNumber} Delivered (POD), deduct wastage, and post invoice.`
+                    : 'Will create 1 DN marked Delivered (POD), deduct BOM + wastage, and post invoice.'
+                  : 'Will mark delivery Delivered (POD), deduct BOM + wastage, and post final invoice.'
+                : hasRemainingDelivery
+                  ? activePendingDn
+                    ? `Will complete ${activePendingDn.deliveryNumber} (Prepared), deduct wastage, and post invoice before delivery.`
+                    : 'Will create 1 Prepared DN, deduct BOM + wastage, and post invoice before delivery.'
+                  : 'Will deduct BOM + wastage and post final invoice (DN remains Prepared).'}
           </ModalStatus>
         }
         right={

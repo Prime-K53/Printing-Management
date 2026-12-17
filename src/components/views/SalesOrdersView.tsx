@@ -173,6 +173,46 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
     }
   };
 
+  const cancelOrderWithCredit = async (id: number) => {
+    if (
+      !(await appDialog.confirm({
+        title: 'Cancel with Credit & Return',
+        message:
+          'Cancel this Sales Order, issue credit memos for invoiced lines, restock returned/delivered goods, and cancel linked delivery notes? Use this when the order has invoiced or delivered quantities.',
+        confirmLabel: 'Cancel with Credit',
+        destructive: true,
+      }))
+    )
+      return;
+    const reason = await appDialog.prompt({
+      title: 'Cancellation reason',
+      message: 'Provide a reason recorded on the credit memo(s) and audit trail (optional).',
+      label: 'Reason (optional)',
+      placeholder: 'Customer cancelled / order superseded…',
+      confirmLabel: 'Cancel with Credit',
+      destructive: true,
+      multiline: true,
+    });
+    if (reason === null) return;
+    setBusy(true);
+    try {
+      const res = await requestJson<any>(`/api/sales-orders/${id}/cancel-with-credit`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: reason.trim() || undefined, restockReturnedGoods: true }),
+      });
+      const cmCount = Array.isArray(res.creditMemos) ? res.creditMemos.length : 0;
+      triggerShortcutNotice(
+        `Sales Order cancelled with credit${cmCount > 0 ? ` (${cmCount} credit memo${cmCount === 1 ? '' : 's'} issued)` : ''}`
+      );
+      await load();
+      if (soOpenId === id) await openOrder(id, { force: true });
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to cancel sales order with credit', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const cancelOrder = async (id: number) => {
     if (
       !(await appDialog.confirm({
@@ -193,7 +233,15 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
       await load();
       if (soOpenId === id) await openOrder(id, { force: true });
     } catch (err: any) {
-      triggerShortcutNotice(err?.message || 'Failed to cancel sales order', 'error');
+      const msg = err?.message || 'Failed to cancel sales order';
+      // Invoiced/delivered orders cannot use plain cancel — route the user
+      // into the credit/return workflow instead of dead-ending on a 409.
+      if (/invoice|deliver/i.test(msg)) {
+        triggerShortcutNotice(`${msg} Use “Cancel with credit & return” instead.`, 'error');
+        await cancelOrderWithCredit(id);
+        return;
+      }
+      triggerShortcutNotice(msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -354,6 +402,13 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
         danger: true,
         dividerBefore: true,
         onClick: () => void cancelOrder(Number(r.id)),
+      });
+      items.push({
+        id: 'cancel-credit',
+        label: 'Cancel with credit & return',
+        icon: <XCircle className="h-3.5 w-3.5" />,
+        danger: true,
+        onClick: () => void cancelOrderWithCredit(Number(r.id)),
       });
     }
     return items;

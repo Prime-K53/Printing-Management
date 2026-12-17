@@ -20,6 +20,7 @@ export interface ApiQuoteLine {
   rate: string;
   unitCost?: string | number | null;
   amount: string;
+  taxable?: boolean;
   fulfillmentType?: 'stock' | 'custom_print';
   bomComponentCount?: number;
   printSpec?: QuotePrintSpec | null;
@@ -34,6 +35,7 @@ export type QuoteLinePayload = {
   description: string;
   quantity: string | number;
   rate: string | number;
+  taxable?: boolean;
   unitCost?: string | number | null;
   printSpec?: QuotePrintSpec | null;
   depositPercent?: string | number;

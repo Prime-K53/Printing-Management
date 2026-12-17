@@ -8,7 +8,15 @@ import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { getInvoiceWorkspace } from '../services/invoiceDetailService.ts';
 import { getReceiptWorkspace, getSalesOrderWorkspace } from '../services/documentWorkspaceService.ts';
 import { getCreditMemoWorkspace, getWorkOrderWorkspace } from '../services/extendedDocumentWorkspaceService.ts';
-import { parseDecimal6, parsePaginationParams, checkRouteIdempotency, saveRouteIdempotency } from '../services/commercialHelpers.ts';
+import {
+  parseDecimal6,
+  parsePaginationParams,
+  checkRouteIdempotency,
+  saveRouteIdempotency,
+  checkCustomerBalanceReconciliation,
+  recalculateCustomerBalance,
+} from '../services/commercialHelpers.ts';
+import { getCommercialHealth } from '../services/commercialHealthService.ts';
 import { computeDocumentDiscountsAndTotals } from '../services/discountMath.ts';
 import { getCustomerReferralEligibility } from '../services/invoiceReferralService.ts';
 import { parseDecimal4 } from '../lib/decimal.ts';
@@ -180,6 +188,62 @@ export function createSalesRouter(db: ServerDatabase): Router {
       }
       const customers = await db.withCompanyDb(req.auth!.companyId, tx => listCustomers(tx, req.auth!.companyId));
       return res.json({ companyId: req.auth!.companyId, customers });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  // Customer AR balance reconciliation (stored balance vs normalized exposure).
+  // Registered before /customers/:id/* routes so 'reconciliation' is never
+  // captured as a customer id.
+  router.get('/customers/reconciliation', requirePermission('customers:read'), async (req: Request, res: Response) => {
+    try {
+      const rawCustomerId = req.query.customerId;
+      const customerId =
+        rawCustomerId !== undefined && String(rawCustomerId).trim() !== '' ? Number(rawCustomerId) : undefined;
+      if (customerId !== undefined && (!Number.isInteger(customerId) || customerId <= 0)) {
+        return res.status(400).json({ error: 'Invalid customerId' });
+      }
+      const mismatches = await db.withCompanyDb(req.auth!.companyId, tx =>
+        checkCustomerBalanceReconciliation(tx, req.auth!.companyId, customerId)
+      );
+      return res.json({ companyId: req.auth!.companyId, mismatches, ok: mismatches.length === 0 });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  router.post('/customers/:id/recalculate-balance', requirePermission('customers:write'), async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid customer id' });
+      const result = await db.withCompanyDb(req.auth!.companyId, async tx => {
+        const balance = await recalculateCustomerBalance(tx, req.auth!.companyId, id);
+        await writeAuditLog(tx, {
+          companyId: req.auth!.companyId,
+          actorUserId: toActor(req).userId,
+          actorUsername: toActor(req).username,
+          action: 'CUSTOMER_BALANCE_RECALCULATED',
+          tableName: 'customers',
+          recordId: id,
+          newValues: { balance },
+        });
+        return { customerId: id, balance };
+      });
+      return res.json(result);
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  // Commercial operational health: stock drift, AR variance, partially applied
+  // credits, cancelled SOs with invoices, overdue-sent, recurring failures.
+  router.get('/commercial-health', requirePermission('invoices:read'), async (req: Request, res: Response) => {
+    try {
+      const health = await db.withCompanyDb(req.auth!.companyId, tx =>
+        getCommercialHealth(tx, req.auth!.companyId)
+      );
+      return res.json({ health });
     } catch (err) {
       return handleSalesError(res, err);
     }
@@ -1123,7 +1187,14 @@ export function createSalesRouter(db: ServerDatabase): Router {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid recurring invoice id' });
       const recurringInvoice = await db.withCompanyDb(req.auth!.companyId, tx =>
-        pauseRecurringInvoice(tx, req.auth!.companyId, toActor(req), id, req.body?.reason)
+        pauseRecurringInvoice(
+          tx,
+          req.auth!.companyId,
+          toActor(req),
+          id,
+          req.body?.version !== undefined && req.body?.version !== null ? Number(req.body.version) : undefined,
+          req.body?.reason ?? null
+        )
       );
       notifyTenantScheduler(req.auth!.companyId);
       return res.json({ recurringInvoice });
@@ -1137,7 +1208,14 @@ export function createSalesRouter(db: ServerDatabase): Router {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid recurring invoice id' });
       const recurringInvoice = await db.withCompanyDb(req.auth!.companyId, tx =>
-        resumeRecurringInvoice(tx, req.auth!.companyId, toActor(req), id, req.body?.nextRunDate)
+        resumeRecurringInvoice(
+          tx,
+          req.auth!.companyId,
+          toActor(req),
+          id,
+          req.body?.version !== undefined && req.body?.version !== null ? Number(req.body.version) : undefined,
+          req.body?.nextRunDate ?? null
+        )
       );
       notifyTenantScheduler(req.auth!.companyId);
       return res.json({ recurringInvoice });
