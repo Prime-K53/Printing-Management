@@ -165,7 +165,7 @@ function mapWalletTransaction(row: any): WalletTransactionRecord {
   };
 }
 
-async function companyToday(tx: Transaction, companyId: number): Promise<string> {
+export async function companyToday(tx: Transaction, companyId: number): Promise<string> {
   const res = await tx.query<{ today: string }>(
     `SELECT (NOW() AT TIME ZONE c.timezone)::DATE::TEXT AS today
        FROM companies c WHERE c.id = $1 LIMIT 1`,

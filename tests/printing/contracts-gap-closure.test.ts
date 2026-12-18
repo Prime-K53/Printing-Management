@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { formatCompletionReceiptNumber } from '../../src/shared/completionReceiptHash.js';
 import { createServerDatabase } from '../../src/server/db.ts';
 import { AccountingError, ActorContext } from '../../src/server/services/accountingEngine.ts';
 import {
@@ -991,7 +992,10 @@ test('completing contract assessment with lower papers and toner than creation u
 
     const m1Done = completed.assessments.find((a: any) => a.assessmentNumber === 1);
     assert.equal(m1Done.status, 'completed');
-    assert.equal(m1Done.completionReceiptNumber, `${completed.contractNumber ? `CR-${completed.contractNumber}-1` : m1Done.completionReceiptNumber}`);
+    assert.equal(
+      m1Done.completionReceiptNumber,
+      formatCompletionReceiptNumber(completed.contractNumber, 1)
+    );
     assert.equal(m1Done.actualPagesPerLearner, 12);
     assert.equal(m1Done.actualSheetsPerLearner, 6);
     assert.equal(m1Done.estimatedSheets, 300, 'milestone sheets must update to exact lower actuals');

@@ -485,6 +485,19 @@ async function main() {
       const stAfterInv = await admin.req('GET', `/api/inventory/${stationeryId}`);
       assert.equal(Number(stAfterInv.json.item.on_hand), 33);
 
+      // Immediately after Convert to Invoice (while DN is still Prepared), SO must already show Fulfilled
+      const wsAfterInv = (await admin.req('GET', `/api/sales-orders/${soId}/workspace`)).json.workspace;
+      assert.equal(wsAfterInv.salesOrder.status, 'fulfilled');
+      assert.equal(wsAfterInv.salesOrder.fulfilmentStatus, 'fulfilled');
+      assert.equal(wsAfterInv.salesOrder.invoicingStatus, 'invoiced');
+      assert.equal(Number(wsAfterInv.totals.deliveredQty), Number(wsAfterInv.totals.orderedQty));
+      assert.equal(Number(wsAfterInv.totals.outstandingQty), 0);
+      assert.equal(Number(wsAfterInv.totals.reservedQty), 0);
+      assert.equal(Number(wsAfterInv.totals.inProductionQty), 0);
+      assert.equal(wsAfterInv.permissions.canCompleteFulfilment, false);
+      assert.equal(wsAfterInv.permissions.canInvoice, false);
+      assert.equal(wsAfterInv.deliveryNotes[0].status, 'prepared');
+
       // Step C: Complete the POD workflow on the Prepared Delivery Note (Dispatch -> Deliver)
       const dispatchRes = await admin.req('POST', `/api/delivery/notes/${dnId}/dispatch`, {
         driverName: 'Mwila Banda',
@@ -529,6 +542,116 @@ async function main() {
       assert.equal(Number(stAfterPod.json.item.reserved_qty), 0);
 
       return `Quote->SO stayed In Progress, SO #${soId}->Invoice created Prepared DN #${dnId}, POD fulfilled 4/4 qty`;
+    });
+
+    await runTest('6. Quote accepted -> Convert to SO -> Confirm -> Convert to Invoice immediately marks Fulfilled, and migration 0138 heals legacy stuck orders', async () => {
+      // Exact workflow reported: Quote accepted -> Convert to Sales Order -> Confirm Order -> Convert to Invoice
+      const qCreate = await admin.req('POST', '/api/quotes', {
+        customerId,
+        title: 'Custom Print 8 Units Workflow',
+        validUntil: '2027-01-31',
+        taxRate: 0,
+        lines: [
+          {
+            description: 'Custom Printed Booklets',
+            itemId: printedBookId,
+            quantity: 8,
+            rate: 9500,
+            taxable: false,
+          },
+        ],
+      });
+      assert.equal(qCreate.status, 201, qCreate.text);
+      const quoteId = Number(qCreate.json.quote.id);
+
+      assert.equal((await admin.req('POST', `/api/quotes/${quoteId}/status`, { status: 'sent' })).status, 200);
+      assert.equal((await admin.req('POST', `/api/quotes/${quoteId}/status`, { status: 'accepted' })).status, 200);
+
+      const convRes = await admin.req('POST', `/api/estimates/${quoteId}/convert-to-sales-order`, {});
+      assert.equal(convRes.status, 201, convRes.text);
+      const soId = Number(convRes.json.salesOrder.id);
+
+      const confRes = await admin.req('POST', `/api/sales-orders/${soId}/confirm`, {});
+      assert.equal(confRes.status, 200, confRes.text);
+      const wsConfirm = (await admin.req('GET', `/api/sales-orders/${soId}/workspace`)).json.workspace;
+      assert.equal(wsConfirm.salesOrder.fulfilmentStatus, 'in_progress');
+      assert.equal(Number(wsConfirm.totals.inProductionQty), 8);
+
+      const invRes = await admin.req('POST', `/api/sales-orders/${soId}/complete-and-invoice`, {});
+      assert.equal(invRes.status, 201, invRes.text);
+      assert.equal(invRes.json.salesOrder.status, 'fulfilled');
+      assert.equal(invRes.json.deliveryNote.status, 'prepared');
+
+      const wsNow = (await admin.req('GET', `/api/sales-orders/${soId}/workspace`)).json.workspace;
+      assert.equal(wsNow.salesOrder.status, 'fulfilled');
+      assert.equal(wsNow.salesOrder.fulfilmentStatus, 'fulfilled');
+      assert.equal(wsNow.salesOrder.invoicingStatus, 'invoiced');
+      assert.equal(Number(wsNow.totals.deliveredQty), 8);
+      assert.equal(Number(wsNow.totals.inProductionQty), 0);
+      assert.equal(Number(wsNow.totals.outstandingQty), 0);
+      assert.equal(wsNow.permissions.canCompleteFulfilment, false);
+
+      const listRes = await admin.req('GET', '/api/sales-orders');
+      assert.equal(listRes.status, 200);
+      const row = listRes.json.salesOrders.find((r: any) => Number(r.id) === soId);
+      assert.equal(row.status, 'fulfilled');
+      assert.equal(row.fulfilment_status, 'fulfilled');
+      assert.equal(row.invoicing_status, 'invoiced');
+
+      // Also verify migration 0138 heals a pre-existing SO-1068-style record without touching unrelated orders
+      const healSql = fs.readFileSync(
+        path.resolve(process.cwd(), 'db', 'migrations', '0138_heal_invoiced_so_fulfilment.up.sql'),
+        'utf8'
+      );
+
+      // Simulate SO-1068 stuck state on soId AND create an unrelated confirmed un-invoiced SO
+      const qOther = await admin.req('POST', '/api/quotes', {
+        customerId,
+        title: 'Legitimate In-Progress SO',
+        validUntil: '2027-01-31',
+        taxRate: 0,
+        lines: [{ description: 'Custom Flyer', quantity: 5, rate: 1000, taxable: false }],
+      });
+      const qOtherId = Number(qOther.json.quote.id);
+      await admin.req('POST', `/api/quotes/${qOtherId}/status`, { status: 'sent' });
+      await admin.req('POST', `/api/quotes/${qOtherId}/status`, { status: 'accepted' });
+      const soOtherId = Number((await admin.req('POST', `/api/estimates/${qOtherId}/convert-to-sales-order`, {})).json.salesOrder.id);
+      await admin.req('POST', `/api/sales-orders/${soOtherId}/confirm`, {});
+
+      await db.withSystemDb(async tx => {
+        await tx.query(
+          `UPDATE sales_orders SET status = 'confirmed' WHERE company_id = $1 AND id = $2`,
+          [companyId, soId]
+        );
+        await tx.query(
+          `UPDATE sales_order_lines
+              SET qty_delivered = 0, qty_in_production = 8, status = 'in_production'
+            WHERE company_id = $1 AND sales_order_id = $2`,
+          [companyId, soId]
+        );
+        await tx.query(
+          `UPDATE work_orders
+              SET quantity_completed = 0, quantity_delivered = 0, status = 'pending'
+            WHERE company_id = $1 AND sales_order_id = $2`,
+          [companyId, soId]
+        );
+        await tx.exec(healSql);
+      });
+
+      const wsHealed = (await admin.req('GET', `/api/sales-orders/${soId}/workspace`)).json.workspace;
+      assert.equal(wsHealed.salesOrder.status, 'fulfilled');
+      assert.equal(wsHealed.salesOrder.fulfilmentStatus, 'fulfilled');
+      assert.equal(Number(wsHealed.totals.deliveredQty), 8);
+      assert.equal(Number(wsHealed.totals.inProductionQty), 0);
+      assert.equal(wsHealed.deliveryNotes[0].status, 'prepared');
+      assert.equal(wsHealed.workOrders[0].status, 'delivered');
+
+      const wsUntouched = (await admin.req('GET', `/api/sales-orders/${soOtherId}/workspace`)).json.workspace;
+      assert.equal(wsUntouched.salesOrder.status, 'confirmed');
+      assert.equal(wsUntouched.salesOrder.fulfilmentStatus, 'in_progress');
+      assert.equal(Number(wsUntouched.totals.deliveredQty), 0);
+
+      return `Quote->SO->Confirm->Invoice immediately Fulfilled (8/8), and 0138 healed stuck SO #${soId} cleanly`;
     });
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));

@@ -45,6 +45,7 @@ import {
 } from '../services/accountingApi';
 import { getCurrencySymbol } from '../utils/currency';
 import { formatUnifiedDocumentNumber } from '../shared/settingsSchema';
+import { formatCompletionReceiptNumber } from '../shared/completionReceiptHash';
 import {
   buildPaperStockFromInventoryItem,
   buildTonerSpecFromInventoryItem,
@@ -3744,7 +3745,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       ]);
       completedContractResult = apiUpdated ? mapApiContract(apiUpdated) : undefined;
     } else {
-      const receiptNo = `CR-${targetContract.contractNumber}-${assessmentNumber}`;
+      const receiptNo = formatCompletionReceiptNumber(
+        targetContract.contractNumber,
+        assessmentNumber
+      );
       const actualCopies =
         productionActuals?.copies ??
         milestone.learnersCount ??

@@ -5,6 +5,7 @@ import { documentsApi } from '../../services/documentsApi';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { ModalHeader, ModalShell } from '../common/ui';
 import { useStableIdempotencyKey, mutationErrorMessage } from './ContractModalShared';
+import { formatCompletionReceiptNumber } from '../../shared/completionReceiptHash';
 import type { ContractAssessmentMilestone, PrintingContract } from '../../types/accounting';
 
 export type EditAssessmentTarget = {
@@ -386,7 +387,10 @@ export const CompleteAssessmentModal: React.FC<{
       const receiptNo =
         updated?.assessments?.find(a => a.assessmentNumber === target.milestone.assessmentNumber)
           ?.completionReceiptNumber ||
-        `CR-${contract?.contractNumber || target.contractId}-${target.milestone.assessmentNumber}`;
+        formatCompletionReceiptNumber(
+          contract?.contractNumber || target.contractId,
+          target.milestone.assessmentNumber
+        );
       triggerShortcutNotice(
         `Completed production for ${target.milestone.label} and generated completion receipt ${receiptNo}.`
       );

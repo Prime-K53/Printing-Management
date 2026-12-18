@@ -252,6 +252,7 @@ export interface ExamPaper {
 }
 
 export interface ContractAssessmentMilestone {
+  id?: number;
   assessmentNumber: number;
   label: string;
   scheduledDate: string; // Specific scheduled date for this assessment
@@ -308,6 +309,25 @@ export interface PrintingContract {
   customerAcceptanceId?: number;
   /** Latest customer signature instant from the signing ceremony (auto-approval evidence). */
   customerSignedAt?: string;
+  signatures?: {
+    company?: {
+      name: string;
+      role?: string;
+      method?: string;
+      signatureDataUrl?: string | null;
+      signatureText?: string | null;
+      signedAt?: string;
+    };
+    customer?: {
+      name: string;
+      role?: string;
+      method?: string;
+      signatureDataUrl?: string | null;
+      signatureText?: string | null;
+      signedAt?: string;
+    };
+  };
+  fullySigned?: boolean;
   /** Liability account carrying the unearned retainer (G-11). */
   liabilityAccountId?: number;
   /** Sum of agreed assessment amounts not yet spent (G-18). */

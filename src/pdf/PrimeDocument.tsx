@@ -6148,14 +6148,38 @@ export const PrimeDocument = ({
       (pc as unknown as { status?: string }).status,
       pc as unknown as Record<string, unknown>,
     );
-    const fullySigned = Boolean(pc.fullySigned);
+    const lifecycleStatus = String(pc.status || "")
+      .trim()
+      .toLowerCase();
+    const renderableSignature = (raw: unknown): string | null => {
+      const validated = normalizeSignatureDataUrl(String(raw || ""));
+      const mime = (
+        validated?.match(/^data:([^;]+);base64,/i)?.[1] || ""
+      ).toLowerCase();
+      return validated &&
+        (mime === "image/png" || mime === "image/jpeg" || mime === "image/jpg")
+        ? validated
+        : null;
+    };
+
+    const companySigRecorded = pc.signatures?.company as any;
+    const customerSigRecorded = pc.signatures?.customer as any;
+    const hasRecordedSig = (sig: any) =>
+      Boolean(
+        sig &&
+          (renderableSignature(sig.signatureDataUrl) ||
+            (sig.signedAt && (String(sig.signatureText || "").trim() || String(sig.name || "").trim()))),
+      );
+    const lifecycleActiveOrDone =
+      lifecycleStatus === "active" ||
+      lifecycleStatus === "completed" ||
+      lifecycleStatus === "exhausted";
+    const fullySigned =
+      Boolean(pc.fullySigned) ||
+      (hasRecordedSig(companySigRecorded) && hasRecordedSig(customerSigRecorded)) ||
+      lifecycleActiveOrDone;
 
     // ── One palette, one font family ────────────────────────────────────
-    // Every colour is routed through the print-mode helpers (mono print copy
-    // degrades to black/greyscale). The page inherits the company template
-    // font from Settings so the contract matches the company's other
-    // documents; every descendant (including continuation pages) inherits it
-    // from the Page style.
     const ink = monoText(mode, "#0f172a");
     const softInk = monoText(mode, "#334155");
     const muted = monoText(mode, "#64748b");
@@ -6165,14 +6189,10 @@ export const PrimeDocument = ({
     const headerFill = monoFill(mode, "#f1f5f9");
     const softFill = monoFill(mode, "#f8fafc");
     const pageBackground = "#ffffff";
-     const bodySize = 12;
+    const bodySize = scaledFont(10);
 
     const money = (value: number) =>
       `${currency} ${formatAmount(Number(value) || 0)}`;
-    // One date style throughout the contract ("19 Oct 2026"). Instants are
-    // formatted timezone-safely from their ISO date part; the builder's
-    // already-localised en-GB `date` string is converted the same way so the
-    // header, term row and signature dates cannot disagree.
     const readableDate = (value?: string) => {
       const raw = String(value || "").trim();
       if (!raw) return "";
@@ -6185,9 +6205,6 @@ export const PrimeDocument = ({
     };
     const dateText = readableDate;
 
-    const lifecycleStatus = String(pc.status || "")
-      .trim()
-      .toLowerCase();
     const statusLabel =
       lifecycleStatus === "voided"
         ? "Voided"
@@ -6197,11 +6214,15 @@ export const PrimeDocument = ({
             ? "Expired"
             : lifecycleStatus === "completed"
               ? "Completed"
-              : lifecycleStatus === "suspended"
-                ? "Suspended"
-                : fullySigned
-                  ? "Active"
-                  : "Pending signature";
+              : lifecycleStatus === "exhausted"
+                ? "Exhausted"
+                : lifecycleStatus === "suspended"
+                  ? "Suspended"
+                  : lifecycleStatus === "active"
+                    ? "Active"
+                    : fullySigned
+                      ? "Active"
+                      : "Pending signature";
     const statusTone = cancelled
       ? {
           border: monoLine(mode, "#b91c1c"),
@@ -6212,22 +6233,11 @@ export const PrimeDocument = ({
         ? { border: accent, text: accent, fill: monoFill(mode, "#eff6ff") }
         : { border: strongRule, text: muted, fill: headerFill };
 
-    const renderableSignature = (raw: unknown): string | null => {
-      const validated = normalizeSignatureDataUrl(String(raw || ""));
-      const mime = (
-        validated?.match(/^data:([^;]+);base64,/i)?.[1] || ""
-      ).toLowerCase();
-      return validated &&
-        (mime === "image/png" || mime === "image/jpeg" || mime === "image/jpg")
-        ? validated
-        : null;
-    };
-
     const sectionHeading = (label: string, style?: any) => (
       <Text
         style={[
           {
-            fontSize: 9.5,
+            fontSize: scaledFont(10),
             fontWeight: "bold",
             letterSpacing: 0.8,
             textTransform: "uppercase",
@@ -6243,11 +6253,11 @@ export const PrimeDocument = ({
 
     const partyLine = (label: string, value?: string) =>
       value ? (
-        <View style={{ flexDirection: "row", marginTop: 2 }}>
+        <View style={{ flexDirection: "row", marginTop: 2.5 }}>
           <Text
             style={{
               width: 62,
-              fontSize: 7.5,
+              fontSize: scaledFont(8),
               color: muted,
               letterSpacing: 0.4,
               textTransform: "uppercase",
@@ -6256,7 +6266,7 @@ export const PrimeDocument = ({
             {label}
           </Text>
           <Text
-            style={{ flex: 1, fontSize: 8.8, color: softInk, lineHeight: 1.3 }}
+            style={{ flex: 1, fontSize: scaledFont(9.5), color: softInk, lineHeight: 1.35 }}
           >
             {value}
           </Text>
@@ -6275,7 +6285,7 @@ export const PrimeDocument = ({
       >
         <Text
           style={{
-            fontSize: 7.2,
+            fontSize: scaledFont(8),
             letterSpacing: 0.5,
             textTransform: "uppercase",
             color: muted,
@@ -6285,7 +6295,7 @@ export const PrimeDocument = ({
         </Text>
         <Text
           style={{
-            fontSize: 9.2,
+            fontSize: scaledFont(10),
             color: ink,
             fontWeight: "bold",
             marginTop: 2,
@@ -6314,7 +6324,7 @@ export const PrimeDocument = ({
       >
         <Text
           style={{
-            fontSize: options.strong ? 10 : 8.8,
+            fontSize: options.strong ? scaledFont(11) : scaledFont(9.5),
             fontWeight: options.strong ? "bold" : "normal",
             color: options.strong ? ink : muted,
           }}
@@ -6323,7 +6333,7 @@ export const PrimeDocument = ({
         </Text>
         <Text
           style={{
-            fontSize: options.strong ? 10.5 : 9,
+            fontSize: options.strong ? scaledFont(11) : scaledFont(9.5),
             fontWeight: options.strong ? "bold" : "normal",
             color: ink,
             textAlign: "right",
@@ -6341,16 +6351,16 @@ export const PrimeDocument = ({
           flexDirection: "row",
           borderTopWidth: 0.5,
           borderColor: hairline,
-          paddingVertical: 3.2,
+          paddingVertical: 3.5,
         }}
       >
         <Text
-          style={{ width: 136, fontSize: 8.5, color: muted, paddingRight: 8 }}
+          style={{ width: 144, fontSize: scaledFont(9.5), color: muted, paddingRight: 8 }}
         >
           {label}
         </Text>
         <Text
-          style={{ flex: 1, fontSize: 9.2, color: softInk, lineHeight: 1.3 }}
+          style={{ flex: 1, fontSize: scaledFont(10), color: softInk, lineHeight: 1.35 }}
         >
           {value}
         </Text>
@@ -6360,7 +6370,7 @@ export const PrimeDocument = ({
     const clause = (index: number, title: string, body: string) => (
       <View
         key={`${index}:${title}`}
-        style={{ flexDirection: "row", marginTop: 9 }}
+        style={{ flexDirection: "row", marginTop: 8 }}
       >
         <Text
           style={{
@@ -6394,6 +6404,8 @@ export const PrimeDocument = ({
             name: string;
             role: string;
             signatureDataUrl?: string | null;
+            signatureText?: string | null;
+            method?: string;
             signedAt: string;
           }
         | null
@@ -6403,10 +6415,11 @@ export const PrimeDocument = ({
       fallbackName?: string,
     ) => {
       const img = block ? renderableSignature(block.signatureDataUrl) : null;
-      // The date is auto-filled: the recorded signature instant when one
-      // exists, otherwise the contract's own issue date. An unsigned card
-      // therefore still carries the date the document was produced, never a
-      // blank underline.
+      const typedText = String(block?.signatureText || "").trim();
+      const signerDisplayName = String(block?.name || fallbackName || "").trim();
+      const isSigned =
+        Boolean(img) ||
+        Boolean(block?.signedAt && (typedText || signerDisplayName));
       const signedAt = block?.signedAt || fallbackSignedAt || "";
       return (
         <View
@@ -6421,7 +6434,7 @@ export const PrimeDocument = ({
         >
           <Text
             style={{
-              fontSize: 7.5,
+              fontSize: scaledFont(8),
               fontWeight: "bold",
               letterSpacing: 1,
               textTransform: "uppercase",
@@ -6432,15 +6445,15 @@ export const PrimeDocument = ({
           </Text>
           <Text
             style={{
-              fontSize: 10,
+              fontSize: scaledFont(10.5),
               fontWeight: "bold",
               color: ink,
               marginTop: 5,
             }}
           >
-            {block?.name || fallbackName || "____________________________"}
+            {signerDisplayName || "____________________________"}
           </Text>
-          <Text style={{ fontSize: 8.5, color: muted, marginTop: 1 }}>
+          <Text style={{ fontSize: scaledFont(9), color: muted, marginTop: 1 }}>
             {block?.role || fallbackRole}
           </Text>
           <View
@@ -6463,10 +6476,23 @@ export const PrimeDocument = ({
                   marginBottom: 2,
                 }}
               />
+            ) : isSigned ? (
+              <Text
+                style={{
+                  fontSize: scaledFont(12.5),
+                  color: accent,
+                  fontStyle: "italic",
+                  fontWeight: "bold",
+                  marginBottom: 4,
+                  textAlign: "center",
+                }}
+              >
+                {typedText || signerDisplayName}
+              </Text>
             ) : (
               <Text
                 style={{
-                  fontSize: 8.5,
+                  fontSize: scaledFont(9),
                   color: muted,
                   fontStyle: "italic",
                   marginBottom: 6,
@@ -6478,7 +6504,7 @@ export const PrimeDocument = ({
           </View>
           <Text
             style={{
-              fontSize: 7,
+              fontSize: scaledFont(7.5),
               letterSpacing: 0.4,
               textTransform: "uppercase",
               color: muted,
@@ -6494,8 +6520,8 @@ export const PrimeDocument = ({
               alignItems: "flex-end",
             }}
           >
-            <Text style={{ fontSize: 8, color: muted }}>Date: </Text>
-            <Text style={{ fontSize: 8.5, color: ink }}>
+            <Text style={{ fontSize: scaledFont(8.5), color: muted }}>Date: </Text>
+            <Text style={{ fontSize: scaledFont(9), color: ink }}>
               {signedAt ? readableDate(signedAt) : "—"}
             </Text>
           </View>
@@ -6542,7 +6568,8 @@ export const PrimeDocument = ({
           name: recordedCompanySignature?.name || companyName,
           role: recordedCompanySignature?.role || "Authorised signatory",
           signatureDataUrl: companySettingsSignature,
-          signedAt: recordedCompanySignature?.signedAt || "",
+          signatureText: (recordedCompanySignature as any)?.signatureText || null,
+          signedAt: recordedCompanySignature?.signedAt || (lifecycleActiveOrDone ? pc.date : ""),
         }
       : recordedCompanySignature;
 
@@ -6614,7 +6641,6 @@ export const PrimeDocument = ({
     if (!deliveryPlace && pc.deliveryTermsSummary)
       specRows.push(["Delivery", pc.deliveryTermsSummary]);
     if (pc.deliveryNotes) specRows.push(["Delivery notes", pc.deliveryNotes]);
-    if (pc.notes) specRows.push(["Contract notes", pc.notes]);
     if (specRows.length === 0)
       specRows.push(["Specification", "As agreed between the parties."]);
 
@@ -6661,7 +6687,7 @@ export const PrimeDocument = ({
     const metaLabel = (label: string) => (
       <Text
         style={{
-          fontSize: 6.8,
+          fontSize: scaledFont(7.5),
           letterSpacing: 0.5,
           textTransform: "uppercase",
           color: muted,
@@ -6673,7 +6699,7 @@ export const PrimeDocument = ({
     const metaValue = (value: string, mono = false) => (
       <Text
         style={{
-          fontSize: mono ? 8 : 7.8,
+          fontSize: scaledFont(8.5),
           color: ink,
           marginTop: 1.5,
           fontFamily: mono ? PRIME_MONO_FONT_FAMILY : undefined,
@@ -6695,7 +6721,7 @@ export const PrimeDocument = ({
             {
               paddingTop: 30,
               paddingHorizontal: 36,
-              paddingBottom: 40,
+              paddingBottom: 64,
               fontFamily: templateSettings.fontFamily,
               fontSize: bodySize,
               color: ink,
@@ -6735,7 +6761,7 @@ export const PrimeDocument = ({
                   style={{ width: Math.min(templateSettings.logoWidth, 120) }}
                 />
               ) : (
-                <Text style={{ fontSize: 13, fontWeight: "bold", color: ink }}>
+                <Text style={{ fontSize: scaledFont(14), fontWeight: "bold", color: ink }}>
                   {companyName}
                 </Text>
               )}
@@ -6743,7 +6769,7 @@ export const PrimeDocument = ({
             <View style={{ flex: 1, alignItems: "flex-end" }}>
               <Text
                 style={{
-                  fontSize: 19,
+                  fontSize: scaledFont(20),
                   fontWeight: "bold",
                   letterSpacing: 0.4,
                   color: accent,
@@ -6753,7 +6779,7 @@ export const PrimeDocument = ({
               </Text>
               <Text
                 style={{
-                  fontSize: 10,
+                  fontSize: scaledFont(11),
                   fontWeight: "bold",
                   color: ink,
                   marginTop: 3,
@@ -6761,10 +6787,10 @@ export const PrimeDocument = ({
               >
                 {pc.contractNumber}
               </Text>
-              <Text style={{ fontSize: 8.2, color: muted, marginTop: 2 }}>
+              <Text style={{ fontSize: scaledFont(9), color: muted, marginTop: 2 }}>
                 Issued {readableDate(pc.date)} · Version {pc.version}
               </Text>
-              <Text style={{ fontSize: 8.2, color: muted, marginTop: 1 }}>
+              <Text style={{ fontSize: scaledFont(9), color: muted, marginTop: 1 }}>
                 {fullySigned ? "Fully signed" : "Awaiting signatures"}
               </Text>
               <View
@@ -6780,7 +6806,7 @@ export const PrimeDocument = ({
               >
                 <Text
                   style={{
-                    fontSize: 7.2,
+                    fontSize: scaledFont(8),
                     fontWeight: "bold",
                     letterSpacing: 0.6,
                     textTransform: "uppercase",
@@ -6807,7 +6833,7 @@ export const PrimeDocument = ({
             >
               <Text
                 style={{
-                  fontSize: 7.2,
+                  fontSize: scaledFont(8),
                   fontWeight: "bold",
                   letterSpacing: 1,
                   textTransform: "uppercase",
@@ -6818,7 +6844,7 @@ export const PrimeDocument = ({
               </Text>
               <Text
                 style={{
-                  fontSize: 11,
+                  fontSize: scaledFont(11),
                   fontWeight: "bold",
                   color: ink,
                   marginTop: 4,
@@ -6829,10 +6855,10 @@ export const PrimeDocument = ({
                {buildReceiptCompanyAddress(config) ? (
                 <Text
                   style={{
-                    fontSize: 8.6,
+                    fontSize: scaledFont(9.5),
                     color: softInk,
                     marginTop: 2,
-                    lineHeight: 1.3,
+                    lineHeight: 1.35,
                   }}
                 >
                   {buildReceiptCompanyAddress(config)}
@@ -6856,7 +6882,7 @@ export const PrimeDocument = ({
                 <>
                   <Text
                     style={{
-                      fontSize: 7.2,
+                      fontSize: scaledFont(8),
                       fontWeight: "bold",
                       letterSpacing: 1,
                       textTransform: "uppercase",
@@ -6867,7 +6893,7 @@ export const PrimeDocument = ({
                   </Text>
                   <Text
                     style={{
-                      fontSize: 10.5,
+                      fontSize: scaledFont(11),
                       fontWeight: "bold",
                       color: ink,
                       marginTop: 3,
@@ -6886,7 +6912,7 @@ export const PrimeDocument = ({
                   >
                     <Text
                       style={{
-                        fontSize: 7.2,
+                        fontSize: scaledFont(8),
                         fontWeight: "bold",
                         letterSpacing: 1,
                         textTransform: "uppercase",
@@ -6897,7 +6923,7 @@ export const PrimeDocument = ({
                     </Text>
                     <Text
                       style={{
-                        fontSize: 10,
+                        fontSize: scaledFont(10.5),
                         fontWeight: "bold",
                         color: ink,
                         marginTop: 2,
@@ -6906,7 +6932,7 @@ export const PrimeDocument = ({
                       {classicRecipientIdentity.branchDepartmentName}
                     </Text>
                     {!!classicRecipientIdentity.branchAccountCode && (
-                      <Text style={{ fontSize: 8.5, color: muted, marginTop: 1 }}>
+                      <Text style={{ fontSize: scaledFont(9), color: muted, marginTop: 1 }}>
                         Branch Account: {classicRecipientIdentity.branchAccountCode}
                       </Text>
                     )}
@@ -6917,7 +6943,7 @@ export const PrimeDocument = ({
                 <>
                   <Text
                     style={{
-                      fontSize: 7.2,
+                      fontSize: scaledFont(8),
                       fontWeight: "bold",
                       letterSpacing: 1,
                       textTransform: "uppercase",
@@ -6928,7 +6954,7 @@ export const PrimeDocument = ({
                   </Text>
                   <Text
                     style={{
-                      fontSize: 11,
+                      fontSize: scaledFont(11),
                       fontWeight: "bold",
                       color: ink,
                       marginTop: 4,
@@ -6955,7 +6981,7 @@ export const PrimeDocument = ({
           >
             {termCell(
               "Effective date",
-              dateText(pc.periodStart) || "Not stated",
+              dateText(pc.periodStart) || dateText(pc.date) || "Not stated",
             )}
             {termCell(
               "Expiry date",
@@ -6964,7 +6990,7 @@ export const PrimeDocument = ({
             <View style={{ flex: 1, paddingHorizontal: 8, paddingVertical: 6 }}>
               <Text
                 style={{
-                  fontSize: 7.2,
+                  fontSize: scaledFont(8),
                   letterSpacing: 0.5,
                   textTransform: "uppercase",
                   color: muted,
@@ -6974,7 +7000,7 @@ export const PrimeDocument = ({
               </Text>
               <Text
                 style={{
-                  fontSize: 9.2,
+                  fontSize: scaledFont(10),
                   color: ink,
                   fontWeight: "bold",
                   marginTop: 2,
@@ -6999,7 +7025,7 @@ export const PrimeDocument = ({
               <Text
                 style={{
                   flex: 3,
-                  fontSize: 7.2,
+                  fontSize: scaledFont(8),
                   fontWeight: "bold",
                   letterSpacing: 0.5,
                   textTransform: "uppercase",
@@ -7011,7 +7037,7 @@ export const PrimeDocument = ({
               <Text
                 style={{
                   width: 42,
-                  fontSize: 7.2,
+                  fontSize: scaledFont(8),
                   fontWeight: "bold",
                   letterSpacing: 0.5,
                   textTransform: "uppercase",
@@ -7024,7 +7050,7 @@ export const PrimeDocument = ({
               <Text
                 style={{
                   width: 88,
-                  fontSize: 7.2,
+                  fontSize: scaledFont(8),
                   fontWeight: "bold",
                   letterSpacing: 0.5,
                   textTransform: "uppercase",
@@ -7037,7 +7063,7 @@ export const PrimeDocument = ({
               <Text
                 style={{
                   width: 94,
-                  fontSize: 7.2,
+                  fontSize: scaledFont(8),
                   fontWeight: "bold",
                   letterSpacing: 0.5,
                   textTransform: "uppercase",
@@ -7055,16 +7081,16 @@ export const PrimeDocument = ({
                   flexDirection: "row",
                   borderBottomWidth: 0.5,
                   borderColor: hairline,
-                  paddingVertical: 4.5,
+                  paddingVertical: 5,
                   paddingHorizontal: 5,
                 }}
               >
                 <Text
                   style={{
                     flex: 3,
-                    fontSize: 9.2,
+                    fontSize: scaledFont(10),
                     color: softInk,
-                    lineHeight: 1.3,
+                    lineHeight: 1.35,
                   }}
                 >
                   {line.desc}
@@ -7072,7 +7098,7 @@ export const PrimeDocument = ({
                 <Text
                   style={{
                     width: 42,
-                    fontSize: 9.2,
+                    fontSize: scaledFont(10),
                     color: ink,
                     textAlign: "right",
                   }}
@@ -7082,7 +7108,7 @@ export const PrimeDocument = ({
                 <Text
                   style={{
                     width: 88,
-                    fontSize: 9.2,
+                    fontSize: scaledFont(10),
                     color: ink,
                     textAlign: "right",
                   }}
@@ -7092,7 +7118,7 @@ export const PrimeDocument = ({
                 <Text
                   style={{
                     width: 94,
-                    fontSize: 9.2,
+                    fontSize: scaledFont(10),
                     color: ink,
                     textAlign: "right",
                   }}
@@ -7132,14 +7158,14 @@ export const PrimeDocument = ({
               style={{
                 flexDirection: "row",
                 backgroundColor: headerFill,
-                paddingVertical: 3.5,
-                paddingHorizontal: 4,
+                paddingVertical: 4,
+                paddingHorizontal: 5,
               }}
             >
               <Text
                 style={{
-                  width: 136,
-                  fontSize: 7.2,
+                  width: 144,
+                  fontSize: scaledFont(8),
                   fontWeight: "bold",
                   letterSpacing: 0.5,
                   textTransform: "uppercase",
@@ -7151,7 +7177,7 @@ export const PrimeDocument = ({
               <Text
                 style={{
                   flex: 1,
-                  fontSize: 7.2,
+                  fontSize: scaledFont(8),
                   fontWeight: "bold",
                   letterSpacing: 0.5,
                   textTransform: "uppercase",
@@ -7167,7 +7193,7 @@ export const PrimeDocument = ({
           {/* ── 6. Numbered terms ─────────────────────────────────────── */}
           <View style={{ marginTop: 12 }}>
             {sectionHeading("Terms & Conditions")}
-            <Text style={{ fontSize: 8.2, color: muted, marginBottom: 1 }}>
+            <Text style={{ fontSize: scaledFont(9), color: muted, marginBottom: 2 }}>
               These terms form part of the contract and apply to all work
               performed under it.
             </Text>
@@ -7187,7 +7213,7 @@ export const PrimeDocument = ({
           <View wrap={false} style={{ marginTop: 14 }}>
             <View>
               {sectionHeading("Signatures")}
-              <Text style={{ fontSize: 8.2, color: muted, marginBottom: 6 }}>
+              <Text style={{ fontSize: scaledFont(9), color: muted, marginBottom: 6 }}>
                 Signed for and on behalf of the parties. This contract takes
                 effect when both parties have signed.
               </Text>
@@ -7198,13 +7224,13 @@ export const PrimeDocument = ({
                   "Authorised signatory",
                   pc.date,
                 )}
-                 {signatureCard(
-                   "Client",
-                   pc.signatures?.customer,
-                   "Authorised signatory",
-                   pc.date,
-                   resolveCustomerNameForDocument(pc.customerName, pc.schoolName) || undefined,
-                 )}
+                {signatureCard(
+                  "Client",
+                  pc.signatures?.customer,
+                  "Authorised signatory",
+                  pc.date,
+                  resolveCustomerNameForDocument(pc.customerName, pc.schoolName) || undefined,
+                )}
               </View>
             </View>
 
@@ -8552,147 +8578,270 @@ export const PrimeDocument = ({
   }
 
   if (type === "CONTRACT_COMPLETION_RECEIPT") {
-    const cr = data as ContractCompletionReceiptDoc;
-    const cancelled = isCancelledStatus(
-      String(cr.status || ""),
-      cr as unknown as Record<string, unknown>,
-    );
+    const cr = data as ContractCompletionReceiptDoc & Record<string, any>;
     const crCurrency = resolveDocumentCurrency(
       cr as unknown as Record<string, any>,
       config,
     );
 
-    // ── Preamble geometry (the payment receipt's, verbatim) ────────────────
-    // Centred company identity with the logo pinned out of flow at the left
-    // margin, centred title, a rule, then the addressee row and the
-    // two-column inline metadata grid whose right column is indented two tab
-    // stops. The same shrink-to-fit + hard one-line guarantees apply, so a
-    // long school or company name can neither wrap nor slide under the logo.
-    const crBodyFontSize = 12;
-    // Same title + company-name scale as the assessment schedule.
-    const crTitleFontSize = contractPreambleTitleFontSize;
-    const crMetaRightIndent = Math.min(RECEIPT_META_INDENT * fontScale, 128);
-    const crNameGutter = contractPreambleNameGutter;
-    const crNameFontSize = contractPreambleNameFontSize;
+    const receiptStatusKey = String(
+      cr.receiptStatus ||
+        (isCancelledStatus(String(cr.status || ""), cr as unknown as Record<string, unknown>)
+          ? String(cr.status || "").toLowerCase()
+          : String(cr.assessmentStatus || cr.status || "").toLowerCase() === "completed"
+            ? "issued"
+            : "pending"),
+    )
+      .trim()
+      .toLowerCase();
+    const contractStatusKey = String(cr.contractStatus || cr.status || "active")
+      .trim()
+      .toLowerCase();
+    const assessmentStatusKey = String(
+      cr.assessmentStatus || (receiptStatusKey === "issued" ? "completed" : cr.status || "pending"),
+    )
+      .trim()
+      .toLowerCase();
 
-    // Customer identity. Older documents can carry only the internal customer
-    // id ("CUST-0033") or an id-prefixed name ("CUST-0033\nMtakataka CCAP
-    // School"); resolve against the school name so the receipt prints the
-    // customer, never the id, without mutating already-hashed content. The
-    // name takes the full content width and prints on ONE row (shrink-to-fit
-    // plus a hard clamp), so it never breaks the header's rhythm however long
-    // the registered school name is.
-    const crCustomerNameLabel = "Customer Name: ";
-    const crCustomerName =
-      resolveCustomerNameForDocument(cr.customerName, cr.schoolName) || "Customer";
-    const crCustomerFontSize = fitFontSize(
-      crCustomerName,
-      Math.max(
-        24,
-        RECEIPT_CONTENT_WIDTH -
-          measureTextWidth(crCustomerNameLabel, crBodyFontSize, true),
-      ),
-      { maxSize: crBodyFontSize, minSize: 7 },
-    );
-    const crAddressText = String(
-      (cr as any).customerAddress || (cr as any).address || "",
-    ).trim();
-    const crPhoneRaw = String(
-      (cr as any).customerPhone || (cr as any).phone || "",
-    ).trim();
-    const crPhoneText = crPhoneRaw ? formatPhone(crPhoneRaw) : "";
-    const crCustomerSubline = [crAddressText, crPhoneText]
-      .filter(Boolean)
-      .join(" · ");
-    const crShowSubline = !!crCustomerSubline;
+    const cancelled =
+      isCancelledStatus(String(cr.status || ""), cr as unknown as Record<string, unknown>) ||
+      receiptStatusKey === "cancelled" ||
+      receiptStatusKey === "canceled" ||
+      receiptStatusKey === "voided" ||
+      receiptStatusKey === "void" ||
+      contractStatusKey === "cancelled" ||
+      contractStatusKey === "voided";
 
-    // Palette indirection: every colour goes through the print-mode helpers so
-    // the mono copy degrades to black/greyscale without a second template.
-    const crInk = (hex: string) => monoText(mode, hex);
-    const crHairline = monoLine(mode, "#cbd5e1");
-    const crSoftFill = monoFill(mode, "#f8fafc");
+    // Financial values (authoritative BigInt-rounded server numbers when available, clean fallback otherwise)
+    const contractValue = Number(cr.contractValue) || 0;
+    const currentAssessmentCharge =
+      cr.currentAssessmentCharge != null
+        ? Number(cr.currentAssessmentCharge) || 0
+        : Number(cr.amountDebited ?? cr.item?.unitPrice ?? 0) || 0;
+    const cumulativeConsumption =
+      cr.cumulativeConsumption != null
+        ? Number(cr.cumulativeConsumption) || 0
+        : Number(cr.totalConsumedToDate) || 0;
+    const previousConsumption =
+      cr.previousConsumption != null
+        ? Number(cr.previousConsumption) || 0
+        : Math.max(0, Math.round((cumulativeConsumption - currentAssessmentCharge) * 100) / 100);
+    const remainingContractBalance =
+      cr.remainingContractBalance != null
+        ? Number(cr.remainingContractBalance) || 0
+        : Math.max(0, Math.round((contractValue - cumulativeConsumption) * 100) / 100);
+    const remainingReservedFunds = Number(cr.remainingReservedFunds) || 0;
+    const unallocatedFunds = Number(cr.unallocatedFunds) || 0;
+    const actualWalletDebit = Number(cr.actualWalletDebit ?? 0) || 0;
+    const walletBalanceAvailable =
+      cr.walletBalanceAvailable !== undefined
+        ? Boolean(cr.walletBalanceAvailable) && cr.walletBalanceAfter !== null && cr.walletBalanceAfter !== undefined
+        : cr.walletBalanceAfter !== null && cr.walletBalanceAfter !== undefined;
+    const walletBalanceText = walletBalanceAvailable
+      ? `${crCurrency} ${formatAmount(Number(cr.walletBalanceAfter) || 0)}`
+      : "Not available";
+
     const crMoney = (value: number) =>
       `${crCurrency} ${formatAmount(Number(value) || 0)}`;
+    const crFormatDate = (raw?: string | null) => {
+      const text = String(raw || "").trim();
+      if (!text) return "Not recorded";
+      return formatIsoDate(text.slice(0, 10)) || formatDateOnly(text) || text;
+    };
+    const crFormatTimestamp = (raw?: string | null) => {
+      const text = String(raw || "").trim();
+      if (!text) return "Pending seal";
+      const d = new Date(text);
+      if (Number.isNaN(d.getTime())) return text;
+      const dateStr = formatIsoDate(text.slice(0, 10)) || d.toISOString().slice(0, 10);
+      const hh = String(d.getUTCHours()).padStart(2, "0");
+      const mm = String(d.getUTCMinutes()).padStart(2, "0");
+      return `${dateStr} ${hh}:${mm} UTC`;
+    };
 
-    // Lifecycle tone. Deliberately local: getStatusTone() is shaped for invoice
-    // payment states (its fallback is "overdue red"), which would paint an
-    // active/completed contract red.
-    const crStatusTone = (() => {
-      if (mode === "mono") return "#000";
-      const key = String(cr.status || "")
-        .trim()
-        .toLowerCase();
-      if (
-        ["active", "completed", "consumed", "closed", "fulfilled"].includes(key)
-      )
-        return "#047857";
-      if (
-        [
-          "draft",
-          "pending",
-          "reserved",
-          "scheduled",
-          "processing",
-          "in_progress",
-        ].includes(key)
-      )
-        return "#b45309";
-      if (["cancelled", "canceled", "void", "voided"].includes(key))
-        return "#b91c1c";
-      return "#475569";
+    // Typography scaled proportionally from invoice defaults (default 12pt -> fontScale 1)
+    const crBodyFont = scaledFont(9.5);
+    const crSmallFont = scaledFont(8.2);
+    const crTinyFont = scaledFont(7.4);
+    const crHeadingFont = scaledFont(9.2);
+    const crTitleFont = Math.min(scaledFont(16), contractPreambleTitleFontSize);
+    const crNameFont = Math.min(scaledFont(13.5), contractPreambleNameFontSize);
+    const crNameGutter = contractPreambleNameGutter;
+
+    const ink = monoText(mode, "#0f172a");
+    const softInk = monoText(mode, "#334155");
+    const muted = monoText(mode, "#64748b");
+    const accent = monoText(mode, "#1e3a8a");
+    const hairline = monoLine(mode, "#cbd5e1");
+    const subtleRule = monoLine(mode, "#e2e8f0");
+    const softFill = monoFill(mode, "#f8fafc");
+    const headerFill = monoFill(mode, "#f1f5f9");
+
+    const statusBadgeTone = (rawStatus: string) => {
+      const k = rawStatus.trim().toLowerCase();
+      if (mode === "mono") {
+        return { border: "#111111", text: "#111111", fill: "#f4f4f5" };
+      }
+      if (["issued", "completed", "consumed", "active", "fulfilled", "exhausted"].includes(k)) {
+        return { border: "#10b981", text: "#047857", fill: "#ecfdf5" };
+      }
+      if (["pending", "scheduled", "draft", "suspended", "reserved"].includes(k)) {
+        return { border: "#f59e0b", text: "#b45309", fill: "#fffbeb" };
+      }
+      if (["cancelled", "canceled", "void", "voided"].includes(k)) {
+        return { border: "#ef4444", text: "#b91c1c", fill: "#fef2f2" };
+      }
+      return { border: "#94a3b8", text: "#475569", fill: "#f8fafc" };
+    };
+
+    const receiptBadgeLabel =
+      receiptStatusKey === "issued"
+        ? "Issued"
+        : receiptStatusKey === "voided" || receiptStatusKey === "void"
+          ? "Voided"
+          : receiptStatusKey === "cancelled" || receiptStatusKey === "canceled"
+            ? "Cancelled"
+            : "Pending";
+    const contractBadgeLabel = toTitleCase(contractStatusKey || "active");
+    const assessmentBadgeLabel = toTitleCase(assessmentStatusKey || "pending");
+
+    const crCustomerName =
+      resolveCustomerNameForDocument(cr.customerName, cr.schoolName) || "Customer";
+    const crAddressText = String(
+      cr.customerAddress || cr.address || "",
+    ).trim();
+    const crPhoneRaw = String(cr.customerPhone || cr.phone || "").trim();
+    const crPhoneText = crPhoneRaw ? formatPhone(crPhoneRaw) : "";
+    const crCustomerSubline = [crAddressText, crPhoneText].filter(Boolean).join(" · ");
+
+    const scheduledDateStr = crFormatDate(cr.scheduledDate);
+    const completionDateStr = crFormatDate(
+      cr.actualCompletionDate || cr.item?.consumedAt,
+    );
+    const txnDateStr = crFormatDate(
+      cr.financialTransactionDate || cr.actualCompletionDate || cr.item?.consumedAt,
+    );
+    const receiptIssueDateStr = crFormatDate(
+      cr.receiptIssuanceDate || cr.date || cr.actualCompletionDate,
+    );
+    const sealTimestampStr = crFormatTimestamp(cr.sealedAt);
+
+    // Strip internal abbreviations ("pp/lrnr", "sh/lrnr") even if older caller sent them
+    const cleanProductionDescription = (() => {
+      const explicitDesc = String(cr.item?.description || "").trim();
+      if (explicitDesc) return explicitDesc;
+      const learners = cr.learnersCount ?? cr.item?.learnersCount;
+      const ppl = cr.actualPagesPerLearner ?? cr.item?.pagesPerLearner;
+      const spl = cr.actualSheetsPerLearner ?? cr.item?.sheetsPerLearner;
+      const wasteSh = cr.wasteSheets ?? cr.item?.wasteSheets ?? 0;
+      const wastePg = cr.wastePages ?? cr.item?.wastePages ?? 0;
+      const parts = [
+        learners ? `${Number(learners).toLocaleString()} learners` : null,
+        ppl ? `${ppl} pages per copy` : null,
+        spl ? `${spl} sheets per copy` : null,
+        cr.printSides ? String(cr.printSides) : null,
+        wasteSh || wastePg
+          ? `Wastage: ${wasteSh} sheets (${wastePg} pages)`
+          : null,
+      ].filter(Boolean);
+      if (parts.length > 0) return parts.join(" · ");
+      const rawGrade = String(cr.item?.grade || "")
+        .replace(/\bpp\/lrnr\b/gi, "pages per copy")
+        .replace(/\bsh\/lrnr\b/gi, "sheets per copy")
+        .replace(/\bWaste:/gi, "Wastage:")
+        .replace(/\bsh\b/gi, "sheets")
+        .replace(/\bpp\b/gi, "pages")
+        .trim();
+      return [rawGrade, cr.item?.subject].filter(Boolean).join(" · ");
     })();
 
-    // Inline "Label: value" metadata row — the payment receipt's metadata
-    // grammar, kept verbatim so the two documents read as one family.
-    const crMetaRow = (label: string, value: string, valueStyle?: any) => (
-      <Text
-        style={{
-          fontSize: crBodyFontSize,
-          color: crInk("#111111"),
-          marginBottom: 2,
-        }}
-      >
-        <Text style={{ fontWeight: "bold" }}>{label}: </Text>
-        <Text style={valueStyle}>{value}</Text>
-      </Text>
-    );
+    const cleanNotes = (() => {
+      const raw = String(cr.notes || "").trim();
+      if (!raw || /^Assessment #\d+ production completed \(CR-/i.test(raw)) {
+        return `${cr.item?.assessmentName || `Assessment #${cr.sequence}`} production and quality inspection completed under Contract ${cr.contractNumber}.`;
+      }
+      return raw;
+    })();
 
-    const crSectionHeading = (label: string) => (
+    const authoritativeHash = String(cr.documentHash || cr.contentHash || "").trim();
+    const hasValidVerificationToken = Boolean(String(cr.verificationToken || "").trim());
+    const hasValidSeal =
+      hasValidVerificationToken &&
+      authoritativeHash.length >= 16 &&
+      !cancelled &&
+      String(cr.qrSecurityStatus || "").trim() !== "UNVERIFIABLE_OFFLINE_DRAFT";
+
+    const sectionTitle = (title: string) => (
       <Text
         style={{
-          fontSize: crBodyFontSize,
+          fontSize: crHeadingFont,
           fontWeight: "bold",
-          color: crInk("#111111"),
-          marginBottom: 3,
+          textTransform: "uppercase",
+          letterSpacing: 0.7,
+          color: accent,
+          marginBottom: 4,
         }}
       >
-        {label}
+        {title}
       </Text>
     );
 
-    // Bordered definition row — the fund-position grammar of the assessment
-    // schedule, carried over so the two contract documents read as one family.
-    const crDefRow = (label: string, value: string, withDivider = true) => (
+    const statusPill = (label: string, value: string) => {
+      const tone = statusBadgeTone(value);
+      return (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            borderWidth: 0.6,
+            borderColor: tone.border,
+            backgroundColor: tone.fill,
+            borderRadius: 4,
+            paddingHorizontal: 6,
+            paddingVertical: 2.5,
+          }}
+        >
+          <Text style={{ fontSize: crTinyFont, color: muted, marginRight: 4 }}>
+            {label}:
+          </Text>
+          <Text
+            style={{
+              fontSize: crTinyFont,
+              fontWeight: "bold",
+              color: tone.text,
+              textTransform: "uppercase",
+            }}
+          >
+            {value}
+          </Text>
+        </View>
+      );
+    };
+
+    const kvRow = (
+      label: string,
+      value: string,
+      options?: { boldValue?: boolean; toneColor?: string; divider?: boolean },
+    ) => (
       <View
         style={{
           flexDirection: "row",
           justifyContent: "space-between",
           alignItems: "flex-start",
-          paddingVertical: 1.5,
-          ...(withDivider
-            ? { borderTopWidth: 0.5, borderColor: crHairline }
+          paddingVertical: 2.5,
+          ...(options?.divider !== false
+            ? { borderTopWidth: 0.5, borderColor: subtleRule }
             : null),
         }}
       >
-        <Text style={{ fontSize: 9 * fontScale, color: crInk("#475569") }}>
+        <Text style={{ fontSize: crSmallFont, color: softInk, paddingRight: 8 }}>
           {label}
         </Text>
         <Text
           style={{
-            fontSize: 9.5 * fontScale,
-            fontWeight: "bold",
-            color: crInk("#0f172a"),
-            marginLeft: 10,
+            fontSize: crBodyFont,
+            fontWeight: options?.boldValue ? "bold" : "normal",
+            color: options?.toneColor ? monoText(mode, options.toneColor) : ink,
             textAlign: "right",
             flexShrink: 1,
           }}
@@ -8702,14 +8851,12 @@ export const PrimeDocument = ({
       </View>
     );
 
-    const crCellText = {
-      fontSize: crBodyFontSize,
-      color: crInk("#111111"),
-    } as const;
-    const crCellBold = {
-      fontSize: crBodyFontSize,
-      fontWeight: "bold" as const,
-      color: crInk("#111111"),
+    const crSecurityData: Record<string, unknown> = {
+      ...(cr as unknown as Record<string, unknown>),
+      documentHash: authoritativeHash,
+      qrSecurityStatus: hasValidSeal ? cr.qrSecurityStatus : "UNVERIFIABLE_OFFLINE_DRAFT",
+      verificationToken: hasValidSeal ? cr.verificationToken : "",
+      sealedAt: hasValidSeal ? (cr.sealedAt || cr.receiptIssuedAt || cr.actualCompletionDate || cr.date) : "",
     };
 
     return (
@@ -8717,24 +8864,23 @@ export const PrimeDocument = ({
         title={`Assessment Completion Receipt - ${cr.receiptNumber}`}
         author={companyName}
       >
-        <Page size="A4" style={[s.page, pageStyle]}>
+        <Page
+          size="A4"
+          style={[s.page, pageStyle, { paddingBottom: 88 }]}
+        >
           {channel === "portal" && <PortalCopyWatermark colorMode={mode} />}
           {cancelled && <CancelledWatermark colorMode={mode} />}
           <PaginationFurniture
             colorMode={mode}
-            identity={{
-              title: "Assessment Completion Receipt",
-              number: String(cr.receiptNumber || ""),
-              customer: crCustomerName,
-            }}
+            identity={paginationIdentity(
+              type,
+              cr as unknown as Record<string, unknown>,
+              crCustomerName,
+            )}
             companyName={companyName}
           />
 
-          {/* Formal company header: real logo from settings pinned flush to
-              the left margin (absolute, out of flow, at the settings-driven
-              logoWidth so brand-asset sizing is preserved). The identity block
-              spans the full width with symmetric gutters, so the name stays
-              page-centred and can never slide under the logo. */}
+          {/* ── 1. Company Letterhead & Document Title ────────────────────── */}
           <View
             style={{
               position: "relative",
@@ -8764,9 +8910,9 @@ export const PrimeDocument = ({
             >
               <Text
                 style={{
-                  fontSize: crNameFontSize,
+                  fontSize: crNameFont,
                   fontWeight: "bold",
-                  color: crInk("#000"),
+                  color: ink,
                   textAlign: "center",
                   maxLines: 1,
                   textOverflow: "ellipsis",
@@ -8777,10 +8923,10 @@ export const PrimeDocument = ({
               {!!receiptCompanyAddress && (
                 <Text
                   style={{
-                    fontSize: crBodyFontSize,
-                    color: crInk("#334155"),
+                    fontSize: crSmallFont,
+                    color: softInk,
                     textAlign: "center",
-                    marginTop: 2,
+                    marginTop: 1.5,
                   }}
                 >
                   {receiptCompanyAddress}
@@ -8789,10 +8935,10 @@ export const PrimeDocument = ({
               {!!companyContact && (
                 <Text
                   style={{
-                    fontSize: crBodyFontSize,
-                    color: crInk("#334155"),
+                    fontSize: crSmallFont,
+                    color: softInk,
                     textAlign: "center",
-                    marginTop: 2,
+                    marginTop: 1,
                   }}
                 >
                   {companyContact}
@@ -8801,525 +8947,443 @@ export const PrimeDocument = ({
             </View>
           </View>
 
-          <Text
-            style={{
-              fontSize: crTitleFontSize,
-              fontWeight: "bold",
-              color: crInk("#000"),
-              textAlign: "center",
-              marginTop: 6,
-              marginBottom: 6,
-            }}
-          >
-            Assessment Completion Receipt
-          </Text>
           <View
             style={{
-              height: 1,
-              backgroundColor: monoLine(mode, "#9ca3af"),
-              marginBottom: 4,
-            }}
-          />
-
-          {/* Addressee row: side-by-side BILL TO & DEPARTMENT / BRANCH when linked to a branch/department */}
-          {classicRecipientIdentity.hasBranchOrDepartment ? (
-            <View
-              style={{
-                flexDirection: "row",
-                gap: RECEIPT_META_GAP,
-                marginBottom: 6,
-              }}
-            >
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={{
-                    fontSize: 8.5 * fontScale,
-                    fontWeight: "bold",
-                    color: crInk("#64748b"),
-                    textTransform: "uppercase",
-                    marginBottom: 2,
-                  }}
-                >
-                  BILL TO
-                </Text>
-                <Text
-                  style={{
-                    fontSize: crBodyFontSize,
-                    fontWeight: "bold",
-                    color: crInk("#111111"),
-                  }}
-                >
-                  {classicRecipientIdentity.billToName}
-                </Text>
-                {!!classicRecipientIdentity.billToAddress && (
-                  <Text
-                    style={{
-                      fontSize: 9 * fontScale,
-                      color: crInk("#64748b"),
-                      marginTop: 2,
-                    }}
-                  >
-                    {classicRecipientIdentity.billToAddress}
-                  </Text>
-                )}
-              </View>
-              <View style={{ flex: 1, paddingLeft: crMetaRightIndent }}>
-                <Text
-                  style={{
-                    fontSize: 8.5 * fontScale,
-                    fontWeight: "bold",
-                    color: crInk("#64748b"),
-                    textTransform: "uppercase",
-                    marginBottom: 2,
-                  }}
-                >
-                  DEPARTMENT / BRANCH
-                </Text>
-                <Text
-                  style={{
-                    fontSize: crBodyFontSize,
-                    fontWeight: "bold",
-                    color: crInk("#111111"),
-                  }}
-                >
-                  {classicRecipientIdentity.branchDepartmentName}
-                </Text>
-                {!!classicRecipientIdentity.branchAccountCode && (
-                  <Text
-                    style={{
-                      fontSize: 9 * fontScale,
-                      color: crInk("#64748b"),
-                      marginTop: 2,
-                    }}
-                  >
-                    Branch Account: {classicRecipientIdentity.branchAccountCode}
-                  </Text>
-                )}
-              </View>
-            </View>
-          ) : (
-            <View style={{ marginBottom: 6 }}>
-              <Text
-                style={{
-                  fontSize: crBodyFontSize,
-                  color: crInk("#111111"),
-                  marginBottom: 3,
-                  maxLines: 1,
-                  textOverflow: "ellipsis",
-                }}
-              >
-                <Text style={{ fontWeight: "bold" }}>{crCustomerNameLabel}</Text>
-                <Text style={{ fontSize: crCustomerFontSize }}>
-                  {crCustomerName}
-                </Text>
-              </Text>
-              {crShowSubline && (
-                <Text
-                  style={{ fontSize: 9 * fontScale, color: crInk("#64748b") }}
-                >
-                  {crCustomerSubline}
-                </Text>
-              )}
-            </View>
-          )}
-
-          {/* Formal two-column metadata block: the receipt's own facts at left;
-              the issue date, academic year, assessment sequence and contract
-              state at right (right column indented two tab stops, as on the
-              payment receipt). Every field the document carries is printed. */}
-          <View
-            style={{
-              flexDirection: "row",
-              gap: RECEIPT_META_GAP,
+              borderTopWidth: 1.2,
+              borderBottomWidth: 0.6,
+              borderColor: accent,
+              paddingVertical: 5,
+              marginTop: 2,
               marginBottom: 8,
+              alignItems: "center",
             }}
           >
-            <View style={{ flex: 1 }}>
-              {crMetaRow(
-                "Receipt No",
-                String(cr.receiptNumber || "Not stated"),
-              )}
-              {crMetaRow(
-                "Contract No",
-                String(cr.contractNumber || "Not stated"),
-              )}
-              {crMetaRow("Version", String(cr.version ?? 1))}
-              {crMetaRow("Currency", resolveReceiptCurrencyLabel(crCurrency))}
-            </View>
-            <View style={{ flex: 1, paddingLeft: crMetaRightIndent }}>
-              {crMetaRow("Date", String(cr.date || "Not stated"))}
-              {crMetaRow(
-                "Academic Year",
-                String(cr.academicYear || "Not stated"),
-              )}
-              {crMetaRow(
-                "Sequence",
-                `${cr.sequence} of ${cr.totalAssessments}`,
-              )}
-              {crMetaRow("Status", toTitleCase(String(cr.status || "draft")), {
+            <Text
+              style={{
+                fontSize: crTitleFont,
                 fontWeight: "bold",
-                color: crInk(crStatusTone),
-              })}
-            </View>
-          </View>
-          <View
-            style={{
-              height: 1,
-              backgroundColor: monoLine(mode, "#9ca3af"),
-              marginBottom: 4,
-            }}
-          />
-
-          {/* Bordered details table: the payment receipt's Description /
-              Line Total / Paid table carries one completed assessment instead
-              of a payment line. Price is the assessment's agreed unit price;
-              Debited is the amount this receipt recognised, so the two money
-              columns answer two different questions. */}
-          {crSectionHeading("Completion Details Table")}
-          <View
-            style={{
-              borderWidth: 0.5,
-              borderColor: monoLine(mode, "#9ca3af"),
-              marginBottom: 8,
-            }}
-          >
-            <View
-              style={{
-                flexDirection: "row",
-                borderBottomWidth: 0.5,
-                borderColor: monoLine(mode, "#9ca3af"),
-              }}
-            >
-              <Text
-                style={[
-                  crCellBold,
-                  {
-                    flex: 3,
-                    padding: 4,
-                    borderRightWidth: 0.5,
-                    borderColor: monoLine(mode, "#9ca3af"),
-                  },
-                ]}
-              >
-                Description
-              </Text>
-              <Text
-                style={[
-                  crCellBold,
-                  {
-                    flex: 1,
-                    padding: 4,
-                    textAlign: "right",
-                    borderRightWidth: 0.5,
-                    borderColor: monoLine(mode, "#9ca3af"),
-                  },
-                ]}
-              >
-                Price
-              </Text>
-              <Text
-                style={[
-                  crCellBold,
-                  { flex: 1, padding: 4, textAlign: "right" },
-                ]}
-              >
-                Debited
-              </Text>
-            </View>
-            <View
-              style={{
-                flexDirection: "row",
-                borderBottomWidth: 0.5,
-                borderColor: monoLine(mode, "#9ca3af"),
-              }}
-            >
-              <View
-                style={{
-                  flex: 3,
-                  padding: 4,
-                  borderRightWidth: 0.5,
-                  borderColor: monoLine(mode, "#9ca3af"),
-                }}
-              >
-                <Text style={[crCellBold, { marginBottom: 1 }]}>
-                  {cr.item.assessmentName || "Assessment"}
-                </Text>
-                {(!!cr.item.grade || !!cr.item.subject) && (
-                  <Text
-                    style={{
-                      fontSize: 9 * fontScale,
-                      color: crInk("#64748b"),
-                      marginBottom: 1,
-                    }}
-                  >
-                    {[cr.item.grade, cr.item.subject]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Text>
-                )}
-                <Text
-                  style={{ fontSize: 9 * fontScale, color: crInk("#64748b") }}
-                >
-                  Consumed: {cr.item.consumedAt || "Not recorded"}
-                </Text>
-              </View>
-              <View
-                style={{
-                  flex: 1,
-                  padding: 4,
-                  justifyContent: "center",
-                  borderRightWidth: 0.5,
-                  borderColor: monoLine(mode, "#9ca3af"),
-                }}
-              >
-                <Text style={[crCellText, { textAlign: "right" }]}>
-                  {crMoney(cr.item.unitPrice)}
-                </Text>
-              </View>
-              <View style={{ flex: 1, padding: 4, justifyContent: "center" }}>
-                <Text style={[crCellText, { textAlign: "right" }]}>
-                  {crMoney(cr.amountDebited)}
-                </Text>
-              </View>
-            </View>
-            <View style={{ flexDirection: "row", padding: 4 }}>
-              <Text style={[crCellBold, { flex: 4, textAlign: "right" }]}>
-                Amount Debited
-              </Text>
-              <Text style={[crCellBold, { flex: 1, textAlign: "right" }]}>
-                {crMoney(cr.amountDebited)}
-              </Text>
-            </View>
-          </View>
-
-          {/* Completion progress against the contractual entitlement at left;
-              the fund position the debit produced at right. Labels are the
-              customer's terms, and every figure is printed as recorded — a
-              negative or inconsistent position is never clamped to zero. */}
-          {crSectionHeading("Completion & Fund Position")}
-          <View
-            style={{
-              flexDirection: "row",
-              borderWidth: 0.8,
-              borderColor: crHairline,
-              borderRadius: 3,
-              marginBottom: 8,
-            }}
-          >
-            <View style={{ flex: 1, padding: 7 }}>
-              <Text
-                style={{
-                  fontSize: 8 * fontScale,
-                  fontWeight: "bold",
-                  letterSpacing: 1.2,
-                  textTransform: "uppercase",
-                  color: crInk("#64748b"),
-                  marginBottom: 5,
-                }}
-              >
-                Progress
-              </Text>
-              {crDefRow(
-                "Completion Progress",
-                `${cr.completedToDate} / ${cr.totalAssessments}`,
-                false,
-              )}
-              {crDefRow(
-                "Remaining Assessments",
-                String(cr.remainingAssessments),
-              )}
-              {crDefRow("Total Assessments", String(cr.totalAssessments))}
-            </View>
-            <View
-              style={{
-                flex: 1,
-                padding: 7,
-                borderLeftWidth: 0.6,
-                borderColor: crHairline,
-              }}
-            >
-              <Text
-                style={{
-                  fontSize: 8 * fontScale,
-                  fontWeight: "bold",
-                  letterSpacing: 1.2,
-                  textTransform: "uppercase",
-                  color: crInk("#64748b"),
-                  marginBottom: 5,
-                }}
-              >
-                Fund Position
-              </Text>
-              {crDefRow("Contract Value", crMoney(cr.contractValue), false)}
-              {crDefRow("Consumed to Date", crMoney(cr.totalConsumedToDate))}
-              {crDefRow("Reserved Funds", crMoney(cr.remainingReservedFunds))}
-              {crDefRow("Unallocated Funds", crMoney(cr.unallocatedFunds))}
-              {crDefRow("Wallet Balance After", crMoney(cr.walletBalanceAfter))}
-            </View>
-          </View>
-          <View
-            style={{
-              height: 1,
-              backgroundColor: monoLine(mode, "#9ca3af"),
-              marginBottom: 4,
-            }}
-          />
-
-          {/* Canonical linkage: the two references that tie this printed
-              receipt to the wallet movement and ledger entry that recognised
-              the debit. Printed verbatim so a printed copy reconciles against
-              the books without the database. Omitted entirely when neither
-              reference is available (e.g. a client-side preview), rather than
-              printing "Not recorded". */}
-          {(cr.walletTransactionId || cr.ledgerEntryId) && (
-            <>
-          {crSectionHeading("Canonical Linkage")}
-          <View
-            style={{
-              borderWidth: 0.8,
-              borderColor: crHairline,
-              borderRadius: 3,
-              padding: 6,
-              backgroundColor: crSoftFill,
-              marginBottom: 6,
-            }}
-          >
-            <Text
-              style={{
-                fontSize: crBodyFontSize,
-                color: crInk("#111111"),
-                marginBottom: 2,
-              }}
-            >
-              <Text style={{ fontWeight: "bold" }}>Wallet Transaction: </Text>
-              <Text>{cr.walletTransactionId || "Not recorded"}</Text>
-            </Text>
-            <Text
-              style={{
-                fontSize: crBodyFontSize,
-                color: crInk("#111111"),
-                marginBottom: 3,
-              }}
-            >
-              <Text style={{ fontWeight: "bold" }}>Ledger Entry: </Text>
-              <Text>{cr.ledgerEntryId || "Not recorded"}</Text>
-            </Text>
-            <Text
-              style={{
-                fontSize: 8.5 * fontScale,
-                color: crInk("#64748b"),
-                lineHeight: 1.35,
-              }}
-            >
-              These references tie this receipt to the wallet movement and
-              ledger entry that recognised the debit.
-            </Text>
-          </View>
-            </>
-          )}
-
-          {/* Formal notes section — the stored contract notes, else a neutral
-              statement. Nothing the blocks above already print is repeated. */}
-          <View style={{ marginTop: 2 }}>
-            {crSectionHeading("Notes Section")}
-            <View
-              style={{
-                padding: 7,
-                backgroundColor: crSoftFill,
-                borderRadius: 8,
-              }}
-            >
-              <Text
-                style={{
-                  fontSize: crBodyFontSize,
-                  lineHeight: 1.5,
-                  color: crInk("#334155"),
-                }}
-              >
-                {String(cr.notes || "").trim() ||
-                  "No additional notes are recorded on this contract."}
-              </Text>
-            </View>
-          </View>
-          <View
-            style={{
-              height: 1,
-              backgroundColor: monoLine(mode, "#9ca3af"),
-              marginTop: 5,
-              marginBottom: 5,
-            }}
-          />
-
-          {/* Closing line — same wording and weight as the payment receipt. */}
-          <View wrap={false} style={{ marginTop: 4, alignItems: "center" }}>
-            <Text
-              style={{
-                fontSize: scaledFont(11),
-                color: crInk("#334155"),
-                textAlign: "center",
-              }}
-            >
-              Thank you for choosing{" "}
-              <Text style={{ fontWeight: "bold" }}>{companyName}</Text>
-            </Text>
-          </View>
-
-          {/* ── Document integrity ──────────────────────────────────────────
-              The tamper-evidence digest of the receipt. The document's
-              IDENTITY (id, version, issued date, status) is deliberately not
-              printed: the customer scans the QR and sees it on the
-              verification page, like every other Prime ERP document.
-              ────────────────────────────────────────────────────────────── */}
-          <View
-            wrap={false}
-            style={{
-              marginTop: 6,
-              borderTopWidth: 0.5,
-              borderColor: monoLine(mode, "#e2e8f0"),
-              paddingTop: 5,
-            }}
-          >
-            <Text
-              style={{
-                fontSize: 10 * fontScale,
-                fontWeight: "bold",
-                color: monoText(mode, "#1e3a8a"),
-                letterSpacing: 0.4,
-              }}
-            >
-              DOCUMENT INTEGRITY
-            </Text>
-            <Text
-              style={{
-                marginTop: 3,
-                fontSize: 8 * fontScale,
-                color: monoText(mode, "#1e3a8a"),
+                color: ink,
                 letterSpacing: 0.3,
               }}
             >
-              Content hash: {cr.contentHash}
-            </Text>
-            <Text
-              style={{
-                marginTop: 2,
-                fontSize: 8 * fontScale,
-                color: crInk("#475569"),
-                lineHeight: 1.35,
-              }}
-            >
-              SHA-256 digest of the completed assessment, its progress and the
-              fund position — scan the QR code to verify this record with{" "}
-              {companyName}.
+              Assessment Completion Receipt
             </Text>
           </View>
 
-          {/* The verification QR block is rendered ONCE, after the last block
-              of the document — never repeated on every page. */}
-          <View wrap={false} style={{ marginTop: 6 }}>
+          {/* ── 2. Status Strip & Metadata Bar ────────────────────────────── */}
+          <View
+            style={{
+              flexDirection: "row",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 6,
+              marginBottom: 8,
+            }}
+          >
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {statusPill("Receipt Status", receiptBadgeLabel)}
+              {statusPill("Assessment", assessmentBadgeLabel)}
+              {statusPill("Contract", contractBadgeLabel)}
+            </View>
+            <Text style={{ fontSize: crSmallFont, color: muted, alignSelf: "center" }}>
+              Currency: {resolveReceiptCurrencyLabel(crCurrency)}
+            </Text>
+          </View>
+
+          <View
+            style={{
+              flexDirection: "row",
+              gap: 10,
+              marginBottom: 8,
+            }}
+          >
+            {/* Left Box: Customer / Branch Identity */}
+            <View
+              style={{
+                flex: 1.15,
+                borderWidth: 0.6,
+                borderColor: hairline,
+                borderRadius: 3,
+                padding: 8,
+                backgroundColor: softFill,
+              }}
+            >
+              {classicRecipientIdentity.hasBranchOrDepartment ? (
+                <>
+                  <Text
+                    style={{
+                      fontSize: crTinyFont,
+                      fontWeight: "bold",
+                      textTransform: "uppercase",
+                      letterSpacing: 0.8,
+                      color: muted,
+                      marginBottom: 2,
+                    }}
+                  >
+                    Bill To (Account Holder)
+                  </Text>
+                  <Text style={{ fontSize: crBodyFont, fontWeight: "bold", color: ink }}>
+                    {classicRecipientIdentity.billToName}
+                  </Text>
+                  {!!classicRecipientIdentity.billToAddress && (
+                    <Text style={{ fontSize: crSmallFont, color: softInk, marginTop: 1.5 }}>
+                      {classicRecipientIdentity.billToAddress}
+                    </Text>
+                  )}
+                  <View
+                    style={{
+                      marginTop: 5,
+                      paddingTop: 4,
+                      borderTopWidth: 0.5,
+                      borderColor: subtleRule,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: crTinyFont,
+                        fontWeight: "bold",
+                        textTransform: "uppercase",
+                        letterSpacing: 0.8,
+                        color: muted,
+                        marginBottom: 1.5,
+                      }}
+                    >
+                      Department / Branch
+                    </Text>
+                    <Text style={{ fontSize: crBodyFont, fontWeight: "bold", color: ink }}>
+                      {classicRecipientIdentity.branchDepartmentName}
+                    </Text>
+                    {!!classicRecipientIdentity.branchAccountCode && (
+                      <Text style={{ fontSize: crTinyFont, color: muted, marginTop: 1 }}>
+                        Branch Code: {classicRecipientIdentity.branchAccountCode}
+                      </Text>
+                    )}
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Text
+                    style={{
+                      fontSize: crTinyFont,
+                      fontWeight: "bold",
+                      textTransform: "uppercase",
+                      letterSpacing: 0.8,
+                      color: muted,
+                      marginBottom: 2,
+                    }}
+                  >
+                    Customer
+                  </Text>
+                  <Text style={{ fontSize: crBodyFont, fontWeight: "bold", color: ink }}>
+                    {crCustomerName}
+                  </Text>
+                  {!!crCustomerSubline && (
+                    <Text style={{ fontSize: crSmallFont, color: softInk, marginTop: 2 }}>
+                      {crCustomerSubline}
+                    </Text>
+                  )}
+                </>
+              )}
+            </View>
+
+            {/* Right Box: Document Identifiers & Date Audit */}
+            <View
+              style={{
+                flex: 1,
+                borderWidth: 0.6,
+                borderColor: hairline,
+                borderRadius: 3,
+                padding: 8,
+                backgroundColor: "#ffffff",
+              }}
+            >
+              {kvRow("Receipt No", String(cr.receiptNumber || "Not issued"), {
+                boldValue: true,
+                divider: false,
+              })}
+              {kvRow("Contract No", String(cr.contractNumber || "Not stated"), {
+                boldValue: true,
+              })}
+              {kvRow(
+                "Assessment Sequence",
+                `${cr.sequence} of ${cr.totalAssessments}`,
+              )}
+              {kvRow("Academic Year", String(cr.academicYear || "Not stated"))}
+              {kvRow("Scheduled Date", scheduledDateStr)}
+              {kvRow("Actual Completion Date", completionDateStr)}
+              {kvRow("Financial Txn Date", txnDateStr)}
+              {kvRow("Receipt Issued Date", receiptIssueDateStr)}
+              {kvRow("Digital Seal Timestamp", sealTimestampStr)}
+            </View>
+          </View>
+
+          {/* ── 3. Section A: Assessment Charges ──────────────────────────── */}
+          <View style={{ marginBottom: 8 }}>
+            {sectionTitle("A. Assessment Charges")}
+            <View
+              style={{
+                borderWidth: 0.6,
+                borderColor: hairline,
+                borderRadius: 3,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  backgroundColor: headerFill,
+                  borderBottomWidth: 0.6,
+                  borderColor: hairline,
+                  paddingVertical: 4.5,
+                  paddingHorizontal: 7,
+                }}
+              >
+                <Text
+                  style={{
+                    flex: 2.6,
+                    fontSize: crTinyFont,
+                    fontWeight: "bold",
+                    textTransform: "uppercase",
+                    color: accent,
+                  }}
+                >
+                  Completed Assessment &amp; Production Scope
+                </Text>
+                <Text
+                  style={{
+                    flex: 1.2,
+                    fontSize: crTinyFont,
+                    fontWeight: "bold",
+                    textTransform: "uppercase",
+                    color: accent,
+                  }}
+                >
+                  Pricing Basis
+                </Text>
+                <Text
+                  style={{
+                    flex: 1,
+                    fontSize: crTinyFont,
+                    fontWeight: "bold",
+                    textTransform: "uppercase",
+                    color: accent,
+                    textAlign: "right",
+                  }}
+                >
+                  Amount Charged
+                </Text>
+              </View>
+
+              <View
+                style={{
+                  flexDirection: "row",
+                  paddingVertical: 6,
+                  paddingHorizontal: 7,
+                  alignItems: "flex-start",
+                }}
+              >
+                <View style={{ flex: 2.6, paddingRight: 8 }}>
+                  <Text style={{ fontSize: crBodyFont, fontWeight: "bold", color: ink }}>
+                    {cr.item.assessmentName || `Assessment #${cr.sequence}`}
+                  </Text>
+                  {!!cleanProductionDescription && (
+                    <Text
+                      style={{
+                        fontSize: crSmallFont,
+                        color: softInk,
+                        marginTop: 2,
+                        lineHeight: 1.35,
+                      }}
+                    >
+                      {cleanProductionDescription}
+                    </Text>
+                  )}
+                </View>
+                <View style={{ flex: 1.2, paddingRight: 6 }}>
+                  <Text style={{ fontSize: crSmallFont, color: softInk }}>
+                    {String(cr.pricingBasis || cr.item?.pricingBasis || "Agreed contract schedule")}
+                  </Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{
+                      fontSize: crBodyFont,
+                      fontWeight: "bold",
+                      color: ink,
+                      textAlign: "right",
+                    }}
+                  >
+                    {crMoney(currentAssessmentCharge)}
+                  </Text>
+                </View>
+              </View>
+
+              <View
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  borderTopWidth: 0.6,
+                  borderColor: hairline,
+                  backgroundColor: softFill,
+                  paddingVertical: 4.5,
+                  paddingHorizontal: 7,
+                }}
+              >
+                <Text style={{ fontSize: crSmallFont, fontWeight: "bold", color: ink }}>
+                  Total Assessment Charge Recognised
+                </Text>
+                <Text style={{ fontSize: crBodyFont, fontWeight: "bold", color: ink }}>
+                  {crMoney(currentAssessmentCharge)}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* ── 4. Sections B & C: Funding Transaction & Contract Financial Position ── */}
+          <View
+            style={{
+              flexDirection: "row",
+              gap: 10,
+              marginBottom: 8,
+            }}
+          >
+            {/* Section B: Funding Transaction */}
+            <View
+              style={{
+                flex: 1,
+                borderWidth: 0.6,
+                borderColor: hairline,
+                borderRadius: 3,
+                padding: 8,
+              }}
+            >
+              {sectionTitle("B. Funding Transaction")}
+              {kvRow(
+                "Funding Source",
+                String(cr.fundingSource || "Prepaid Contract Retainer"),
+                { divider: false },
+              )}
+              {kvRow(
+                "Contract Retainer Draw-Down",
+                crMoney(currentAssessmentCharge),
+                { boldValue: true },
+              )}
+              {kvRow(
+                "Wallet Cash Debit at Completion",
+                `${crMoney(actualWalletDebit)} (drawn from retainer)`,
+              )}
+              {kvRow(
+                "Wallet Allocation Ref",
+                String(cr.walletTransactionId || "").trim() || "Not recorded",
+                { boldValue: Boolean(cr.walletTransactionId) },
+              )}
+              {kvRow(
+                "Ledger Journal Entry Ref",
+                String(cr.ledgerEntryId || "").trim() || "Not recorded",
+                { boldValue: Boolean(cr.ledgerEntryId) },
+              )}
+            </View>
+
+            {/* Section C: Contract Financial Position */}
+            <View
+              style={{
+                flex: 1,
+                borderWidth: 0.6,
+                borderColor: hairline,
+                borderRadius: 3,
+                padding: 8,
+              }}
+            >
+              {sectionTitle("C. Contract Financial Position")}
+              {kvRow("Contract Value", crMoney(contractValue), {
+                boldValue: true,
+                divider: false,
+              })}
+              {kvRow("Previous Consumption", crMoney(previousConsumption))}
+              {kvRow("Current Assessment Charge", crMoney(currentAssessmentCharge))}
+              {kvRow("Cumulative Consumption", crMoney(cumulativeConsumption), {
+                boldValue: true,
+              })}
+              {kvRow("Remaining Contract Balance", crMoney(remainingContractBalance), {
+                boldValue: true,
+                toneColor: "#1e3a8a",
+              })}
+              {kvRow("Reserved Funds (Pending)", crMoney(remainingReservedFunds))}
+              {kvRow("Unallocated Funds", crMoney(unallocatedFunds))}
+              {kvRow("Wallet Balance After", walletBalanceText, {
+                boldValue: walletBalanceAvailable,
+              })}
+              {kvRow(
+                "Assessments Completed",
+                `${cr.completedToDate} of ${cr.totalAssessments} (${cr.remainingAssessments} remaining)`,
+              )}
+            </View>
+          </View>
+
+          {/* ── 5. Completion Remarks ─────────────────────────────────────── */}
+          <View
+            style={{
+              borderWidth: 0.6,
+              borderColor: hairline,
+              borderRadius: 3,
+              backgroundColor: softFill,
+              padding: 7,
+              marginBottom: 8,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: crTinyFont,
+                fontWeight: "bold",
+                textTransform: "uppercase",
+                letterSpacing: 0.7,
+                color: muted,
+                marginBottom: 2,
+              }}
+            >
+              Completion Remarks
+            </Text>
+            <Text style={{ fontSize: crSmallFont, color: softInk, lineHeight: 1.4 }}>
+              {cleanNotes}
+            </Text>
+          </View>
+
+          {/* ── 6. Unified Document Integrity & Verification Footer ───────── */}
+          <View wrap={false} style={{ marginTop: 2 }}>
+            <View
+              style={{
+                borderTopWidth: 0.6,
+                borderColor: hairline,
+                paddingTop: 5,
+                marginBottom: 4,
+              }}
+            >
+              <Text
+                style={{
+                  fontSize: crTinyFont,
+                  fontWeight: "bold",
+                  color: accent,
+                  letterSpacing: 0.5,
+                  textTransform: "uppercase",
+                }}
+              >
+                Document Integrity Digest (SHA-256)
+              </Text>
+              <Text
+                style={{
+                  fontFamily: PRIME_MONO_FONT_FAMILY,
+                  fontSize: crTinyFont,
+                  color: softInk,
+                  marginTop: 2,
+                }}
+              >
+                {authoritativeHash || "Digest not available"}
+              </Text>
+            </View>
+
             <VerificationLabel fontScale={fontScale} />
             <SecurityFooter
               colorMode={mode}
-              data={cr}
+              data={crSecurityData}
               companyName={companyName}
               legalFooterLine1={resolveFooterText(config, "", false)}
               legalFooterLine2={buildFooterContactLine(config)}

@@ -11,7 +11,11 @@ import {
   InvoiceLineInput,
   listInvoices,
 } from './salesService.ts';
-import { deliverExamPaper, linkExamPapersToInvoice } from './printingRecordsService.ts';
+import {
+  deliverExamPaper,
+  getContractCompletionReceiptPayload,
+  linkExamPapersToInvoice,
+} from './printingRecordsService.ts';
 import { linkQuickPrintJobToInvoice } from './productionService.ts';
 import { extractBranchNameFromNotes } from './customerService.ts';
 import { stripTransportReserveFields } from '../../shared/transportReserveSanitizer.ts';
@@ -1577,21 +1581,29 @@ async function buildDocumentPreviewPayload(
     const sigBlock = (role: string, fallbackRole: string) => {
       const r = sigRes.rows.find((s: any) => s.signer_role === role);
       if (!r) return undefined;
-      const dataUrl = typeof r.signature_data === 'string' && r.signature_data.startsWith('data:image')
-        ? r.signature_data
-        : null;
+      const rawData = typeof r.signature_data === 'string' ? r.signature_data.trim() : '';
+      const dataUrl = rawData.startsWith('data:image') ? rawData : null;
+      const sigText = !dataUrl ? (rawData || String(r.signer_name || '').trim() || null) : null;
       return {
         name: r.signer_name || '',
         role: fallbackRole,
         signatureDataUrl: dataUrl,
+        signatureText: sigText,
         signedAt: r.signed_at ? String(r.signed_at).slice(0, 10) : '',
         method: r.method || '',
       };
     };
+    const companySig = sigBlock('company', 'Authorised signatory');
+    const customerSig = sigBlock('customer', 'Authorised signatory');
     const contractSignatures = {
-      company: sigBlock('company', 'Authorised signatory'),
-      customer: sigBlock('customer', 'Customer'),
+      company: companySig,
+      customer: customerSig,
     };
+    const contractLifecycle = String(ctr.status || '').trim().toLowerCase();
+    const fullySigned =
+      (Boolean(companySig?.signedAt || companySig?.signatureDataUrl || companySig?.signatureText) &&
+        Boolean(customerSig?.signedAt || customerSig?.signatureDataUrl || customerSig?.signatureText)) ||
+      ['active', 'completed', 'exhausted'].includes(contractLifecycle);
     const totalPrepaid = toMoneyNumber(parseDecimal4(ctr.total_prepaid_amount));
     const remainingBal = toMoneyNumber(parseDecimal4(ctr.remaining_balance));
     const totalCost = mRes.rows.reduce((s, m) => s + toMoneyNumber(parseDecimal4(m.total_cost)), 0);
@@ -1626,6 +1638,7 @@ async function buildDocumentPreviewPayload(
       },
       contractMeta: {
         signatures: contractSignatures,
+        fullySigned,
         contractTitle: ctr.title,
         academicYear: ctr.academic_year,
         totalPrepaidAmount: totalPrepaid,
@@ -2637,31 +2650,53 @@ async function buildDocumentPreviewPayload(
   }
 
   if (kind === 'contract_completion_receipt') {
-    const res = await tx.query<any>(
-      `SELECT m.*, pc.contract_number, pc.status AS contract_status, c.company_name AS school_name
-         FROM contract_assessment_milestones m
-         JOIN printing_contracts pc ON pc.company_id = m.company_id AND pc.id = m.contract_id
-         JOIN customers c ON c.company_id = pc.company_id AND c.id = pc.school_customer_id
-        WHERE m.company_id = $1 AND m.id = $2 LIMIT 1`,
-      [companyId, id]
-    );
-    if (res.rows.length === 0) throw new AccountingError(404, 'Contract milestone not found', 'NOT_FOUND');
-    const m = res.rows[0];
-    const amt = toMoneyNumber(parseDecimal4(m.agreed_amount));
+    const payload = await getContractCompletionReceiptPayload(tx, companyId, { milestoneId: id });
     return {
       kind: 'contract_completion_receipt' as const,
-      id: Number(m.id),
-      documentNumber: `${m.contract_number}-A${m.assessment_number}`,
-      title: 'CONTRACT COMPLETION RECORD',
-      status: m.status,
-      documentDate: String(m.completed_date || m.scheduled_date).slice(0, 10),
+      id: payload.milestoneId,
+      documentNumber: payload.receiptNumber,
+      title: 'ASSESSMENT COMPLETION RECEIPT',
+      status: payload.receiptStatus,
+      documentDate: payload.receiptIssuanceDate || payload.actualCompletionDate || payload.scheduledDate,
       currencyCode: baseCurrency,
       company: companyMeta,
-      counterparty: { roleLabel: 'School Institution', name: m.school_name },
-      lines: [{ description: `Assessment #${m.assessment_number}: ${m.label}`, quantity: 1, rate: amt, amount: amt }],
-      totals: { subtotal: amt, taxAmount: 0, total: amt },
-      notes: '',
+      counterparty: {
+        roleLabel: payload.departmentName || payload.branchName ? 'Department / School Account' : 'School Institution',
+        id: payload.customerId,
+        name: payload.customerName,
+        accountRole: payload.accountRole,
+        departmentName: payload.departmentName,
+        departmentCode: payload.departmentCode,
+        parentSchoolName: payload.parentSchoolName,
+        parentAddress: payload.parentAddress,
+        parentPhone: payload.parentPhone,
+        branchId: payload.branchId,
+        branchName: payload.branchName,
+        branchCode: payload.branchCode,
+        branchAddress: payload.branchAddress,
+        branchPhone: payload.branchPhone,
+        branchAccountCode: payload.branchAccountCode,
+        accountCode: payload.customerCode,
+        email: payload.customerEmail,
+        phone: payload.customerPhone,
+        address: payload.customerAddress,
+      },
+      lines: [
+        {
+          description: `Assessment #${payload.assessmentNumber}: ${payload.assessmentLabel}`,
+          quantity: 1,
+          rate: payload.currentAssessmentCharge,
+          amount: payload.currentAssessmentCharge,
+        },
+      ],
+      totals: {
+        subtotal: payload.currentAssessmentCharge,
+        taxAmount: 0,
+        total: payload.currentAssessmentCharge,
+      },
+      notes: payload.notes,
       attachments: [],
+      completionReceipt: payload,
     };
   }
 

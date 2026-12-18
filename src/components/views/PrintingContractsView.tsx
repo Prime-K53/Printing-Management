@@ -10,6 +10,10 @@ import {
   mapContractToPreviewModel,
   mapLocalInvoiceToPreviewModel,
 } from '../../types/documents';
+import {
+  computeCompletionReceiptCanonicalHash,
+  formatCompletionReceiptNumber,
+} from '../../shared/completionReceiptHash';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { AdvancedActionsMenu } from '../actions/AdvancedActionsMenu';
 import { resolveActions } from '../../actions/evaluateActions';
@@ -433,61 +437,211 @@ export const PrintingContractsView: React.FC = () => {
       triggerShortcutNotice('No assessment to build a completion receipt from.', 'error');
       return;
     }
-    let hash = '';
-    try {
-      hash = (await computeContractIntegrity(contract)).hash;
-    } catch (err: any) {
-      triggerShortcutNotice(contractMutationErrorMessage(err, 'Failed to build the completion receipt preview'), 'error');
-      return;
+
+    if (contract.backendId && typeof printingApi.getCompletionReceipt === 'function') {
+      try {
+        const authoritative = await printingApi.getCompletionReceipt(
+          contract.backendId,
+          item.assessmentNumber
+        );
+        if (authoritative && authoritative.receiptNumber) {
+          openPrimePreview(
+            'CONTRACT_COMPLETION_RECEIPT',
+            {
+              ...authoritative,
+              backendId: authoritative.milestoneId,
+              documentId: authoritative.milestoneId,
+              documentHash: authoritative.contentHash,
+              companyName: activeCompany?.name,
+            },
+            `Completion Receipt · ${authoritative.receiptNumber}`
+          );
+          return;
+        }
+      } catch {
+        // Offline/unit-test fixture fallback continues cleanly below.
+      }
     }
-    const actualPagesVal = item.actualPagesPerLearner ?? item.pagesPerLearner;
-    const actualSheetsVal = item.actualSheetsPerLearner ?? item.sheetsPerLearner;
-    const actualsSummary =
-      actualPagesVal || actualSheetsVal || item.wasteSheets || item.wastePages
-        ? [
-            actualPagesVal ? `${actualPagesVal} pp/lrnr` : null,
-            actualSheetsVal ? `${actualSheetsVal} sh/lrnr` : null,
-            item.wasteSheets || item.wastePages
-              ? `Waste: ${item.wasteSheets || 0} sh / ${item.wastePages || 0} pp`
-              : null,
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        : undefined;
+
+    const toCents4 = (n: number | undefined | null) =>
+      BigInt(Math.round((Number(n) || 0) * 10000));
+    const fromCents4 = (v: bigint) =>
+      Math.round(Number(v) / 100) / 100;
+    const formatDec4 = (v: bigint) => {
+      const sign = v < 0n ? '-' : '';
+      const abs = v < 0n ? -v : v;
+      const whole = abs / 10000n;
+      const frac = String(abs % 10000n).padStart(4, '0');
+      return `${sign}${whole}.${frac}`;
+    };
+
+    const receiptNumber =
+      item.completionReceiptNumber ||
+      formatCompletionReceiptNumber(contract.contractNumber, item.assessmentNumber);
+
+    const actualPagesVal = item.actualPagesPerLearner ?? item.pagesPerLearner ?? null;
+    const actualSheetsVal = item.actualSheetsPerLearner ?? item.sheetsPerLearner ?? null;
+    const learnersCount = item.learnersCount ?? contract.expectedCandidates ?? null;
+    const wasteSheets = Math.max(0, Math.round(Number(item.wasteSheets || 0)));
+    const wastePages = Math.max(0, Math.round(Number(item.wastePages || 0)));
+
+    let previousConsumption4 = 0n;
+    let reservedFunds4 = 0n;
+    let completedToDate = 0;
+    for (const sib of contract.assessments) {
+      const sibAmt4 = toCents4(sib.agreedAmount);
+      if (sib.status === 'completed') {
+        completedToDate += 1;
+        if (sib.assessmentNumber !== item.assessmentNumber) {
+          if (item.status !== 'completed') {
+            previousConsumption4 += sibAmt4;
+          } else {
+            const sibDate = String(sib.completedDate || '');
+            const curDate = String(item.completedDate || '');
+            const earlier =
+              (sibDate && curDate && sibDate < curDate) ||
+              (sibDate === curDate && sib.assessmentNumber < item.assessmentNumber) ||
+              (!sibDate && sib.assessmentNumber < item.assessmentNumber);
+            if (earlier) previousConsumption4 += sibAmt4;
+          }
+        }
+      } else if (sib.status === 'pending') {
+        reservedFunds4 += sibAmt4;
+      }
+    }
+
+    const contractValue4 = toCents4(contract.totalPrepaidAmount);
+    const currentCharge4 = toCents4(item.agreedAmount);
+    const cumulativeConsumption4 =
+      item.status === 'completed'
+        ? previousConsumption4 + currentCharge4
+        : previousConsumption4;
+    const remainingBalance4 = contractValue4 - cumulativeConsumption4;
+    const unallocated4 =
+      contract.unallocatedAmount > 0
+        ? toCents4(contract.unallocatedAmount)
+        : remainingBalance4 > reservedFunds4
+          ? remainingBalance4 - reservedFunds4
+          : 0n;
+
+    const scheduledDate = String(item.scheduledDate || '').slice(0, 10);
+    const actualCompletionDate = String(item.completedDate || '').slice(0, 10);
+    const financialTransactionDate = actualCompletionDate || scheduledDate;
+    const receiptIssuanceDate = actualCompletionDate || scheduledDate || String(contract.startDate || '').slice(0, 10);
+
+    const contractStatusKey = String(contract.status || 'active').toLowerCase();
+    const assessmentStatusKey = String(item.status || 'pending').toLowerCase();
+    const receiptStatus: 'issued' | 'pending' | 'cancelled' | 'voided' =
+      contractStatusKey === 'voided'
+        ? 'voided'
+        : contractStatusKey === 'cancelled'
+          ? 'cancelled'
+          : assessmentStatusKey === 'completed'
+            ? 'issued'
+            : 'pending';
+
+    const contentHash = computeCompletionReceiptCanonicalHash({
+      milestoneId: item.id || item.assessmentNumber,
+      receiptNumber,
+      contractNumber: contract.contractNumber,
+      academicYear: contract.academicYear || '',
+      schoolCustomerId: Number(contract.schoolCustomerId) || 0,
+      assessmentNumber: item.assessmentNumber,
+      assessmentLabel: item.label || '',
+      status: receiptStatus === 'voided' || receiptStatus === 'cancelled' ? receiptStatus : assessmentStatusKey,
+      completedDate: actualCompletionDate,
+      financialTransactionDate,
+      learnersCount,
+      actualPagesPerLearner: actualPagesVal,
+      actualSheetsPerLearner: actualSheetsVal,
+      wasteSheets4: formatDec4(toCents4(wasteSheets)),
+      wastePages4: formatDec4(toCents4(wastePages)),
+      contractValue4: formatDec4(contractValue4),
+      previousConsumption4: formatDec4(previousConsumption4),
+      currentAssessmentCharge4: formatDec4(currentCharge4),
+      cumulativeConsumption4: formatDec4(cumulativeConsumption4),
+      remainingContractBalance4: formatDec4(remainingBalance4),
+      ledgerEntryRef: '',
+      walletTxnRef: '',
+    });
+
+    const productionDescription = [
+      learnersCount ? `${learnersCount.toLocaleString()} learners` : null,
+      actualPagesVal ? `${actualPagesVal} pages per copy` : null,
+      actualSheetsVal ? `${actualSheetsVal} sheets per copy` : null,
+      contract.printSides ? String(contract.printSides) : null,
+      `Wastage: ${wasteSheets} sheets (${wastePages} pages)`,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
     openPrimePreview(
       'CONTRACT_COMPLETION_RECEIPT',
       {
-        receiptNumber: item.completionReceiptNumber || `CR-${contract.contractNumber}-${item.assessmentNumber}`,
+        ...(item.id ? { backendId: item.id, documentId: item.id } : {}),
+        receiptNumber,
         contractNumber: contract.contractNumber,
-        date: contract.startDate,
+        contractTitle: contract.title,
+        date: receiptIssuanceDate,
+        scheduledDate,
+        actualCompletionDate,
+        financialTransactionDate,
+        receiptIssuanceDate,
         version: 1,
-        status: contract.status,
+        status: receiptStatus === 'voided' || receiptStatus === 'cancelled' ? receiptStatus : assessmentStatusKey,
+        contractStatus: contractStatusKey,
+        assessmentStatus: assessmentStatusKey,
+        receiptStatus,
         customerName: school?.companyName || school?.name || '',
         schoolName: school?.companyName,
+        customerAddress: school?.billingAddress || '',
+        customerPhone: school?.phone || '',
         academicYear: contract.academicYear,
+        learnersCount,
+        actualPagesPerLearner: actualPagesVal,
+        actualSheetsPerLearner: actualSheetsVal,
+        wasteSheets,
+        wastePages,
+        pricingBasis:
+          contract.pricingModel === 'per_candidate' && contract.chargePerCandidate != null
+            ? `Per learner (${learnersCount ?? '—'} learners)`
+            : 'Agreed contract schedule',
         item: {
           assessmentName: item.label,
-          grade: actualsSummary,
-          consumedAt: item.completedDate,
-          unitPrice: item.agreedAmount,
+          description: productionDescription || undefined,
+          consumedAt: actualCompletionDate || undefined,
+          unitPrice: fromCents4(currentCharge4),
+          learnersCount,
+          pagesPerLearner: actualPagesVal,
+          sheetsPerLearner: actualSheetsVal,
+          wasteSheets,
+          wastePages,
         },
         sequence: item.assessmentNumber,
         totalAssessments: contract.totalAssessments,
-        completedToDate: contract.completedAssessments,
-        remainingAssessments: contract.totalAssessments - contract.completedAssessments,
-        contractValue: contract.totalPrepaidAmount,
-        amountDebited: item.agreedAmount,
-        totalConsumedToDate: contract.allocatedAmount,
-        remainingReservedFunds: contract.remainingBalance,
-        unallocatedFunds: contract.unallocatedAmount,
-        walletBalanceAfter: 0,
+        completedToDate,
+        remainingAssessments: Math.max(0, contract.totalAssessments - completedToDate),
+        contractValue: fromCents4(contractValue4),
+        previousConsumption: fromCents4(previousConsumption4),
+        currentAssessmentCharge: fromCents4(currentCharge4),
+        amountDebited: fromCents4(currentCharge4),
+        cumulativeConsumption: fromCents4(cumulativeConsumption4),
+        totalConsumedToDate: fromCents4(cumulativeConsumption4),
+        remainingContractBalance: fromCents4(remainingBalance4),
+        remainingReservedFunds: fromCents4(reservedFunds4),
+        unallocatedFunds: fromCents4(unallocated4),
+        walletBalanceAvailable: false,
+        walletBalanceAfter: null,
+        actualWalletDebit: 0,
+        fundingSource: 'Prepaid Contract Retainer',
         walletTransactionId: '',
         ledgerEntryId: '',
         notes: item.examBatchNote,
-        contentHash: hash,
+        contentHash,
+        documentHash: contentHash,
         companyName: activeCompany?.name,
       },
-      `Completion Receipt · ${item.completionReceiptNumber || contract.contractNumber}`
+      `Completion Receipt · ${receiptNumber}`
     );
   };
 
@@ -1952,7 +2106,10 @@ export const PrintingContractsView: React.FC = () => {
                 ...deductionTarget.milestone,
                 status: 'completed' as const,
                 completedDate: new Date().toISOString().split('T')[0],
-                completionReceiptNumber: `CR-${baseContract.contractNumber}-${completedAssessmentNumber}`,
+                completionReceiptNumber: formatCompletionReceiptNumber(
+                  baseContract.contractNumber,
+                  completedAssessmentNumber
+                ),
                 actualPagesPerLearner: meta.actualPagesPerLearner,
                 actualSheetsPerLearner: meta.actualSheetsPerLearner,
                 wasteSheets: meta.wastageSheets,

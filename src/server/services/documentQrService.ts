@@ -10,6 +10,7 @@ import {
   type PublicVerificationProjection,
   type VerificationState,
 } from '../../shared/documentRegistry.ts';
+import { getContractCompletionReceiptPayload } from './printingRecordsService.ts';
 
 export class VerificationUnavailableError extends AccountingError {
   constructor(message = 'Document verification service is temporarily unavailable') {
@@ -873,37 +874,33 @@ async function lookupLiveDocumentRecord(
     }
 
     if (k === 'contract_completion_receipt') {
-      const res = await tx.query<any>(
-        `SELECT m.id, m.assessment_number, m.label, m.status, m.completed_date::text AS issue_date,
-                m.agreed_amount::text, c.contract_number, c.status AS contract_status
-           FROM contract_assessment_milestones m
-           JOIN printing_contracts c ON c.company_id = m.company_id AND c.id = m.contract_id
-          WHERE m.company_id = $1 AND m.id = $2 LIMIT 1`,
-        [companyId, documentId]
-      );
-      if (res.rows.length > 0) {
-        const r = res.rows[0];
+      try {
+        const receipt = await getContractCompletionReceiptPayload(tx, companyId, {
+          milestoneId: documentId,
+        });
         const status =
-          String(r.contract_status || '').toLowerCase() === 'voided'
+          receipt.receiptStatus === 'voided'
             ? 'voided'
-            : String(r.contract_status || '').toLowerCase() === 'cancelled'
-            ? 'cancelled'
-            : String(r.status || 'completed').toLowerCase();
+            : receipt.receiptStatus === 'cancelled'
+              ? 'cancelled'
+              : receipt.assessmentStatus;
         return {
           found: true,
           status,
-          documentNumber: String(storedMeta?.documentNumber || `${r.contract_number}-A${r.assessment_number}`),
-          issueDate: r.issue_date ? String(r.issue_date).slice(0, 10) : undefined,
-          authoritativeHash: sha256Canonical({
-            k: 'contract_completion_receipt',
-            id: Number(r.id),
-            num: r.contract_number,
-            seq: Number(r.assessment_number),
-            amt: r.agreed_amount,
-          }),
+          documentNumber: receipt.receiptNumber,
+          issueDate:
+            receipt.receiptIssuanceDate ||
+            receipt.actualCompletionDate ||
+            receipt.scheduledDate ||
+            undefined,
+          authoritativeHash: receipt.contentHash,
         };
+      } catch (err: any) {
+        if (err?.code === 'ASSESSMENT_NOT_FOUND' || err?.statusCode === 404) {
+          return { found: false };
+        }
+        throw err;
       }
-      return { found: false };
     }
 
     if (k === 'exam_batch') {

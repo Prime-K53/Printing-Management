@@ -208,6 +208,24 @@ export function paginationIdentity(
         number: firstText((data as any).statementNumber, data.number, 'STMT'),
         customer: customer || firstText(data.customerName),
       };
+    case 'PRINTING_CONTRACT':
+      return {
+        title: 'Contract',
+        number: firstText((data as any).contractNumber, data.number, 'CTR'),
+        customer: customer || firstText(data.customerName),
+      };
+    case 'CONTRACT_SCHEDULE':
+      return {
+        title: 'Schedule',
+        number: firstText((data as any).contractNumber, data.number, 'CTR'),
+        customer: customer || firstText(data.customerName),
+      };
+    case 'CONTRACT_COMPLETION_RECEIPT':
+      return {
+        title: 'Completion Receipt',
+        number: firstText((data as any).receiptNumber, (data as any).contractNumber, data.number, 'CR'),
+        customer: customer || firstText(data.customerName, (data as any).schoolName),
+      };
     default:
       return {
         title: textOf(type).charAt(0).toUpperCase() + textOf(type).slice(1).toLowerCase(),

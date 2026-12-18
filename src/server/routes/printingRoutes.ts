@@ -54,6 +54,7 @@ import {
   listExamPaperEvents,
   fundContractFromWallet,
   getPrintingContract,
+  getContractCompletionReceiptPayload,
   getContractReconciliation,
   listContractAmendments,
   listContractWalletTransactions,
@@ -935,6 +936,22 @@ export function createPrintingRouter(db: ServerDatabase): Router {
         getPrintingContract(tx, req.auth!.companyId, id)
       );
       return res.json({ contract });
+    } catch (err) {
+      return handlePrintingError(res, err);
+    }
+  });
+
+  router.get('/printing/contracts/:id/assessments/:assessmentNumber/receipt', requirePermission('printing:read'), async (req: Request, res: Response) => {
+    try {
+      const contractId = Number(req.params.id);
+      const assessmentNumber = Number(req.params.assessmentNumber);
+      if (!Number.isInteger(contractId) || contractId <= 0 || !Number.isInteger(assessmentNumber) || assessmentNumber <= 0) {
+        return res.status(400).json({ error: 'Invalid contract id or assessment number' });
+      }
+      const receipt = await db.withCompanyDb(req.auth!.companyId, tx =>
+        getContractCompletionReceiptPayload(tx, req.auth!.companyId, { contractId, assessmentNumber })
+      );
+      return res.json({ receipt });
     } catch (err) {
       return handlePrintingError(res, err);
     }

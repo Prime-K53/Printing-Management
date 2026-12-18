@@ -147,15 +147,40 @@ export function createDocumentQrRoutes(db: ServerDatabase): Router {
           // so the token carries the authoritative content hash that drives
           // the printed fingerprint and verify-page integrity check. Table /
           // column identifiers come from the static registry, never the body.
-          if (entry.lookupStrategy === 'db_table' && entry.authoritativeTable && entry.numberColumn) {
+          if (entry.authoritativeTable && entry.numberColumn) {
             try {
               const idColumn = entry.idColumn || 'id';
-              const found = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
-                tx.query<{ id: number }>(
-                  `SELECT "${idColumn}" AS id FROM "${entry.authoritativeTable}" WHERE company_id = $1 AND "${entry.numberColumn}" = $2 LIMIT 1`,
-                  [auth.companyId, docNum],
-                ),
-              );
+              const found = await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
+                if (entry.lookupStrategy === 'db_table') {
+                  return tx.query<{ id: number }>(
+                    `SELECT "${idColumn}" AS id FROM "${entry.authoritativeTable}" WHERE company_id = $1 AND "${entry.numberColumn}" = $2 LIMIT 1`,
+                    [auth.companyId, docNum],
+                  );
+                }
+                if (entry.kind === 'contract_completion_receipt') {
+                  const byNum = await tx.query<{ id: number }>(
+                    `SELECT id FROM contract_assessment_milestones WHERE company_id = $1 AND completion_receipt_number = $2 LIMIT 1`,
+                    [auth.companyId, docNum],
+                  );
+                  if (byNum.rows.length > 0) return byNum;
+                  const match = /^CR-(?:CTR-)?(.+?)-(\d+)$/i.exec(docNum);
+                  if (match) {
+                    const numTail = match[1];
+                    const seq = Number(match[2]);
+                    return tx.query<{ id: number }>(
+                      `SELECT m.id
+                         FROM contract_assessment_milestones m
+                         JOIN printing_contracts pc ON pc.company_id = m.company_id AND pc.id = m.contract_id
+                        WHERE m.company_id = $1
+                          AND m.assessment_number = $2
+                          AND (pc.contract_number = $3 OR pc.contract_number = ('CTR-' || $3))
+                        LIMIT 1`,
+                      [auth.companyId, seq, numTail],
+                    );
+                  }
+                }
+                return { rows: [] as Array<{ id: number }> };
+              });
               const realId = Number(found.rows[0]?.id);
               if (Number.isInteger(realId) && realId > 0) {
                 documentId = realId;

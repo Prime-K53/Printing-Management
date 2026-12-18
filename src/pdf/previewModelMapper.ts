@@ -245,15 +245,19 @@ export function mapPreviewModelToPrimeDoc(rawDoc: DocumentPreviewModel): {
     base.prepaidAmount = cm.totalPrepaidAmount;
     base.remainingBalance = cm.remainingBalance;
     base.status = doc.status;
+    base.periodStart = doc.documentDate || '';
+    base.periodEnd = doc.dueDate || '';
     base.contentHash = (doc.contractMeta as any).contentHash || doc.documentNumber;
-    if ((cm as any).signatures) {
-      const sig = (cm as any).signatures;
+    const sig = (cm as any).signatures;
+    if (sig) {
       const toBlock = (b: any) =>
         b
           ? {
               name: b.name || '',
-              role: b.role || '',
+              role: b.role || 'Authorised signatory',
+              method: b.method || '',
               signatureDataUrl: b.signatureDataUrl || null,
+              signatureText: b.signatureText || null,
               signedAt: b.signedAt || '',
             }
           : undefined;
@@ -262,6 +266,17 @@ export function mapPreviewModelToPrimeDoc(rawDoc: DocumentPreviewModel): {
         customer: toBlock(sig.customer),
       };
     }
+    const companySigned = Boolean(
+      sig?.company?.signedAt || sig?.company?.signatureDataUrl || sig?.company?.signatureText
+    );
+    const customerSigned = Boolean(
+      sig?.customer?.signedAt || sig?.customer?.signatureDataUrl || sig?.customer?.signatureText
+    );
+    const lifecycle = String(doc.status || '').trim().toLowerCase();
+    base.fullySigned =
+      Boolean((cm as any).fullySigned) ||
+      (companySigned && customerSigned) ||
+      ['active', 'completed', 'exhausted'].includes(lifecycle);
     base.assessments = (cm.assessments || []).map(a => ({
       description: a.label,
       amount: a.agreedAmount,
