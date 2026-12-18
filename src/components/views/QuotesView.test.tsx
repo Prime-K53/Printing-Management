@@ -106,9 +106,25 @@ vi.mock('../../design-system', async (importOriginal) => {
   };
 });
 
-vi.mock('../modals/NewInvoiceModal', () => ({
-  NewInvoiceModal: () => null,
-}));
+vi.mock('../modals/NewInvoiceModal', async () => {
+  const React = await import('react');
+  return {
+    NewInvoiceModal: ({ open, quotePrefill }: any) =>
+      !open
+        ? null
+        : React.createElement(
+            'div',
+            { 'data-testid': 'quote-create-modal' },
+            React.createElement(
+              'span',
+              null,
+              quotePrefill
+                ? `prefill customer=${quotePrefill.customerId} title=${quotePrefill.title ?? ''} lines=${(quotePrefill.lines || []).map((l: any) => l.description).join('|')}`
+                : 'blank-form'
+            )
+          ),
+  };
+});
 
 // Stub the WhatsApp dispatch modal: "Confirm dispatch" runs the payload's
 // onCustomSend (the quote status flip) exactly as Confirm Sent does.
@@ -420,13 +436,13 @@ describe('status-aware actions', () => {
   const cases: Array<[string, string[], string[]]> = [
     [
       'draft',
-      ['Send', 'Edit', 'Delete', 'Print', 'Download'],
-      ['Accept', 'Decline', 'Resend', 'Convert to Invoice', 'Convert to Sales Order', 'Duplicate', 'Renew', 'View linked invoice', 'Open sales order'],
+      ['Send', 'Edit', 'Duplicate', 'Delete', 'Print', 'Download'],
+      ['Accept', 'Decline', 'Resend', 'Convert to Invoice', 'Convert to Sales Order', 'Renew', 'View linked invoice', 'Open sales order'],
     ],
     [
       'sent',
-      ['Accept', 'Decline', 'Resend', 'Convert to Invoice', 'Convert to Sales Order', 'Edit', 'Delete', 'Print', 'Download'],
-      ['Send', 'Duplicate', 'Renew'],
+      ['Accept', 'Decline', 'Resend', 'Convert to Invoice', 'Convert to Sales Order', 'Edit', 'Duplicate', 'Delete', 'Print', 'Download'],
+      ['Send', 'Renew'],
     ],
     [
       'accepted',
@@ -445,13 +461,13 @@ describe('status-aware actions', () => {
     ],
     [
       'converted',
-      ['View linked invoice', 'Print', 'Download'],
-      ['Edit', 'Delete', 'Convert to Invoice', 'Duplicate', 'Renew'],
+      ['View linked invoice', 'Duplicate', 'Print', 'Download'],
+      ['Edit', 'Delete', 'Convert to Invoice', 'Renew'],
     ],
     [
       'converted_to_sales_order',
-      ['Open sales order', 'Print', 'Download'],
-      ['Edit', 'Delete', 'Convert to Invoice', 'Duplicate'],
+      ['Open sales order', 'Duplicate', 'Print', 'Download'],
+      ['Edit', 'Delete', 'Convert to Invoice'],
     ],
   ];
 
@@ -472,6 +488,31 @@ describe('status-aware actions', () => {
     for (const label of absent) {
       expect(screen.queryByRole('button', { name: label }), `did not expect "${label}" for ${status}`).toBeNull();
     }
+  });
+
+  it('duplicating from the workspace opens the creation modal pre-filled and creates nothing yet', async () => {
+    mocks.quoteApi.get.mockImplementation(async () => makeDetail('draft'));
+
+    await openWorkspace();
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+
+    expect(await screen.findByTestId('quote-create-modal')).toBeInTheDocument();
+    expect(screen.getByText(/prefill customer=5 title=Book block run lines=A4 book block/)).toBeInTheDocument();
+    expect(mocks.quoteApi.duplicate).not.toHaveBeenCalled();
+  });
+
+  it('duplicating from the list row menu opens the creation modal pre-filled', async () => {
+    mocks.quoteApi.get.mockImplementation(async () => makeDetail('draft'));
+
+    const { container } = render(<QuotesView />);
+    await findQuoteRow(container, 7);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for QT-0007' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate' }));
+
+    expect(await screen.findByTestId('quote-create-modal')).toBeInTheDocument();
+    expect(screen.getByText(/prefill customer=5 title=Book block run lines=A4 book block/)).toBeInTheDocument();
+    expect(mocks.quoteApi.get).toHaveBeenCalledWith(7);
+    expect(mocks.quoteApi.duplicate).not.toHaveBeenCalled();
   });
 });
 
@@ -672,3 +713,42 @@ describe('list send/resend actions', () => {
     expect(screen.queryByRole('menuitem', { name: 'Send quotation' })).toBeNull();
   });
 });
+
+describe('Transport Reserve estimate visibility in quotation workspace', () => {
+  it('shows estimated contribution for users with transport_reserve:read and hides it for users without permission', async () => {
+    const estimate = {
+      reservePercentage: 5,
+      baseCurrency: 'MWK',
+      subtotalExclTax: 1000,
+      subtotalExclTaxBase: 1000,
+      exchangeRate: 1,
+      estimatedContribution: 50,
+    };
+
+    setPerms(...FULL_PERMS, 'transport_reserve:read');
+    mocks.quoteApi.get.mockImplementation(async () => ({
+      ...makeDetail('draft'),
+      transportReserveEstimate: estimate,
+      versionEstimates: { 1: estimate },
+    }));
+
+    const { unmount } = render(<QuotesView />);
+    const row1 = await findQuoteRow(document.body, 7);
+    fireEvent.click(row1);
+    await screen.findByTestId('quote-details-workspace');
+    expect(screen.getByTestId('quote-workspace-transport-reserve-estimate')).toBeInTheDocument();
+    expect(screen.getByText('Logistics (5%)')).toBeInTheDocument();
+    expect(screen.queryByText(/Internal ERP estimate only/i)).toBeNull();
+    unmount();
+
+    // Without transport_reserve:read, estimate card must never appear
+    setPerms(...FULL_PERMS);
+    mocks.quoteApi.get.mockImplementation(async () => makeDetail('draft'));
+    render(<QuotesView />);
+    const row2 = await findQuoteRow(document.body, 7);
+    fireEvent.click(row2);
+    await screen.findByTestId('quote-details-workspace');
+    expect(screen.queryByTestId('quote-workspace-transport-reserve-estimate')).toBeNull();
+  });
+});
+

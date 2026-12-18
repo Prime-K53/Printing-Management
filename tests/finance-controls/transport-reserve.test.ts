@@ -649,7 +649,167 @@ async function main() {
       return 'All 4 reports and .xlsx binary exports verified';
     });
 
-    await runTest('15. Cross-Company Isolation', 'Company 2 cannot see Company 1 settings, expenses, or ledger entries', async () => {
+    await runTest(
+      '15. Strict Internal Visibility & Customer Restriction',
+      'Customer-facing APIs/previews/prints omit Transport Reserve; quotes & customer summary gate by transport_reserve:read',
+      async () => {
+        // Record a customer payment on firstInvoiceId so payment_receipt preview/print are also covered
+        const pmtRes = await admin.request('POST', '/api/payments', {
+          body: {
+            customerId,
+            paymentDate: '2026-11-22',
+            amount: '50000.00',
+            paymentMethod: 'bank_transfer',
+            allocations: [{ invoiceId: firstInvoiceId, amount: '50000.00' }],
+          },
+        });
+        assert.equal(pmtRes.status, 201, `payment failed: ${pmtRes.text}`);
+        const paymentId = Number(pmtRes.json.payment.id);
+
+        // Create a quotation while rate is 5%: subtotal 200,000 -> estimated contribution = 10,000
+        const quoteRes = await admin.request('POST', '/api/quotes', {
+          body: {
+            customerId,
+            title: 'Exam Booklet Quote',
+            taxRate: 16.5,
+            validUntil: '2027-01-31',
+            lines: [{ description: 'Examination Answer Booklets', quantity: 200, rate: 1000 }],
+          },
+        });
+        assert.equal(quoteRes.status, 201, `quote create failed: ${quoteRes.text}`);
+        const quoteId = Number(quoteRes.json.quote.id);
+        assert.equal(quoteRes.json.transportReserveEstimate?.reservePercentage, 5);
+        assert.equal(quoteRes.json.transportReserveEstimate?.estimatedContribution, 10000);
+
+        // Permitted roles (admin, accountant) receive quote estimate; ProductionManager & Read-Only do NOT
+        const accQuote = await accountant.request('GET', `/api/quotes/${quoteId}`);
+        assert.equal(accQuote.status, 200);
+        assert.equal(accQuote.json.transportReserveEstimate?.estimatedContribution, 10000);
+
+        for (const unpermitted of [prodMgr, readOnly]) {
+          const deniedQuote = await unpermitted.request('GET', `/api/quotes/${quoteId}`);
+          assert.equal(deniedQuote.status, 200, `quote read should succeed for ${unpermitted.cookie}`);
+          assert.equal(
+            deniedQuote.json.transportReserveEstimate,
+            undefined,
+            'unpermitted role must never receive transportReserveEstimate'
+          );
+        }
+
+        // Helper asserting zero Transport Reserve keys or text leakage in JSON or HTML payloads
+        const assertNoReserveLeak = (label: string, payloadText: string) => {
+          const lower = payloadText.toLowerCase();
+          for (const forbidden of [
+            'transportreserve',
+            'transport_reserve',
+            'transport reserve',
+            'reservepercentage',
+            'reservecontribution',
+            'ratepercent',
+            'estimatedcontribution',
+            'netaccumulatedcontributions',
+          ]) {
+            assert.equal(
+              lower.includes(forbidden),
+              false,
+              `${label} leaked forbidden Transport Reserve token "${forbidden}"`
+            );
+          }
+        };
+
+        // Customer invoice endpoints & workspace must NOT expose any Transport Reserve data
+        const invDetail = await admin.request('GET', `/api/invoices/${firstInvoiceId}`);
+        assert.equal(invDetail.status, 200);
+        assertNoReserveLeak('GET /api/invoices/:id', invDetail.text);
+
+        const invWs = await admin.request('GET', `/api/invoices/${firstInvoiceId}/workspace`);
+        assert.equal(invWs.status, 200);
+        assertNoReserveLeak('GET /api/invoices/:id/workspace', invWs.text);
+
+        // Customer statement endpoint must NOT expose any Transport Reserve data
+        const stmtRes = await admin.request('GET', `/api/customers/${customerId}/statement`);
+        assert.equal(stmtRes.status, 200, stmtRes.text);
+        assertNoReserveLeak('GET /api/customers/:id/statement', stmtRes.text);
+
+        // Document preview & HTML print endpoints for quote, invoice, and payment_receipt must be clean
+        for (const [kind, docId] of [
+          ['quote', quoteId],
+          ['invoice', firstInvoiceId],
+          ['payment_receipt', paymentId],
+        ] as Array<[string, number]>) {
+          const prevRes = await admin.request('GET', `/api/documents/preview/${kind}/${docId}`);
+          assert.equal(prevRes.status, 200, `preview ${kind}/${docId} failed: ${prevRes.text}`);
+          assertNoReserveLeak(`GET /api/documents/preview/${kind}/${docId}`, prevRes.text);
+
+          const printRes = await admin.request('GET', `/api/documents/${kind}/${docId}/print`);
+          assert.equal(printRes.status, 200, `print ${kind}/${docId} failed: ${printRes.text}`);
+          assertNoReserveLeak(`GET /api/documents/${kind}/${docId}/print`, printRes.text);
+        }
+
+        // Customer workspace Transport Reserve summary:
+        // Invoice #1 contributed 30,000; Invoice #2 contributed 10,000 & reversed 10,000 (void);
+        // Invoice #3 contributed 5,000 & reversed 2,500 (50% credit memo)
+        // => gross=45,000, reversals=12,500, net=32,500
+        const custSumRes = await accountant.request(
+          'GET',
+          `/api/transport-reserve/customers/${customerId}/summary`
+        );
+        assert.equal(custSumRes.status, 200, custSumRes.text);
+        assert.equal(custSumRes.json.grossContributions, 45000);
+        assert.equal(custSumRes.json.reversals, 12500);
+        assert.equal(custSumRes.json.netAccumulatedContributions, 32500);
+
+        for (const unpermitted of [prodMgr, readOnly]) {
+          const deniedCust = await unpermitted.request(
+            'GET',
+            `/api/transport-reserve/customers/${customerId}/summary`
+          );
+          assert.equal(deniedCust.status, 403);
+        }
+
+        return `Customer-facing invoices, quotes preview/print, receipts, and statements clean; customer net=${custSumRes.json.netAccumulatedContributions}`;
+      }
+    );
+
+    await runTest(
+      '16. Internal Reconciliation Screen API',
+      'Reconciliation endpoint verifies balanced ledger & expense totals and invoice-to-contribution parity',
+      async () => {
+        const recRes = await accountant.request('GET', '/api/transport-reserve/reconciliation');
+        assert.equal(recRes.status, 200, recRes.text);
+        const rec = recRes.json;
+        assert.equal(rec.ledgerIntegrity.isBalanced, true);
+        assert.equal(rec.ledgerIntegrity.variance, 0);
+        assert.equal(
+          rec.ledgerIntegrity.authoritativeBalance,
+          rec.ledgerIntegrity.latestRunningBalance
+        );
+        assert.equal(
+          rec.ledgerIntegrity.authoritativeBalance,
+          rec.ledgerIntegrity.componentCalculatedBalance
+        );
+        assert.equal(rec.expenseReconciliation.isBalanced, true);
+        assert.equal(rec.expenseReconciliation.variance, 0);
+        assert.equal(rec.expenseReconciliation.approvedMissingLedgerCount, 0);
+        assert.equal(rec.salesSummary.discrepancyCount, 0);
+        assert.equal(rec.salesSummary.netSalesContributions, 32500);
+
+        const inv1Row = rec.rows.find((r: any) => r.invoiceId === firstInvoiceId);
+        const inv2Row = rec.rows.find((r: any) => r.invoiceId === secondInvoiceId);
+        const inv3Row = rec.rows.find((r: any) => r.invoiceId === thirdInvoiceId);
+        assert.ok(inv1Row && inv1Row.status === 'matched' && inv1Row.netContribution === 30000);
+        assert.ok(inv2Row && inv2Row.status === 'reversed' && inv2Row.netContribution === 0);
+        assert.ok(inv3Row && inv3Row.status === 'matched' && inv3Row.netContribution === 2500);
+
+        for (const unpermitted of [prodMgr, readOnly]) {
+          assert.equal((await unpermitted.request('GET', '/api/transport-reserve/reconciliation')).status, 403);
+        }
+
+        return `Balanced ledger (bal=${rec.ledgerIntegrity.authoritativeBalance}), 0 expense variance, 0 invoice discrepancies`;
+      }
+    );
+
+    await runTest('17. Cross-Company Isolation', 'Company 2 cannot see Company 1 settings, expenses, or ledger entries', async () => {
       // Switch admin active company to Company 2 (Copperbelt Printers)
       const compRes = await admin.request('GET', '/api/companies');
       assert.equal(compRes.status, 200);

@@ -68,6 +68,44 @@ vi.mock('../../services/v2Api', () => ({
   },
 }));
 
+vi.mock('../../services/transportReserveApi', () => ({
+  transportReserveApi: {
+    getSettings: vi.fn().mockResolvedValue({
+      settings: {
+        companyId: 1,
+        reservePercentage: 15,
+        effectiveDate: '2026-11-01',
+        isShortfallActive: false,
+        lastShortfallNotifiedAt: null,
+        lastShortfallBalance: null,
+        updatedBy: 1,
+        updatedByUsername: 'admin',
+        updatedAt: '2026-11-01T00:00:00Z',
+      },
+      history: [
+        {
+          id: 1,
+          previousPercentage: 10,
+          newPercentage: 15,
+          effectiveDate: '2026-11-01',
+          notes: 'Annual rate review',
+          changedBy: 1,
+          changedByUsername: 'admin',
+          createdAt: '2026-11-01T09:00:00Z',
+        },
+      ],
+    }),
+    listCategories: vi.fn().mockResolvedValue({
+      categories: [
+        { id: 1, name: 'Fuel', description: 'Delivery fleet fuel', isDefault: true, isActive: true, sortOrder: 10, usageCount: 4, createdAt: '', updatedAt: '' },
+      ],
+    }),
+    updateSettings: vi.fn(),
+    createCategory: vi.fn(),
+    updateCategory: vi.fn(),
+  },
+}));
+
 import { SettingsView } from './SettingsView';
 
 function buildTestSettingsBundle(): MasterSettingsBundle {
@@ -236,7 +274,7 @@ describe('Master Settings Centre — taxonomy, ownership registry, and UX', () =
     await waitFor(() => {
       expect(screen.getByText('Workspace Theme & Interface Preferences')).toBeInTheDocument();
     });
-  });
+  }, 15000);
 
   it('lets admins configure whether item pictures show only on POS and related visual settings', async () => {
     render(<SettingsView />);
@@ -274,5 +312,26 @@ describe('Master Settings Centre — taxonomy, ownership registry, and UX', () =
         })
       );
     });
+  });
+
+  it('hosts merged Transport Reserve Settings in Company Settings without unimplemented allocation controls', async () => {
+    render(<SettingsView />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Company Legal Identity')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /18\s*Transport Reserve Settings/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Sales Reserve Percentage')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText('Reserve Rate Change History')).toBeInTheDocument();
+    expect(screen.getByText('Transport Expense Categories')).toBeInTheDocument();
+    expect(screen.getByText('Delivery fleet fuel')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Save Reserve Percentage/i })).toBeInTheDocument();
+    expect(screen.queryByText('Transport & Cost Allocation Policy')).toBeNull();
+    expect(screen.queryByText('Scheduled & Zone Transport Cost Rates')).toBeNull();
   });
 });

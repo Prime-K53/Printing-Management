@@ -5,6 +5,7 @@ import { AccountingError, ActorContext } from './accountingEngine.ts';
 import { emitNotificationEvent } from './notificationEngineService.ts';
 import {
   buildPaginationMeta,
+  convertForeign4ToBase4,
   divRoundBigInt,
   generateNextDocNumber,
   isoDateOnly,
@@ -241,7 +242,10 @@ function normalizePercentage4(raw: unknown): bigint {
   return pct4;
 }
 
-export async function ensureTransportReserveDefaults(tx: Transaction, companyId: number): Promise<void> {
+export async function ensureTransportReserveDefaults(
+  tx: { query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[] }> },
+  companyId: number
+): Promise<void> {
   await tx.query(
     `INSERT INTO transport_reserve_settings (company_id, reserve_percentage, effective_date)
      VALUES ($1, 0.0000, CURRENT_DATE)
@@ -2562,3 +2566,403 @@ export async function exportTransportReserveReportExcel(
   const arrayBuffer = await wb.xlsx.writeBuffer();
   return Buffer.from(arrayBuffer);
 }
+
+// ============================================================================
+// 8. INTERNAL ESTIMATION, CUSTOMER ACCUMULATION & RECONCILIATION
+// ============================================================================
+
+export interface TransportReserveEstimateResult {
+  reservePercentage: number;
+  effectiveDate: string;
+  currency: string;
+  subtotalExclTaxBase: number;
+  estimatedContribution: number;
+}
+
+export async function estimateTransportReserveContribution(
+  tx: Transaction,
+  companyId: number,
+  input: {
+    subtotalExclTax: string | number | bigint;
+    exchangeRate?: string | number | null;
+  }
+): Promise<TransportReserveEstimateResult> {
+  await ensureTransportReserveDefaults(tx, companyId);
+  const { settings } = await getTransportReserveSettings(tx, companyId);
+  const currency = await getCompanyCurrency(tx, companyId);
+
+  const rawSubtotal4 =
+    typeof input.subtotalExclTax === 'bigint'
+      ? input.subtotalExclTax
+      : parseDecimal4(input.subtotalExclTax ?? 0);
+  const exchangeRate6 = parseDecimal6(input.exchangeRate ?? 1);
+  const safeRate6 = exchangeRate6 > 0n ? exchangeRate6 : 1_000_000n;
+  const baseSubtotal4 =
+    rawSubtotal4 > 0n ? convertForeign4ToBase4(rawSubtotal4, safeRate6, 'HALF_EVEN') : 0n;
+
+  const pct4 = parseDecimal4(settings.reservePercentage);
+  const contribution4 =
+    pct4 > 0n && baseSubtotal4 > 0n
+      ? roundMoney4(divRoundBigInt(baseSubtotal4 * pct4, 1_000_000n, 'HALF_EVEN'))
+      : 0n;
+
+  return {
+    reservePercentage: settings.reservePercentage,
+    effectiveDate: settings.effectiveDate,
+    currency,
+    subtotalExclTaxBase: toMoneyNumber(baseSubtotal4),
+    estimatedContribution: toMoneyNumber(contribution4),
+  };
+}
+
+export interface CustomerTransportReserveSummary {
+  customerId: number;
+  customerName: string;
+  currency: string;
+  grossContributions: number;
+  reversals: number;
+  netAccumulatedContributions: number;
+  contributingInvoiceCount: number;
+  ledgerEntryCount: number;
+  lastContributionDate: string | null;
+}
+
+export async function getCustomerTransportReserveSummary(
+  tx: Transaction,
+  companyId: number,
+  customerId: number
+): Promise<CustomerTransportReserveSummary> {
+  if (!Number.isInteger(customerId) || customerId <= 0) {
+    throw new AccountingError(400, 'Invalid customer id', 'INVALID_CUSTOMER_ID');
+  }
+
+  const custRes = await tx.query<{ id: number; customer_name: string }>(
+    `SELECT id, COALESCE(NULLIF(TRIM(company_name), ''), name) AS customer_name
+       FROM customers
+      WHERE company_id = $1 AND id = $2
+      LIMIT 1`,
+    [companyId, customerId]
+  );
+  if (custRes.rows.length === 0) {
+    throw new AccountingError(404, 'Customer not found', 'CUSTOMER_NOT_FOUND');
+  }
+
+  await ensureTransportReserveDefaults(tx, companyId);
+  const currency = await getCompanyCurrency(tx, companyId);
+
+  const aggRes = await tx.query<{
+    gross_contributions: string;
+    reversals: string;
+    contributing_invoice_count: string;
+    ledger_entry_count: string;
+    last_contribution_date: string | null;
+  }>(
+    `SELECT
+       COALESCE(SUM(CASE WHEN l.txn_type = 'sales_contribution' THEN l.amount ELSE 0 END), 0)::text AS gross_contributions,
+       COALESCE(SUM(CASE WHEN l.txn_type IN ('invoice_reversal', 'credit_memo_reversal') THEN l.amount ELSE 0 END), 0)::text AS reversals,
+       COUNT(DISTINCT l.invoice_id) FILTER (WHERE l.txn_type = 'sales_contribution')::text AS contributing_invoice_count,
+       COUNT(*)::text AS ledger_entry_count,
+       MAX(l.txn_date) FILTER (WHERE l.txn_type = 'sales_contribution')::text AS last_contribution_date
+     FROM transport_reserve_ledger l
+     JOIN invoices i ON i.company_id = l.company_id AND i.id = l.invoice_id
+    WHERE l.company_id = $1
+      AND i.customer_id = $2
+      AND l.txn_type IN ('sales_contribution', 'invoice_reversal', 'credit_memo_reversal')`,
+    [companyId, customerId]
+  );
+
+  const row = aggRes.rows[0];
+  const gross4 = parseDecimal4(row?.gross_contributions ?? '0');
+  const rev4 = parseDecimal4(row?.reversals ?? '0');
+  const net4 = gross4 - rev4;
+
+  return {
+    customerId: Number(custRes.rows[0].id),
+    customerName: String(custRes.rows[0].customer_name || ''),
+    currency,
+    grossContributions: toMoneyNumber(gross4),
+    reversals: toMoneyNumber(rev4),
+    netAccumulatedContributions: toMoneyNumber(net4),
+    contributingInvoiceCount: Number(row?.contributing_invoice_count ?? 0),
+    ledgerEntryCount: Number(row?.ledger_entry_count ?? 0),
+    lastContributionDate: row?.last_contribution_date ? toIsoDateStr(row.last_contribution_date) : null,
+  };
+}
+
+export interface TransportReserveReconciliationRow {
+  invoiceId: number;
+  invoiceNumber: string;
+  invoiceDate: string;
+  customerId: number;
+  customerName: string;
+  invoiceStatus: string;
+  subtotalExclTaxBase: number;
+  contributionTxnRef: string | null;
+  ratePercent: number | null;
+  expectedContribution: number;
+  postedContribution: number;
+  reversedAmount: number;
+  netContribution: number;
+  status: 'matched' | 'reversed' | 'not_applicable_zero_rate' | 'discrepancy';
+  discrepancies: string[];
+}
+
+export interface TransportReserveReconciliationResponse {
+  currency: string;
+  settings: TransportReserveSettingsRecord;
+  ledgerIntegrity: {
+    authoritativeBalance: number;
+    latestRunningBalance: number;
+    componentCalculatedBalance: number;
+    variance: number;
+    isBalanced: boolean;
+  };
+  expenseReconciliation: {
+    approvedExpensesTotal: number;
+    ledgerExpensesTotal: number;
+    approvedMissingLedgerCount: number;
+    variance: number;
+    isBalanced: boolean;
+  };
+  salesSummary: {
+    eligibleInvoiceCount: number;
+    eligibleSubtotalExclTaxBase: number;
+    contributedInvoiceCount: number;
+    postedGrossContributions: number;
+    postedReversals: number;
+    netSalesContributions: number;
+    discrepancyCount: number;
+  };
+  rows: TransportReserveReconciliationRow[];
+  pagination: PaginationMeta;
+}
+
+export async function getTransportReserveReconciliation(
+  tx: Transaction,
+  companyId: number,
+  filters: {
+    startDate?: string;
+    endDate?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  } = {}
+): Promise<TransportReserveReconciliationResponse> {
+  await ensureTransportReserveDefaults(tx, companyId);
+  const { settings } = await getTransportReserveSettings(tx, companyId);
+  const currency = await getCompanyCurrency(tx, companyId);
+
+  const authBal4 = await getAuthoritativeLedgerBalance4(tx, companyId);
+  const latestRowRes = await tx.query<{ running_balance: string }>(
+    `SELECT running_balance::text
+       FROM transport_reserve_ledger
+      WHERE company_id = $1
+      ORDER BY id DESC
+      LIMIT 1`,
+    [companyId]
+  );
+  const latestRunBal4 =
+    latestRowRes.rows.length > 0 ? parseDecimal4(latestRowRes.rows[0].running_balance) : 0n;
+
+  const summary = await getTransportReserveSummaryMetrics(tx, companyId);
+  const componentBal4 =
+    parseDecimal4(summary.netContributions) +
+    parseDecimal4(summary.netManualAdjustments) -
+    parseDecimal4(summary.totalApprovedExpenses);
+  const ledgerVariance4 = authBal4 - latestRunBal4;
+  const ledgerBalanced = authBal4 === latestRunBal4 && authBal4 === componentBal4;
+
+  const expCheckRes = await tx.query<{
+    approved_total: string;
+    ledger_total: string;
+    missing_count: string;
+  }>(
+    `SELECT
+       COALESCE((SELECT SUM(amount) FROM transport_expenses WHERE company_id = $1 AND status = 'approved'), 0)::text AS approved_total,
+       COALESCE((SELECT SUM(amount) FROM transport_reserve_ledger WHERE company_id = $1 AND txn_type = 'transport_expense'), 0)::text AS ledger_total,
+       (SELECT COUNT(*)::text
+          FROM transport_expenses te
+          LEFT JOIN transport_reserve_ledger l
+                 ON l.company_id = te.company_id
+                AND l.transport_expense_id = te.id
+                AND l.txn_type = 'transport_expense'
+         WHERE te.company_id = $1
+           AND te.status = 'approved'
+           AND l.id IS NULL) AS missing_count`,
+    [companyId]
+  );
+  const expRow = expCheckRes.rows[0];
+  const approvedExp4 = parseDecimal4(expRow?.approved_total ?? '0');
+  const ledgerExp4 = parseDecimal4(expRow?.ledger_total ?? '0');
+  const missingExpCount = Number(expRow?.missing_count ?? 0);
+  const expVariance4 = approvedExp4 - ledgerExp4;
+
+  const conds: string[] = ['i.company_id = $1', 'COALESCE(i.is_sales_receipt, FALSE) = FALSE'];
+  const params: unknown[] = [companyId];
+  let idx = 2;
+
+  if (filters.startDate && ISO_DATE_RE.test(filters.startDate)) {
+    conds.push(`i.invoice_date >= $${idx++}::DATE`);
+    params.push(filters.startDate);
+  }
+  if (filters.endDate && ISO_DATE_RE.test(filters.endDate)) {
+    conds.push(`i.invoice_date <= $${idx++}::DATE`);
+    params.push(filters.endDate);
+  }
+  if (filters.search && filters.search.trim()) {
+    conds.push(
+      `(i.invoice_number ILIKE $${idx} OR COALESCE(c.company_name, c.name, '') ILIKE $${idx} OR COALESCE(sc.txn_reference, '') ILIKE $${idx})`
+    );
+    params.push(`%${filters.search.trim()}%`);
+    idx++;
+  }
+
+  const whereSql = conds.join(' AND ');
+  const allRes = await tx.query<{
+    invoice_id: number;
+    invoice_number: string;
+    invoice_date: string;
+    customer_id: number;
+    customer_name: string;
+    invoice_status: string;
+    subtotal: string;
+    contribution_id: number | null;
+    contribution_txn_ref: string | null;
+    rate_percent: string | null;
+    posted_contribution: string;
+    reversed_amount: string;
+  }>(
+    `SELECT i.id AS invoice_id,
+            i.invoice_number,
+            i.invoice_date::text AS invoice_date,
+            i.customer_id,
+            COALESCE(NULLIF(TRIM(c.company_name), ''), c.name) AS customer_name,
+            i.status AS invoice_status,
+            COALESCE(i.subtotal, 0)::text AS subtotal,
+            sc.id AS contribution_id,
+            sc.txn_reference AS contribution_txn_ref,
+            sc.rate_percent::text AS rate_percent,
+            COALESCE(sc.amount, 0)::text AS posted_contribution,
+            COALESCE((
+              SELECT SUM(rv.amount)
+                FROM transport_reserve_ledger rv
+               WHERE rv.company_id = i.company_id
+                 AND rv.invoice_id = i.id
+                 AND rv.txn_type IN ('invoice_reversal', 'credit_memo_reversal')
+            ), 0)::text AS reversed_amount
+       FROM invoices i
+       JOIN customers c ON c.company_id = i.company_id AND c.id = i.customer_id
+       LEFT JOIN transport_reserve_ledger sc
+              ON sc.company_id = i.company_id
+             AND sc.invoice_id = i.id
+             AND sc.txn_type = 'sales_contribution'
+      WHERE ${whereSql}
+      ORDER BY i.invoice_date DESC, i.id DESC`,
+    params
+  );
+
+  let eligibleSubtotal4 = 0n;
+  let contributedInvoiceCount = 0;
+  let postedGross4 = 0n;
+  let postedRev4 = 0n;
+  let discrepancyCount = 0;
+
+  const fullRows: TransportReserveReconciliationRow[] = allRes.rows.map(r => {
+    const subtotal4 = parseDecimal4(r.subtotal);
+    const posted4 = parseDecimal4(r.posted_contribution);
+    const reversed4 = parseDecimal4(r.reversed_amount);
+    const net4 = posted4 - reversed4;
+    const rate4 = r.rate_percent != null ? parseDecimal4(r.rate_percent) : null;
+    const expected4 =
+      r.contribution_id != null && rate4 != null && rate4 > 0n && subtotal4 > 0n
+        ? roundMoney4(divRoundBigInt(subtotal4 * rate4, 1_000_000n, 'HALF_EVEN'))
+        : 0n;
+
+    eligibleSubtotal4 += subtotal4;
+    if (r.contribution_id != null) {
+      contributedInvoiceCount++;
+    }
+    postedGross4 += posted4;
+    postedRev4 += reversed4;
+
+    const discrepancies: string[] = [];
+    if (r.contribution_id != null && posted4 !== expected4) {
+      discrepancies.push(
+        `Posted contribution (${formatDecimal2(posted4)}) differs from expected rate × subtotal (${formatDecimal2(expected4)})`
+      );
+    }
+    if (r.invoice_status === 'voided' && r.contribution_id != null && net4 !== 0n) {
+      discrepancies.push(
+        `Voided invoice retains unreversed net contribution (${formatDecimal2(net4)})`
+      );
+    }
+    if (reversed4 > posted4) {
+      discrepancies.push('Reversed amount exceeds original posted contribution');
+    }
+
+    let status: TransportReserveReconciliationRow['status'];
+    if (discrepancies.length > 0) {
+      status = 'discrepancy';
+      discrepancyCount++;
+    } else if (r.invoice_status === 'voided') {
+      status = 'reversed';
+    } else if (r.contribution_id == null) {
+      status = 'not_applicable_zero_rate';
+    } else {
+      status = 'matched';
+    }
+
+    return {
+      invoiceId: Number(r.invoice_id),
+      invoiceNumber: String(r.invoice_number),
+      invoiceDate: toIsoDateStr(r.invoice_date),
+      customerId: Number(r.customer_id),
+      customerName: String(r.customer_name || ''),
+      invoiceStatus: String(r.invoice_status),
+      subtotalExclTaxBase: toMoneyNumber(subtotal4),
+      contributionTxnRef: r.contribution_txn_ref ?? null,
+      ratePercent: r.rate_percent != null ? Number(r.rate_percent) : null,
+      expectedContribution: toMoneyNumber(expected4),
+      postedContribution: toMoneyNumber(posted4),
+      reversedAmount: toMoneyNumber(reversed4),
+      netContribution: toMoneyNumber(net4),
+      status,
+      discrepancies,
+    };
+  });
+
+  const limit = Math.min(250, Math.max(1, Number(filters.limit ?? 50)));
+  const offset = Math.max(0, Number(filters.offset ?? 0));
+  const pagedRows = fullRows.slice(offset, offset + limit);
+
+  return {
+    currency,
+    settings,
+    ledgerIntegrity: {
+      authoritativeBalance: toMoneyNumber(authBal4),
+      latestRunningBalance: toMoneyNumber(latestRunBal4),
+      componentCalculatedBalance: toMoneyNumber(componentBal4),
+      variance: toMoneyNumber(ledgerVariance4),
+      isBalanced: ledgerBalanced,
+    },
+    expenseReconciliation: {
+      approvedExpensesTotal: toMoneyNumber(approvedExp4),
+      ledgerExpensesTotal: toMoneyNumber(ledgerExp4),
+      approvedMissingLedgerCount: missingExpCount,
+      variance: toMoneyNumber(expVariance4),
+      isBalanced: expVariance4 === 0n && missingExpCount === 0,
+    },
+    salesSummary: {
+      eligibleInvoiceCount: fullRows.length,
+      eligibleSubtotalExclTaxBase: toMoneyNumber(eligibleSubtotal4),
+      contributedInvoiceCount,
+      postedGrossContributions: toMoneyNumber(postedGross4),
+      postedReversals: toMoneyNumber(postedRev4),
+      netSalesContributions: toMoneyNumber(postedGross4 - postedRev4),
+      discrepancyCount,
+    },
+    rows: pagedRows,
+    pagination: buildPaginationMeta(fullRows.length, limit, offset),
+  };
+}
+

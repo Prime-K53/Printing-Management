@@ -11,9 +11,11 @@ import {
   createTransportExpense,
   createTransportExpenseCategory,
   exportTransportReserveReportExcel,
+  getCustomerTransportReserveSummary,
   getTransportExpenseById,
   getTransportExpenseLinkOptions,
   getTransportReserveDashboard,
+  getTransportReserveReconciliation,
   getTransportReserveReport,
   getTransportReserveSettings,
   listTransportExpenseCategories,
@@ -435,6 +437,51 @@ export function createTransportReserveRouter(db: ServerDatabase): Router {
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Cache-Control', 'no-store');
         return res.send(buf);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  // ── Internal Customer Contribution Summary & Reconciliation ──────────
+  router.get(
+    '/transport-reserve/customers/:customerId/summary',
+    requirePermission('transport_reserve:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const companyId = req.auth!.companyId;
+        const customerId = parsePositiveIntParam(req.params.customerId, 'customer id');
+        const data = await db.withCompanyDb(
+          companyId,
+          tx => getCustomerTransportReserveSummary(tx, companyId, customerId),
+          req.auth!.userId
+        );
+        return res.json(data);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/transport-reserve/reconciliation',
+    requirePermission('transport_reserve:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const companyId = req.auth!.companyId;
+        const data = await db.withCompanyDb(
+          companyId,
+          tx =>
+            getTransportReserveReconciliation(tx, companyId, {
+              startDate: req.query.startDate ? String(req.query.startDate) : undefined,
+              endDate: req.query.endDate ? String(req.query.endDate) : undefined,
+              search: req.query.search ? String(req.query.search) : undefined,
+              limit: req.query.limit ? Number(req.query.limit) : undefined,
+              offset: req.query.offset ? Number(req.query.offset) : undefined,
+            }),
+          req.auth!.userId
+        );
+        return res.json(data);
       } catch (err) {
         return handleError(res, err);
       }

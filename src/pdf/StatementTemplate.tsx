@@ -12,6 +12,7 @@ import {
 } from './documentIdentity.ts';
 import { PaginationFurniture, paginationIdentity } from './documentPagination.tsx';
 import { VerificationFooterBox } from './VerificationFooter.tsx';
+import { stripTransportReserveFields } from '../shared/transportReserveSanitizer.ts';
 
 Font.registerHyphenationCallback((word) => [word]);
 
@@ -175,9 +176,10 @@ const styles = StyleSheet.create({
 });
 
 export const StatementTemplate: React.FC<{ data: StatementData; configOverride?: CompanyConfig | null }> = ({
-  data,
+  data: rawData,
   configOverride = null,
 }) => {
+  const data = stripTransportReserveFields(rawData);
   const config = configOverride || getStoredCompanyConfig();
   const templateSettings = resolvePrimeTemplateSettings(config);
   const issuer = resolveIssuerIdentity(config, data as any);

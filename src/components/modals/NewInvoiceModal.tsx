@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
 import { quoteApi } from '../../services/quoteApi';
+import { transportReserveApi } from '../../services/transportReserveApi';
+import { calculateEstimatedTransportReserve } from '../../shared/transportReserveSanitizer';
 import { formatCurrency } from '../../utils/currency';
 import { commercialApi, ApiCustomer, CustomerReferralEligibility } from '../../services/commercialApi';
 import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
@@ -16,6 +19,47 @@ import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../co
 import { FinancialAccountSelector, useFinancialAccounts } from '../common/FinancialAccountSelector';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 
+export interface QuotePrefillLine {
+  itemId?: number | null;
+  variantId?: number | null;
+  variantName?: string | null;
+  description: string;
+  quantity: number | string;
+  rate: number | string;
+  unitCost?: number | string | null;
+  taxable?: boolean;
+  printSpec?: {
+    paper?: string | null;
+    substrate?: string | null;
+    dimensions?: string | null;
+    sidesOrColors?: string | null;
+    finishing?: string | null;
+    artworkProofStatus?: string | null;
+    notes?: string | null;
+  } | null;
+  depositPercent?: number | string;
+  preDeliveryInvoiceAllowed?: boolean;
+}
+
+/**
+ * An existing quotation's current-version snapshot, used to open the creation
+ * modal pre-filled (Duplicate flow): the user can adjust lines or change the
+ * customer before saving a brand-new quotation. Nothing is persisted until
+ * the user saves.
+ */
+export interface QuotePrefill {
+  customerId: number;
+  branchId?: number | null;
+  title?: string | null;
+  notes?: string | null;
+  validUntil?: string | null;
+  taxRate?: number | string | null;
+  discountType?: 'amount' | 'percent' | null;
+  discountValue?: number | string | null;
+  otherCharges?: number | string | null;
+  lines: QuotePrefillLine[];
+}
+
 type Line = {
   id: string;
   itemId: string;
@@ -24,6 +68,7 @@ type Line = {
   description: string;
   quantity: number;
   rate: number;
+  taxable?: boolean;
   /** Null means cost is unknown/unavailable; never silently treat as zero. */
   unitCost: number | null;
   /**
@@ -182,7 +227,9 @@ export const NewInvoiceModal: React.FC<{
   mode?: 'invoice' | 'quote';
   open?: boolean;
   onClose?: () => void;
-}> = ({ initialCustomerId = null, mode: docMode = 'invoice', open: openProp, onClose: onCloseProp }) => {
+  /** Quote-mode only: an existing quotation to start from (Duplicate flow). */
+  quotePrefill?: QuotePrefill | null;
+}> = ({ initialCustomerId = null, mode: docMode = 'invoice', open: openProp, onClose: onCloseProp, quotePrefill = null }) => {
   const {
     isNewInvoiceOpen,
     setIsNewInvoiceOpen,
@@ -193,11 +240,13 @@ export const NewInvoiceModal: React.FC<{
     triggerShortcutNotice,
     showTransactionSuccess,
   } = useAccounting();
+  const { hasPermission } = useAuth();
   const { baseCurrency, rateFor, loading: fxLoading } = useFxRates();
   const { width } = useResponsiveHeader();
   const isMobileLayout = width < 768;
   const open = openProp !== undefined ? openProp : isNewInvoiceOpen;
   const isQuoteMode = docMode === 'quote' || (openProp === undefined && newInvoiceMode === 'quote');
+  const canReadTransportReserve = hasPermission('transport_reserve:read');
 
   const [customers, setCustomers] = useState<ApiCustomer[]>([]);
   const [items, setItems] = useState<any[]>([]);
@@ -230,6 +279,12 @@ export const NewInvoiceModal: React.FC<{
     ? paymentTerms.map(t => ({ label: t.name, days: Number(t.netDays ?? 0) }))
     : TERMS_OPTIONS;
   const [dueDate, setDueDate] = useState('');
+  // Duplicate prefill: title for the new quote (the modal has no title field;
+  // notes double as the title for modal-created quotes) and a timer used to
+  // apply a prefilled valid-until after the date/terms derivation settles.
+  const prefillTitleRef = useRef('');
+  const branchPrefillAppliedRef = useRef(false);
+  const prefillDueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [notes, setNotes] = useState('');
   const [invoiceCurrency, setInvoiceCurrency] = useState('');
 
@@ -264,6 +319,10 @@ export const NewInvoiceModal: React.FC<{
   const [referralEligibility, setReferralEligibility] = useState<CustomerReferralEligibility | null>(null);
   const [referralPromptDismissed, setReferralPromptDismissed] = useState(false);
   const [applyReferralDiscount, setApplyReferralDiscount] = useState(false);
+  const [reserveConfig, setReserveConfig] = useState<{ reservePercentage: number; loaded: boolean }>({
+    reservePercentage: 0,
+    loaded: false,
+  });
 
   // A stable key for this creation attempt. Reused across retries; rotated only
   // after a confirmed success (or when a fresh modal is opened).
@@ -325,13 +384,51 @@ export const NewInvoiceModal: React.FC<{
   // Deterministic reset whenever the modal opens.
   useEffect(() => {
     if (!open) return;
-    setLines([]);
+    // Duplicate flow: start from the source quotation's current version.
+    const quotePre = isQuoteMode ? quotePrefill : null;
+    if (prefillDueTimerRef.current) {
+      clearTimeout(prefillDueTimerRef.current);
+      prefillDueTimerRef.current = null;
+    }
+    branchPrefillAppliedRef.current = false;
+    prefillTitleRef.current = quotePre?.title?.trim() ?? '';
+    const dupStamp = Date.now();
+    setLines(
+      quotePre
+        ? quotePre.lines.map((l, i) => ({
+            id: `l-dup-${dupStamp}-${i}`,
+            itemId: l.itemId != null ? String(l.itemId) : '',
+            variantId: l.variantId ?? null,
+            variantName: l.variantName ?? null,
+            description: l.description,
+            quantity: Number(l.quantity) || 0,
+            rate: Number(l.rate) || 0,
+            taxable: l.taxable,
+            unitCost: l.unitCost == null ? null : Number(l.unitCost),
+            printSpec: l.printSpec
+              ? {
+                  paper: l.printSpec.paper ?? undefined,
+                  substrate: l.printSpec.substrate ?? undefined,
+                  dimensions: l.printSpec.dimensions ?? undefined,
+                  sidesOrColors: l.printSpec.sidesOrColors ?? undefined,
+                  finishing: l.printSpec.finishing ?? undefined,
+                  artworkProofStatus: l.printSpec.artworkProofStatus ?? undefined,
+                  notes: l.printSpec.notes ?? undefined,
+                }
+              : null,
+            depositPercent: l.depositPercent != null ? Number(l.depositPercent) : undefined,
+            preDeliveryInvoiceAllowed: Boolean(l.preDeliveryInvoiceAllowed),
+          }))
+        : []
+    );
     setInvoiceNumber('');
-    setNotes('');
-    setDiscountMode('K');
-    setDiscountValue('');
-    setOtherChargesEnabled(false);
-    setOtherCharges('');
+    setNotes(quotePre?.notes ?? '');
+    setDiscountMode(quotePre?.discountType === 'percent' ? '%' : 'K');
+    setDiscountValue(
+      quotePre?.discountValue != null && Number(quotePre.discountValue) > 0 ? String(quotePre.discountValue) : ''
+    );
+    setOtherChargesEnabled(quotePre != null && Number(quotePre.otherCharges || 0) > 0);
+    setOtherCharges(quotePre != null && Number(quotePre.otherCharges || 0) > 0 ? String(quotePre.otherCharges) : '');
     setLastAdded(null);
     setError(null);
     setOverrideReason('');
@@ -344,6 +441,15 @@ export const NewInvoiceModal: React.FC<{
     const rawTax = Number(companyProfile.salesTaxRate || 0);
     const taxPct = rawTax > 1 ? rawTax : rawTax * 100;
     setTaxPercent(Math.round(taxPct * 10) / 10);
+    if (quotePre?.taxRate != null && Number.isFinite(Number(quotePre.taxRate))) {
+      setTaxPercent(Number(quotePre.taxRate));
+    }
+    // A still-valid expiry from the source quote wins over the Net-30 default;
+    // applied on a timer so the date/terms derivation above settles first.
+    const preValid = quotePre?.validUntil ? String(quotePre.validUntil).slice(0, 10) : '';
+    if (preValid && preValid > new Date().toISOString().slice(0, 10)) {
+      prefillDueTimerRef.current = setTimeout(() => setDueDate(preValid), 0);
+    }
     setMode('manual');
     setAiRequest('');
     setAiAction(null);
@@ -376,7 +482,11 @@ export const NewInvoiceModal: React.FC<{
       .then(([custs, its]) => {
         setCustomers(custs);
         setItems(its);
-        const pre = initialCustomerId ? custs.find(c => Number(c.id) === Number(initialCustomerId)) : null;
+        const prefillCustomer = quotePre?.customerId
+          ? custs.find(c => Number(c.id) === Number(quotePre.customerId))
+          : null;
+        const pre =
+          prefillCustomer ?? (initialCustomerId ? custs.find(c => Number(c.id) === Number(initialCustomerId)) : null);
         const firstCustomer = pre ?? custs[0] ?? null;
         setCustomerId(firstCustomer ? String(firstCustomer.id) : '');
         setInvoiceCurrency(firstCustomer?.currencyCode || baseCurrency || '');
@@ -388,6 +498,19 @@ export const NewInvoiceModal: React.FC<{
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Duplicate prefill: select the source quote's branch once the branch list
+  // for the prefilled customer has loaded (the hook resets selection whenever
+  // the customer changes, so this must apply after that settles).
+  useEffect(() => {
+    if (!open || branchPrefillAppliedRef.current) return;
+    const wanted = isQuoteMode ? quotePrefill?.branchId : null;
+    if (!wanted || customerId !== String(quotePrefill?.customerId)) return;
+    if (customerBranches.some(b => Number(b.id) === Number(wanted))) {
+      branchPrefillAppliedRef.current = true;
+      setSelectedBranchId(String(wanted));
+    }
+  }, [open, isQuoteMode, quotePrefill, customerId, customerBranches, setSelectedBranchId]);
 
   // Keep invoice currency aligned with authoritative company/customer currency.
   useEffect(() => {
@@ -457,6 +580,31 @@ export const NewInvoiceModal: React.FC<{
       cancelled = true;
     };
   }, [customerId, open, isQuoteMode, newInvoiceMode]);
+
+  // Internal-only Transport Reserve percentage estimation (Quotation modal ONLY; never fetched for invoices/receipts).
+  useEffect(() => {
+    if (!open || !isQuoteMode || !canReadTransportReserve) {
+      setReserveConfig({ reservePercentage: 0, loaded: false });
+      return;
+    }
+    let cancelled = false;
+    transportReserveApi
+      .getSettings()
+      .then(res => {
+        if (!cancelled) {
+          setReserveConfig({
+            reservePercentage: Number(res?.settings?.reservePercentage ?? 0),
+            loaded: true,
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setReserveConfig({ reservePercentage: 0, loaded: false });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isQuoteMode, canReadTransportReserve]);
 
   const [aiRequest, setAiRequest] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
@@ -656,6 +804,11 @@ export const NewInvoiceModal: React.FC<{
   const total = Math.max(0, net) + taxAmount;
   const grossProfit = costKnown ? net - cost : null;
   const grossMarginPct = costKnown && grossProfit != null && net > 0 ? (grossProfit / net) * 100 : null;
+  const netBaseForReserve = Math.max(0, isForeign ? (fxRate ? net * fxRate : 0) : Math.max(0, net));
+  const estimatedTransportReserve =
+    isQuoteMode && canReadTransportReserve && reserveConfig.loaded
+      ? calculateEstimatedTransportReserve(netBaseForReserve, reserveConfig.reservePercentage)
+      : 0;
 
   const totalQty = lines.reduce((s, l) => s + (Number(l.quantity) || 0), 0);
   const validLineCount = lines.filter(l => l.description.trim().length > 0).length;
@@ -713,16 +866,17 @@ export const NewInvoiceModal: React.FC<{
           description: l.description.trim() || 'Printing Service / Product',
           quantity: String(l.quantity),
           rate: String(Number(Math.max(0, Number(l.rate) || 0).toFixed(4))),
-          taxable: !isExempt,
+          taxable: l.taxable ?? !isExempt,
           printSpec: l.printSpec || null,
           depositPercent: l.depositPercent ?? 0,
           preDeliveryInvoiceAllowed: Boolean(l.preDeliveryInvoiceAllowed) || Number(l.depositPercent ?? 0) > 0,
         }));
       const validUntilDate = dueDate || date;
+      const quoteTitle = prefillTitleRef.current || notes?.trim() || 'Quotation';
       const q: any = await (quoteApi as any).create({
         customerId: Number(customerId),
         ...(selectedBranch ? { branchId: selectedBranch.id, branchName: selectedBranch.branchName } : {}),
-        title: notes?.trim() || 'Quotation',
+        title: quoteTitle,
         validUntil: validUntilDate,
         taxRate: String(Math.max(0, taxPercent)),
         ...(rawDiscount > 0
@@ -762,7 +916,7 @@ export const NewInvoiceModal: React.FC<{
         sendPayload: {
           documentType: 'Quotation',
           documentNumber: quoteNum,
-          title: notes?.trim() || 'Quotation',
+          title: quoteTitle,
           documentKind: 'quote',
           documentId: quoteId,
           customerId: Number(customerId),
@@ -1826,6 +1980,19 @@ export const NewInvoiceModal: React.FC<{
                   {fmt(total)}
                 </span>
               </div>
+              {isQuoteMode && canReadTransportReserve && reserveConfig.loaded && (
+                <div
+                  data-testid="quote-modal-transport-reserve-estimate"
+                  className="mt-2 rounded-lg border border-indigo-200/80 bg-indigo-50/70 px-2.5 py-2 dark:border-indigo-500/25 dark:bg-indigo-500/10"
+                >
+                  <div className="flex items-center justify-between gap-2 text-2xs font-semibold text-indigo-900 dark:text-indigo-200">
+                    <span>Logistics ({reserveConfig.reservePercentage}%)</span>
+                    <span className="font-mono tabular-nums">
+                      {formatCurrency(estimatedTransportReserve, baseCurrency || currency)}
+                    </span>
+                  </div>
+                </div>
+              )}
               <p className="flex items-start gap-1.5 pt-1 text-2xs text-slate-500 dark:text-slate-400">
                 <FileText className="mt-0.5 h-3 w-3 shrink-0" />
                 {isQuoteMode

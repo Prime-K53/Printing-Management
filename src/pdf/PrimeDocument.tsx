@@ -3,6 +3,7 @@ import { Document, Page, View, Text, Font, Image } from "@react-pdf/renderer";
 import { docStyles, docStylesMono } from "./styles.ts";
 import type { PrimeColorMode } from "./pdfPrintMode.ts";
 import { monoText, monoFill, monoLine, monoInk } from "./pdfPrintMode.ts";
+import { stripTransportReserveFields } from "../shared/transportReserveSanitizer.ts";
 import {
   PrimeDocData,
   SalesExchangeDoc,
@@ -4932,12 +4933,13 @@ const ProfessionalInvoiceTemplate = ({
 
 export const PrimeDocument = ({
   type,
-  data,
+  data: rawData,
   configOverride = null,
   customers = [],
   channel = "erp",
   colorMode = "brand",
 }: DocProps & { customers?: any[] }) => {
+  const data = stripTransportReserveFields(rawData);
   const mode: PrimeColorMode = colorMode ?? "brand";
   // Brand vs black-and-white print style set. Preview/download use brand;
   // the Print action re-renders with colorMode 'mono' (text black, fills

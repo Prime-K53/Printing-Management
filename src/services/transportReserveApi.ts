@@ -231,6 +231,66 @@ export interface CreateTransportExpenseInput {
   notes?: string | null;
 }
 
+export interface CustomerTransportReserveSummary {
+  customerId: number;
+  customerName: string;
+  currency: string;
+  grossContributions: number;
+  reversals: number;
+  netAccumulatedContributions: number;
+  contributingInvoiceCount: number;
+  ledgerEntryCount: number;
+  lastContributionDate: string | null;
+}
+
+export interface TransportReserveReconciliationRow {
+  invoiceId: number;
+  invoiceNumber: string;
+  invoiceDate: string;
+  customerId: number;
+  customerName: string;
+  invoiceStatus: string;
+  subtotalExclTaxBase: number;
+  contributionTxnRef: string | null;
+  ratePercent: number | null;
+  expectedContribution: number;
+  postedContribution: number;
+  reversedAmount: number;
+  netContribution: number;
+  status: 'matched' | 'reversed' | 'not_applicable_zero_rate' | 'discrepancy';
+  discrepancies: string[];
+}
+
+export interface TransportReserveReconciliationResponse {
+  currency: string;
+  settings: TransportReserveSettingsRecord;
+  ledgerIntegrity: {
+    authoritativeBalance: number;
+    latestRunningBalance: number;
+    componentCalculatedBalance: number;
+    variance: number;
+    isBalanced: boolean;
+  };
+  expenseReconciliation: {
+    approvedExpensesTotal: number;
+    ledgerExpensesTotal: number;
+    approvedMissingLedgerCount: number;
+    variance: number;
+    isBalanced: boolean;
+  };
+  salesSummary: {
+    eligibleInvoiceCount: number;
+    eligibleSubtotalExclTaxBase: number;
+    contributedInvoiceCount: number;
+    postedGrossContributions: number;
+    postedReversals: number;
+    netSalesContributions: number;
+    discrepancyCount: number;
+  };
+  rows: TransportReserveReconciliationRow[];
+  pagination: PaginationMeta;
+}
+
 export const transportReserveApi = {
   getDashboard(): Promise<TransportReserveDashboardResponse> {
     return requestJson('/api/transport-reserve/dashboard');
@@ -453,5 +513,21 @@ export const transportReserveApi = {
   async downloadAttachment(attachmentId: number, fileName: string): Promise<void> {
     const blob = await requestBlob(`/api/attachments/${attachmentId}/preview`);
     downloadBlob(blob, fileName || `attachment-${attachmentId}`);
+  },
+
+  getCustomerSummary(customerId: number): Promise<CustomerTransportReserveSummary> {
+    return requestJson(`/api/transport-reserve/customers/${customerId}/summary`);
+  },
+
+  getReconciliation(
+    params: {
+      startDate?: string;
+      endDate?: string;
+      search?: string;
+      limit?: number;
+      offset?: number;
+    } = {}
+  ): Promise<TransportReserveReconciliationResponse> {
+    return requestJson(`/api/transport-reserve/reconciliation${buildQuery(params)}`);
   },
 };

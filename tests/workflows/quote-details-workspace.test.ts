@@ -201,13 +201,19 @@ async function main() {
       const fromDeclined = await admin.req('POST', `/api/quotes/${q2}/status`, { status: 'sent' });
       assert.equal(fromDeclined.status, 409, fromDeclined.text);
 
-      // Duplicate creates an independent draft with the same snapshot.
+      // Duplicate creates an independent draft with the same snapshot across all statuses.
       const dup = await admin.req('POST', `/api/quotes/${q2}/duplicate`, {});
       assert.equal(dup.status, 201, dup.text);
       assert.notEqual(dup.json.quote.quote_number, q2Number, 'duplicate gets its own number');
       assert.equal(dup.json.quote.status, 'draft');
       assert.equal(Number(dup.json.quote.total), 200, 'duplicate preserves totals');
       assert.equal(Number(dup.json.versions[0].lines[0].quantity), 100, 'duplicate preserves lines');
+
+      // Also duplicate a draft quotation directly.
+      const dupDraft = await admin.req('POST', `/api/quotes/${q1}/duplicate`, {});
+      assert.equal(dupDraft.status, 201, dupDraft.text);
+      assert.equal(dupDraft.json.quote.status, 'draft');
+      assert.notEqual(dupDraft.json.quote.quote_number, q1Number);
 
       // Source untouched.
       const src = await admin.req('GET', `/api/quotes/${q2}`);
@@ -416,6 +422,43 @@ async function main() {
         assert.ok(l.occurredAt, 'timestamp recorded');
         assert.equal(l.actorUsername, 'admin', 'actor recorded');
       }
+    });
+
+    await runTest('delete removes a draft quote and its versions; version immutability otherwise intact', async () => {
+      const createDel = await admin.req('POST', '/api/quotes', {
+        customerId, title: 'Delete me', taxRate: 0, validUntil: daysFromNow(30),
+        lines: [{ description: 'Disposable line', quantity: 1, rate: 10 }],
+      });
+      assert.equal(createDel.status, 201, createDel.text);
+      const delId = createDel.json.quote.id;
+
+      // Append-only guard still blocks direct version mutation.
+      const mutateBlocked = async (sql: string) => {
+        let threw = false;
+        try {
+          await db.withCompanyDb(companyId, async tx => { await tx.query(sql, [companyId, delId]); });
+        } catch { threw = true; }
+        assert.ok(threw, `direct version mutation must be blocked: ${sql}`);
+      };
+      await mutateBlocked(`UPDATE quote_versions SET total = 999 WHERE company_id = $1 AND quote_id = $2`);
+      await mutateBlocked(`DELETE FROM quote_versions WHERE company_id = $1 AND quote_id = $2`);
+
+      // The DELETE endpoint succeeds (previously 500 via cascade vs trigger).
+      const del = await admin.req('DELETE', `/api/quotes/${delId}`);
+      assert.equal(del.status, 200, del.text);
+      assert.equal(del.json.deleted, true);
+      assert.equal(Number(del.json.id), delId);
+
+      const after = await admin.req('GET', `/api/quotes/${delId}`);
+      assert.equal(after.status, 404, `deleted quote must be gone (${after.text})`);
+
+      const versionCount = await db.withCompanyDb(companyId, async tx =>
+        Number((await tx.query<{ n: string }>(
+          `SELECT COUNT(*)::text AS n FROM quote_versions WHERE company_id = $1 AND quote_id = $2`,
+          [companyId, delId]
+        )).rows[0].n)
+      );
+      assert.equal(versionCount, 0, 'versions are removed with their quote');
     });
 
   } finally {

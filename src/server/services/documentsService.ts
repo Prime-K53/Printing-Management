@@ -14,6 +14,7 @@ import {
 import { deliverExamPaper, linkExamPapersToInvoice } from './printingRecordsService.ts';
 import { linkQuickPrintJobToInvoice } from './productionService.ts';
 import { extractBranchNameFromNotes } from './customerService.ts';
+import { stripTransportReserveFields } from '../../shared/transportReserveSanitizer.ts';
 
 async function resolveFallbackBranch(
   tx: Transaction,
@@ -884,6 +885,17 @@ export async function listCompanyDocuments(
 }
 
 export async function getDocumentPreviewPayload(
+  tx: Transaction,
+  companyId: number,
+  kind: UnifiedDocumentKind,
+  id: number,
+  options: { includeCosts?: boolean; canReadBills?: boolean; attachmentsDir?: string } = {}
+) {
+  const payload = await buildDocumentPreviewPayload(tx, companyId, kind, id, options);
+  return stripTransportReserveFields(payload);
+}
+
+async function buildDocumentPreviewPayload(
   tx: Transaction,
   companyId: number,
   kind: UnifiedDocumentKind,

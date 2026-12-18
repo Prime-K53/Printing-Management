@@ -1,6 +1,7 @@
 import type { DocumentPreviewModel, DocumentPreviewKind } from '../types/documents';
 import type { DocType } from './stubs/stores/documentStore';
 import type { PrimeDocData } from './schemas';
+import { stripTransportReserveFields } from '../shared/transportReserveSanitizer';
 
 /**
  * Map the app's DocumentPreviewKind to the PrimeERPsystem DocType used by
@@ -56,10 +57,11 @@ export function mapKindToDocType(kind: DocumentPreviewKind): DocType | null {
  * Convert a DocumentPreviewModel (the app's internal preview shape) into the
  * PrimeDocData shape consumed by the real PrimeDocument renderer.
  */
-export function mapPreviewModelToPrimeDoc(doc: DocumentPreviewModel): {
+export function mapPreviewModelToPrimeDoc(rawDoc: DocumentPreviewModel): {
   type: DocType;
   data: PrimeDocData;
 } | null {
+  const doc = stripTransportReserveFields(rawDoc);
   const type = mapKindToDocType(doc.kind);
   if (!type) return null;
 
@@ -124,7 +126,7 @@ export function mapPreviewModelToPrimeDoc(doc: DocumentPreviewModel): {
       // and contact line even when the stored PDF config has neither.
       company: doc.company,
     };
-    return { type: 'POS_RECEIPT', data: posData as unknown as PrimeDocData };
+    return { type: 'POS_RECEIPT', data: stripTransportReserveFields(posData) as unknown as PrimeDocData };
   }
 
   const items = (doc.lines || []).map(l => ({
@@ -333,5 +335,5 @@ export function mapPreviewModelToPrimeDoc(doc: DocumentPreviewModel): {
     if (doc.journalEntryNumber) base.journalEntryNumber = doc.journalEntryNumber;
   }
 
-  return { type, data: base as unknown as PrimeDocData };
+  return { type, data: stripTransportReserveFields(base) as unknown as PrimeDocData };
 }

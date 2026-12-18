@@ -85,8 +85,16 @@ export function createQuoteRouter(db: ServerDatabase): Router {
       const includeCosts = hasPermission(req.auth!.role, 'estimates:read_costs');
       // Internal notes are stripped server-side without estimates:write.
       const includeInternal = hasPermission(req.auth!.role, 'estimates:write');
+      const includeTransportReserve = hasPermission(req.auth!.role, 'transport_reserve:read');
       const quote = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
-        quoteService.getQuote(tx, req.auth!.companyId, id, includeCosts, includeInternal)
+        quoteService.getQuote(
+          tx,
+          req.auth!.companyId,
+          id,
+          includeCosts,
+          includeInternal,
+          includeTransportReserve
+        )
       );
       return res.json({ ...quote, costDetailsIncluded: includeCosts });
     } catch (err) {
@@ -96,9 +104,19 @@ export function createQuoteRouter(db: ServerDatabase): Router {
 
   router.post('/quotes', requirePermission('estimates:write'), async (req: Request, res: Response) => {
     try {
-      const quote = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
-        quoteService.createQuote(tx, req.auth!.companyId, toActor(req), req.body || {})
-      );
+      const includeCosts = hasPermission(req.auth!.role, 'estimates:read_costs');
+      const includeTransportReserve = hasPermission(req.auth!.role, 'transport_reserve:read');
+      const quote = await db.withCompanyDb(req.auth!.companyId, async (tx: Transaction) => {
+        const created = await quoteService.createQuote(tx, req.auth!.companyId, toActor(req), req.body || {});
+        return quoteService.getQuote(
+          tx,
+          req.auth!.companyId,
+          Number(created.quote.id),
+          includeCosts,
+          true,
+          includeTransportReserve
+        );
+      });
       return res.status(201).json(quote);
     } catch (err) {
       return handleError(res, err);
@@ -108,9 +126,19 @@ export function createQuoteRouter(db: ServerDatabase): Router {
   router.post('/quotes/:id/versions', requirePermission('estimates:write'), async (req: Request, res: Response) => {
     try {
       const id = parsePositiveIntParam(req.params.id, 'quote id');
-      const quote = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
-        quoteService.addQuoteVersion(tx, req.auth!.companyId, toActor(req), id, req.body || {})
-      );
+      const includeCosts = hasPermission(req.auth!.role, 'estimates:read_costs');
+      const includeTransportReserve = hasPermission(req.auth!.role, 'transport_reserve:read');
+      const quote = await db.withCompanyDb(req.auth!.companyId, async (tx: Transaction) => {
+        await quoteService.addQuoteVersion(tx, req.auth!.companyId, toActor(req), id, req.body || {});
+        return quoteService.getQuote(
+          tx,
+          req.auth!.companyId,
+          id,
+          includeCosts,
+          true,
+          includeTransportReserve
+        );
+      });
       return res.status(201).json(quote);
     } catch (err) {
       return handleError(res, err);
@@ -120,9 +148,19 @@ export function createQuoteRouter(db: ServerDatabase): Router {
   router.post('/quotes/:id/status', requirePermission('estimates:write'), async (req: Request, res: Response) => {
     try {
       const id = parsePositiveIntParam(req.params.id, 'quote id');
-      const quote = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
-        quoteService.setQuoteStatus(tx, req.auth!.companyId, toActor(req), id, req.body?.status)
-      );
+      const includeCosts = hasPermission(req.auth!.role, 'estimates:read_costs');
+      const includeTransportReserve = hasPermission(req.auth!.role, 'transport_reserve:read');
+      const quote = await db.withCompanyDb(req.auth!.companyId, async (tx: Transaction) => {
+        await quoteService.setQuoteStatus(tx, req.auth!.companyId, toActor(req), id, req.body?.status);
+        return quoteService.getQuote(
+          tx,
+          req.auth!.companyId,
+          id,
+          includeCosts,
+          true,
+          includeTransportReserve
+        );
+      });
       return res.json(quote);
     } catch (err) {
       return handleError(res, err);
@@ -285,9 +323,12 @@ export function createQuoteRouter(db: ServerDatabase): Router {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid quote id' });
-      const quote = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
-        quoteService.resendQuote(tx, req.auth!.companyId, toActor(req), id)
-      );
+      const includeCosts = hasPermission(req.auth!.role, 'estimates:read_costs');
+      const includeTransportReserve = hasPermission(req.auth!.role, 'transport_reserve:read');
+      const quote = await db.withCompanyDb(req.auth!.companyId, async (tx: Transaction) => {
+        await quoteService.resendQuote(tx, req.auth!.companyId, toActor(req), id);
+        return quoteService.getQuote(tx, req.auth!.companyId, id, includeCosts, true, includeTransportReserve);
+      });
       return res.json(quote);
     } catch (err) {
       return handleError(res, err);
@@ -298,9 +339,12 @@ export function createQuoteRouter(db: ServerDatabase): Router {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid quote id' });
-      const quote = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
-        quoteService.renewQuote(tx, req.auth!.companyId, toActor(req), id, req.body?.validUntil)
-      );
+      const includeCosts = hasPermission(req.auth!.role, 'estimates:read_costs');
+      const includeTransportReserve = hasPermission(req.auth!.role, 'transport_reserve:read');
+      const quote = await db.withCompanyDb(req.auth!.companyId, async (tx: Transaction) => {
+        await quoteService.renewQuote(tx, req.auth!.companyId, toActor(req), id, req.body?.validUntil);
+        return quoteService.getQuote(tx, req.auth!.companyId, id, includeCosts, true, includeTransportReserve);
+      });
       return res.json(quote);
     } catch (err) {
       return handleError(res, err);
@@ -311,9 +355,19 @@ export function createQuoteRouter(db: ServerDatabase): Router {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid quote id' });
-      const quote = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
-        quoteService.duplicateQuote(tx, req.auth!.companyId, toActor(req), id)
-      );
+      const includeCosts = hasPermission(req.auth!.role, 'estimates:read_costs');
+      const includeTransportReserve = hasPermission(req.auth!.role, 'transport_reserve:read');
+      const quote = await db.withCompanyDb(req.auth!.companyId, async (tx: Transaction) => {
+        const dup = await quoteService.duplicateQuote(tx, req.auth!.companyId, toActor(req), id);
+        return quoteService.getQuote(
+          tx,
+          req.auth!.companyId,
+          Number(dup.quote.id),
+          includeCosts,
+          true,
+          includeTransportReserve
+        );
+      });
       return res.status(201).json(quote);
     } catch (err) {
       return handleError(res, err);
@@ -324,9 +378,12 @@ export function createQuoteRouter(db: ServerDatabase): Router {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid quote id' });
-      const quote = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
-        quoteService.updateQuoteCommercial(tx, req.auth!.companyId, toActor(req), id, req.body || {})
-      );
+      const includeCosts = hasPermission(req.auth!.role, 'estimates:read_costs');
+      const includeTransportReserve = hasPermission(req.auth!.role, 'transport_reserve:read');
+      const quote = await db.withCompanyDb(req.auth!.companyId, async (tx: Transaction) => {
+        await quoteService.updateQuoteCommercial(tx, req.auth!.companyId, toActor(req), id, req.body || {});
+        return quoteService.getQuote(tx, req.auth!.companyId, id, includeCosts, true, includeTransportReserve);
+      });
       return res.json(quote);
     } catch (err) {
       return handleError(res, err);

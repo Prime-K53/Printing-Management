@@ -52,7 +52,7 @@ import {
 } from '../common/ui';
 import { RowActionMenu, RowActionItem } from '../common/RowActionMenu';
 import { TableSelectionBar } from '../common/TableSelectionBar';
-import { NewInvoiceModal } from '../modals/NewInvoiceModal';
+import { NewInvoiceModal, type QuotePrefill } from '../modals/NewInvoiceModal';
 import { SendDocumentModal } from '../modals/SendDocumentModal';
 import { QuoteDetailsWorkspace } from './QuoteDetailsWorkspace';
 import { openQuotationPreview, downloadQuotationPdf } from './quotationDocument';
@@ -77,6 +77,39 @@ const quoteCompactStatusTone = (status: string): CompactStatusTone => {
     default:
       return 'open';
   }
+};
+
+/** Snapshot a quotation's current version as creation-modal prefill (Duplicate). */
+const buildQuotePrefill = (detail: ApiQuoteDetail): QuotePrefill => {
+  const q = detail.quote;
+  const version =
+    detail.versions?.find(v => v.version_no === q.current_version) ??
+    detail.versions?.[detail.versions.length - 1] ??
+    detail.versions?.[0];
+  return {
+    customerId: q.customer_id,
+    branchId: q.branch_id ?? null,
+    title: q.title,
+    notes: version?.notes ?? q.notes ?? null,
+    validUntil: q.valid_until,
+    taxRate: version?.tax_rate ?? q.tax_rate ?? null,
+    discountType: version?.discount_type ?? q.discount_type ?? null,
+    discountValue: version?.discount_value ?? q.discount_value ?? null,
+    otherCharges: version?.other_charges ?? q.other_charges ?? null,
+    lines: (version?.lines ?? []).map(l => ({
+      itemId: l.itemId ?? null,
+      variantId: l.variantId ?? null,
+      variantName: l.variantName ?? null,
+      description: l.description,
+      quantity: l.quantity,
+      rate: l.rate,
+      unitCost: l.unitCost ?? null,
+      taxable: l.taxable,
+      printSpec: l.printSpec ?? null,
+      depositPercent: l.depositPercent,
+      preDeliveryInvoiceAllowed: l.preDeliveryInvoiceAllowed,
+    })),
+  };
 };
 
 const quoteCompactAmountTone = (status: string): CompactAmountTone => {
@@ -105,6 +138,9 @@ export const QuotesView: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  // Duplicate flow: the source quotation's snapshot the creation modal opens
+  // with. Null for a blank New Quotation.
+  const [quotePrefill, setQuotePrefill] = useState<QuotePrefill | null>(null);
 
   const [detail, setDetail] = useState<ApiQuoteDetail | null>(null);
   // Quotation targeted by the list-level Send/Resend dispatch modal. Drafts
@@ -242,7 +278,6 @@ export const QuotesView: React.FC = () => {
       await load();
     } catch (e: any) {
       setError(e?.message || 'Failed to delete quotation');
-      throw e;
     }
   };
 
@@ -406,13 +441,24 @@ export const QuotesView: React.FC = () => {
     }
   };
 
+  // Duplicate opens the creation modal pre-filled from the source quotation;
+  // nothing is saved until the user confirms there (they may add lines or
+  // change the customer first).
+  const handleDuplicateRequest = (source: ApiQuoteDetail) => {
+    setQuotePrefill(buildQuotePrefill(source));
+    setShowForm(true);
+  };
+
   const rowDuplicate = async (id: number) => {
+    setRowBusyId(id);
+    setError(null);
     try {
-      const created = await quoteApi.duplicate(id);
-      triggerShortcutNotice(`Duplicated as ${created.quote.quote_number}`);
-      await load();
+      const source = await quoteApi.get(id);
+      handleDuplicateRequest(source);
     } catch (e: any) {
-      setError(e?.message || 'Failed to duplicate quotation');
+      setError(e?.message || 'Failed to load quotation for duplication');
+    } finally {
+      setRowBusyId(null);
     }
   };
 
@@ -444,7 +490,7 @@ export const QuotesView: React.FC = () => {
         items.push({ id: 'convert-complete', label: 'Convert & Complete Sale', icon: <CheckCircle2 className="w-3.5 h-3.5" />, onClick: () => void rowConvertAndComplete(q.id) });
       }
     }
-    if (canWrite && ['accepted', 'declined', 'expired'].includes(q.status)) {
+    if (canWrite) {
       items.push({ id: 'duplicate', label: 'Duplicate', icon: <Copy className="w-3.5 h-3.5" />, onClick: () => void rowDuplicate(q.id) });
     }
     if (q.status === 'converted' && q.invoice_id != null) {
@@ -526,7 +572,7 @@ export const QuotesView: React.FC = () => {
     <PageShell>
       <PageHeader title="Quotations" subtitle="Versioned commercial quotations (quotation → job)." icon={<FileText className="h-5 w-5" />} actions={
         !detail && (
-          <button onClick={() => setShowForm(true)} className="btn btn-primary">
+          <button onClick={() => { setQuotePrefill(null); setShowForm(true); }} className="btn btn-primary">
             <Plus className="w-4 h-4" /> New Quotation
           </button>
         )
@@ -540,6 +586,7 @@ export const QuotesView: React.FC = () => {
           onUpdated={handleDetailUpdated}
           reloadList={load}
           onDelete={handleDelete}
+          onDuplicate={handleDuplicateRequest}
           catalogItems={catalogItems}
         />
       ) : (
@@ -594,17 +641,6 @@ export const QuotesView: React.FC = () => {
         </InlineAlert>
       )}
 
-      <NewInvoiceModal
-        mode="quote"
-        open={showForm}
-        onClose={() => {
-          setShowForm(false);
-          // Reload so a quotation just created via the shared New Invoice modal
-          // appears in the quotation list.
-          void load();
-        }}
-      />
-
       <SendDocumentModal
         open={Boolean(sendTarget)}
         onClose={() => setSendTarget(null)}
@@ -645,7 +681,7 @@ export const QuotesView: React.FC = () => {
             title="No quotes yet"
             description="Create a commercial quotation, send it to the customer, then convert it to a sales order or invoice."
             icon={<FileText className="h-5 w-5" />}
-            action={<Button type="button" variant="primary" onClick={() => setShowForm(true)} icon={<Plus className="h-3.5 w-3.5" />}>Create first quotation</Button>}
+            action={<Button type="button" variant="primary" onClick={() => { setQuotePrefill(null); setShowForm(true); }} icon={<Plus className="h-3.5 w-3.5" />}>Create first quotation</Button>}
           />
       ) : visibleQuotes.length === 0 ? (
           <EmptyState
@@ -795,6 +831,21 @@ export const QuotesView: React.FC = () => {
       </div>
         </>
       )}
+
+      {/* Mounted at view level so Duplicate can open it from both the list
+          row menu and the details workspace. */}
+      <NewInvoiceModal
+        mode="quote"
+        open={showForm}
+        quotePrefill={quotePrefill}
+        onClose={() => {
+          setShowForm(false);
+          setQuotePrefill(null);
+          // Reload so a quotation just created via the shared New Invoice modal
+          // appears in the quotation list.
+          void load();
+        }}
+      />
     </PageShell>
   );
 };

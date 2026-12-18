@@ -1,20 +1,45 @@
-import React, { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { History, Percent, Plus, Tag, Trash2 } from 'lucide-react';
+import { useAuth } from '../../../context/AuthContext';
 import { useAccounting } from '../../../context/AccountingContext';
+import { appDialog } from '../../../design-system';
 import {
   PricingRuleRow,
   ProfitMarkupRuleRow,
   settingsApi,
-  TransportCostRateRow,
 } from '../../../services/settingsApi';
-import { Button, StatusBadge } from '../../common/ui';
+import {
+  transportReserveApi,
+  type TransportExpenseCategoryRecord,
+  type TransportReserveRateHistoryRecord,
+  type TransportReserveSettingsRecord,
+} from '../../../services/transportReserveApi';
+import {
+  Button,
+  DataTableShell,
+  EmptyState,
+  ErrorState,
+  FormField,
+  InlineAlert,
+  Input,
+  LoadingState,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalShell,
+  StatusBadge,
+  Textarea,
+} from '../../common/ui';
 import {
   FieldRow,
   SectionCard,
   SectionSaveBar,
   SettingsPanelProps,
   ToggleRow,
+  useReportSettingsDirty,
 } from './SettingsSectionShell';
+
+const todayIso = () => new Date().toISOString().slice(0, 10);
 
 export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
   destinationId,
@@ -24,13 +49,16 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
   onSaveSection,
   onRefresh,
 }) => {
+  const { hasPermission } = useAuth();
   const { triggerShortcutNotice, companyProfile, customers, inventoryItems } = useAccounting();
   const s = payload.settings;
   const currency = companyProfile.currency || 'K';
 
+  const canReadReserve = hasPermission('transport_reserve:read');
+  const canManageReserve = hasPermission('transport_reserve:manage');
+
   const [markupForm, setMarkupForm] = useState(s.profitMarkups);
   const [priceForm, setPriceForm] = useState(s.pricingRules);
-  const [transForm, setTransForm] = useState(s.transport);
 
   // Markup rule add
   const [mName, setMName] = useState('');
@@ -53,21 +81,61 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
   const [pFloor, setPFloor] = useState('');
   const [pBusy, setPBusy] = useState(false);
 
-  // Transport rate add
-  const [tName, setTName] = useState('');
-  const [tMethod, setTMethod] = useState<TransportCostRateRow['allocationMethod']>('flat_per_job');
-  const [tZone, setTZone] = useState('');
-  const [tAmount, setTAmount] = useState('0');
-  const [tMin, setTMin] = useState('0');
-  const [tFree, setTFree] = useState('');
-  const [tEffective, setTEffective] = useState(() => new Date().toISOString().slice(0, 10));
-  const [tBusy, setTBusy] = useState(false);
+  // Transport Reserve Settings & Categories (Destination 18)
+  const [reserveLoading, setReserveLoading] = useState(false);
+  const [reserveError, setReserveError] = useState<string | null>(null);
+  const [reserveSettingsData, setReserveSettingsData] = useState<{
+    settings: TransportReserveSettingsRecord;
+    history: TransportReserveRateHistoryRecord[];
+  } | null>(null);
+  const [categories, setCategories] = useState<TransportExpenseCategoryRecord[]>([]);
+  const [rateInput, setRateInput] = useState('');
+  const [effectiveDateInput, setEffectiveDateInput] = useState(todayIso);
+  const [rateNotesInput, setRateNotesInput] = useState('');
+  const [savingRate, setSavingRate] = useState(false);
+
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<TransportExpenseCategoryRecord | null>(null);
+  const [catNameInput, setCatNameInput] = useState('');
+  const [catDescInput, setCatDescInput] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+
+  const loadReserveSettings = useCallback(async () => {
+    if (!canReadReserve) return;
+    setReserveLoading(true);
+    setReserveError(null);
+    try {
+      const [settingsRes, catsRes] = await Promise.all([
+        transportReserveApi.getSettings(),
+        transportReserveApi.listCategories(true),
+      ]);
+      setReserveSettingsData(settingsRes);
+      setRateInput(String(settingsRes.settings.reservePercentage));
+      setCategories(catsRes.categories);
+    } catch (err: any) {
+      setReserveError(err?.message || 'Failed to load transport reserve settings');
+    } finally {
+      setReserveLoading(false);
+    }
+  }, [canReadReserve]);
 
   useEffect(() => {
     setMarkupForm(s.profitMarkups);
     setPriceForm(s.pricingRules);
-    setTransForm(s.transport);
-  }, [s.profitMarkups, s.pricingRules, s.transport]);
+  }, [s.profitMarkups, s.pricingRules]);
+
+  useEffect(() => {
+    if (destinationId === 'transport_cost_allocation' && canReadReserve) {
+      void loadReserveSettings();
+    }
+  }, [destinationId, canReadReserve, loadReserveSettings]);
+
+  const reserveDirty =
+    destinationId === 'transport_cost_allocation' &&
+    reserveSettingsData != null &&
+    (rateInput !== String(reserveSettingsData.settings.reservePercentage) ||
+      Boolean(rateNotesInput.trim()));
+  useReportSettingsDirty(reserveDirty);
 
   if (destinationId === 'profit_markups') {
     const dirty = JSON.stringify(markupForm) !== JSON.stringify(s.profitMarkups);
@@ -508,220 +576,348 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
     );
   }
 
-  // Destination 18: transport_cost_allocation
-  const transDirty = JSON.stringify(transForm) !== JSON.stringify(s.transport);
-  const addTransportRate = async (e: React.FormEvent) => {
+  // Destination 18: transport_cost_allocation (Transport Reserve Settings)
+  const handleSaveReserveRate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!tName.trim()) return;
-    setTBusy(true);
+    const num = Number(rateInput);
+    if (!Number.isFinite(num) || num < 0 || num > 100) {
+      triggerShortcutNotice('Reserve percentage must be between 0 and 100.', 'warning');
+      return;
+    }
+
+    const ok = await appDialog.confirm({
+      title: `Set Transport Reserve Rate to ${num}%?`,
+      message:
+        'Changing the reserve percentage applies ONLY to new sales invoices created after this change. Previously created invoices and contributions will not be recalculated.',
+      confirmLabel: 'Save New Percentage',
+      tone: 'brand',
+    });
+    if (!ok) return;
+
+    setSavingRate(true);
     try {
-      await settingsApi.createTransportRate({
-        name: tName.trim(),
-        allocationMethod: tMethod,
-        zoneName: tZone.trim() || null,
-        rateAmount: Math.max(0, Number(tAmount) || 0),
-        minCharge: Math.max(0, Number(tMin) || 0),
-        freeThreshold: tFree ? Math.max(0, Number(tFree)) : null,
-        effectiveFrom: tEffective,
-        effectiveTo: null,
-        isActive: true,
+      const updated = await transportReserveApi.updateSettings({
+        reservePercentage: rateInput,
+        effectiveDate: effectiveDateInput,
+        notes: rateNotesInput.trim() || undefined,
       });
-      setTName('');
-      setTZone('');
-      triggerShortcutNotice('Transport rate saved');
-      await onRefresh();
+      setReserveSettingsData(updated);
+      setRateInput(String(updated.settings.reservePercentage));
+      setRateNotesInput('');
+      triggerShortcutNotice(`Reserve percentage updated to ${updated.settings.reservePercentage}%`, 'success');
     } catch (err: any) {
-      triggerShortcutNotice(err?.message || 'Failed to add transport rate', 'error');
+      triggerShortcutNotice(err?.message || 'Failed to update reserve percentage', 'error');
     } finally {
-      setTBusy(false);
+      setSavingRate(false);
     }
   };
 
+  const handleSaveCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCategory(true);
+    try {
+      if (editingCategory) {
+        await transportReserveApi.updateCategory(editingCategory.id, {
+          name: catNameInput.trim(),
+          description: catDescInput.trim() || null,
+        });
+        triggerShortcutNotice('Transport expense category updated.', 'success');
+      } else {
+        await transportReserveApi.createCategory({
+          name: catNameInput.trim(),
+          description: catDescInput.trim() || undefined,
+        });
+        triggerShortcutNotice('Transport expense category added.', 'success');
+      }
+      setCategoryModalOpen(false);
+      await loadReserveSettings();
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to save category', 'error');
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleToggleCategoryActive = async (cat: TransportExpenseCategoryRecord) => {
+    try {
+      await transportReserveApi.updateCategory(cat.id, { isActive: !cat.isActive });
+      triggerShortcutNotice(
+        cat.isActive
+          ? `Category "${cat.name}" deactivated (historical records preserved).`
+          : `Category "${cat.name}" reactivated.`,
+        'success'
+      );
+      await loadReserveSettings();
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to update category status', 'error');
+    }
+  };
+
+  if (!canReadReserve) {
+    return (
+      <InlineAlert tone="warning">
+        You do not have permission to view Transport Reserve settings.
+      </InlineAlert>
+    );
+  }
+
+  if (reserveLoading && !reserveSettingsData) {
+    return <LoadingState label="Loading Transport Reserve settings..." rows={4} />;
+  }
+
+  if (reserveError && !reserveSettingsData) {
+    return (
+      <ErrorState
+        title="Could not load Transport Reserve settings"
+        message={reserveError}
+        onRetry={() => void loadReserveSettings()}
+      />
+    );
+  }
+
   return (
     <div className="space-y-5">
-      <SectionCard
-        title="Transport & Cost Allocation Policy"
-        subtitle="Controls job-level transport costing, allocation methods, and default delivery fees."
-      >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <FieldRow label="Default Allocation Method">
-            <select
-              className="app-input w-full"
-              value={transForm.defaultAllocationMethod}
-              disabled={!canEdit}
-              onChange={e =>
-                setTransForm({ ...transForm, defaultAllocationMethod: e.target.value as any })
-              }
+      {reserveSettingsData && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="lg:col-span-5">
+            <SectionCard
+              title="Sales Reserve Percentage"
+              subtitle="Configured uniform percentage reserved internally from every sales invoice subtotal excluding tax."
+              actions={<Percent className="h-4 w-4 text-slate-400" />}
             >
-              <option value="flat_per_job">Flat Charge Per Job / Dispatch</option>
-              <option value="per_km">Per Kilometre Distance</option>
-              <option value="per_kg">Per Kilogram Weight</option>
-              <option value="percent_of_subtotal">Percent of Order Subtotal</option>
-              <option value="zone">Delivery Zone Matrix</option>
-            </select>
-          </FieldRow>
-          <FieldRow label={`Default Delivery Fee (${currency})`}>
-            <input
-              type="number"
-              min={0}
-              step="0.01"
-              className="app-input w-full font-mono tabular-nums"
-              value={transForm.defaultDeliveryFee}
-              disabled={!canEdit}
-              onChange={e =>
-                setTransForm({
-                  ...transForm,
-                  defaultDeliveryFee: Math.max(0, Number(e.target.value) || 0),
-                })
-              }
-            />
-          </FieldRow>
-        </div>
-        <div className="grid gap-2.5 sm:grid-cols-2">
-          <ToggleRow
-            label="Enable Internal Transport Cost Allocation"
-            checked={transForm.enableTransportAllocation}
-            disabled={!canEdit}
-            onChange={v => setTransForm({ ...transForm, enableTransportAllocation: v })}
-          />
-          <ToggleRow
-            label="Allocate Transport Cost Into Printing Job Margin"
-            checked={transForm.allocateTransportToJobCost}
-            disabled={!canEdit}
-            onChange={v => setTransForm({ ...transForm, allocateTransportToJobCost: v })}
-          />
-        </div>
-      </SectionCard>
+              {!canManageReserve && (
+                <div className="mb-4">
+                  <InlineAlert tone="info">
+                    Only Administrators may change the transport reserve percentage. You have read-only access.
+                  </InlineAlert>
+                </div>
+              )}
+              <form onSubmit={e => void handleSaveReserveRate(e)} className="space-y-4">
+                <FormField
+                  label="Reserve Percentage (%)"
+                  hint="Enter a value from 0 to 100. Applies only to future sales invoices created after saving."
+                  required
+                >
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="100"
+                    disabled={!canManageReserve}
+                    value={rateInput}
+                    onChange={e => setRateInput(e.target.value)}
+                  />
+                </FormField>
 
-      <SectionSaveBar
-        canEdit={canEdit}
-        dirty={transDirty}
-        saving={savingSection === 'transport'}
-        onReset={() => setTransForm(s.transport)}
-        onSave={() => void onSaveSection('transport', transForm)}
-      />
+                <FormField label="Effective Date" required>
+                  <Input
+                    type="date"
+                    disabled={!canManageReserve}
+                    value={effectiveDateInput}
+                    onChange={e => setEffectiveDateInput(e.target.value)}
+                  />
+                </FormField>
 
-      <SectionCard
-        title="Scheduled & Zone Transport Cost Rates"
-        subtitle="Effective-dated transport rates applied to delivery dispatches and job costing."
-      >
-        {canEdit && (
-          <form onSubmit={addTransportRate} className="grid gap-3 sm:grid-cols-6 items-end">
-            <FieldRow label="Rate Name" className="sm:col-span-2">
-              <input
-                type="text"
-                placeholder="Metro Lilongwe Van Dispatch"
-                className="app-input w-full"
-                value={tName}
-                onChange={e => setTName(e.target.value)}
-              />
-            </FieldRow>
-            <FieldRow label="Method">
-              <select
-                className="app-input w-full"
-                value={tMethod}
-                onChange={e => setTMethod(e.target.value as any)}
-              >
-                <option value="flat_per_job">Flat / Job</option>
-                <option value="per_km">Per Km</option>
-                <option value="per_kg">Per Kg</option>
-                <option value="percent_of_subtotal">% Subtotal</option>
-                <option value="zone">Zone</option>
-              </select>
-            </FieldRow>
-            <FieldRow label="Zone">
-              <input
-                type="text"
-                placeholder="Zone A"
-                className="app-input w-full"
-                value={tZone}
-                onChange={e => setTZone(e.target.value)}
-              />
-            </FieldRow>
-            <FieldRow label="Rate / Effective">
-              <div className="flex gap-1.5">
-                <input
-                  type="number"
-                  step="0.01"
-                  className="app-input w-20 font-mono tabular-nums"
-                  value={tAmount}
-                  onChange={e => setTAmount(e.target.value)}
-                />
-                <input
-                  type="date"
-                  className="app-input flex-1 font-mono text-2xs"
-                  value={tEffective}
-                  onChange={e => setTEffective(e.target.value)}
-                />
-              </div>
-            </FieldRow>
-            <Button type="submit" variant="primary" size="sm" loading={tBusy} icon={<Plus className="h-3.5 w-3.5" />}>
-              Schedule Rate
-            </Button>
-          </form>
-        )}
+                <FormField label="Change Reason / Audit Note">
+                  <Textarea
+                    rows={2}
+                    disabled={!canManageReserve}
+                    placeholder="Reason for adjusting reserve percentage..."
+                    value={rateNotesInput}
+                    onChange={e => setRateNotesInput(e.target.value)}
+                  />
+                </FormField>
 
-        <div className="surface overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="data-table data-table-compact">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Method</th>
-                  <th>Zone</th>
-                  <th>Rate</th>
-                  <th>Effective From</th>
-                  <th>Status</th>
-                  {canEdit && <th className="text-right">Action</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {payload.tables.transportCostRates.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-4 text-center text-slate-400">
-                      No scheduled transport rates configured yet.
-                    </td>
-                  </tr>
-                ) : (
-                  payload.tables.transportCostRates.map(r => (
-                    <tr key={r.id}>
-                      <td className="font-medium">{r.name}</td>
-                      <td className="text-2xs uppercase text-slate-500">{r.allocationMethod.replace('_', ' ')}</td>
-                      <td>{r.zoneName || 'All Zones'}</td>
-                      <td className="font-mono tabular-nums">
-                        {r.allocationMethod === 'percent_of_subtotal'
-                          ? `${r.rateAmount}%`
-                          : `${currency}${r.rateAmount.toFixed(2)}`}
-                      </td>
-                      <td className="font-mono tabular-nums">{r.effectiveFrom}</td>
-                      <td>
-                        <StatusBadge tone={r.isActive ? 'success' : 'neutral'}>
-                          {r.isActive ? 'Active' : 'Inactive'}
-                        </StatusBadge>
-                      </td>
-                      {canEdit && (
-                        <td className="text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={async () => {
-                              await settingsApi.deleteTransportRate(r.id);
-                              await onRefresh();
-                            }}
-                            icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
-                          >
-                            Remove
-                          </Button>
-                        </td>
-                      )}
-                    </tr>
-                  ))
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-2xs text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-400">
+                  <div>
+                    <strong>Active Rate:</strong> {reserveSettingsData.settings.reservePercentage}% (effective{' '}
+                    {reserveSettingsData.settings.effectiveDate})
+                  </div>
+                  <div>
+                    <strong>Formula:</strong> Invoice Subtotal (Excl. Tax) × {reserveSettingsData.settings.reservePercentage}%
+                  </div>
+                </div>
+
+                {canManageReserve && (
+                  <Button type="submit" variant="primary" loading={savingRate}>
+                    Save Reserve Percentage
+                  </Button>
                 )}
-              </tbody>
-            </table>
+              </form>
+            </SectionCard>
+          </div>
+
+          <div className="lg:col-span-7">
+            <SectionCard
+              title="Reserve Rate Change History"
+              subtitle="Immutable audit log of all administrator percentage updates."
+              actions={<History className="h-4 w-4 text-slate-400" />}
+            >
+              {reserveSettingsData.history.length === 0 ? (
+                <EmptyState
+                  title="No percentage changes recorded"
+                  description="Updates to the reserve percentage will appear here with user, date, and effective date."
+                />
+              ) : (
+                <DataTableShell>
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:border-white/10">
+                        <th className="py-2 pr-3">Recorded At</th>
+                        <th className="py-2 pr-3">Effective Date</th>
+                        <th className="py-2 pr-3 text-right">Previous %</th>
+                        <th className="py-2 pr-3 text-right">New %</th>
+                        <th className="py-2 pr-3">Changed By</th>
+                        <th className="py-2">Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05]">
+                      {reserveSettingsData.history.map(h => (
+                        <tr key={h.id}>
+                          <td className="py-2 pr-3 whitespace-nowrap text-slate-500">
+                            {h.createdAt.slice(0, 16).replace('T', ' ')}
+                          </td>
+                          <td className="py-2 pr-3 font-mono">{h.effectiveDate}</td>
+                          <td className="py-2 pr-3 text-right font-mono">
+                            {h.previousPercentage != null ? `${h.previousPercentage}%` : '—'}
+                          </td>
+                          <td className="py-2 pr-3 text-right font-mono font-bold text-brand-600 dark:text-brand-400">
+                            {h.newPercentage}%
+                          </td>
+                          <td className="py-2 pr-3">{h.changedByUsername || 'system'}</td>
+                          <td className="py-2 text-slate-600 dark:text-slate-400">{h.notes || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </DataTableShell>
+              )}
+            </SectionCard>
           </div>
         </div>
+      )}
+
+      <SectionCard
+        title="Transport Expense Categories"
+        subtitle="Manage categories available when recording transport expenses. Deactivating preserves historical expense records."
+        actions={
+          canManageReserve ? (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<Plus className="h-3.5 w-3.5" />}
+              onClick={() => {
+                setEditingCategory(null);
+                setCatNameInput('');
+                setCatDescInput('');
+                setCategoryModalOpen(true);
+              }}
+            >
+              Add Category
+            </Button>
+          ) : undefined
+        }
+      >
+        <DataTableShell>
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:border-white/10">
+                <th className="py-2 pr-3">Category Name</th>
+                <th className="py-2 pr-3">Description</th>
+                <th className="py-2 pr-3">Status</th>
+                <th className="py-2 pr-3 text-right">Expenses Used</th>
+                {canManageReserve && <th className="py-2 text-right">Actions</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05]">
+              {categories.length === 0 ? (
+                <tr>
+                  <td colSpan={canManageReserve ? 5 : 4} className="py-4 text-center text-slate-400">
+                    No transport expense categories configured yet.
+                  </td>
+                </tr>
+              ) : (
+                categories.map(cat => (
+                  <tr key={cat.id}>
+                    <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-white">
+                      {cat.name}{' '}
+                      {cat.isDefault && (
+                        <span className="ml-1 text-2xs text-slate-400">(Default)</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-400">{cat.description || '—'}</td>
+                    <td className="py-2.5 pr-3">
+                      <StatusBadge tone={cat.isActive ? 'success' : 'neutral'}>
+                        {cat.isActive ? 'Active' : 'Inactive'}
+                      </StatusBadge>
+                    </td>
+                    <td className="py-2.5 pr-3 text-right font-mono">{cat.usageCount}</td>
+                    {canManageReserve && (
+                      <td className="py-2.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              setEditingCategory(cat);
+                              setCatNameInput(cat.name);
+                              setCatDescInput(cat.description || '');
+                              setCategoryModalOpen(true);
+                            }}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            variant={cat.isActive ? 'ghost' : 'emerald'}
+                            size="sm"
+                            onClick={() => void handleToggleCategoryActive(cat)}
+                          >
+                            {cat.isActive ? 'Deactivate' : 'Reactivate'}
+                          </Button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </DataTableShell>
       </SectionCard>
+
+      <ModalShell open={categoryModalOpen} onClose={() => setCategoryModalOpen(false)} size="md" centered>
+        <ModalHeader
+          title={editingCategory ? 'Edit Transport Category' : 'New Transport Category'}
+          icon={<Tag className="h-4 w-4" />}
+          onClose={() => setCategoryModalOpen(false)}
+        />
+        <form id="settings-tr-cat-form" onSubmit={e => void handleSaveCategory(e)}>
+          <ModalBody>
+            <FormField label="Category Name" required>
+              <Input
+                required
+                placeholder="e.g. Weighbridge fees"
+                value={catNameInput}
+                onChange={e => setCatNameInput(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Description">
+              <Textarea
+                rows={2}
+                placeholder="Optional description of expenses covered by this category..."
+                value={catDescInput}
+                onChange={e => setCatDescInput(e.target.value)}
+              />
+            </FormField>
+          </ModalBody>
+          <ModalFooter
+            onCancel={() => setCategoryModalOpen(false)}
+            form="settings-tr-cat-form"
+            submitLabel={editingCategory ? 'Save Category' : 'Create Category'}
+            busy={savingCategory}
+          />
+        </form>
+      </ModalShell>
     </div>
   );
 };

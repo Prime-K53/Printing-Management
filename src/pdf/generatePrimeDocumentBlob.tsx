@@ -10,6 +10,7 @@ import { platform } from './stubs/services/platform';
 import { isPdfDebugLoggingEnabled } from './stubs/utils/debugFlags';
 import { validateDocumentData } from './documentValidation';
 import { ensureBackendDocumentSecurity } from './documentSecurity';
+import { stripTransportReserveFields } from '../shared/transportReserveSanitizer';
 
 export const DEFAULT_PDF_TIMEOUT_MS = 45000;
 const MIN_VALID_SIZE = 10240;
@@ -82,20 +83,21 @@ export const prepareDocumentForPdf = async (
   options?: { validate?: boolean; allowOfflinePreview?: boolean; snapshot?: boolean },
 ): Promise<PrimeDocData> => {
   const effectiveConfig = config ?? getStoredCompanyConfig();
+  const sanitizedInput = stripTransportReserveFields(data);
   if (options?.validate) {
-    const check = validateDocumentData(type, data as Record<string, any>);
+    const check = validateDocumentData(type, sanitizedInput as Record<string, any>);
     if (!check.valid) {
       throw new Error(check.error || `Document validation failed for ${type}`);
     }
   }
 
-  const raw = withPrimeItems((data || {}) as Record<string, any>);
+  const raw = withPrimeItems((sanitizedInput || {}) as Record<string, any>);
   if (
     typeof raw.securityQrCodeDataUrl === 'string' &&
     raw.securityQrCodeDataUrl.startsWith('data:image/png;base64,') &&
     (raw.verificationToken || options?.allowOfflinePreview)
   ) {
-    return raw as PrimeDocData;
+    return stripTransportReserveFields(raw) as PrimeDocData;
   }
 
   const payload = raw?.type ? raw : { ...raw, type };
@@ -112,7 +114,7 @@ export const prepareDocumentForPdf = async (
     throw new Error(`Mandatory verification QR code could not be prepared for ${type}.`);
   }
 
-  return secured as PrimeDocData;
+  return stripTransportReserveFields(secured) as PrimeDocData;
 };
 
 export const generatePrimeDocumentBlob = async (

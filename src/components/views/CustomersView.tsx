@@ -15,6 +15,10 @@ import { canAccessView } from '../../config/viewPermissions';
 import { RecordNumberLink } from '../common/RecordNumberLink';
 import { ApiCustomer, ApiInvoice, commercialApi } from '../../services/commercialApi';
 import { AttachmentItem, documentsApi } from '../../services/documentsApi';
+import {
+  transportReserveApi,
+  type CustomerTransportReserveSummary,
+} from '../../services/transportReserveApi';
 import { CustomerBranch, customerBranchApi } from '../../services/v2Api';
 import { DocumentPreviewKind, mapApiPreviewToModel } from '../../types/documents';
 import { formatCurrency } from '../../utils/currency';
@@ -135,6 +139,7 @@ export const CustomersView: React.FC = () => {
   const canSendStatements = hasPermission('statements:send');
   const canRevalueFx = hasPermission('fx:revalue');
   const canUpload = hasPermission('attachments:write');
+  const canReadTransportReserve = hasPermission('transport_reserve:read');
 
   const [customers, setCustomers] = useState<ApiCustomer[]>([]);
   const [invoices, setInvoices] = useState<ApiInvoice[]>([]);
@@ -185,6 +190,7 @@ export const CustomersView: React.FC = () => {
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [creditProfile, setCreditProfile] = useState<any | null>(null);
+  const [customerTransportReserve, setCustomerTransportReserve] = useState<CustomerTransportReserveSummary | null>(null);
   const [customerBranches, setCustomerBranches] = useState<CustomerBranch[]>([]);
   const [customerAttachments, setCustomerAttachments] = useState<AttachmentItem[]>([]);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -288,29 +294,34 @@ export const CustomersView: React.FC = () => {
 
   const loadCustomerDetail = useCallback(async (customerId: number) => {
     try {
-      const [profile, unapplied, history, branchesRes, attachments] = await Promise.all([
+      const [profile, unapplied, history, branchesRes, attachments, reserveSummary] = await Promise.all([
         commercialApi.getCustomerCreditProfile(customerId).catch(() => null),
         commercialApi.listUnappliedPayments(customerId).catch(() => []),
         commercialApi.listCustomerStatements(customerId).catch(() => []),
         customerBranchApi.list(customerId, false).catch(() => ({ branches: [] as CustomerBranch[] })),
         documentsApi.listAttachments('customer', customerId).catch(() => [] as AttachmentItem[]),
+        canReadTransportReserve
+          ? transportReserveApi.getCustomerSummary(customerId).catch(() => null)
+          : Promise.resolve(null),
       ]);
       setCreditProfile(profile);
       setUnappliedPayments(unapplied);
       setStatements(history);
       setCustomerBranches(branchesRes.branches || []);
       setCustomerAttachments(attachments);
+      setCustomerTransportReserve(reserveSummary);
       setAllocation({ paymentId: '', invoiceId: '', amount: '' });
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to load customer credit details');
     }
-  }, []);
+  }, [canReadTransportReserve]);
 
   useEffect(() => {
     if (selectedCustomerId && viewMode === 'detail') {
       loadCustomerDetail(selectedCustomerId);
     } else if (!selectedCustomerId) {
       setCreditProfile(null);
+      setCustomerTransportReserve(null);
       setUnappliedPayments([]);
       setStatements([]);
       setCustomerBranches([]);
@@ -2155,6 +2166,38 @@ export const CustomersView: React.FC = () => {
                   <div className="mt-0.5 font-mono font-bold text-slate-900 dark:text-white">
                     {custCurrency} · {selectedCustomer.terms}
                   </div>
+                </div>
+              </div>
+            )}
+
+            {canReadTransportReserve && customerTransportReserve && (
+              <div
+                data-testid="customer-transport-reserve-summary"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200/80 bg-indigo-50/60 px-3.5 py-2.5 text-xs dark:border-indigo-500/25 dark:bg-indigo-500/10"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 font-semibold text-indigo-950 dark:text-indigo-200">
+                    <Truck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                    <span>Accumulated Transport Reserve Contributions</span>
+                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
+                      Internal Only
+                    </span>
+                  </div>
+                  <div className="text-2xs text-indigo-700/90 dark:text-indigo-300/85">
+                    {customerTransportReserve.contributingInvoiceCount} contributing invoice
+                    {customerTransportReserve.contributingInvoiceCount === 1 ? '' : 's'}
+                    {` · Gross ${formatCurrency(customerTransportReserve.grossContributions, customerTransportReserve.currency)}`}
+                    {customerTransportReserve.reversals > 0
+                      ? ` · Reversals -${formatCurrency(customerTransportReserve.reversals, customerTransportReserve.currency)}`
+                      : ''}
+                    {' · Excluded from customer statements & PDFs'}
+                  </div>
+                </div>
+                <div className="font-mono text-sm font-bold tabular-nums text-indigo-950 dark:text-indigo-100">
+                  {formatCurrency(
+                    customerTransportReserve.netAccumulatedContributions,
+                    customerTransportReserve.currency
+                  )}
                 </div>
               </div>
             )}

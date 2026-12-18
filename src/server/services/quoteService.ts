@@ -19,6 +19,10 @@ import { convertEstimateToSalesOrder, createInvoiceOrSalesReceipt } from './sale
 import { completeAndInvoiceSalesOrder, type CompleteAndInvoiceSalesOrderInput } from './salesOrderService.ts';
 import { resolveAuthoritativeItemCost } from './costingService.ts';
 import { extractBranchNameFromNotes, resolveCustomerBranchId } from './customerService.ts';
+import {
+  estimateTransportReserveContribution,
+  type TransportReserveEstimateResult,
+} from './transportReserveService.ts';
 
 /**
  * Versioned quote documents for commercial work.
@@ -513,7 +517,8 @@ export async function getQuote(
   companyId: number,
   id: number,
   includeCosts = true,
-  includeInternal = true
+  includeInternal = true,
+  includeTransportReserve = false
 ) {
   const quote = await loadQuote(tx, companyId, toId(id, 'quote id'));
   const versions = await tx.query(
@@ -569,7 +574,36 @@ export async function getQuote(
   };
   const v1 = vs.find((v: any) => Number(v.version_no) === 1) || vs[0] || null;
   q.created_by = v1?.created_by_username || null;
-  return { quote: q, versions: vs };
+
+  if (!includeTransportReserve) {
+    return { quote: q, versions: vs };
+  }
+
+  const versionEstimates: Record<number, TransportReserveEstimateResult> = {};
+  for (const v of vs) {
+    const vNo = Number(v.version_no);
+    versionEstimates[vNo] = await estimateTransportReserveContribution(tx, companyId, {
+      subtotalExclTax: v.subtotal ?? 0,
+      exchangeRate: q.exchange_rate ?? 1,
+    });
+  }
+  const currentVer =
+    vs.find((v: any) => Number(v.version_no) === Number(q.current_version)) || vs[vs.length - 1] || null;
+  const currentEstimate =
+    (currentVer ? versionEstimates[Number(currentVer.version_no)] : null) ||
+    (await estimateTransportReserveContribution(tx, companyId, {
+      subtotalExclTax: 0,
+      exchangeRate: q.exchange_rate ?? 1,
+    }));
+
+  return {
+    quote: q,
+    versions: vs,
+    transportReserveEstimate: {
+      ...currentEstimate,
+      versionEstimates,
+    },
+  };
 }
 
 async function nextQuoteNumber(tx: Transaction, companyId: number): Promise<string> {
@@ -1064,7 +1098,7 @@ export async function convertQuoteToInvoice(
 
 /**
  * Atomically convert a quotation (mixed printed_product + stationery, or single-type)
- * into a confirmed + fulfilled Sales Order, Delivered DN (POD), completed Work Orders /
+ * into a confirmed + fulfilled Sales Order, Prepared DN, completed Work Orders /
  * Printing Jobs, and final Invoice in one step — eliminating module switching.
  */
 export async function convertAndCompleteQuote(
@@ -1129,7 +1163,6 @@ export async function convertAndCompleteQuote(
 
   const completion = await completeAndInvoiceSalesOrder(tx, companyId, actor, salesOrderId, {
     ...input,
-    completeDelivery: true,
     idempotencyKey: input.idempotencyKey ? `${input.idempotencyKey}:complete` : undefined,
   });
 
@@ -1164,7 +1197,19 @@ export async function deleteQuote(tx: Transaction, companyId: number, actor: Act
   if (['accepted', 'converted', 'converted_to_sales_order'].includes(quote.status)) {
     throw new AccountingError(409, `Cannot delete a ${quote.status} quote`, 'QUOTE_DELETE_BLOCKED');
   }
+  // printing_jobs.sales_estimate_id references quotes ON DELETE RESTRICT:
+  // surface that as a clear 409 here instead of a raw FK violation at DELETE.
+  const linkedJobs = await tx.query<{ c: string }>(
+    `SELECT COUNT(*)::text AS c FROM printing_jobs WHERE company_id = $1 AND sales_estimate_id = $2`,
+    [companyId, quoteId]
+  );
+  if (Number(linkedJobs.rows[0]?.c ?? 0) > 0) {
+    throw new AccountingError(409, 'Cannot delete a quote linked to a printing job', 'QUOTE_DELETE_BLOCKED');
+  }
   await writeAuditLog(tx, { companyId, actorUserId: actor.userId, actorUsername: actor.username, action: 'QUOTE_DELETED', tableName: 'quotes', recordId: quoteId, oldValues: { quoteNumber: quote.quote_number, status: quote.status } });
+  // quote_versions is append-only (trigger from migration 0078); allow the FK
+  // cascade from this DELETE only, scoped to this transaction (migration 0137).
+  await tx.query(`SELECT set_config('app.allow_quote_version_delete', 'on', true)`);
   await tx.query(`DELETE FROM quotes WHERE company_id = $1 AND id = $2`, [companyId, quoteId]);
   return { deleted: true, id: quoteId };
 }
@@ -1288,19 +1333,20 @@ export async function duplicateQuote(tx: Transaction, companyId: number, actor: 
 
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO quotes (
-       company_id, quote_number, customer_id, title, status, current_version,
+       company_id, quote_number, customer_id, branch_id, title, status, current_version,
        gross_subtotal, discount_type, discount_value, discount_amount, other_charges,
-       total, tax_rate, valid_until, notes, total_cost,
+       total, tax_rate, currency_code, exchange_rate, valid_until, notes, total_cost,
        payment_terms, delivery_terms, internal_notes
-     ) VALUES ($1, $2, $3, $4, 'draft', 1,
-               $5::NUMERIC(19,4), $6, $7::NUMERIC(19,4), $8::NUMERIC(19,4), $9::NUMERIC(19,4),
-               $10::NUMERIC(19,4), $11::NUMERIC(9,6), $12::DATE, $13,
-               $14::NUMERIC(19,4), $15, $16, $17)
+     ) VALUES ($1, $2, $3, $4, $5, 'draft', 1,
+               $6::NUMERIC(19,4), $7, $8::NUMERIC(19,4), $9::NUMERIC(19,4), $10::NUMERIC(19,4),
+               $11::NUMERIC(19,4), $12::NUMERIC(9,6), $13, $14::NUMERIC(19,6), $15::DATE, $16,
+               $17::NUMERIC(19,4), $18, $19, $20)
      RETURNING id`,
     [
       companyId,
       quoteNumber,
       quote.customer_id,
+      quote.branch_id ?? null,
       `${quote.title} (Copy)`,
       v.gross_subtotal,
       v.discount_type,
@@ -1309,6 +1355,8 @@ export async function duplicateQuote(tx: Transaction, companyId: number, actor: 
       v.other_charges,
       v.total,
       v.tax_rate,
+      quote.currency_code || null,
+      quote.exchange_rate ?? '1',
       validUntil,
       v.notes,
       quote.total_cost,

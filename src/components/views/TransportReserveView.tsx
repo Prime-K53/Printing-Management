@@ -18,7 +18,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Settings as SettingsIcon,
   ShieldAlert,
   Tag,
   Truck,
@@ -65,13 +64,12 @@ import {
   type TransportReserveDashboardResponse,
   type TransportReserveLedgerRecord,
   type TransportReserveMonthlyPoint,
-  type TransportReserveRateHistoryRecord,
+  type TransportReserveReconciliationResponse,
   type TransportReserveReportType,
-  type TransportReserveSettingsRecord,
 } from '../../services/transportReserveApi';
 import { exportTransportReserveReportPdf } from '../../pdf/transportReservePdf';
 
-type MainTab = 'dashboard' | 'ledger' | 'expenses' | 'reports' | 'settings';
+type MainTab = 'dashboard' | 'ledger' | 'expenses' | 'reconciliation' | 'reports';
 
 const TXN_TYPE_LABELS: Record<TransportLedgerTxnType, string> = {
   sales_contribution: 'Sales Contribution',
@@ -292,23 +290,6 @@ export const TransportReserveView: React.FC = () => {
   const [categories, setCategories] = useState<TransportExpenseCategoryRecord[]>([]);
   const [linkOptions, setLinkOptions] = useState<TransportExpenseLinkOptions | null>(null);
 
-  // Settings state
-  const [settingsData, setSettingsData] = useState<{
-    settings: TransportReserveSettingsRecord;
-    history: TransportReserveRateHistoryRecord[];
-  } | null>(null);
-  const [rateInput, setRateInput] = useState('');
-  const [effectiveDateInput, setEffectiveDateInput] = useState(todayIso);
-  const [rateNotesInput, setRateNotesInput] = useState('');
-  const [savingRate, setSavingRate] = useState(false);
-
-  // Category modal state
-  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
-  const [editingCategory, setEditingCategory] = useState<TransportExpenseCategoryRecord | null>(null);
-  const [catNameInput, setCatNameInput] = useState('');
-  const [catDescInput, setCatDescInput] = useState('');
-  const [savingCategory, setSavingCategory] = useState(false);
-
   // Ledger state
   const [ledgerRows, setLedgerRows] = useState<TransportReserveLedgerRecord[]>([]);
   const [ledgerTotal, setLedgerTotal] = useState(0);
@@ -408,22 +389,29 @@ export const TransportReserveView: React.FC = () => {
   const [exportingExcel, setExportingExcel] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
 
+  // Reconciliation state
+  const [reconciliationData, setReconciliationData] = useState<TransportReserveReconciliationResponse | null>(null);
+  const [loadingReconciliation, setLoadingReconciliation] = useState(false);
+  const [reconFilters, setReconFilters] = useState({
+    startDate: '',
+    endDate: '',
+    search: '',
+  });
+  const [reconOffset, setReconOffset] = useState(0);
+
   const currency = dashboard?.currency || companyProfile.currency || 'MWK';
 
   const loadCore = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [dash, cats, settingsRes, links] = await Promise.all([
+      const [dash, cats, links] = await Promise.all([
         transportReserveApi.getDashboard(),
         transportReserveApi.listCategories(true),
-        transportReserveApi.getSettings(),
         transportReserveApi.getLinkOptions(),
       ]);
       setDashboard(dash);
       setCategories(cats.categories);
-      setSettingsData(settingsRes);
-      setRateInput(String(settingsRes.settings.reservePercentage));
       setLinkOptions(links);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to load Transport Reserve workspace');
@@ -498,6 +486,28 @@ export const TransportReserveView: React.FC = () => {
     }
   }, [reportType, reportFilters, triggerShortcutNotice]);
 
+  const loadReconciliation = useCallback(
+    async (offset = reconOffset) => {
+      setLoadingReconciliation(true);
+      try {
+        const res = await transportReserveApi.getReconciliation({
+          startDate: reconFilters.startDate || undefined,
+          endDate: reconFilters.endDate || undefined,
+          search: reconFilters.search || undefined,
+          limit: 25,
+          offset,
+        });
+        setReconciliationData(res);
+        setReconOffset(offset);
+      } catch (err: any) {
+        triggerShortcutNotice(err?.message || 'Failed to load reconciliation data', 'error');
+      } finally {
+        setLoadingReconciliation(false);
+      }
+    },
+    [reconFilters, reconOffset, triggerShortcutNotice]
+  );
+
   useEffect(() => {
     void loadCore();
   }, [loadCore]);
@@ -505,6 +515,7 @@ export const TransportReserveView: React.FC = () => {
   useEffect(() => {
     if (activeTab === 'ledger') void loadLedger(0);
     if (activeTab === 'expenses') void loadExpenses(0);
+    if (activeTab === 'reconciliation') void loadReconciliation(0);
     if (activeTab === 'reports') void loadReport();
   }, [activeTab]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -512,8 +523,19 @@ export const TransportReserveView: React.FC = () => {
     await loadCore();
     if (activeTab === 'ledger') await loadLedger(ledgerOffset);
     if (activeTab === 'expenses') await loadExpenses(expenseOffset);
+    if (activeTab === 'reconciliation') await loadReconciliation(reconOffset);
     if (activeTab === 'reports') await loadReport();
-  }, [activeTab, expenseOffset, ledgerOffset, loadCore, loadExpenses, loadLedger, loadReport]);
+  }, [
+    activeTab,
+    expenseOffset,
+    ledgerOffset,
+    loadCore,
+    loadExpenses,
+    loadLedger,
+    loadReconciliation,
+    loadReport,
+    reconOffset,
+  ]);
 
   const openCreateExpenseModal = () => {
     const firstActive = categories.find(c => c.isActive);
@@ -735,82 +757,6 @@ export const TransportReserveView: React.FC = () => {
     }
   };
 
-  const handleSaveReserveRate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const num = Number(rateInput);
-    if (!Number.isFinite(num) || num < 0 || num > 100) {
-      triggerShortcutNotice('Reserve percentage must be between 0 and 100.', 'warning');
-      return;
-    }
-
-    const ok = await appDialog.confirm({
-      title: `Set Transport Reserve Rate to ${num}%?`,
-      message:
-        'Changing the reserve percentage applies ONLY to new sales invoices created after this change. Previously created invoices and contributions will not be recalculated.',
-      confirmLabel: 'Save New Percentage',
-      tone: 'brand',
-    });
-    if (!ok) return;
-
-    setSavingRate(true);
-    try {
-      const updated = await transportReserveApi.updateSettings({
-        reservePercentage: rateInput,
-        effectiveDate: effectiveDateInput,
-        notes: rateNotesInput.trim() || undefined,
-      });
-      setSettingsData(updated);
-      setRateNotesInput('');
-      triggerShortcutNotice(`Reserve percentage updated to ${updated.settings.reservePercentage}%`, 'success');
-      await loadCore();
-    } catch (err: any) {
-      triggerShortcutNotice(err?.message || 'Failed to update reserve percentage', 'error');
-    } finally {
-      setSavingRate(false);
-    }
-  };
-
-  const handleSaveCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingCategory(true);
-    try {
-      if (editingCategory) {
-        await transportReserveApi.updateCategory(editingCategory.id, {
-          name: catNameInput.trim(),
-          description: catDescInput.trim() || null,
-        });
-        triggerShortcutNotice('Transport expense category updated.', 'success');
-      } else {
-        await transportReserveApi.createCategory({
-          name: catNameInput.trim(),
-          description: catDescInput.trim() || undefined,
-        });
-        triggerShortcutNotice('Transport expense category added.', 'success');
-      }
-      setCategoryModalOpen(false);
-      await loadCore();
-    } catch (err: any) {
-      triggerShortcutNotice(err?.message || 'Failed to save category', 'error');
-    } finally {
-      setSavingCategory(false);
-    }
-  };
-
-  const handleToggleCategoryActive = async (cat: TransportExpenseCategoryRecord) => {
-    try {
-      await transportReserveApi.updateCategory(cat.id, { isActive: !cat.isActive });
-      triggerShortcutNotice(
-        cat.isActive
-          ? `Category "${cat.name}" deactivated (historical records preserved).`
-          : `Category "${cat.name}" reactivated.`,
-        'success'
-      );
-      await loadCore();
-    } catch (err: any) {
-      triggerShortcutNotice(err?.message || 'Failed to update category status', 'error');
-    }
-  };
-
   const handleExportExcel = async () => {
     setExportingExcel(true);
     try {
@@ -858,8 +804,8 @@ export const TransportReserveView: React.FC = () => {
         icon: <Clock className="h-3.5 w-3.5" />,
         badge: dashboard?.summary.pendingApprovalCount ? dashboard.summary.pendingApprovalCount : undefined,
       },
+      { id: 'reconciliation', label: 'Reconciliation', icon: <CheckCircle2 className="h-3.5 w-3.5" /> },
       { id: 'reports', label: 'Reports & Exports', icon: <FileSpreadsheet className="h-3.5 w-3.5" /> },
-      { id: 'settings', label: 'Reserve Settings', icon: <SettingsIcon className="h-3.5 w-3.5" /> },
     ],
     [dashboard?.summary.pendingApprovalCount]
   );
@@ -2011,205 +1957,218 @@ export const TransportReserveView: React.FC = () => {
       )}
 
       {/* =================================================================== */}
-      {/* TAB 5: RESERVE SETTINGS & CATEGORIES                                */}
+      {/* TAB 4: INTERNAL RECONCILIATION                                      */}
       {/* =================================================================== */}
-      {activeTab === 'settings' && settingsData && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <Panel
-              className="lg:col-span-5"
-              title="Sales Reserve Percentage"
-              description="Configured uniform percentage reserved from every sales invoice subtotal excluding tax."
-              icon={<Percent className="h-4 w-4" />}
-            >
-              {!canManage && (
-                <div className="mb-4">
-                  <InlineAlert tone="info">
-                    Only Administrators may change the transport reserve percentage. You have read-only access.
-                  </InlineAlert>
-                </div>
-              )}
-              <form onSubmit={e => void handleSaveReserveRate(e)} className="space-y-4">
-                <FormField
-                  label="Reserve Percentage (%)"
-                  hint="Enter a value from 0 to 100. Applies only to future sales invoices created after saving."
-                  required
-                >
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="100"
-                    disabled={!canManage}
-                    value={rateInput}
-                    onChange={e => setRateInput(e.target.value)}
-                  />
-                </FormField>
+      {activeTab === 'reconciliation' && (
+        <div className="space-y-4">
+          <InlineAlert tone="info">
+            <strong>Internal Finance Reconciliation:</strong> Verifies reserve ledger running-balance integrity,
+            approved transport expense postings, and invoice-by-invoice contribution accuracy. Never exposed to
+            customers or customer-facing PDFs.
+          </InlineAlert>
 
-                <FormField label="Effective Date" required>
-                  <Input
-                    type="date"
-                    disabled={!canManage}
-                    value={effectiveDateInput}
-                    onChange={e => setEffectiveDateInput(e.target.value)}
-                  />
-                </FormField>
-
-                <FormField label="Change Reason / Audit Note">
-                  <Textarea
-                    rows={2}
-                    disabled={!canManage}
-                    placeholder="Reason for adjusting reserve percentage..."
-                    value={rateNotesInput}
-                    onChange={e => setRateNotesInput(e.target.value)}
-                  />
-                </FormField>
-
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-2xs text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-400">
-                  <div>
-                    <strong>Active Rate:</strong> {settingsData.settings.reservePercentage}% (effective{' '}
-                    {settingsData.settings.effectiveDate})
-                  </div>
-                  <div>
-                    <strong>Formula:</strong> Invoice Subtotal (Excl. Tax) × {settingsData.settings.reservePercentage}%
-                  </div>
-                </div>
-
-                {canManage && (
-                  <Button type="submit" variant="primary" loading={savingRate}>
-                    Save Reserve Percentage
-                  </Button>
+          {reconciliationData && (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <MetricTile
+                label="Ledger Balance Integrity"
+                value={
+                  reconciliationData.ledgerIntegrity.isBalanced
+                    ? 'Balanced'
+                    : formatCurrency(reconciliationData.ledgerIntegrity.variance, reconciliationData.currency)
+                }
+                hint={`Authoritative ${formatCurrency(reconciliationData.ledgerIntegrity.authoritativeBalance, reconciliationData.currency)} · Running ${formatCurrency(reconciliationData.ledgerIntegrity.latestRunningBalance, reconciliationData.currency)}`}
+                tone={reconciliationData.ledgerIntegrity.isBalanced ? 'emerald' : 'rose'}
+                icon={<CheckCircle2 className="h-4 w-4" />}
+              />
+              <MetricTile
+                label="Expense Posting Match"
+                value={
+                  reconciliationData.expenseReconciliation.isBalanced
+                    ? 'Balanced'
+                    : formatCurrency(reconciliationData.expenseReconciliation.variance, reconciliationData.currency)
+                }
+                hint={`Approved ${formatCurrency(reconciliationData.expenseReconciliation.approvedExpensesTotal, reconciliationData.currency)} · Missing Ledger: ${reconciliationData.expenseReconciliation.approvedMissingLedgerCount}`}
+                tone={reconciliationData.expenseReconciliation.isBalanced ? 'emerald' : 'rose'}
+                icon={<Wallet className="h-4 w-4" />}
+              />
+              <MetricTile
+                label="Net Sales Contributions"
+                value={formatCurrency(
+                  reconciliationData.salesSummary.netSalesContributions,
+                  reconciliationData.currency
                 )}
-              </form>
-            </Panel>
+                hint={`${reconciliationData.salesSummary.contributedInvoiceCount}/${reconciliationData.salesSummary.eligibleInvoiceCount} invoices · Discrepancies: ${reconciliationData.salesSummary.discrepancyCount}`}
+                tone={reconciliationData.salesSummary.discrepancyCount > 0 ? 'amber' : 'blue'}
+                icon={<Percent className="h-4 w-4" />}
+              />
+            </div>
+          )}
 
-            <Panel
-              className="lg:col-span-7"
-              title="Reserve Rate Change History"
-              description="Immutable audit log of all administrator percentage updates."
-              icon={<History className="h-4 w-4" />}
-            >
-              {settingsData.history.length === 0 ? (
-                <EmptyState
-                  title="No percentage changes recorded"
-                  description="Updates to the reserve percentage will appear here with user, date, and effective date."
+          <Panel
+            title="Sales Invoice & Reserve Reconciliation"
+            description="Compare posted invoice subtotals excluding tax against Transport Reserve contributions and reversals."
+            icon={<CheckCircle2 className="h-4 w-4" />}
+          >
+            <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
+              <FormField label="From Date">
+                <Input
+                  type="date"
+                  value={reconFilters.startDate}
+                  onChange={e => setReconFilters(f => ({ ...f, startDate: e.target.value }))}
                 />
-              ) : (
+              </FormField>
+              <FormField label="To Date">
+                <Input
+                  type="date"
+                  value={reconFilters.endDate}
+                  onChange={e => setReconFilters(f => ({ ...f, endDate: e.target.value }))}
+                />
+              </FormField>
+              <FormField label="Search">
+                <Input
+                  placeholder="Invoice #, customer, ref..."
+                  value={reconFilters.search}
+                  onChange={e => setReconFilters(f => ({ ...f, search: e.target.value }))}
+                />
+              </FormField>
+              <div className="flex items-end gap-2">
+                <Button variant="primary" size="sm" onClick={() => void loadReconciliation(0)}>
+                  Reconcile
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setReconFilters({ startDate: '', endDate: '', search: '' });
+                    setTimeout(() => void loadReconciliation(0), 0);
+                  }}
+                >
+                  Reset
+                </Button>
+              </div>
+            </div>
+
+            {loadingReconciliation ? (
+              <LoadingState message="Running internal reserve reconciliation..." />
+            ) : !reconciliationData || reconciliationData.rows.length === 0 ? (
+              <EmptyState
+                title="No sales invoices to reconcile"
+                description="Eligible sales invoices and their reserve ledger matches will appear here."
+              />
+            ) : (
+              <div className="space-y-3">
                 <DataTableShell>
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:border-white/10">
-                        <th className="py-2 pr-3">Recorded At</th>
-                        <th className="py-2 pr-3">Effective Date</th>
-                        <th className="py-2 pr-3 text-right">Previous %</th>
-                        <th className="py-2 pr-3 text-right">New %</th>
-                        <th className="py-2 pr-3">Changed By</th>
-                        <th className="py-2">Notes</th>
+                        <th className="py-2 pr-3">Invoice #</th>
+                        <th className="py-2 pr-3">Date</th>
+                        <th className="py-2 pr-3">Customer</th>
+                        <th className="py-2 pr-3">Inv. Status</th>
+                        <th className="py-2 pr-3 text-right">Subtotal Excl. Tax</th>
+                        <th className="py-2 pr-3">Ledger Ref</th>
+                        <th className="py-2 pr-3 text-right">Rate %</th>
+                        <th className="py-2 pr-3 text-right">Expected</th>
+                        <th className="py-2 pr-3 text-right">Posted</th>
+                        <th className="py-2 pr-3 text-right">Reversed</th>
+                        <th className="py-2 pr-3 text-right">Net Reserve</th>
+                        <th className="py-2">Recon Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05]">
-                      {settingsData.history.map(h => (
-                        <tr key={h.id}>
-                          <td className="py-2 pr-3 whitespace-nowrap text-slate-500">
-                            {h.createdAt.slice(0, 16).replace('T', ' ')}
-                          </td>
-                          <td className="py-2 pr-3 font-mono">{h.effectiveDate}</td>
-                          <td className="py-2 pr-3 text-right font-mono">
-                            {h.previousPercentage != null ? `${h.previousPercentage}%` : '—'}
-                          </td>
-                          <td className="py-2 pr-3 text-right font-mono font-bold text-brand-600 dark:text-brand-400">
-                            {h.newPercentage}%
-                          </td>
-                          <td className="py-2 pr-3">{h.changedByUsername || 'system'}</td>
-                          <td className="py-2 text-slate-600 dark:text-slate-400">{h.notes || '—'}</td>
-                        </tr>
-                      ))}
+                      {reconciliationData.rows.map(row => {
+                        const statusTone: Tone =
+                          row.status === 'matched'
+                            ? 'success'
+                            : row.status === 'discrepancy'
+                            ? 'danger'
+                            : row.status === 'reversed'
+                            ? 'warning'
+                            : 'neutral';
+                        const statusLabel =
+                          row.status === 'matched'
+                            ? 'Matched'
+                            : row.status === 'discrepancy'
+                            ? 'Discrepancy'
+                            : row.status === 'reversed'
+                            ? 'Reversed'
+                            : 'Zero Rate';
+                        return (
+                          <tr key={row.invoiceId}>
+                            <td className="py-2 pr-3 font-mono font-semibold">{row.invoiceNumber}</td>
+                            <td className="py-2 pr-3 whitespace-nowrap">{row.invoiceDate}</td>
+                            <td className="py-2 pr-3">{row.customerName}</td>
+                            <td className="py-2 pr-3 capitalize text-slate-600 dark:text-slate-300">
+                              {row.invoiceStatus}
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono">
+                              {formatCurrency(row.subtotalExclTaxBase, reconciliationData.currency)}
+                            </td>
+                            <td className="py-2 pr-3 font-mono">{row.contributionTxnRef || '—'}</td>
+                            <td className="py-2 pr-3 text-right font-mono">
+                              {row.ratePercent != null ? `${row.ratePercent}%` : '0%'}
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono">
+                              {formatCurrency(row.expectedContribution, reconciliationData.currency)}
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono text-emerald-600">
+                              {formatCurrency(row.postedContribution, reconciliationData.currency)}
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono text-rose-600">
+                              {row.reversedAmount > 0
+                                ? `-${formatCurrency(row.reversedAmount, reconciliationData.currency)}`
+                                : '—'}
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono font-bold">
+                              {formatCurrency(row.netContribution, reconciliationData.currency)}
+                            </td>
+                            <td className="py-2">
+                              <StatusBadge tone={statusTone}>{statusLabel}</StatusBadge>
+                              {row.discrepancies.length > 0 && (
+                                <div className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+                                  {row.discrepancies.join('; ')}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </DataTableShell>
-              )}
-            </Panel>
-          </div>
 
-          <Panel
-            title="Transport Expense Categories"
-            description="Manage categories available when recording transport expenses. Deactivating preserves historical expense records."
-            icon={<Tag className="h-4 w-4" />}
-            actions={
-              canManage ? (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  icon={<Plus className="h-3.5 w-3.5" />}
-                  onClick={() => {
-                    setEditingCategory(null);
-                    setCatNameInput('');
-                    setCatDescInput('');
-                    setCategoryModalOpen(true);
-                  }}
-                >
-                  Add Category
-                </Button>
-              ) : undefined
-            }
-          >
-            <DataTableShell>
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:border-white/10">
-                    <th className="py-2 pr-3">Category Name</th>
-                    <th className="py-2 pr-3">Description</th>
-                    <th className="py-2 pr-3">Status</th>
-                    <th className="py-2 pr-3 text-right">Expenses Used</th>
-                    {canManage && <th className="py-2 text-right">Actions</th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05]">
-                  {categories.map(cat => (
-                    <tr key={cat.id}>
-                      <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-white">
-                        {cat.name}{' '}
-                        {cat.isDefault && (
-                          <span className="ml-1 text-2xs text-slate-400">(Default)</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-400">{cat.description || '—'}</td>
-                      <td className="py-2.5 pr-3">
-                        <StatusBadge tone={cat.isActive ? 'success' : 'neutral'}>
-                          {cat.isActive ? 'Active' : 'Inactive'}
-                        </StatusBadge>
-                      </td>
-                      <td className="py-2.5 pr-3 text-right font-mono">{cat.usageCount}</td>
-                      {canManage && (
-                        <td className="py-2.5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => {
-                                setEditingCategory(cat);
-                                setCatNameInput(cat.name);
-                                setCatDescInput(cat.description || '');
-                                setCategoryModalOpen(true);
-                              }}
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              variant={cat.isActive ? 'ghost' : 'emerald'}
-                              size="sm"
-                              onClick={() => void handleToggleCategoryActive(cat)}
-                            >
-                              {cat.isActive ? 'Deactivate' : 'Reactivate'}
-                            </Button>
-                          </div>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </DataTableShell>
+                {reconciliationData.pagination.total > reconciliationData.pagination.limit && (
+                  <div className="flex items-center justify-between pt-2 text-xs text-slate-500">
+                    <span>
+                      Showing {reconciliationData.pagination.offset + 1}–
+                      {Math.min(
+                        reconciliationData.pagination.offset + reconciliationData.rows.length,
+                        reconciliationData.pagination.total
+                      )}{' '}
+                      of {reconciliationData.pagination.total}
+                    </span>
+                    <div className="flex gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={reconOffset === 0}
+                        onClick={() => void loadReconciliation(Math.max(0, reconOffset - 25))}
+                      >
+                        Previous
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={!reconciliationData.pagination.hasMore}
+                        onClick={() => void loadReconciliation(reconOffset + 25)}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </Panel>
         </div>
       )}
@@ -2682,43 +2641,6 @@ export const TransportReserveView: React.FC = () => {
             form="tr-manual-form"
             submitLabel="Post Ledger Entry"
             busy={savingManual}
-          />
-        </form>
-      </ModalShell>
-
-      {/* =================================================================== */}
-      {/* MODAL: ADD / EDIT CATEGORY                                          */}
-      {/* =================================================================== */}
-      <ModalShell open={categoryModalOpen} onClose={() => setCategoryModalOpen(false)} size="md" centered>
-        <ModalHeader
-          title={editingCategory ? 'Edit Transport Category' : 'New Transport Category'}
-          icon={<Tag className="h-4 w-4" />}
-          onClose={() => setCategoryModalOpen(false)}
-        />
-        <form id="tr-cat-form" onSubmit={e => void handleSaveCategory(e)}>
-          <ModalBody>
-            <FormField label="Category Name" required>
-              <Input
-                required
-                placeholder="e.g. Weighbridge fees"
-                value={catNameInput}
-                onChange={e => setCatNameInput(e.target.value)}
-              />
-            </FormField>
-            <FormField label="Description">
-              <Textarea
-                rows={2}
-                placeholder="Optional description of expenses covered by this category..."
-                value={catDescInput}
-                onChange={e => setCatDescInput(e.target.value)}
-              />
-            </FormField>
-          </ModalBody>
-          <ModalFooter
-            onCancel={() => setCategoryModalOpen(false)}
-            form="tr-cat-form"
-            submitLabel={editingCategory ? 'Save Category' : 'Create Category'}
-            busy={savingCategory}
           />
         </form>
       </ModalShell>

@@ -119,7 +119,7 @@ interface PdfExportOptions {
   reportData: any;
 }
 
-const TransportReserveReportDoc: React.FC<PdfExportOptions> = ({
+export const TransportReserveReportDoc: React.FC<PdfExportOptions> = ({
   reportType,
   companyName,
   currency,

@@ -42,6 +42,7 @@ import {
 } from '../lib/decimal.ts';
 import { resolveTaxRatePct } from './taxService.ts';
 import { getConfiguredPaymentTermsDays, readMasterSettingsBundle } from './settingsService.ts';
+import { stripTransportReserveFields } from '../../shared/transportReserveSanitizer.ts';
 import {
   resolveAuthoritativeItemCost,
   resolveEffectiveBom,
@@ -1690,7 +1691,7 @@ export async function getInvoiceById(tx: Transaction, companyId: number, invoice
   );
   if (res.rows.length === 0) throw new AccountingError(404, 'Invoice not found', 'INVOICE_NOT_FOUND');
   const hydrated = await hydrateInvoiceRows(tx, companyId, res.rows);
-  return hydrated[0];
+  return stripTransportReserveFields(hydrated[0]);
 }
 
 export async function listInvoices(
@@ -6621,7 +6622,7 @@ export async function generateCustomerStatement(
     });
   }
 
-  return { ...statement, statementId };
+  return stripTransportReserveFields({ ...statement, statementId });
 }
 
 export async function listCustomerStatements(

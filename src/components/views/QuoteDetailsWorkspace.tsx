@@ -74,6 +74,8 @@ export interface QuoteDetailsWorkspaceProps {
   reloadList: () => Promise<void>;
   /** Parent-owned delete (confirm + clear selection + reload). */
   onDelete: (id: number) => Promise<void>;
+  /** Open the creation modal pre-filled from this quotation (Duplicate). */
+  onDuplicate?: (detail: ApiQuoteDetail) => void;
   /** Inventory catalogue for the revision editor (stock/print/BOM picking). */
   catalogItems?: any[];
 }
@@ -121,6 +123,7 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
   onUpdated,
   reloadList,
   onDelete,
+  onDuplicate,
   catalogItems = [],
 }) => {
   const { companyProfile, triggerShortcutNotice, openPrimePreview, setCurrentView } = useAccounting();
@@ -133,6 +136,7 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
   const canWrite = hasPermission('estimates:write');
   const canConvertInvoice = hasPermission('invoices:write');
   const canReadAudit = hasPermission('audit:read');
+  const canReadTransportReserve = hasPermission('transport_reserve:read');
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -277,12 +281,9 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
       triggerShortcutNotice(`Quotation ${q.quote_number} renewed — new validity window`);
     });
 
-  const handleDuplicate = () =>
-    run(async () => {
-      const created = await quoteApi.duplicate(q.id);
-      await reloadList();
-      triggerShortcutNotice(`Duplicated as ${created.quote.quote_number}`);
-    });
+  // Duplicate does not create anything yet: the parent opens the creation
+  // modal pre-filled from this quotation so lines/customer can be adjusted.
+  const handleDuplicate = () => onDuplicate?.(detail);
 
   // Conversion is only offered once the quotation has been sent — never from
   // draft. The backend only converts `accepted` quotes, so a merely-sent
@@ -587,25 +588,15 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
           )}
         </>
       )}
-      {canWrite && q.status === 'accepted' && (
-        <button type="button" onClick={handleDuplicate} disabled={busy} className="btn btn-secondary">
-          <Copy className="w-4 h-4" /> Duplicate
-        </button>
-      )}
-      {canWrite && q.status === 'declined' && (
-        <button type="button" onClick={handleDuplicate} disabled={busy} className="btn btn-secondary">
-          <Copy className="w-4 h-4" /> Duplicate
-        </button>
-      )}
       {canWrite && q.status === 'expired' && (
-        <>
-          <button type="button" onClick={handleRenew} disabled={busy} className="btn btn-primary">
-            <RefreshCw className="w-4 h-4" /> Renew
-          </button>
-          <button type="button" onClick={handleDuplicate} disabled={busy} className="btn btn-secondary">
-            <Copy className="w-4 h-4" /> Duplicate
-          </button>
-        </>
+        <button type="button" onClick={handleRenew} disabled={busy} className="btn btn-primary">
+          <RefreshCw className="w-4 h-4" /> Renew
+        </button>
+      )}
+      {canWrite && onDuplicate && (
+        <button type="button" onClick={handleDuplicate} disabled={busy} className="btn btn-secondary">
+          <Copy className="w-4 h-4" /> Duplicate
+        </button>
       )}
       {q.status === 'converted' && q.invoice_id != null && (
         <button type="button" onClick={gotoInvoice} className="btn btn-secondary">
@@ -975,6 +966,24 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
                                 <span className="text-2xs font-semibold text-brand-700 dark:text-brand-300">Grand total</span>
                                 <span className="font-mono text-[17px] font-semibold tabular-nums text-brand-700 dark:text-white">{formatCurrency(Number(selectedVersion.total), currency)}</span>
                               </div>
+                              {canReadTransportReserve && detail.transportReserveEstimate && (() => {
+                                const verEst =
+                                  detail.transportReserveEstimate.versionEstimates?.[selectedVersion.version_no] ??
+                                  detail.transportReserveEstimate;
+                                return (
+                                  <div
+                                    data-testid="quote-workspace-transport-reserve-estimate"
+                                    className="mt-2 rounded-lg border border-indigo-200/80 bg-indigo-50/70 px-2.5 py-2 dark:border-indigo-500/25 dark:bg-indigo-500/10"
+                                  >
+                                    <div className="flex items-center justify-between gap-2 text-2xs font-semibold text-indigo-900 dark:text-indigo-200">
+                                      <span>Logistics ({verEst.reservePercentage}%)</span>
+                                      <span className="font-mono tabular-nums">
+                                        {formatCurrency(verEst.estimatedContribution, verEst.currency || currency)}
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </div>
                         );

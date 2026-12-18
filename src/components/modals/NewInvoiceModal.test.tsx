@@ -12,6 +12,12 @@ vi.mock('../../context/AccountingContext', () => ({
   }),
 }));
 
+vi.mock('../../context/AuthContext', () => ({
+  useAuth: () => ({
+    hasPermission: () => false,
+  }),
+}));
+
 const fx = vi.hoisted(() => ({ baseCurrency: 'ZMW', rateFor: (_code: string): number | null => 1 }));
 
 vi.mock('../../hooks/useFxRates', () => ({

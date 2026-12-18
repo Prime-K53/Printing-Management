@@ -2,7 +2,7 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-const { mockHasPermission, mockGetDashboard, mockListCategories, mockGetSettings, mockGetLinkOptions, mockListExpenses, mockListLedger } =
+const { mockHasPermission, mockGetDashboard, mockListCategories, mockGetSettings, mockGetLinkOptions, mockListExpenses, mockListLedger, mockGetReconciliation } =
   vi.hoisted(() => ({
     mockHasPermission: vi.fn(),
     mockGetDashboard: vi.fn(),
@@ -11,6 +11,7 @@ const { mockHasPermission, mockGetDashboard, mockListCategories, mockGetSettings
     mockGetLinkOptions: vi.fn(),
     mockListExpenses: vi.fn(),
     mockListLedger: vi.fn(),
+    mockGetReconciliation: vi.fn(),
   }));
 
 vi.mock('../../context/AccountingContext', () => ({
@@ -35,6 +36,7 @@ vi.mock('../../services/transportReserveApi', () => ({
     getLinkOptions: () => mockGetLinkOptions(),
     listExpenses: () => mockListExpenses(),
     listLedger: () => mockListLedger(),
+    getReconciliation: () => mockGetReconciliation(),
     getReport: vi.fn().mockResolvedValue({ rows: [] }),
     exportReportExcel: vi.fn(),
   },
@@ -179,6 +181,53 @@ beforeEach(() => {
     pagination: { total: 1, limit: 25, offset: 0, hasMore: false },
     summary: sampleDashboard.summary,
   });
+  mockGetReconciliation.mockResolvedValue({
+    currency: 'MWK',
+    settings: sampleDashboard.settings,
+    ledgerIntegrity: {
+      authoritativeBalance: -5000,
+      latestRunningBalance: -5000,
+      componentCalculatedBalance: -5000,
+      variance: 0,
+      isBalanced: true,
+    },
+    expenseReconciliation: {
+      approvedExpensesTotal: 35000,
+      ledgerExpensesTotal: 35000,
+      approvedMissingLedgerCount: 0,
+      variance: 0,
+      isBalanced: true,
+    },
+    salesSummary: {
+      eligibleInvoiceCount: 1,
+      eligibleSubtotalExclTaxBase: 1000000,
+      contributedInvoiceCount: 1,
+      postedGrossContributions: 30000,
+      postedReversals: 0,
+      netSalesContributions: 30000,
+      discrepancyCount: 0,
+    },
+    rows: [
+      {
+        invoiceId: 10,
+        invoiceNumber: 'INV-1001',
+        invoiceDate: '2026-11-12',
+        customerId: 5,
+        customerName: 'Lilongwe Buyers',
+        invoiceStatus: 'sent',
+        subtotalExclTaxBase: 1000000,
+        contributionTxnRef: 'TRF-000001',
+        ratePercent: 3,
+        expectedContribution: 30000,
+        postedContribution: 30000,
+        reversedAmount: 0,
+        netContribution: 30000,
+        status: 'matched',
+        discrepancies: [],
+      },
+    ],
+    pagination: { total: 1, limit: 50, offset: 0, hasMore: false },
+  });
 });
 
 describe('TransportReserveView', () => {
@@ -210,11 +259,21 @@ describe('TransportReserveView', () => {
     expect(screen.getByRole('button', { name: /Record Transport Expense/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Manual Fund Entry/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Approve$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /Reserve Settings/i })).not.toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole('tab', { name: /Reserve Settings/i }));
+  it('renders the internal Reconciliation tab with ledger integrity, expense parity, and invoice rows', async () => {
+    render(<TransportReserveView />);
+
     await waitFor(() => {
-      expect(screen.getByText(/Only Administrators may change the transport reserve percentage/i)).toBeInTheDocument();
+      expect(screen.getByText('Transport Reserve & Allocation')).toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: /Save Reserve Percentage/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Reconciliation/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Sales Invoice & Reserve Reconciliation/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText('INV-1001')).toBeInTheDocument();
+    expect(screen.getByText('Lilongwe Buyers')).toBeInTheDocument();
   });
 });

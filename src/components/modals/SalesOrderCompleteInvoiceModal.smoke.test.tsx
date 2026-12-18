@@ -71,17 +71,17 @@ describe('SalesOrderCompleteInvoiceModal smoke', () => {
   it('renders with bomComponents absent on stock lines', async () => {
     (commercialApi.getSalesOrderWorkspace as any).mockResolvedValue(baseWorkspace());
     render(<SalesOrderCompleteInvoiceModal open salesOrderId={7} onClose={() => {}} />);
-    expect(await screen.findByText(/Complete Fulfilment & Create Invoice — SO-1007/)).toBeInTheDocument();
+    expect(await screen.findByText(/Convert to Invoice — SO-1007/)).toBeInTheDocument();
     expect(await screen.findByText('Blue Ballpoint Pen Box (12s)')).toBeInTheDocument();
   });
 
   it('renders with null totals and missing deliveryNotes', async () => {
     (commercialApi.getSalesOrderWorkspace as any).mockResolvedValue(baseWorkspace({ totals: null, deliveryNotes: undefined }));
     render(<SalesOrderCompleteInvoiceModal open salesOrderId={7} onClose={() => {}} />);
-    expect(await screen.findByText(/Complete Fulfilment & Create Invoice — SO-1007/)).toBeInTheDocument();
+    expect(await screen.findByText(/Convert to Invoice — SO-1007/)).toBeInTheDocument();
   });
 
-  it('pre-populates discount and otherCharges from Sales Order on initial invoice completion', async () => {
+  it('pre-populates discount and otherCharges and keeps delivery notes Prepared without POD toggle', async () => {
     (commercialApi.getSalesOrderWorkspace as any).mockResolvedValue(
       baseWorkspace({
         salesOrder: {
@@ -106,8 +106,8 @@ describe('SalesOrderCompleteInvoiceModal smoke', () => {
     expect(discInput.value).toBe('12');
     expect((await screen.findAllByText('-K12.00')).length).toBeGreaterThanOrEqual(1);
     expect(await screen.findByText('K456.00')).toBeInTheDocument();
-    const deliveryCheckbox = screen.getByLabelText('Complete delivery at invoice time') as HTMLInputElement;
-    expect(deliveryCheckbox.checked).toBe(false);
+    expect(screen.queryByLabelText(/Complete delivery/i)).toBeNull();
+    expect(screen.getAllByText(/Prepared/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('button', { name: 'Convert to Invoice' })).toBeInTheDocument();
   });
 });

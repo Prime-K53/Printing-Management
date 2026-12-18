@@ -11,6 +11,7 @@ export type ConfigOwner =
   | 'vendors'
   | 'items'
   | 'printing'
+  | 'transport_reserve'
   | 'ai_config'
   | 'referral_config'
   | 'integrations'
@@ -64,7 +65,7 @@ export const SETTINGS_REGISTRY: SettingsCategory[] = [
   { id: 'pricing', label: '05 · Pricing & Profitability', items: [
     { label: 'Profit Markups', desc: 'Global, category and line-item markups', status: 'none', owner: 'none', readers: [], permission: 'companies:settings:read' },
     { label: 'Pricing Rules', desc: 'Customer/product pricing and margin protection', status: 'none', owner: 'none', readers: [], permission: 'companies:settings:read' },
-    { label: 'Transport & Cost Allocation', desc: 'Transport rates and cost allocation methods', status: 'none', owner: 'none', readers: [], permission: 'companies:settings:read' },
+    { label: 'Transport Reserve Settings', desc: 'Sales reserve percentage, rate history and expense categories', status: 'wired', owner: 'transport_reserve', readers: ['transportReserveService'], permission: 'transport_reserve:read' },
   ]},
   { id: 'documents', label: '06 · Documents & Automation', items: [
     { label: 'PDF Templates', desc: 'Quotation, invoice, receipt and delivery templates', status: 'wired', owner: 'computed', readers: ['pdfRenderer'], permission: 'documents:read' },

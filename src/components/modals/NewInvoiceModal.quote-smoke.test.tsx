@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 vi.mock('../../context/AccountingContext', () => ({
   useAccounting: () => ({
@@ -11,6 +11,12 @@ vi.mock('../../context/AccountingContext', () => ({
     newInvoiceMode: 'quote',
     companyProfile: { currency: 'MWK', salesTaxRate: 0.16 },
     triggerShortcutNotice: vi.fn(),
+  }),
+}));
+
+vi.mock('../../context/AuthContext', () => ({
+  useAuth: () => ({
+    hasPermission: () => false,
   }),
 }));
 
@@ -46,6 +52,15 @@ vi.mock('../../services/v2Api', () => ({
   customerBranchApi: { list: vi.fn().mockResolvedValue({ data: [] }) },
 }));
 
+const quoteMocks = vi.hoisted(() => ({ create: vi.fn(), setStatus: vi.fn() }));
+
+vi.mock('../../services/quoteApi', () => ({
+  quoteApi: {
+    create: (...args: any[]) => quoteMocks.create(...args),
+    setStatus: (...args: any[]) => quoteMocks.setStatus(...args),
+  },
+}));
+
 vi.mock('./QuickPrintJobModal', () => ({ QuickPrintJobModal: () => null }));
 
 import { NewInvoiceModal } from './NewInvoiceModal';
@@ -72,6 +87,12 @@ beforeEach(() => {
     dateJoined: '2026-12-16', reason: 'NO_REFERRER',
   });
   (commercialApi.getNextNumber as any).mockResolvedValue('QT-1001');
+  quoteMocks.create.mockResolvedValue({
+    id: 99,
+    quote_number: 'QT-1002',
+    quote: { id: 99, quote_number: 'QT-1002' },
+  });
+  quoteMocks.setStatus.mockResolvedValue({});
 });
 
 describe('NewInvoiceModal quote mode (Create & Quick Tasks -> Create Quote)', () => {
@@ -79,5 +100,54 @@ describe('NewInvoiceModal quote mode (Create & Quick Tasks -> Create Quote)', ()
     render(<NewInvoiceModal />);
     await waitFor(() => expect(screen.queryByText('Loading customers & items…')).not.toBeInTheDocument());
     expect(await screen.findByText('New Quotation')).toBeInTheDocument();
+  });
+
+  it('opens pre-filled from an existing quotation and saves edits as a new quotation', async () => {
+    (commercialApi.listCustomers as any).mockResolvedValue([
+      { id: 1, companyName: 'Acme', email: 'a@acme.test', currencyCode: 'MWK', balance: 0, isTaxExempt: false, taxExemptionValid: true, taxExemptionExpiry: null },
+      { id: 2, companyName: 'Beta Traders', email: 'b@acme.test', currencyCode: 'MWK', balance: 0, isTaxExempt: false, taxExemptionValid: true, taxExemptionExpiry: null },
+    ]);
+
+    render(
+      <NewInvoiceModal
+        mode="quote"
+        open
+        onClose={vi.fn()}
+        quotePrefill={{
+          customerId: 1,
+          title: 'Book block run',
+          notes: 'Customer facing note',
+          validUntil: '2099-12-31',
+          taxRate: '16.000000',
+          lines: [
+            { itemId: 10, description: 'A4 Paper', quantity: '2', rate: '50', unitCost: '20', taxable: true },
+            { itemId: null, description: 'Custom flyer design', quantity: 100, rate: '2.5', unitCost: null, taxable: false },
+          ],
+        }}
+      />
+    );
+
+    // Exact items from the source quotation are loaded.
+    expect(await screen.findByDisplayValue('A4 Paper')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Custom flyer design')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Customer facing note')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText(/Valid until/)).toHaveValue('2099-12-31'));
+
+    const billTo = screen.getByLabelText(/Bill to/);
+    expect(billTo).toHaveValue('1');
+
+    // The user changes the customer, then saves a brand-new quotation.
+    fireEvent.change(billTo, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Quotation' }));
+
+    await waitFor(() => expect(quoteMocks.create).toHaveBeenCalledTimes(1));
+    const payload = quoteMocks.create.mock.calls[0][0];
+    expect(payload.customerId).toBe(2);
+    expect(payload.title).toBe('Book block run');
+    expect(payload.taxRate).toBe('16');
+    expect(payload.lines).toEqual([
+      expect.objectContaining({ itemId: 10, description: 'A4 Paper', quantity: '2', rate: '50', taxable: true }),
+      expect.objectContaining({ itemId: null, description: 'Custom flyer design', quantity: '100', rate: '2.5', taxable: false }),
+    ]);
   });
 });

@@ -975,13 +975,14 @@ export const EmptyState: React.FC<{
 
 export const LoadingState: React.FC<{
   label?: string;
+  message?: string;
   rows?: number;
   className?: string;
-}> = ({ label = 'Loading records…', rows = 4, className = '' }) => (
+}> = ({ label, message, rows = 4, className = '' }) => (
   <div role="status" aria-live="polite" className={`space-y-3 p-4 ${className}`}>
     <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
       <Loader2 className="h-4 w-4 animate-spin text-brand-600 dark:text-brand-400" strokeWidth={1.75} aria-hidden="true" />
-      <span>{label}</span>
+      <span>{label ?? message ?? 'Loading records…'}</span>
     </div>
     <div className="space-y-2">
       {Array.from({ length: rows }).map((_, i) => (

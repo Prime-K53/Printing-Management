@@ -23,6 +23,7 @@ import {
   resolveRecipientIdentity,
 } from './documentIdentity.ts';
 import { VerificationFooterBox } from './VerificationFooter.tsx';
+import { stripTransportReserveFields } from '../shared/transportReserveSanitizer.ts';
 
 // Format amount helper
 const formatAmount = (amount: number) => {
@@ -49,7 +50,8 @@ const pickFirstText = (...values: Array<unknown>) => {
   return '';
 };
 
-export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOverride?: CompanyConfig | null; channel?: 'erp' | 'portal'; colorMode?: PrimeColorMode }> = ({ data, configOverride = null, channel = 'erp', colorMode = 'brand' }) => {
+export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOverride?: CompanyConfig | null; channel?: 'erp' | 'portal'; colorMode?: PrimeColorMode }> = ({ data: rawData, configOverride = null, channel = 'erp', colorMode = 'brand' }) => {
+  const data = stripTransportReserveFields(rawData);
   const mode: PrimeColorMode = colorMode ?? 'brand';
   const s = mode === 'mono' ? docStylesMono : docStyles;
   const dataAny = data as unknown as Record<string, any>;
