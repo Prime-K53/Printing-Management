@@ -128,16 +128,14 @@ async function main() {
     assert.equal(accPrev.json.preview.totals.totalCost, undefined);
     assert.equal(accPrev.json.preview.totals.grossProfit, undefined);
 
-    // Print HTML route uses the two-column hierarchy: BILL TO = parent school,
-    // DEPARTMENT / BRANCH = departmental account (name, its own address/phone,
-    // branch account code), with no customer email and K currency symbol.
+    // Print HTML route must show only customer name, address, and phone (omitting institution, department, account code, email) plus K currency symbol
     const printRes = await admin.request('GET', `/api/documents/invoice/${deptInvoiceId}/print?qr=1`);
     assert.equal(printRes.status, 200);
     assert.ok(printRes.text.includes('Physics Department'), 'Customer name must print');
     assert.ok(printRes.text.includes('Science Wing, Plot 10'), 'Customer address must print');
     assert.ok(printRes.text.includes('+260 955 100 202'), 'Customer contact number must print');
-    assert.ok(printRes.text.includes('Mwenda National High School'), 'Parent school must print as BILL TO');
-    assert.ok(printRes.text.includes('Branch Account: PHY-12'), 'Department code must print as branch account');
+    assert.ok(!printRes.text.includes('Mwenda National High School'), 'Parent school must not print on customer section');
+    assert.ok(!printRes.text.includes('PHY-12'), 'Department code must not print on customer section');
     assert.ok(!printRes.text.includes('physics@mwendahigh.zm'), 'Customer email must not print on customer section');
     assert.ok(!printRes.text.includes('MWK'), 'Print output must use K rather than MWK');
     assert.ok(printRes.text.includes('Physics Paper 2 Mock Exam'), 'Line items must print');

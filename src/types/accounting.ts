@@ -378,6 +378,7 @@ export interface PrintingContract {
     packaging?: string;
     notes?: string;
   };
+  printSides?: string | null;
   generalTerms?: string;
 }
 

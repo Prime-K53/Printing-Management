@@ -18,7 +18,6 @@ import {
 } from './printingRecordsService.ts';
 import { linkQuickPrintJobToInvoice } from './productionService.ts';
 import { extractBranchNameFromNotes } from './customerService.ts';
-import { stripTransportReserveFields } from '../../shared/transportReserveSanitizer.ts';
 
 async function resolveFallbackBranch(
   tx: Transaction,
@@ -895,17 +894,6 @@ export async function getDocumentPreviewPayload(
   id: number,
   options: { includeCosts?: boolean; canReadBills?: boolean; attachmentsDir?: string } = {}
 ) {
-  const payload = await buildDocumentPreviewPayload(tx, companyId, kind, id, options);
-  return stripTransportReserveFields(payload);
-}
-
-async function buildDocumentPreviewPayload(
-  tx: Transaction,
-  companyId: number,
-  kind: UnifiedDocumentKind,
-  id: number,
-  options: { includeCosts?: boolean; canReadBills?: boolean; attachmentsDir?: string } = {}
-) {
   const compRes = await tx.query<{
     name: string;
     legal_name: string | null;
@@ -1547,8 +1535,18 @@ async function buildDocumentPreviewPayload(
   }
 
   if (kind === 'contract' || kind === 'printing_contract' || kind === 'contract_schedule') {
+    const toIsoDateOnly = (v: unknown): string => {
+      if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 10);
+      const s = String(v ?? '').trim();
+      const iso = /^(\d{4}-\d{2}-\d{2})/.exec(s);
+      if (iso) return iso[1];
+      return s.slice(0, 10);
+    };
     const cRes = await tx.query<any>(
-      `SELECT pc.*, c.company_name AS school_name, c.email, c.phone, c.billing_address,
+      `SELECT pc.*,
+              pc.start_date::text AS start_date_text,
+              pc.end_date::text AS end_date_text,
+              c.company_name AS school_name, c.email, c.phone, c.billing_address,
               c.customer_code, c.account_role, c.department_code,
               p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
               cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone
@@ -1561,8 +1559,13 @@ async function buildDocumentPreviewPayload(
     );
     if (cRes.rows.length === 0) throw new AccountingError(404, 'Contract not found', 'NOT_FOUND');
     const ctr = cRes.rows[0];
+    const startDateIso = toIsoDateOnly(ctr.start_date_text ?? ctr.start_date);
+    const endDateIso = toIsoDateOnly(ctr.end_date_text ?? ctr.end_date);
     const mRes = await tx.query<any>(
-      `SELECT m.*, inv.invoice_number
+      `SELECT m.*,
+              m.scheduled_date::text AS scheduled_date_text,
+              m.completed_date::text AS completed_date_text,
+              inv.invoice_number
          FROM contract_assessment_milestones m
          LEFT JOIN invoices inv ON inv.company_id = m.company_id AND inv.id = m.linked_invoice_id
         WHERE m.company_id = $1 AND m.contract_id = $2
@@ -1581,29 +1584,26 @@ async function buildDocumentPreviewPayload(
     const sigBlock = (role: string, fallbackRole: string) => {
       const r = sigRes.rows.find((s: any) => s.signer_role === role);
       if (!r) return undefined;
-      const rawData = typeof r.signature_data === 'string' ? r.signature_data.trim() : '';
-      const dataUrl = rawData.startsWith('data:image') ? rawData : null;
-      const sigText = !dataUrl ? (rawData || String(r.signer_name || '').trim() || null) : null;
+      const rawSig = typeof r.signature_data === 'string' ? r.signature_data.trim() : '';
+      const dataUrl = rawSig.startsWith('data:image') ? rawSig : null;
+      const signatureText = !dataUrl && rawSig ? rawSig : null;
       return {
         name: r.signer_name || '',
         role: fallbackRole,
         signatureDataUrl: dataUrl,
-        signatureText: sigText,
-        signedAt: r.signed_at ? String(r.signed_at).slice(0, 10) : '',
+        signatureText,
+        signedAt: r.signed_at ? toIsoDateOnly(r.signed_at) : '',
         method: r.method || '',
       };
     };
-    const companySig = sigBlock('company', 'Authorised signatory');
-    const customerSig = sigBlock('customer', 'Authorised signatory');
     const contractSignatures = {
-      company: companySig,
-      customer: customerSig,
+      company: sigBlock('company', 'Authorised signatory'),
+      customer: sigBlock('customer', 'Authorised signatory'),
     };
-    const contractLifecycle = String(ctr.status || '').trim().toLowerCase();
+    const lifecycleKey = String(ctr.status || '').trim().toLowerCase();
     const fullySigned =
-      (Boolean(companySig?.signedAt || companySig?.signatureDataUrl || companySig?.signatureText) &&
-        Boolean(customerSig?.signedAt || customerSig?.signatureDataUrl || customerSig?.signatureText)) ||
-      ['active', 'completed', 'exhausted'].includes(contractLifecycle);
+      Boolean(contractSignatures.company && contractSignatures.customer) ||
+      ['active', 'completed', 'exhausted'].includes(lifecycleKey);
     const totalPrepaid = toMoneyNumber(parseDecimal4(ctr.total_prepaid_amount));
     const remainingBal = toMoneyNumber(parseDecimal4(ctr.remaining_balance));
     const totalCost = mRes.rows.reduce((s, m) => s + toMoneyNumber(parseDecimal4(m.total_cost)), 0);
@@ -1615,8 +1615,8 @@ async function buildDocumentPreviewPayload(
       documentNumber: ctr.contract_number,
       title: kind === 'contract_schedule' ? 'CONTRACT ASSESSMENT SCHEDULE' : 'SCHOOL PRINTING CONTRACT',
       status: ctr.status,
-      documentDate: String(ctr.start_date).slice(0, 10),
-      dueDate: String(ctr.end_date).slice(0, 10),
+      documentDate: startDateIso,
+      dueDate: endDateIso,
       currencyCode: baseCurrency,
       company: companyMeta,
       counterparty: {
@@ -1639,6 +1639,9 @@ async function buildDocumentPreviewPayload(
       contractMeta: {
         signatures: contractSignatures,
         fullySigned,
+        customerSignedAt: contractSignatures.customer?.signedAt || undefined,
+        startDate: startDateIso,
+        endDate: endDateIso,
         contractTitle: ctr.title,
         academicYear: ctr.academic_year,
         totalPrepaidAmount: totalPrepaid,
@@ -1648,20 +1651,20 @@ async function buildDocumentPreviewPayload(
         assessments: mRes.rows.map(m => ({
           assessmentNumber: Number(m.assessment_number),
           label: m.label,
-          scheduledDate: String(m.scheduled_date).slice(0, 10),
+          scheduledDate: toIsoDateOnly(m.scheduled_date_text ?? m.scheduled_date),
           agreedAmount: toMoneyNumber(parseDecimal4(m.agreed_amount)),
           estimatedSheets: Number(m.estimated_sheets),
           estimatedImpressions: Number(m.estimated_impressions),
           totalCost: options.includeCosts ? toMoneyNumber(parseDecimal4(m.total_cost)) : 0,
           profit: options.includeCosts ? toMoneyNumber(parseDecimal4(m.profit)) : 0,
           status: m.status,
-          completedDate: m.completed_date ? String(m.completed_date).slice(0, 10) : undefined,
+          completedDate: (m.completed_date_text || m.completed_date) ? toIsoDateOnly(m.completed_date_text ?? m.completed_date) : undefined,
           linkedInvoiceId: m.linked_invoice_id ? Number(m.linked_invoice_id) : undefined,
           linkedInvoiceNumber: m.invoice_number || undefined,
         })),
       },
       lines: mRes.rows.map(m => ({
-        description: `#${m.assessment_number}: ${m.label} (Scheduled: ${String(m.scheduled_date).slice(0, 10)})`,
+        description: `#${m.assessment_number}: ${m.label} (Scheduled: ${toIsoDateOnly(m.scheduled_date_text ?? m.scheduled_date)})`,
         quantity: 1,
         rate: toMoneyNumber(parseDecimal4(m.agreed_amount)),
         amount: toMoneyNumber(parseDecimal4(m.agreed_amount)),
@@ -2653,17 +2656,22 @@ async function buildDocumentPreviewPayload(
     const payload = await getContractCompletionReceiptPayload(tx, companyId, { milestoneId: id });
     return {
       kind: 'contract_completion_receipt' as const,
-      id: payload.milestoneId,
+      id: Number(payload.milestoneId),
       documentNumber: payload.receiptNumber,
       title: 'ASSESSMENT COMPLETION RECEIPT',
-      status: payload.receiptStatus,
-      documentDate: payload.receiptIssuanceDate || payload.actualCompletionDate || payload.scheduledDate,
-      currencyCode: baseCurrency,
+      status: payload.status,
+      documentDate: String(payload.receiptIssuanceDate || payload.actualCompletionDate || payload.scheduledDate || '').slice(0, 10),
+      currencyCode: payload.currencyCode || baseCurrency,
       company: companyMeta,
       counterparty: {
-        roleLabel: payload.departmentName || payload.branchName ? 'Department / School Account' : 'School Institution',
-        id: payload.customerId,
+        roleLabel: payload.accountRole === 'department' || payload.accountRole === 'legacy_sub'
+          ? 'Department / School Account'
+          : 'School Institution',
         name: payload.customerName,
+        address: payload.customerAddress,
+        phone: payload.customerPhone,
+        email: payload.customerEmail,
+        accountCode: payload.customerCode,
         accountRole: payload.accountRole,
         departmentName: payload.departmentName,
         departmentCode: payload.departmentCode,
@@ -2676,14 +2684,12 @@ async function buildDocumentPreviewPayload(
         branchAddress: payload.branchAddress,
         branchPhone: payload.branchPhone,
         branchAccountCode: payload.branchAccountCode,
-        accountCode: payload.customerCode,
-        email: payload.customerEmail,
-        phone: payload.customerPhone,
-        address: payload.customerAddress,
       },
       lines: [
         {
-          description: `Assessment #${payload.assessmentNumber}: ${payload.assessmentLabel}`,
+          description: payload.item.description
+            ? `Assessment #${payload.sequence}: ${payload.item.assessmentName} (${payload.item.description})`
+            : `Assessment #${payload.sequence}: ${payload.item.assessmentName}`,
           quantity: 1,
           rate: payload.currentAssessmentCharge,
           amount: payload.currentAssessmentCharge,
@@ -2694,9 +2700,10 @@ async function buildDocumentPreviewPayload(
         taxAmount: 0,
         total: payload.currentAssessmentCharge,
       },
-      notes: payload.notes,
+      notes: payload.notes || '',
       attachments: [],
-      completionReceipt: payload,
+      receiptPayload: payload,
+      contentHash: payload.contentHash,
     };
   }
 

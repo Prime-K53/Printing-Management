@@ -1452,7 +1452,6 @@ export async function returnUnusedMaterials(
 
   const debitByAsset = new Map<number, bigint>();
   let totalReturnCost4 = 0n;
-  let returnedAnyQty = false;
 
   for (const l of input.lines) {
     const reqRes = await tx.query<any>(
@@ -1466,7 +1465,6 @@ export async function returnUnusedMaterials(
 
     const returnUsage6 = parseDecimal6(l.returnUsageQty);
     if (returnUsage6 <= 0n) continue;
-    returnedAnyQty = true;
 
     const issued6 = parseDecimal6(r.issued_usage_qty);
     const used6 = parseDecimal6(r.actual_good_usage_qty) + parseDecimal6(r.waste_usage_qty) + parseDecimal6(r.returned_usage_qty);
@@ -1541,54 +1539,48 @@ export async function returnUnusedMaterials(
     );
 
     totalReturnCost4 += returnCost4;
-    if (returnCost4 > 0n) {
-      const assetAcct = Number(it.asset_account_id) || ctx.inventory1200;
-      debitByAsset.set(assetAcct, (debitByAsset.get(assetAcct) ?? 0n) + returnCost4);
-    }
+    const assetAcct = Number(it.asset_account_id) || ctx.inventory1200;
+    debitByAsset.set(assetAcct, (debitByAsset.get(assetAcct) ?? 0n) + returnCost4);
   }
 
-  if (!returnedAnyQty) {
+  if (totalReturnCost4 === 0n) {
     throw new AccountingError(400, 'No unused material quantity specified for return');
   }
 
-  let journalTxnId: number | null = null;
-  if (totalReturnCost4 > 0n && debitByAsset.size > 0) {
-    const jeLines: JournalLineInput[] = [];
-    for (const [acctId, amt4] of debitByAsset.entries()) {
-      if (amt4 > 0n) {
-        jeLines.push({
-          accountId: acctId,
-          debit: formatDecimal4(amt4),
-          credit: '0.0000',
-          description: `Unused material returned from Job ${job.job_number}`,
-        });
-      }
+  const jeLines: JournalLineInput[] = [];
+  for (const [acctId, amt4] of debitByAsset.entries()) {
+    if (amt4 > 0n) {
+      jeLines.push({
+        accountId: acctId,
+        debit: formatDecimal4(amt4),
+        credit: '0.0000',
+        description: `Unused material returned from Job ${job.job_number}`,
+      });
     }
-    jeLines.push({
-      accountId: ctx.wip1250,
-      debit: '0.0000',
-      credit: formatDecimal4(totalReturnCost4),
-      description: `WIP material return — Job ${job.job_number}`,
-    });
-
-    const posted = await postJournalEntry(tx, companyId, actor, {
-      txnDate: returnDate,
-      description: `Material Return from WIP — ${job.job_number}`,
-      reference: job.job_number,
-      sourceType: 'production_wip',
-      sourceId: jobId,
-      lines: jeLines,
-    });
-    journalTxnId = posted.transaction.id;
-
-    await tx.query(
-      `UPDATE printing_jobs
-          SET actual_material_cost = GREATEST(0, actual_material_cost - $3::NUMERIC(19,4)),
-              wip_cost_accumulated = GREATEST(wip_cost_relieved, wip_cost_accumulated - $3::NUMERIC(19,4))
-        WHERE company_id = $1 AND id = $2`,
-      [companyId, jobId, formatDecimal4(totalReturnCost4)]
-    );
   }
+  jeLines.push({
+    accountId: ctx.wip1250,
+    debit: '0.0000',
+    credit: formatDecimal4(totalReturnCost4),
+    description: `WIP material return — Job ${job.job_number}`,
+  });
+
+  const posted = await postJournalEntry(tx, companyId, actor, {
+    txnDate: returnDate,
+    description: `Material Return from WIP — ${job.job_number}`,
+    reference: job.job_number,
+    sourceType: 'production_wip',
+    sourceId: jobId,
+    lines: jeLines,
+  });
+
+  await tx.query(
+    `UPDATE printing_jobs
+        SET actual_material_cost = GREATEST(0, actual_material_cost - $3::NUMERIC(19,4)),
+            wip_cost_accumulated = GREATEST(wip_cost_relieved, wip_cost_accumulated - $3::NUMERIC(19,4))
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, jobId, formatDecimal4(totalReturnCost4)]
+  );
 
   await writeAuditLog(tx, {
     companyId,
@@ -1597,10 +1589,10 @@ export async function returnUnusedMaterials(
     action: 'JOB_MATERIALS_RETURNED',
     tableName: 'printing_jobs',
     recordId: jobId,
-    newValues: { returnCost: formatDecimal4(totalReturnCost4), journalTxnId },
+    newValues: { returnCost: formatDecimal4(totalReturnCost4), journalTxnId: posted.transaction.id },
   });
 
-  const out = { job: await getPrintingJobById(tx, companyId, jobId), journalTxnId };
+  const out = { job: await getPrintingJobById(tx, companyId, jobId), journalTxnId: posted.transaction.id };
   await saveRouteIdempotency(tx, companyId, `job_return_${jobId}`, input.idempotencyKey, idem.payloadHash, 200, out, actor.userId);
   return { ...out, idempotentReplay: false };
 }

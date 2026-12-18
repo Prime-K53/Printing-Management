@@ -452,6 +452,10 @@ export const PrintingContractsView: React.FC = () => {
               backendId: authoritative.milestoneId,
               documentId: authoritative.milestoneId,
               documentHash: authoritative.contentHash,
+              timezone:
+                authoritative.timezone ||
+                (companyProfile as any)?.timezone ||
+                'Africa/Blantyre',
               companyName: activeCompany?.name,
             },
             `Completion Receipt · ${authoritative.receiptNumber}`
@@ -518,7 +522,7 @@ export const PrintingContractsView: React.FC = () => {
         : previousConsumption4;
     const remainingBalance4 = contractValue4 - cumulativeConsumption4;
     const unallocated4 =
-      contract.unallocatedAmount > 0
+      (contract.unallocatedAmount ?? 0) > 0
         ? toCents4(contract.unallocatedAmount)
         : remainingBalance4 > reservedFunds4
           ? remainingBalance4 - reservedFunds4
@@ -569,7 +573,7 @@ export const PrintingContractsView: React.FC = () => {
       learnersCount ? `${learnersCount.toLocaleString()} learners` : null,
       actualPagesVal ? `${actualPagesVal} pages per copy` : null,
       actualSheetsVal ? `${actualSheetsVal} sheets per copy` : null,
-      contract.printSides ? String(contract.printSides) : null,
+      contract.printSides || contract.printSpec?.sides ? String(contract.printSides || contract.printSpec?.sides) : null,
       `Wastage: ${wasteSheets} sheets (${wastePages} pages)`,
     ]
       .filter(Boolean)
@@ -637,6 +641,7 @@ export const PrintingContractsView: React.FC = () => {
         walletTransactionId: '',
         ledgerEntryId: '',
         notes: item.examBatchNote,
+        timezone: (companyProfile as any)?.timezone || 'Africa/Blantyre',
         contentHash,
         documentHash: contentHash,
         companyName: activeCompany?.name,

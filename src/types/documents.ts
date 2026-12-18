@@ -195,10 +195,13 @@ export interface DocumentPreviewModel {
   contractMeta?: {
     contractTitle: string;
     academicYear: string;
+    startDate?: string;
+    endDate?: string;
     totalPrepaidAmount: number;
     remainingBalance: number;
     completedAssessments: number;
     totalAssessments: number;
+    customerSignedAt?: string;
     fullySigned?: boolean;
     signatures?: {
       company?: {
@@ -648,27 +651,15 @@ export function mapContractToPreviewModel(params: {
     contractMeta: {
       contractTitle: contract.title,
       academicYear: contract.academicYear,
+      startDate: contract.startDate,
+      endDate: contract.endDate,
       totalPrepaidAmount: contract.totalPrepaidAmount,
       remainingBalance: contract.remainingBalance,
       completedAssessments: contract.completedAssessments,
       totalAssessments: contract.totalAssessments,
-      fullySigned:
-        contract.fullySigned ??
-        (['active', 'completed', 'exhausted'].includes(String(contract.status || '').toLowerCase()) ||
-          Boolean(contract.signatures?.company?.signedAt && contract.signatures?.customer?.signedAt)),
-      signatures: contract.signatures
-        ? contract.signatures
-        : contract.customerSignedAt
-          ? {
-              customer: {
-                name: schoolName,
-                role: 'Authorised signatory',
-                signatureDataUrl: null,
-                signatureText: schoolName,
-                signedAt: String(contract.customerSignedAt).slice(0, 10),
-              },
-            }
-          : undefined,
+      customerSignedAt: contract.customerSignedAt,
+      fullySigned: contract.fullySigned,
+      signatures: contract.signatures,
       assessments: contract.assessments.map(a => ({
         assessmentNumber: a.assessmentNumber,
         label: a.label,

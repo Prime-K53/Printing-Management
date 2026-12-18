@@ -1,6 +1,5 @@
 import type { Transaction } from '@electric-sql/pglite';
 import { AccountingError } from './accountingEngine.ts';
-import { stripTransportReserveFields } from '../../shared/transportReserveSanitizer.ts';
 
 export interface InvoiceWorkspacePayment {
   id: number;
@@ -563,7 +562,7 @@ export async function getInvoiceWorkspace(
     outstandingBalance: moneyStr(r.balance_due),
   };
 
-  return stripTransportReserveFields({
+  return {
     invoice,
     totals,
     customer,
@@ -579,5 +578,5 @@ export async function getInvoiceWorkspace(
       canReadAudit: Boolean(opts.includeAudit),
       canReadDelivery: includeDelivery,
     },
-  });
+  };
 }

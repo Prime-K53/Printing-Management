@@ -184,7 +184,7 @@ async function main() {
       return `paper=${paperId}, toner=${tonerId}, stationery=${stationeryId}, printed=${printedBookId}`;
     });
 
-    await runTest('1. Quote convert-and-complete finishes SO + Invoice + DN + WO + Job in one step', async () => {
+    await runTest('1. Quote convert-and-complete creates confirmed SO + Invoice + Prepared DN + completed Job in one step', async () => {
       const qCreate = await admin.req('POST', '/api/quotes', {
         customerId,
         title: 'Mixed Stationery & Print Sale',
@@ -221,7 +221,7 @@ async function main() {
       const quoteRow = quote?.quote ?? quote;
       assert.equal(quoteRow.status, 'converted_to_sales_order');
       assert.ok(salesOrder?.id, 'Expected salesOrder');
-      assert.equal(salesOrder.status, 'fulfilled');
+      assert.equal(salesOrder.status, 'confirmed');
       assert.ok(invoice?.id, 'Expected invoice');
       assert.ok(deliveryNote?.id, 'Expected deliveryNote');
       assert.equal(deliveryNote.status, 'prepared');
@@ -230,14 +230,12 @@ async function main() {
       const wsRes = await admin.req('GET', `/api/sales-orders/${salesOrder.id}/workspace`);
       assert.equal(wsRes.status, 200, wsRes.text);
       const ws1 = wsRes.json.workspace;
-      assert.equal(ws1.salesOrder.status, 'fulfilled');
-      assert.equal(ws1.salesOrder.fulfilmentStatus, 'fulfilled');
+      assert.equal(ws1.salesOrder.status, 'confirmed');
+      assert.equal(ws1.salesOrder.fulfilmentStatus, 'in_progress');
       assert.equal(ws1.salesOrder.invoicingStatus, 'invoiced');
-      assert.equal(ws1.permissions.canCompleteFulfilment, false);
+      assert.equal(ws1.permissions.canCompleteFulfilment, true);
+      assert.ok(Array.isArray(ws1.deliveryNotes) && ws1.deliveryNotes.some((d: any) => d.status === 'prepared'), 'Expected prepared DN on workspace');
       assert.ok(Array.isArray(ws1.workOrders) && ws1.workOrders.length >= 1, 'Expected linked work order');
-      for (const wo of ws1.workOrders) {
-        assert.equal(wo.status, 'delivered');
-      }
 
       // Verify stationery stock was deducted exactly once (40 - 3 = 37) with 0 reserved
       const stCheck = await admin.req('GET', `/api/inventory/${stationeryId}`);
@@ -296,31 +294,28 @@ async function main() {
       assert.equal(soConv.status, 201, soConv.text);
       const soId = Number(soConv.json.salesOrder.id);
 
-      // Convert to Invoice fulfils SO & keeps DN in Prepared status until Dispatch -> POD
-      const invRes = await admin.req('POST', `/api/sales-orders/${soId}/complete-and-invoice`, {});
+      // Invoiced with completeDelivery=false -> reproduces SO-1002 ("Confirmed | Fulfilment: In Progress | Invoicing: Invoiced")
+      const invRes = await admin.req('POST', `/api/sales-orders/${soId}/complete-and-invoice`, {
+        completeDelivery: false,
+      });
       assert.equal(invRes.status, 201, invRes.text);
-      assert.equal(invRes.json.salesOrder.status, 'fulfilled');
+      assert.equal(invRes.json.salesOrder.status, 'confirmed');
       assert.equal(invRes.json.deliveryNote.status, 'prepared');
-      const dn2Id = Number(invRes.json.deliveryNote.id);
 
-      // Stock is now 37 - 2 = 35 with reserved cleared to 0
+      // Stock is now 37 - 2 = 35 (reserved still 2 until fulfilment clears/consumes)
       const beforeCompleteStock = await admin.req('GET', `/api/inventory/${stationeryId}`);
       assert.equal(Number(beforeCompleteStock.json.item.on_hand), 35);
-      assert.equal(Number(beforeCompleteStock.json.item.reserved_qty), 0);
 
-      // Dispatch -> POD on the Prepared DN without double stock deduction
-      const disp2 = await admin.req('POST', `/api/delivery/notes/${dn2Id}/dispatch`, {});
-      assert.equal(disp2.status, 200, disp2.text);
-      const podSig2 =
-        'data:image/png;base64,' +
-        Buffer.from('89504e470d0a1a0a0000000d4948445200000040000000200806000000aa6971de' + '00'.repeat(90), 'hex').toString('base64');
-      const pod2 = await admin.req('POST', `/api/delivery/notes/${dn2Id}/deliver`, {
-        recipientName: 'Bursar',
-        signatureDataUrl: podSig2,
-        gps: { latitude: -13.9626, longitude: 33.7741, accuracyMeters: 10 },
-      });
-      assert.equal(pod2.status, 200, pod2.text);
-      assert.equal(pod2.json.deliveryNote.status, 'delivered');
+      const wsBefore = await admin.req('GET', `/api/sales-orders/${soId}/workspace`);
+      assert.equal(wsBefore.status, 200);
+      assert.equal(wsBefore.json.workspace.salesOrder.invoicingStatus, 'invoiced');
+      assert.equal(wsBefore.json.workspace.permissions.canCompleteFulfilment, true);
+
+      // Now trigger Complete Fulfilment directly from the Sales Order module
+      const fulfilRes = await admin.req('POST', `/api/sales-orders/${soId}/complete-fulfilment`, {});
+      assert.equal(fulfilRes.status, 200, fulfilRes.text);
+      assert.equal(fulfilRes.json.salesOrder.status, 'fulfilled');
+      assert.equal(fulfilRes.json.deliveryNote.status, 'delivered');
 
       const wsAfter = await admin.req('GET', `/api/sales-orders/${soId}/workspace`);
       const ws2 = wsAfter.json.workspace;
@@ -335,7 +330,7 @@ async function main() {
       assert.equal(Number(afterCompleteStock.json.item.on_hand), 35);
       assert.equal(Number(afterCompleteStock.json.item.reserved_qty), 0);
 
-      // Idempotent replay on backend complete-fulfilment endpoint
+      // Idempotent replay
       const replayRes = await admin.req('POST', `/api/sales-orders/${soId}/complete-fulfilment`, {});
       assert.equal(replayRes.status, 200, replayRes.text);
       assert.equal(replayRes.json.salesOrder.status, 'fulfilled');
@@ -473,10 +468,12 @@ async function main() {
       assert.equal(Number(wsConfirmed.totals.reservedQty), 2);
       assert.equal(Number(wsConfirmed.totals.inProductionQty), 2);
 
-      // Step B: Converting Sales Order -> Invoice fulfils SO while keeping generated DN Prepared for POD
-      const orderToInvRes = await admin.req('POST', `/api/sales-orders/${soId}/complete-and-invoice`, {});
+      // Step B: Converting Sales Order -> Invoice (default completeDelivery: false) creates a Prepared DN for POD
+      const orderToInvRes = await admin.req('POST', `/api/sales-orders/${soId}/complete-and-invoice`, {
+        completeDelivery: false,
+      });
       assert.equal(orderToInvRes.status, 201, orderToInvRes.text);
-      assert.equal(orderToInvRes.json.salesOrder.status, 'fulfilled');
+      assert.equal(orderToInvRes.json.salesOrder.status, 'confirmed');
       assert.equal(orderToInvRes.json.deliveryNote.status, 'prepared');
       assert.ok(orderToInvRes.json.invoice.id > 0);
       const dnId = Number(orderToInvRes.json.deliveryNote.id);
@@ -484,19 +481,6 @@ async function main() {
       // Stationery on_hand: was 35 before this test, 2 deducted -> 33 immediately
       const stAfterInv = await admin.req('GET', `/api/inventory/${stationeryId}`);
       assert.equal(Number(stAfterInv.json.item.on_hand), 33);
-
-      // Immediately after Convert to Invoice (while DN is still Prepared), SO must already show Fulfilled
-      const wsAfterInv = (await admin.req('GET', `/api/sales-orders/${soId}/workspace`)).json.workspace;
-      assert.equal(wsAfterInv.salesOrder.status, 'fulfilled');
-      assert.equal(wsAfterInv.salesOrder.fulfilmentStatus, 'fulfilled');
-      assert.equal(wsAfterInv.salesOrder.invoicingStatus, 'invoiced');
-      assert.equal(Number(wsAfterInv.totals.deliveredQty), Number(wsAfterInv.totals.orderedQty));
-      assert.equal(Number(wsAfterInv.totals.outstandingQty), 0);
-      assert.equal(Number(wsAfterInv.totals.reservedQty), 0);
-      assert.equal(Number(wsAfterInv.totals.inProductionQty), 0);
-      assert.equal(wsAfterInv.permissions.canCompleteFulfilment, false);
-      assert.equal(wsAfterInv.permissions.canInvoice, false);
-      assert.equal(wsAfterInv.deliveryNotes[0].status, 'prepared');
 
       // Step C: Complete the POD workflow on the Prepared Delivery Note (Dispatch -> Deliver)
       const dispatchRes = await admin.req('POST', `/api/delivery/notes/${dnId}/dispatch`, {
@@ -542,116 +526,6 @@ async function main() {
       assert.equal(Number(stAfterPod.json.item.reserved_qty), 0);
 
       return `Quote->SO stayed In Progress, SO #${soId}->Invoice created Prepared DN #${dnId}, POD fulfilled 4/4 qty`;
-    });
-
-    await runTest('6. Quote accepted -> Convert to SO -> Confirm -> Convert to Invoice immediately marks Fulfilled, and migration 0138 heals legacy stuck orders', async () => {
-      // Exact workflow reported: Quote accepted -> Convert to Sales Order -> Confirm Order -> Convert to Invoice
-      const qCreate = await admin.req('POST', '/api/quotes', {
-        customerId,
-        title: 'Custom Print 8 Units Workflow',
-        validUntil: '2027-01-31',
-        taxRate: 0,
-        lines: [
-          {
-            description: 'Custom Printed Booklets',
-            itemId: printedBookId,
-            quantity: 8,
-            rate: 9500,
-            taxable: false,
-          },
-        ],
-      });
-      assert.equal(qCreate.status, 201, qCreate.text);
-      const quoteId = Number(qCreate.json.quote.id);
-
-      assert.equal((await admin.req('POST', `/api/quotes/${quoteId}/status`, { status: 'sent' })).status, 200);
-      assert.equal((await admin.req('POST', `/api/quotes/${quoteId}/status`, { status: 'accepted' })).status, 200);
-
-      const convRes = await admin.req('POST', `/api/estimates/${quoteId}/convert-to-sales-order`, {});
-      assert.equal(convRes.status, 201, convRes.text);
-      const soId = Number(convRes.json.salesOrder.id);
-
-      const confRes = await admin.req('POST', `/api/sales-orders/${soId}/confirm`, {});
-      assert.equal(confRes.status, 200, confRes.text);
-      const wsConfirm = (await admin.req('GET', `/api/sales-orders/${soId}/workspace`)).json.workspace;
-      assert.equal(wsConfirm.salesOrder.fulfilmentStatus, 'in_progress');
-      assert.equal(Number(wsConfirm.totals.inProductionQty), 8);
-
-      const invRes = await admin.req('POST', `/api/sales-orders/${soId}/complete-and-invoice`, {});
-      assert.equal(invRes.status, 201, invRes.text);
-      assert.equal(invRes.json.salesOrder.status, 'fulfilled');
-      assert.equal(invRes.json.deliveryNote.status, 'prepared');
-
-      const wsNow = (await admin.req('GET', `/api/sales-orders/${soId}/workspace`)).json.workspace;
-      assert.equal(wsNow.salesOrder.status, 'fulfilled');
-      assert.equal(wsNow.salesOrder.fulfilmentStatus, 'fulfilled');
-      assert.equal(wsNow.salesOrder.invoicingStatus, 'invoiced');
-      assert.equal(Number(wsNow.totals.deliveredQty), 8);
-      assert.equal(Number(wsNow.totals.inProductionQty), 0);
-      assert.equal(Number(wsNow.totals.outstandingQty), 0);
-      assert.equal(wsNow.permissions.canCompleteFulfilment, false);
-
-      const listRes = await admin.req('GET', '/api/sales-orders');
-      assert.equal(listRes.status, 200);
-      const row = listRes.json.salesOrders.find((r: any) => Number(r.id) === soId);
-      assert.equal(row.status, 'fulfilled');
-      assert.equal(row.fulfilment_status, 'fulfilled');
-      assert.equal(row.invoicing_status, 'invoiced');
-
-      // Also verify migration 0138 heals a pre-existing SO-1068-style record without touching unrelated orders
-      const healSql = fs.readFileSync(
-        path.resolve(process.cwd(), 'db', 'migrations', '0138_heal_invoiced_so_fulfilment.up.sql'),
-        'utf8'
-      );
-
-      // Simulate SO-1068 stuck state on soId AND create an unrelated confirmed un-invoiced SO
-      const qOther = await admin.req('POST', '/api/quotes', {
-        customerId,
-        title: 'Legitimate In-Progress SO',
-        validUntil: '2027-01-31',
-        taxRate: 0,
-        lines: [{ description: 'Custom Flyer', quantity: 5, rate: 1000, taxable: false }],
-      });
-      const qOtherId = Number(qOther.json.quote.id);
-      await admin.req('POST', `/api/quotes/${qOtherId}/status`, { status: 'sent' });
-      await admin.req('POST', `/api/quotes/${qOtherId}/status`, { status: 'accepted' });
-      const soOtherId = Number((await admin.req('POST', `/api/estimates/${qOtherId}/convert-to-sales-order`, {})).json.salesOrder.id);
-      await admin.req('POST', `/api/sales-orders/${soOtherId}/confirm`, {});
-
-      await db.withSystemDb(async tx => {
-        await tx.query(
-          `UPDATE sales_orders SET status = 'confirmed' WHERE company_id = $1 AND id = $2`,
-          [companyId, soId]
-        );
-        await tx.query(
-          `UPDATE sales_order_lines
-              SET qty_delivered = 0, qty_in_production = 8, status = 'in_production'
-            WHERE company_id = $1 AND sales_order_id = $2`,
-          [companyId, soId]
-        );
-        await tx.query(
-          `UPDATE work_orders
-              SET quantity_completed = 0, quantity_delivered = 0, status = 'pending'
-            WHERE company_id = $1 AND sales_order_id = $2`,
-          [companyId, soId]
-        );
-        await tx.exec(healSql);
-      });
-
-      const wsHealed = (await admin.req('GET', `/api/sales-orders/${soId}/workspace`)).json.workspace;
-      assert.equal(wsHealed.salesOrder.status, 'fulfilled');
-      assert.equal(wsHealed.salesOrder.fulfilmentStatus, 'fulfilled');
-      assert.equal(Number(wsHealed.totals.deliveredQty), 8);
-      assert.equal(Number(wsHealed.totals.inProductionQty), 0);
-      assert.equal(wsHealed.deliveryNotes[0].status, 'prepared');
-      assert.equal(wsHealed.workOrders[0].status, 'delivered');
-
-      const wsUntouched = (await admin.req('GET', `/api/sales-orders/${soOtherId}/workspace`)).json.workspace;
-      assert.equal(wsUntouched.salesOrder.status, 'confirmed');
-      assert.equal(wsUntouched.salesOrder.fulfilmentStatus, 'in_progress');
-      assert.equal(Number(wsUntouched.totals.deliveredQty), 0);
-
-      return `Quote->SO->Confirm->Invoice immediately Fulfilled (8/8), and 0138 healed stuck SO #${soId} cleanly`;
     });
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));

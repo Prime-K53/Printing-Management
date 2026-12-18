@@ -590,14 +590,6 @@ export const printingApi = {
     return d.contract;
   },
 
-  /** Fetch the authoritative server-built assessment completion receipt payload. */
-  async getCompletionReceipt(contractId: number, assessmentNumber: number): Promise<any> {
-    const d = await requestJson<{ receipt: any }>(
-      `/api/printing/contracts/${contractId}/assessments/${assessmentNumber}/receipt`
-    );
-    return d.receipt;
-  },
-
   /** Amend contract metadata (title, academic year, dates, notes). */
   async amendContract(
     id: number,
@@ -766,6 +758,14 @@ export const printingApi = {
     );
     emitAccountingUpdated();
     return d.contract;
+  },
+
+  /** Fetch the authoritative completion receipt payload for a contract assessment. */
+  async getCompletionReceipt(contractId: number, assessmentNumber: number): Promise<any> {
+    const d = await requestJson<{ receipt: any }>(
+      `/api/printing/contracts/${contractId}/assessments/${assessmentNumber}/receipt`
+    );
+    return d.receipt;
   },
 
   /** Link a generated retainer invoice to its contract (G-09). */

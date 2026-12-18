@@ -410,8 +410,8 @@ export const QuotesView: React.FC = () => {
     const ok = await appDialog.confirm({
       title: 'Convert & complete sale',
       message: quote?.status === 'sent'
-        ? `Convert ${quote?.quote_number || `#${id}`} into a fulfilled Sales Order, completed Delivery Note, and Invoice in one step?`
-        : `Convert ${quote?.quote_number || `#${id}`} into a fulfilled Sales Order, completed Delivery Note, and Invoice in one step?`,
+        ? `Convert ${quote?.quote_number || `#${id}`} into a confirmed Sales Order, prepared Delivery Note, and Invoice in one step?`
+        : `Convert ${quote?.quote_number || `#${id}`} into a confirmed Sales Order, prepared Delivery Note, and Invoice in one step?`,
       confirmLabel: 'Convert & Complete Sale',
     });
     if (!ok) return;
@@ -423,8 +423,8 @@ export const QuotesView: React.FC = () => {
       const dn = (res as any)?.deliveryNote;
       const inv = (res as any)?.invoice;
       const parts = [
-        so?.salesOrderNumber ? `SO ${so.salesOrderNumber} (Fulfilled)` : null,
-        dn?.deliveryNumber ? `DN ${dn.deliveryNumber}` : null,
+        so?.salesOrderNumber ? `SO ${so.salesOrderNumber}` : null,
+        dn?.deliveryNumber ? `DN ${dn.deliveryNumber} (Prepared)` : null,
         inv?.invoiceNumber ? `Invoice ${inv.invoiceNumber}` : null,
       ].filter(Boolean);
       triggerShortcutNotice(parts.length > 0 ? `Sale completed — ${parts.join(' · ')}` : 'Quotation converted and sale completed');

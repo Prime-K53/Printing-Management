@@ -750,7 +750,7 @@ export const REGISTERED_PDF_DOCUMENT_TYPES: readonly DocumentRegistryEntry[] = [
     aliases: ['contract_completion_receipt', 'completion_receipt'],
     authoritativeTable: 'contract_assessment_milestones',
     idColumn: 'id',
-    numberColumn: 'completion_receipt_number',
+    numberColumn: 'label',
     dateColumn: 'completed_date',
     statusColumn: 'status',
     voidStatuses: ['voided', 'void'],

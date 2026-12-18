@@ -280,16 +280,15 @@ export const SETTINGS_OWNERSHIP_REGISTRY: Record<
     destinationId: 'transport_cost_allocation',
     sectionKey: 'transport',
     authoritativeOwner:
-      'PostgreSQL tables: transport_reserve_settings + transport_reserve_rate_history + transport_expense_categories',
-    canonicalReader: 'GET /api/transport-reserve/settings + GET /api/transport-reserve/categories',
-    canonicalWriter: 'PUT /api/transport-reserve/settings + POST/PATCH /api/transport-reserve/categories',
+      'PostgreSQL tables: transport_cost_rates + company_settings (master_settings.transport)',
+    canonicalReader: 'GET /api/settings (listDomainTables)',
+    canonicalWriter: 'PUT /api/settings/sections/transport + /api/settings/transport-rates',
     scope: 'Company-wide',
-    sensitivity: 'Financial-critical',
-    wiringStatus: 'wired',
-    consumers: [
-      'src/server/services/transportReserveService.ts (invoice contributions, credit reversals, quote estimates)',
-      'Transport Reserve Fund Workspace (expenses, ledger, reconciliation, reports)',
-    ],
+    sensitivity: 'Operational',
+    wiringStatus: 'centrally_managed',
+    consumers: ['Transport & Delivery Rate table (transport_cost_rates)'],
+    gapNote:
+      'Transport allocation rates are persisted centrally; delivery dispatches & job costing do not yet auto-apply transport_cost_rates formulas.',
   },
   pdf_templates: {
     destinationId: 'pdf_templates',

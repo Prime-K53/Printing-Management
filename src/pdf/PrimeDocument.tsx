@@ -6201,6 +6201,8 @@ export const PrimeDocument = ({
         const iso = `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
         return formatIsoDate(iso) || raw;
       }
+      const isoPrefix = /^(\d{4}-\d{2}-\d{2})/.exec(raw);
+      if (isoPrefix) return formatIsoDate(isoPrefix[1]) || isoPrefix[1];
       return formatIsoDate(raw) || formatDateOnly(raw);
     };
     const dateText = readableDate;
@@ -6237,7 +6239,7 @@ export const PrimeDocument = ({
       <Text
         style={[
           {
-            fontSize: scaledFont(10),
+            fontSize: scaledFont(11),
             fontWeight: "bold",
             letterSpacing: 0.8,
             textTransform: "uppercase",
@@ -6256,8 +6258,8 @@ export const PrimeDocument = ({
         <View style={{ flexDirection: "row", marginTop: 2.5 }}>
           <Text
             style={{
-              width: 62,
-              fontSize: scaledFont(8),
+              width: 64,
+              fontSize: scaledFont(8.5),
               color: muted,
               letterSpacing: 0.4,
               textTransform: "uppercase",
@@ -6266,7 +6268,7 @@ export const PrimeDocument = ({
             {label}
           </Text>
           <Text
-            style={{ flex: 1, fontSize: scaledFont(9.5), color: softInk, lineHeight: 1.35 }}
+            style={{ flex: 1, fontSize: scaledFont(10), color: softInk, lineHeight: 1.35 }}
           >
             {value}
           </Text>
@@ -6285,7 +6287,7 @@ export const PrimeDocument = ({
       >
         <Text
           style={{
-            fontSize: scaledFont(8),
+            fontSize: scaledFont(8.5),
             letterSpacing: 0.5,
             textTransform: "uppercase",
             color: muted,
@@ -6295,7 +6297,7 @@ export const PrimeDocument = ({
         </Text>
         <Text
           style={{
-            fontSize: scaledFont(10),
+            fontSize: scaledFont(10.5),
             color: ink,
             fontWeight: "bold",
             marginTop: 2,
@@ -6324,7 +6326,7 @@ export const PrimeDocument = ({
       >
         <Text
           style={{
-            fontSize: options.strong ? scaledFont(11) : scaledFont(9.5),
+            fontSize: options.strong ? scaledFont(11) : scaledFont(10),
             fontWeight: options.strong ? "bold" : "normal",
             color: options.strong ? ink : muted,
           }}
@@ -6333,7 +6335,7 @@ export const PrimeDocument = ({
         </Text>
         <Text
           style={{
-            fontSize: options.strong ? scaledFont(11) : scaledFont(9.5),
+            fontSize: options.strong ? scaledFont(11) : scaledFont(10),
             fontWeight: options.strong ? "bold" : "normal",
             color: ink,
             textAlign: "right",
@@ -6347,15 +6349,16 @@ export const PrimeDocument = ({
     const specRow = (label: string, value: string) => (
       <View
         key={`${label}:${value}`}
+        wrap={false}
         style={{
           flexDirection: "row",
           borderTopWidth: 0.5,
           borderColor: hairline,
-          paddingVertical: 3.5,
+          paddingVertical: 4,
         }}
       >
         <Text
-          style={{ width: 144, fontSize: scaledFont(9.5), color: muted, paddingRight: 8 }}
+          style={{ width: 144, fontSize: scaledFont(10), color: muted, paddingRight: 8 }}
         >
           {label}
         </Text>
@@ -6370,6 +6373,7 @@ export const PrimeDocument = ({
     const clause = (index: number, title: string, body: string) => (
       <View
         key={`${index}:${title}`}
+        wrap={false}
         style={{ flexDirection: "row", marginTop: 8 }}
       >
         <Text
@@ -6417,10 +6421,11 @@ export const PrimeDocument = ({
       const img = block ? renderableSignature(block.signatureDataUrl) : null;
       const typedText = String(block?.signatureText || "").trim();
       const signerDisplayName = String(block?.name || fallbackName || "").trim();
+      const signedAt = block?.signedAt || (fullySigned ? fallbackSignedAt || "" : "");
       const isSigned =
         Boolean(img) ||
-        Boolean(block?.signedAt && (typedText || signerDisplayName));
-      const signedAt = block?.signedAt || fallbackSignedAt || "";
+        Boolean(typedText) ||
+        Boolean(block?.signedAt && signerDisplayName);
       return (
         <View
           style={{
@@ -6434,7 +6439,7 @@ export const PrimeDocument = ({
         >
           <Text
             style={{
-              fontSize: scaledFont(8),
+              fontSize: scaledFont(8.5),
               fontWeight: "bold",
               letterSpacing: 1,
               textTransform: "uppercase",
@@ -6445,7 +6450,7 @@ export const PrimeDocument = ({
           </Text>
           <Text
             style={{
-              fontSize: scaledFont(10.5),
+              fontSize: scaledFont(11),
               fontWeight: "bold",
               color: ink,
               marginTop: 5,
@@ -6453,7 +6458,7 @@ export const PrimeDocument = ({
           >
             {signerDisplayName || "____________________________"}
           </Text>
-          <Text style={{ fontSize: scaledFont(9), color: muted, marginTop: 1 }}>
+          <Text style={{ fontSize: scaledFont(9.5), color: muted, marginTop: 1 }}>
             {block?.role || fallbackRole}
           </Text>
           <View
@@ -6492,7 +6497,7 @@ export const PrimeDocument = ({
             ) : (
               <Text
                 style={{
-                  fontSize: scaledFont(9),
+                  fontSize: scaledFont(9.5),
                   color: muted,
                   fontStyle: "italic",
                   marginBottom: 6,
@@ -6504,7 +6509,7 @@ export const PrimeDocument = ({
           </View>
           <Text
             style={{
-              fontSize: scaledFont(7.5),
+              fontSize: scaledFont(8),
               letterSpacing: 0.4,
               textTransform: "uppercase",
               color: muted,
@@ -6520,8 +6525,8 @@ export const PrimeDocument = ({
               alignItems: "flex-end",
             }}
           >
-            <Text style={{ fontSize: scaledFont(8.5), color: muted }}>Date: </Text>
-            <Text style={{ fontSize: scaledFont(9), color: ink }}>
+            <Text style={{ fontSize: scaledFont(9), color: muted }}>Date: </Text>
+            <Text style={{ fontSize: scaledFont(9.5), color: ink }}>
               {signedAt ? readableDate(signedAt) : "—"}
             </Text>
           </View>
@@ -6569,9 +6574,49 @@ export const PrimeDocument = ({
           role: recordedCompanySignature?.role || "Authorised signatory",
           signatureDataUrl: companySettingsSignature,
           signatureText: (recordedCompanySignature as any)?.signatureText || null,
-          signedAt: recordedCompanySignature?.signedAt || (lifecycleActiveOrDone ? pc.date : ""),
+          signedAt: recordedCompanySignature?.signedAt || (fullySigned ? pc.date : ""),
         }
-      : recordedCompanySignature;
+      : recordedCompanySignature ||
+        (fullySigned
+          ? {
+              name: companyName,
+              role: "Authorised signatory",
+              signatureDataUrl: null,
+              signatureText: companyName,
+              signedAt: pc.date,
+            }
+          : undefined);
+
+    const clientDisplayName =
+      resolveCustomerNameForDocument(pc.customerName, pc.schoolName) || clientSchool || "";
+    const customerSignedAtFallback = String((pc as any).customerSignedAt || "").trim();
+    const recordedCustomerSignature = pc.signatures?.customer as any;
+    const customerSignatureBlock = recordedCustomerSignature
+      ? {
+          ...recordedCustomerSignature,
+          name: recordedCustomerSignature.name || clientDisplayName,
+          role: recordedCustomerSignature.role || "Authorised signatory",
+          signatureText:
+            recordedCustomerSignature.signatureText ||
+            (recordedCustomerSignature.signatureDataUrl
+              ? null
+              : fullySigned || customerSignedAtFallback || recordedCustomerSignature.signedAt
+                ? recordedCustomerSignature.name || clientDisplayName || "Signed electronically"
+                : null),
+          signedAt:
+            recordedCustomerSignature.signedAt ||
+            customerSignedAtFallback ||
+            (fullySigned ? pc.date : ""),
+        }
+      : fullySigned || Boolean(customerSignedAtFallback)
+        ? {
+            name: clientDisplayName || "Authorised signatory",
+            role: "Authorised signatory",
+            signatureDataUrl: null,
+            signatureText: clientDisplayName || "Signed electronically",
+            signedAt: customerSignedAtFallback || pc.date,
+          }
+        : undefined;
 
     const lineSubtotal = (pc.lines || []).reduce(
       (sum, line) => sum + (Number(line.total) || 0),
@@ -6687,7 +6732,7 @@ export const PrimeDocument = ({
     const metaLabel = (label: string) => (
       <Text
         style={{
-          fontSize: scaledFont(7.5),
+          fontSize: scaledFont(8),
           letterSpacing: 0.5,
           textTransform: "uppercase",
           color: muted,
@@ -6699,7 +6744,7 @@ export const PrimeDocument = ({
     const metaValue = (value: string, mono = false) => (
       <Text
         style={{
-          fontSize: scaledFont(8.5),
+          fontSize: scaledFont(9),
           color: ink,
           marginTop: 1.5,
           fontFamily: mono ? PRIME_MONO_FONT_FAMILY : undefined,
@@ -6719,7 +6764,7 @@ export const PrimeDocument = ({
           style={[
             s.page,
             {
-              paddingTop: 30,
+              paddingTop: 44,
               paddingHorizontal: 36,
               paddingBottom: 64,
               fontFamily: templateSettings.fontFamily,
@@ -6787,10 +6832,10 @@ export const PrimeDocument = ({
               >
                 {pc.contractNumber}
               </Text>
-              <Text style={{ fontSize: scaledFont(9), color: muted, marginTop: 2 }}>
+              <Text style={{ fontSize: scaledFont(10), color: muted, marginTop: 2 }}>
                 Issued {readableDate(pc.date)} · Version {pc.version}
               </Text>
-              <Text style={{ fontSize: scaledFont(9), color: muted, marginTop: 1 }}>
+              <Text style={{ fontSize: scaledFont(10), color: muted, marginTop: 1 }}>
                 {fullySigned ? "Fully signed" : "Awaiting signatures"}
               </Text>
               <View
@@ -6806,7 +6851,7 @@ export const PrimeDocument = ({
               >
                 <Text
                   style={{
-                    fontSize: scaledFont(8),
+                    fontSize: scaledFont(8.5),
                     fontWeight: "bold",
                     letterSpacing: 0.6,
                     textTransform: "uppercase",
@@ -6833,7 +6878,7 @@ export const PrimeDocument = ({
             >
               <Text
                 style={{
-                  fontSize: scaledFont(8),
+                  fontSize: scaledFont(8.5),
                   fontWeight: "bold",
                   letterSpacing: 1,
                   textTransform: "uppercase",
@@ -6855,7 +6900,7 @@ export const PrimeDocument = ({
                {buildReceiptCompanyAddress(config) ? (
                 <Text
                   style={{
-                    fontSize: scaledFont(9.5),
+                    fontSize: scaledFont(10),
                     color: softInk,
                     marginTop: 2,
                     lineHeight: 1.35,
@@ -6882,7 +6927,7 @@ export const PrimeDocument = ({
                 <>
                   <Text
                     style={{
-                      fontSize: scaledFont(8),
+                      fontSize: scaledFont(8.5),
                       fontWeight: "bold",
                       letterSpacing: 1,
                       textTransform: "uppercase",
@@ -6912,7 +6957,7 @@ export const PrimeDocument = ({
                   >
                     <Text
                       style={{
-                        fontSize: scaledFont(8),
+                        fontSize: scaledFont(8.5),
                         fontWeight: "bold",
                         letterSpacing: 1,
                         textTransform: "uppercase",
@@ -6932,7 +6977,7 @@ export const PrimeDocument = ({
                       {classicRecipientIdentity.branchDepartmentName}
                     </Text>
                     {!!classicRecipientIdentity.branchAccountCode && (
-                      <Text style={{ fontSize: scaledFont(9), color: muted, marginTop: 1 }}>
+                      <Text style={{ fontSize: scaledFont(9.5), color: muted, marginTop: 1 }}>
                         Branch Account: {classicRecipientIdentity.branchAccountCode}
                       </Text>
                     )}
@@ -6943,7 +6988,7 @@ export const PrimeDocument = ({
                 <>
                   <Text
                     style={{
-                      fontSize: scaledFont(8),
+                      fontSize: scaledFont(8.5),
                       fontWeight: "bold",
                       letterSpacing: 1,
                       textTransform: "uppercase",
@@ -6985,12 +7030,12 @@ export const PrimeDocument = ({
             )}
             {termCell(
               "Expiry date",
-              pc.periodEnd ? dateText(pc.periodEnd) : "Open-ended",
+              dateText(pc.periodEnd) || "Open-ended",
             )}
             <View style={{ flex: 1, paddingHorizontal: 8, paddingVertical: 6 }}>
               <Text
                 style={{
-                  fontSize: scaledFont(8),
+                  fontSize: scaledFont(8.5),
                   letterSpacing: 0.5,
                   textTransform: "uppercase",
                   color: muted,
@@ -7000,7 +7045,7 @@ export const PrimeDocument = ({
               </Text>
               <Text
                 style={{
-                  fontSize: scaledFont(10),
+                  fontSize: scaledFont(10.5),
                   color: ink,
                   fontWeight: "bold",
                   marginTop: 2,
@@ -7077,6 +7122,7 @@ export const PrimeDocument = ({
             {(pc.lines || []).map((line, i) => (
               <View
                 key={`${line.desc}:${i}`}
+                wrap={false}
                 style={{
                   flexDirection: "row",
                   borderBottomWidth: 0.5,
@@ -7193,7 +7239,7 @@ export const PrimeDocument = ({
           {/* ── 6. Numbered terms ─────────────────────────────────────── */}
           <View style={{ marginTop: 12 }}>
             {sectionHeading("Terms & Conditions")}
-            <Text style={{ fontSize: scaledFont(9), color: muted, marginBottom: 2 }}>
+            <Text style={{ fontSize: scaledFont(10), color: muted, marginBottom: 2 }}>
               These terms form part of the contract and apply to all work
               performed under it.
             </Text>
@@ -7213,7 +7259,7 @@ export const PrimeDocument = ({
           <View wrap={false} style={{ marginTop: 14 }}>
             <View>
               {sectionHeading("Signatures")}
-              <Text style={{ fontSize: scaledFont(9), color: muted, marginBottom: 6 }}>
+              <Text style={{ fontSize: scaledFont(10), color: muted, marginBottom: 6 }}>
                 Signed for and on behalf of the parties. This contract takes
                 effect when both parties have signed.
               </Text>
@@ -7226,10 +7272,10 @@ export const PrimeDocument = ({
                 )}
                 {signatureCard(
                   "Client",
-                  pc.signatures?.customer,
+                  customerSignatureBlock,
                   "Authorised signatory",
                   pc.date,
-                  resolveCustomerNameForDocument(pc.customerName, pc.schoolName) || undefined,
+                  clientDisplayName || undefined,
                 )}
               </View>
             </View>
@@ -7253,7 +7299,7 @@ export const PrimeDocument = ({
               >
                 <Text
                   style={{
-                    fontSize: 8.5,
+                    fontSize: scaledFont(9),
                     fontWeight: "bold",
                     letterSpacing: 0.8,
                     color: accent,
@@ -7273,7 +7319,7 @@ export const PrimeDocument = ({
                 >
                   <Text
                     style={{
-                      fontSize: 6.6,
+                      fontSize: scaledFont(7.5),
                       fontWeight: "bold",
                       letterSpacing: 0.5,
                       color: accent,
@@ -7320,7 +7366,7 @@ export const PrimeDocument = ({
                       }}
                     />
                   )}
-                  <Text style={{ fontSize: 6.8, color: muted, marginTop: 3 }}>
+                  <Text style={{ fontSize: scaledFont(7.5), color: muted, marginTop: 3 }}>
                     Scan to verify
                   </Text>
                 </View>
@@ -7330,7 +7376,7 @@ export const PrimeDocument = ({
                 <View style={{ flex: 1, paddingLeft: 12 }}>
                   <Text
                     style={{
-                      fontSize: 6.8,
+                      fontSize: scaledFont(7.5),
                       letterSpacing: 0.5,
                       textTransform: "uppercase",
                       color: muted,
@@ -7355,7 +7401,7 @@ export const PrimeDocument = ({
                           key={`hash-line-${index}`}
                           style={{
                             fontFamily: PRIME_MONO_FONT_FAMILY,
-                            fontSize: 8,
+                            fontSize: scaledFont(8.5),
                             letterSpacing: 0.3,
                             color: softInk,
                             lineHeight: 1.5,
@@ -7368,7 +7414,7 @@ export const PrimeDocument = ({
                       <Text
                         style={{
                           fontFamily: PRIME_MONO_FONT_FAMILY,
-                          fontSize: 8,
+                          fontSize: scaledFont(8.5),
                           color: muted,
                         }}
                       >
@@ -7398,7 +7444,7 @@ export const PrimeDocument = ({
                   paddingTop: 5,
                 }}
               >
-                <Text style={{ fontSize: 7.2, color: muted, lineHeight: 1.35 }}>
+                <Text style={{ fontSize: scaledFont(8), color: muted, lineHeight: 1.35 }}>
                   Covers parties, amounts, terms and signatures. Any alteration
                   changes the hash. Generated {generatedOn} - Contract{" "}
                   {pc.contractNumber}
@@ -8648,15 +8694,31 @@ export const PrimeDocument = ({
       if (!text) return "Not recorded";
       return formatIsoDate(text.slice(0, 10)) || formatDateOnly(text) || text;
     };
+    const receiptTimeZone =
+      String((cr as any).timezone || (config as any)?.timezone || "Africa/Blantyre").trim() ||
+      "Africa/Blantyre";
     const crFormatTimestamp = (raw?: string | null) => {
       const text = String(raw || "").trim();
       if (!text) return "Pending seal";
       const d = new Date(text);
       if (Number.isNaN(d.getTime())) return text;
-      const dateStr = formatIsoDate(text.slice(0, 10)) || d.toISOString().slice(0, 10);
-      const hh = String(d.getUTCHours()).padStart(2, "0");
-      const mm = String(d.getUTCMinutes()).padStart(2, "0");
-      return `${dateStr} ${hh}:${mm} UTC`;
+      try {
+        const dateStr =
+          formatIsoDate(text, receiptTimeZone) || d.toISOString().slice(0, 10);
+        const timePart = new Intl.DateTimeFormat("en-GB", {
+          timeZone: receiptTimeZone,
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+          timeZoneName: "short",
+        }).format(d);
+        return `${dateStr} ${timePart}`;
+      } catch {
+        const dateStr = formatIsoDate(text.slice(0, 10)) || d.toISOString().slice(0, 10);
+        const hh = String(d.getUTCHours()).padStart(2, "0");
+        const mm = String(d.getUTCMinutes()).padStart(2, "0");
+        return `${dateStr} ${hh}:${mm} UTC`;
+      }
     };
 
     // Typography scaled proportionally from invoice defaults (default 12pt -> fontScale 1)
@@ -8818,38 +8880,54 @@ export const PrimeDocument = ({
       );
     };
 
+    const crLogoWidth = Math.min(templateSettings.logoWidth || 100, 110);
+
     const kvRow = (
       label: string,
       value: string,
-      options?: { boldValue?: boolean; toneColor?: string; divider?: boolean },
-    ) => (
-      <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "space-between",
-          alignItems: "flex-start",
-          paddingVertical: 2.5,
-          ...(options?.divider !== false
-            ? { borderTopWidth: 0.5, borderColor: subtleRule }
-            : null),
-        }}
-      >
-        <Text style={{ fontSize: crSmallFont, color: softInk, paddingRight: 8 }}>
-          {label}
-        </Text>
-        <Text
+      options?: {
+        boldValue?: boolean;
+        toneColor?: string;
+        divider?: boolean;
+        labelWidth?: string;
+        valueWidth?: string;
+      },
+    ) => {
+      const valueFontSize = value.length > 22 ? crSmallFont : crBodyFont;
+      return (
+        <View
+          wrap={false}
           style={{
-            fontSize: crBodyFont,
-            fontWeight: options?.boldValue ? "bold" : "normal",
-            color: options?.toneColor ? monoText(mode, options.toneColor) : ink,
-            textAlign: "right",
-            flexShrink: 1,
+            flexDirection: "row",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            paddingVertical: 1.8,
+            ...(options?.divider !== false
+              ? { borderTopWidth: 0.5, borderColor: subtleRule }
+              : null),
           }}
         >
-          {value}
-        </Text>
-      </View>
-    );
+          <View style={{ width: options?.labelWidth || "48%", paddingRight: 6 }}>
+            <Text style={{ fontSize: crSmallFont, color: softInk, lineHeight: 1.2 }}>
+              {label}
+            </Text>
+          </View>
+          <View style={{ width: options?.valueWidth || "52%", alignItems: "flex-end" }}>
+            <Text
+              style={{
+                fontSize: valueFontSize,
+                fontWeight: options?.boldValue ? "bold" : "normal",
+                color: options?.toneColor ? monoText(mode, options.toneColor) : ink,
+                textAlign: "right",
+                lineHeight: 1.2,
+              }}
+            >
+              {value}
+            </Text>
+          </View>
+        </View>
+      );
+    };
 
     const crSecurityData: Record<string, unknown> = {
       ...(cr as unknown as Record<string, unknown>),
@@ -8866,7 +8944,7 @@ export const PrimeDocument = ({
       >
         <Page
           size="A4"
-          style={[s.page, pageStyle, { paddingBottom: 88 }]}
+          style={[s.page, pageStyle, { paddingTop: 36, paddingBottom: 52 }]}
         >
           {channel === "portal" && <PortalCopyWatermark colorMode={mode} />}
           {cancelled && <CancelledWatermark colorMode={mode} />}
@@ -8883,29 +8961,35 @@ export const PrimeDocument = ({
           {/* ── 1. Company Letterhead & Document Title ────────────────────── */}
           <View
             style={{
-              position: "relative",
+              flexDirection: "row",
               alignItems: "center",
-              marginBottom: 6,
-              paddingTop: 2,
+              marginBottom: 4,
+              paddingTop: 0,
             }}
           >
             {!!logo && (
-              <Image
-                src={logo}
+              <View
                 style={{
-                  position: "absolute",
-                  left: 0,
-                  top: 0,
-                  width: templateSettings.logoWidth,
+                  width: crLogoWidth,
+                  marginRight: 10,
+                  justifyContent: "center",
                 }}
-              />
+              >
+                <Image
+                  src={logo}
+                  style={{
+                    width: crLogoWidth,
+                    maxHeight: 42,
+                    objectFit: "contain",
+                  }}
+                />
+              </View>
             )}
             <View
               style={{
+                flex: 1,
                 alignItems: "center",
-                width: "100%",
-                paddingLeft: crNameGutter,
-                paddingRight: crNameGutter,
+                paddingHorizontal: !!logo ? 0 : crNameGutter,
               }}
             >
               <Text
@@ -8945,6 +9029,7 @@ export const PrimeDocument = ({
                 </Text>
               )}
             </View>
+            {!!logo && <View style={{ width: crLogoWidth, marginLeft: 10 }} />}
           </View>
 
           <View
@@ -8952,9 +9037,9 @@ export const PrimeDocument = ({
               borderTopWidth: 1.2,
               borderBottomWidth: 0.6,
               borderColor: accent,
-              paddingVertical: 5,
+              paddingVertical: 4,
               marginTop: 2,
-              marginBottom: 8,
+              marginBottom: 6,
               alignItems: "center",
             }}
           >
@@ -8977,7 +9062,7 @@ export const PrimeDocument = ({
               justifyContent: "space-between",
               flexWrap: "wrap",
               gap: 6,
-              marginBottom: 8,
+              marginBottom: 6,
             }}
           >
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -8994,7 +9079,7 @@ export const PrimeDocument = ({
             style={{
               flexDirection: "row",
               gap: 10,
-              marginBottom: 8,
+              marginBottom: 6,
             }}
           >
             {/* Left Box: Customer / Branch Identity */}
@@ -9090,10 +9175,12 @@ export const PrimeDocument = ({
             <View
               style={{
                 flex: 1,
+                minWidth: 0,
+                overflow: "hidden",
                 borderWidth: 0.6,
                 borderColor: hairline,
                 borderRadius: 3,
-                padding: 8,
+                padding: 6.5,
                 backgroundColor: "#ffffff",
               }}
             >
@@ -9118,7 +9205,7 @@ export const PrimeDocument = ({
           </View>
 
           {/* ── 3. Section A: Assessment Charges ──────────────────────────── */}
-          <View style={{ marginBottom: 8 }}>
+          <View style={{ marginBottom: 6 }}>
             {sectionTitle("A. Assessment Charges")}
             <View
               style={{
@@ -9133,7 +9220,7 @@ export const PrimeDocument = ({
                   backgroundColor: headerFill,
                   borderBottomWidth: 0.6,
                   borderColor: hairline,
-                  paddingVertical: 4.5,
+                  paddingVertical: 4,
                   paddingHorizontal: 7,
                 }}
               >
@@ -9176,7 +9263,7 @@ export const PrimeDocument = ({
               <View
                 style={{
                   flexDirection: "row",
-                  paddingVertical: 6,
+                  paddingVertical: 5,
                   paddingHorizontal: 7,
                   alignItems: "flex-start",
                 }}
@@ -9224,7 +9311,7 @@ export const PrimeDocument = ({
                   borderTopWidth: 0.6,
                   borderColor: hairline,
                   backgroundColor: softFill,
-                  paddingVertical: 4.5,
+                  paddingVertical: 4,
                   paddingHorizontal: 7,
                 }}
               >
@@ -9243,43 +9330,54 @@ export const PrimeDocument = ({
             style={{
               flexDirection: "row",
               gap: 10,
-              marginBottom: 8,
+              marginBottom: 6,
             }}
           >
             {/* Section B: Funding Transaction */}
             <View
               style={{
                 flex: 1,
+                minWidth: 0,
+                overflow: "hidden",
                 borderWidth: 0.6,
                 borderColor: hairline,
                 borderRadius: 3,
-                padding: 8,
+                padding: 6.5,
               }}
             >
               {sectionTitle("B. Funding Transaction")}
               {kvRow(
                 "Funding Source",
                 String(cr.fundingSource || "Prepaid Contract Retainer"),
-                { divider: false },
+                { divider: false, labelWidth: "43%", valueWidth: "57%" },
               )}
               {kvRow(
                 "Contract Retainer Draw-Down",
                 crMoney(currentAssessmentCharge),
-                { boldValue: true },
+                { boldValue: true, labelWidth: "43%", valueWidth: "57%" },
               )}
               {kvRow(
                 "Wallet Cash Debit at Completion",
-                `${crMoney(actualWalletDebit)} (drawn from retainer)`,
+                actualWalletDebit > 0
+                  ? crMoney(actualWalletDebit)
+                  : `${crMoney(0)} (settled via prepaid retainer)`,
+                { labelWidth: "43%", valueWidth: "57%" },
               )}
               {kvRow(
                 "Wallet Allocation Ref",
-                String(cr.walletTransactionId || "").trim() || "Not recorded",
-                { boldValue: Boolean(cr.walletTransactionId) },
+                String(cr.walletTransactionId || "").trim() ||
+                  (receiptStatusKey === "pending"
+                    ? "Pending completion"
+                    : "Direct contract retainer"),
+                { boldValue: Boolean(cr.walletTransactionId), labelWidth: "43%", valueWidth: "57%" },
               )}
               {kvRow(
                 "Ledger Journal Entry Ref",
-                String(cr.ledgerEntryId || "").trim() || "Not recorded",
-                { boldValue: Boolean(cr.ledgerEntryId) },
+                String(cr.ledgerEntryId || "").trim() ||
+                  (receiptStatusKey === "pending"
+                    ? "Pending completion"
+                    : "Not applicable"),
+                { boldValue: Boolean(cr.ledgerEntryId), labelWidth: "43%", valueWidth: "57%" },
               )}
             </View>
 
@@ -9287,34 +9385,57 @@ export const PrimeDocument = ({
             <View
               style={{
                 flex: 1,
+                minWidth: 0,
+                overflow: "hidden",
                 borderWidth: 0.6,
                 borderColor: hairline,
                 borderRadius: 3,
-                padding: 8,
+                padding: 6.5,
               }}
             >
               {sectionTitle("C. Contract Financial Position")}
               {kvRow("Contract Value", crMoney(contractValue), {
                 boldValue: true,
                 divider: false,
+                labelWidth: "54%",
+                valueWidth: "46%",
               })}
-              {kvRow("Previous Consumption", crMoney(previousConsumption))}
-              {kvRow("Current Assessment Charge", crMoney(currentAssessmentCharge))}
+              {kvRow("Previous Consumption", crMoney(previousConsumption), {
+                labelWidth: "54%",
+                valueWidth: "46%",
+              })}
+              {kvRow("Current Assessment Charge", crMoney(currentAssessmentCharge), {
+                labelWidth: "54%",
+                valueWidth: "46%",
+              })}
               {kvRow("Cumulative Consumption", crMoney(cumulativeConsumption), {
                 boldValue: true,
+                labelWidth: "54%",
+                valueWidth: "46%",
               })}
               {kvRow("Remaining Contract Balance", crMoney(remainingContractBalance), {
                 boldValue: true,
                 toneColor: "#1e3a8a",
+                labelWidth: "54%",
+                valueWidth: "46%",
               })}
-              {kvRow("Reserved Funds (Pending)", crMoney(remainingReservedFunds))}
-              {kvRow("Unallocated Funds", crMoney(unallocatedFunds))}
+              {kvRow("Reserved Funds (Pending)", crMoney(remainingReservedFunds), {
+                labelWidth: "54%",
+                valueWidth: "46%",
+              })}
+              {kvRow("Unallocated Funds", crMoney(unallocatedFunds), {
+                labelWidth: "54%",
+                valueWidth: "46%",
+              })}
               {kvRow("Wallet Balance After", walletBalanceText, {
                 boldValue: walletBalanceAvailable,
+                labelWidth: "54%",
+                valueWidth: "46%",
               })}
               {kvRow(
                 "Assessments Completed",
                 `${cr.completedToDate} of ${cr.totalAssessments} (${cr.remainingAssessments} remaining)`,
+                { labelWidth: "50%", valueWidth: "50%" },
               )}
             </View>
           </View>
@@ -9326,8 +9447,8 @@ export const PrimeDocument = ({
               borderColor: hairline,
               borderRadius: 3,
               backgroundColor: softFill,
-              padding: 7,
-              marginBottom: 8,
+              padding: 6,
+              marginBottom: 6,
             }}
           >
             <Text

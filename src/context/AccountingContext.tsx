@@ -1550,6 +1550,8 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     customerAcceptanceId:
       b.customerAcceptanceId != null ? Number(b.customerAcceptanceId) : undefined,
     customerSignedAt: b.customerSignedAt ?? undefined,
+    signatures: b.signatures ?? undefined,
+    fullySigned: b.fullySigned != null ? Boolean(b.fullySigned) : undefined,
     liabilityAccountId: b.liabilityAccountId != null ? Number(b.liabilityAccountId) : undefined,
     unallocatedAmount: b.unallocatedAmount != null ? Number(b.unallocatedAmount) : undefined,
     allocatedAmount: b.allocatedAmount != null ? Number(b.allocatedAmount) : undefined,

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Transaction } from '@electric-sql/pglite';
 import { AccountingError } from './accountingEngine.ts';
+import { getContractCompletionReceiptPayload } from './printingRecordsService.ts';
 import { loadServerConfig } from '../config.ts';
 import {
   buildPublicVerificationProjection,
@@ -10,7 +11,6 @@ import {
   type PublicVerificationProjection,
   type VerificationState,
 } from '../../shared/documentRegistry.ts';
-import { getContractCompletionReceiptPayload } from './printingRecordsService.ts';
 
 export class VerificationUnavailableError extends AccountingError {
   constructor(message = 'Document verification service is temporarily unavailable') {
@@ -875,28 +875,28 @@ async function lookupLiveDocumentRecord(
 
     if (k === 'contract_completion_receipt') {
       try {
-        const receipt = await getContractCompletionReceiptPayload(tx, companyId, {
+        const payload = await getContractCompletionReceiptPayload(tx, companyId, {
           milestoneId: documentId,
         });
         const status =
-          receipt.receiptStatus === 'voided'
+          payload.contractStatus === 'voided'
             ? 'voided'
-            : receipt.receiptStatus === 'cancelled'
+            : payload.contractStatus === 'cancelled'
               ? 'cancelled'
-              : receipt.assessmentStatus;
+              : payload.assessmentStatus || 'completed';
         return {
           found: true,
           status,
-          documentNumber: receipt.receiptNumber,
-          issueDate:
-            receipt.receiptIssuanceDate ||
-            receipt.actualCompletionDate ||
-            receipt.scheduledDate ||
-            undefined,
-          authoritativeHash: receipt.contentHash,
+          documentNumber: String(payload.receiptNumber || storedMeta?.documentNumber || `${payload.contractNumber}-A${payload.sequence}`),
+          issueDate: payload.receiptIssuanceDate
+            ? String(payload.receiptIssuanceDate).slice(0, 10)
+            : payload.actualCompletionDate
+              ? String(payload.actualCompletionDate).slice(0, 10)
+              : undefined,
+          authoritativeHash: payload.contentHash,
         };
       } catch (err: any) {
-        if (err?.code === 'ASSESSMENT_NOT_FOUND' || err?.statusCode === 404) {
+        if (err instanceof AccountingError && err.statusCode === 404) {
           return { found: false };
         }
         throw err;

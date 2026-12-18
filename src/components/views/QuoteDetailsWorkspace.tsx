@@ -359,8 +359,8 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
         title: 'Convert & complete sale',
         message:
           q.status === 'sent'
-            ? `Convert ${q.quote_number} into a fulfilled Sales Order, completed Delivery Note, and Invoice in one step? The quotation will be marked accepted and locked.`
-            : `Convert ${q.quote_number} into a fulfilled Sales Order, completed Delivery Note, and Invoice in one step?`,
+            ? `Convert ${q.quote_number} into a confirmed Sales Order, prepared Delivery Note, and Invoice in one step? The quotation will be marked accepted and locked.`
+            : `Convert ${q.quote_number} into a confirmed Sales Order, prepared Delivery Note, and Invoice in one step?`,
         confirmLabel: 'Convert & Complete Sale',
       });
       if (!ok) return;
@@ -372,8 +372,8 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
       await onUpdated(refreshed);
       await reloadList();
       const parts = [
-        so?.salesOrderNumber ? `SO ${so.salesOrderNumber} (Fulfilled)` : null,
-        dn?.deliveryNumber ? `DN ${dn.deliveryNumber}` : null,
+        so?.salesOrderNumber ? `SO ${so.salesOrderNumber}` : null,
+        dn?.deliveryNumber ? `DN ${dn.deliveryNumber} (Prepared)` : null,
         inv?.invoiceNumber ? `Invoice ${inv.invoiceNumber}` : null,
       ].filter(Boolean);
       triggerShortcutNotice(

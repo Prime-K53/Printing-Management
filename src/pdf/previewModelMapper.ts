@@ -245,8 +245,9 @@ export function mapPreviewModelToPrimeDoc(rawDoc: DocumentPreviewModel): {
     base.prepaidAmount = cm.totalPrepaidAmount;
     base.remainingBalance = cm.remainingBalance;
     base.status = doc.status;
-    base.periodStart = doc.documentDate || '';
-    base.periodEnd = doc.dueDate || '';
+    base.periodStart = doc.documentDate || cm.startDate || '';
+    base.periodEnd = doc.dueDate || cm.endDate || '';
+    base.customerSignedAt = cm.customerSignedAt || '';
     base.contentHash = (doc.contractMeta as any).contentHash || doc.documentNumber;
     const sig = (cm as any).signatures;
     if (sig) {
@@ -270,7 +271,10 @@ export function mapPreviewModelToPrimeDoc(rawDoc: DocumentPreviewModel): {
       sig?.company?.signedAt || sig?.company?.signatureDataUrl || sig?.company?.signatureText
     );
     const customerSigned = Boolean(
-      sig?.customer?.signedAt || sig?.customer?.signatureDataUrl || sig?.customer?.signatureText
+      sig?.customer?.signedAt ||
+        sig?.customer?.signatureDataUrl ||
+        sig?.customer?.signatureText ||
+        cm.customerSignedAt
     );
     const lifecycle = String(doc.status || '').trim().toLowerCase();
     base.fullySigned =

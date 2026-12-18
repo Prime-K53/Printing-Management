@@ -196,8 +196,9 @@ async function main() {
         idempotencyKey: `idem-oc-${soId}`,
       });
       assert.equal(res.status, 201, res.text);
-      // Convert to Invoice completes SO fulfilment while keeping the generated DN in Prepared status.
-      assert.equal(res.json.salesOrder.status, 'fulfilled');
+      // Pre-delivery invoice (no completeDelivery): DN stays Prepared and the
+      // SO remains 'confirmed' until POD delivery below marks it fulfilled.
+      assert.equal(res.json.salesOrder.status, 'confirmed');
       assert.equal(res.json.deliveryNote.status, 'prepared');
       assert.ok(res.json.invoice.id > 0);
       assert.equal(Number(res.json.wastage.totalWasteCost), 400);

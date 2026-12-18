@@ -5,16 +5,11 @@ import { formatDecimal4, parseDecimal4, toMoneyNumber } from '../lib/decimal.ts'
 import { writeAuditLog } from '../audit.ts';
 import {
   allocateWalletFunds,
-  companyToday,
   getOrCreateWallet,
   recordWalletDeposit,
   refundWallet,
   releaseWalletAllocation,
 } from './customerWalletService.ts';
-import {
-  computeCompletionReceiptCanonicalHash,
-  formatCompletionReceiptNumber,
-} from '../../shared/completionReceiptHash.ts';
 import {
   approveJobBudget,
   cancelPrintingJob,
@@ -39,6 +34,10 @@ import {
   type PrintingContractStatus,
 } from './contractLifecycle.ts';
 import { resolveEligibleFinancialAccount } from './bankingService.ts';
+import {
+  computeCompletionReceiptCanonicalHash,
+  formatCompletionReceiptNumber,
+} from '../../shared/completionReceiptHash.ts';
 
 /**
  * Server-owned printing production records: prepaid school retainers and
@@ -495,40 +494,9 @@ export async function createPrintingContract(
   );
   const contractId = Number(contractIns.rows[0].id);
 
-  const resolveItemUsageUnitCost6 = async (itemId: number): Promise<bigint> => {
-    const itemRes = await tx.query<{
-      avg_cost: string | null;
-      purchase_unit_cost: string | null;
-      unit_cost: string | null;
-      conversion_factor: string | null;
-    }>(
-      `SELECT avg_cost::text, purchase_unit_cost::text, unit_cost::text, conversion_factor::text
-         FROM inventory_items
-        WHERE company_id = $1 AND id = $2`,
-      [companyId, itemId]
-    );
-    if (itemRes.rows.length === 0) return 0n;
-    const it = itemRes.rows[0];
-    const avg6 = parseDecimal6(it.avg_cost ?? 0);
-    if (avg6 > 0n) return avg6;
-    const purchase6 = parseDecimal6(it.purchase_unit_cost ?? it.unit_cost ?? 0);
-    const factor = Math.max(1, Number(it.conversion_factor ?? 1) || 1);
-    return purchase6 > 0n ? divRoundBigInt(purchase6 * 1000000n, BigInt(Math.round(factor * 1000000)), 'HALF_EVEN') : 0n;
-  };
-
   for (const a of assessments) {
-    const estSheetsVal = Number(a.estimatedSheets ?? 0);
-    const estImpsVal = Number(a.estimatedImpressions ?? 0);
-    let paperCost = parseDecimal4(a.paperCost ?? 0);
-    if (a.paperCost == null && a.rawPaperItemId && estSheetsVal > 0) {
-      const unit6 = await resolveItemUsageUnitCost6(Number(a.rawPaperItemId));
-      paperCost = divRoundBigInt(parseDecimal6(estSheetsVal) * unit6, 100000000n, 'HALF_EVEN');
-    }
-    let tonerCost = parseDecimal4(a.tonerCost ?? 0);
-    if (a.tonerCost == null && a.rawTonerItemId && estImpsVal > 0) {
-      const unit6 = await resolveItemUsageUnitCost6(Number(a.rawTonerItemId));
-      tonerCost = divRoundBigInt(parseDecimal6(estImpsVal) * unit6, 100000000n, 'HALF_EVEN');
-    }
+    const paperCost = parseDecimal4(a.paperCost ?? 0);
+    const tonerCost = parseDecimal4(a.tonerCost ?? 0);
     const rowLearners =
       a.learnersCount != null && Number.isFinite(Number(a.learnersCount))
         ? Math.max(0, Math.trunc(Number(a.learnersCount)))
@@ -1091,536 +1059,6 @@ export async function activatePrintingContract(
   return getPrintingContract(tx, companyId, contractId);
 }
 
-export interface AuthoritativeCompletionReceiptPayload {
-  milestoneId: number;
-  contractId: number;
-  receiptNumber: string;
-  contractNumber: string;
-  contractTitle: string;
-  academicYear: string;
-  version: number;
-  contractStatus: string;
-  assessmentStatus: string;
-  receiptStatus: 'issued' | 'pending' | 'cancelled' | 'voided';
-  status: string;
-  scheduledDate: string;
-  actualCompletionDate: string;
-  financialTransactionDate: string;
-  receiptIssuanceDate: string;
-  receiptIssuedAt: string | null;
-  sealedAt: string | null;
-  date: string;
-  customerId: number;
-  customerName: string;
-  schoolName: string;
-  customerAddress: string;
-  customerPhone: string;
-  customerEmail: string;
-  customerCode?: string;
-  accountRole?: string;
-  departmentName?: string;
-  departmentCode?: string;
-  parentSchoolName?: string;
-  parentAddress?: string;
-  parentPhone?: string;
-  branchId?: number;
-  branchName?: string;
-  branchCode?: string;
-  branchAddress?: string;
-  branchPhone?: string;
-  branchAccountCode?: string;
-  assessmentNumber: number;
-  sequence: number;
-  totalAssessments: number;
-  completedToDate: number;
-  remainingAssessments: number;
-  assessmentLabel: string;
-  learnersCount: number | null;
-  pricingModel: string | null;
-  pricingBasis: string;
-  chargePerCandidate: number | null;
-  printSides: string | null;
-  actualPagesPerLearner: number | null;
-  actualSheetsPerLearner: number | null;
-  goodSheets: number;
-  goodPages: number;
-  wasteSheets: number;
-  wastePages: number;
-  item: {
-    assessmentName: string;
-    description: string;
-    consumedAt: string;
-    unitPrice: number;
-    learnersCount: number | null;
-    pagesPerLearner: number | null;
-    sheetsPerLearner: number | null;
-    goodSheets: number;
-    goodPages: number;
-    wasteSheets: number;
-    wastePages: number;
-    pricingBasis: string;
-  };
-  contractValue: number;
-  previousConsumption: number;
-  currentAssessmentCharge: number;
-  amountDebited: number;
-  cumulativeConsumption: number;
-  totalConsumedToDate: number;
-  remainingContractBalance: number;
-  remainingReservedFunds: number;
-  unallocatedFunds: number;
-  walletBalanceAvailable: boolean;
-  walletBalanceAfter: number | null;
-  actualWalletDebit: number;
-  fundingSource: string;
-  walletTransactionId: string;
-  ledgerEntryId: string;
-  balanceReconciled: boolean;
-  notes: string;
-  contentHash: string;
-  documentHash: string;
-  verificationToken?: string;
-  verificationUrl?: string;
-  documentKind: 'contract_completion_receipt';
-  backendId: number;
-}
-
-export async function getContractCompletionReceiptPayload(
-  tx: Transaction,
-  companyId: number,
-  selector: { milestoneId: number } | { contractId: number; assessmentNumber: number }
-): Promise<AuthoritativeCompletionReceiptPayload> {
-  const whereClause =
-    'milestoneId' in selector
-      ? `m.company_id = $1 AND m.id = $2`
-      : `m.company_id = $1 AND m.contract_id = $2 AND m.assessment_number = $3`;
-  const params =
-    'milestoneId' in selector
-      ? [companyId, selector.milestoneId]
-      : [companyId, selector.contractId, selector.assessmentNumber];
-
-  const mRes = await tx.query<any>(
-    `SELECT m.id AS milestone_id,
-            m.contract_id,
-            m.assessment_number,
-            m.label,
-            m.scheduled_date::text AS scheduled_date_text,
-            m.agreed_amount::text AS agreed_amount_text,
-            m.learners_count,
-            m.pages_per_learner,
-            m.sheets_per_learner,
-            m.actual_pages_per_learner,
-            m.actual_sheets_per_learner,
-            m.waste_sheets::text AS waste_sheets_text,
-            m.waste_pages::text AS waste_pages_text,
-            m.completion_receipt_number,
-            m.estimated_sheets::text AS estimated_sheets_text,
-            m.estimated_impressions::text AS estimated_impressions_text,
-            m.status AS milestone_status,
-            m.completed_date::text AS completed_date_text,
-            m.completed_at::text AS completed_at_text,
-            (m.completed_at AT TIME ZONE COALESCE(NULLIF(comp.timezone, ''), 'UTC'))::DATE::TEXT AS completed_at_date_local,
-            m.financial_txn_date::text AS financial_txn_date_text,
-            m.receipt_issued_at::text AS receipt_issued_at_text,
-            (m.receipt_issued_at AT TIME ZONE COALESCE(NULLIF(comp.timezone, ''), 'UTC'))::DATE::TEXT AS receipt_issued_date_local,
-            m.journal_txn_id,
-            m.exam_batch_note,
-            pc.contract_number,
-            pc.title AS contract_title,
-            pc.academic_year,
-            pc.school_customer_id,
-            pc.total_prepaid_amount::text AS total_prepaid_amount_text,
-            pc.total_assessments,
-            pc.remaining_balance::text AS remaining_balance_text,
-            pc.completed_assessments,
-            pc.unallocated_amount::text AS unallocated_amount_text,
-            pc.status AS contract_status,
-            pc.expected_candidates,
-            pc.pricing_model,
-            pc.charge_per_candidate::text AS charge_per_candidate_text,
-            pc.print_sides,
-            pc.notes AS contract_notes,
-            pc.branch_id,
-            c.company_name AS school_name,
-            c.email AS customer_email,
-            c.phone AS customer_phone,
-            c.billing_address AS customer_address,
-            c.customer_code,
-            c.account_role,
-            c.department_code,
-            p.company_name AS parent_school_name,
-            p.billing_address AS parent_billing_address,
-            p.phone AS parent_phone,
-            cb.branch_name,
-            cb.branch_code,
-            cb.address AS branch_address,
-            cb.phone AS branch_phone
-       FROM contract_assessment_milestones m
-       JOIN printing_contracts pc ON pc.company_id = m.company_id AND pc.id = m.contract_id
-       JOIN companies comp ON comp.id = m.company_id
-       JOIN customers c ON c.company_id = pc.company_id AND c.id = pc.school_customer_id
-       LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
-       LEFT JOIN customer_branches cb ON cb.company_id = pc.company_id AND cb.id = pc.branch_id
-      WHERE ${whereClause}
-      LIMIT 1`,
-    params
-  );
-
-  if (mRes.rows.length === 0) {
-    throw new AccountingError(404, 'Contract assessment milestone not found', 'ASSESSMENT_NOT_FOUND');
-  }
-  const r = mRes.rows[0];
-  const milestoneId = Number(r.milestone_id);
-  const contractId = Number(r.contract_id);
-  const assessmentNumber = Number(r.assessment_number);
-  const assessmentStatus = String(r.milestone_status || 'pending').toLowerCase();
-  const contractStatus = String(r.contract_status || 'active').toLowerCase();
-
-  const receiptStatus: 'issued' | 'pending' | 'cancelled' | 'voided' =
-    contractStatus === 'voided'
-      ? 'voided'
-      : contractStatus === 'cancelled' || contractStatus === 'canceled'
-        ? 'cancelled'
-        : assessmentStatus === 'completed'
-          ? 'issued'
-          : 'pending';
-
-  const siblingsRes = await tx.query<{
-    id: number;
-    assessment_number: number;
-    status: string;
-    agreed_amount: string;
-    completed_date_text: string | null;
-  }>(
-    `SELECT id,
-            assessment_number,
-            status,
-            agreed_amount::text AS agreed_amount,
-            completed_date::text AS completed_date_text
-       FROM contract_assessment_milestones
-      WHERE company_id = $1 AND contract_id = $2
-      ORDER BY assessment_number ASC`,
-    [companyId, contractId]
-  );
-
-  const curCompletedDate = String(r.completed_date_text || r.completed_at_date_local || '').slice(0, 10);
-  let previousConsumption4 = 0n;
-  let reservedFunds4 = 0n;
-  let completedToDate = 0;
-
-  for (const sib of siblingsRes.rows) {
-    const sibAmt4 = parseDecimal4(sib.agreed_amount);
-    const sibStatus = String(sib.status || '').toLowerCase();
-    const sibNum = Number(sib.assessment_number);
-    if (sibStatus === 'completed') {
-      completedToDate += 1;
-      if (sibNum !== assessmentNumber) {
-        if (assessmentStatus !== 'completed') {
-          previousConsumption4 += sibAmt4;
-        } else {
-          const sibDate = String(sib.completed_date_text || '').slice(0, 10);
-          const completedEarlier =
-            (sibDate && curCompletedDate && sibDate < curCompletedDate) ||
-            (sibDate === curCompletedDate && sibNum < assessmentNumber) ||
-            (!sibDate && sibNum < assessmentNumber);
-          if (completedEarlier) {
-            previousConsumption4 += sibAmt4;
-          }
-        }
-      }
-    } else if (sibStatus === 'pending') {
-      reservedFunds4 += sibAmt4;
-    }
-  }
-
-  const currentAssessmentCharge4 = parseDecimal4(r.agreed_amount_text);
-  const cumulativeConsumption4 =
-    assessmentStatus === 'completed'
-      ? previousConsumption4 + currentAssessmentCharge4
-      : previousConsumption4;
-  const contractValue4 = parseDecimal4(r.total_prepaid_amount_text);
-  const remainingContractBalance4 = contractValue4 - cumulativeConsumption4;
-  const dbRemainingBalance4 = parseDecimal4(r.remaining_balance_text);
-  const dbUnallocated4 = parseDecimal4(r.unallocated_amount_text);
-
-  // Reserved funds cover remaining pending milestones; unallocated funds represent remaining
-  // contract balance not committed to pending milestones (using authoritative DB column when exact).
-  const derivedUnallocated4 =
-    remainingContractBalance4 > reservedFunds4 ? remainingContractBalance4 - reservedFunds4 : 0n;
-  const unallocatedFunds4 = dbUnallocated4 > 0n ? dbUnallocated4 : derivedUnallocated4;
-  const balanceReconciled = remainingContractBalance4 === dbRemainingBalance4 || assessmentStatus !== 'completed';
-
-  // Fetch journal transaction reference and wallet allocation / wallet balance
-  const jtRes = r.journal_txn_id
-    ? await tx.query<{ entry_number: string; txn_date_text: string }>(
-        `SELECT entry_number, txn_date::text AS txn_date_text
-           FROM journal_transactions
-          WHERE company_id = $1 AND id = $2
-          LIMIT 1`,
-        [companyId, Number(r.journal_txn_id)]
-      )
-    : { rows: [] };
-  const ledgerEntryId = String(jtRes.rows[0]?.entry_number || '').trim();
-
-  const allocRes = await tx.query<{
-    wallet_id: number;
-    amount: string;
-    consumed_amount: string;
-    wallet_balance: string;
-  }>(
-    `SELECT cwa.wallet_id, cwa.amount::text, cwa.consumed_amount::text,
-            cw.balance::text AS wallet_balance
-       FROM customer_wallet_allocations cwa
-       JOIN customer_wallets cw ON cw.company_id = cwa.company_id AND cw.id = cwa.wallet_id
-      WHERE cwa.company_id = $1
-        AND cwa.allocation_type = 'contract'
-        AND cwa.reference_id = $2
-      ORDER BY cwa.id DESC LIMIT 1`,
-    [companyId, contractId]
-  );
-
-  let walletBalanceAvailable = false;
-  let walletBalanceAfter: number | null = null;
-  if (allocRes.rows.length > 0) {
-    walletBalanceAvailable = true;
-    walletBalanceAfter = toMoneyNumber(parseDecimal4(allocRes.rows[0].wallet_balance));
-  } else {
-    const custWalletRes = await tx.query<{ balance: string }>(
-      `SELECT balance::text FROM customer_wallets WHERE company_id = $1 AND customer_id = $2 LIMIT 1`,
-      [companyId, Number(r.school_customer_id)]
-    );
-    if (custWalletRes.rows.length > 0) {
-      walletBalanceAvailable = true;
-      walletBalanceAfter = toMoneyNumber(parseDecimal4(custWalletRes.rows[0].balance));
-    }
-  }
-
-  const walletTxnRes = await tx.query<{ wallet_number: string }>(
-    `SELECT wallet_number
-       FROM customer_wallet_transactions
-      WHERE company_id = $1
-        AND reference_type = 'contract'
-        AND reference_id = $2
-        AND txn_type IN ('allocation', 'deposit')
-      ORDER BY CASE WHEN txn_type = 'allocation' THEN 0 ELSE 1 END, id DESC
-      LIMIT 1`,
-    [companyId, contractId]
-  );
-  const walletTransactionId = String(walletTxnRes.rows[0]?.wallet_number || '').trim();
-
-  const qrRes = await tx.query<{
-    document_hash: string | null;
-    sealed_at: string | null;
-  }>(
-    `SELECT document_hash, created_at::text AS sealed_at
-       FROM document_qr_codes
-      WHERE company_id = $1
-        AND canonical_kind = 'contract_completion_receipt'
-        AND document_id = $2
-        AND revoked_at IS NULL
-        AND superseded_at IS NULL
-      ORDER BY id DESC
-      LIMIT 1`,
-    [companyId, milestoneId]
-  ).catch(() => ({ rows: [] as any[] }));
-  const sealedAt = qrRes.rows[0]?.sealed_at ? String(qrRes.rows[0].sealed_at) : null;
-
-  const receiptNumber =
-    String(r.completion_receipt_number || '').trim() ||
-    formatCompletionReceiptNumber(r.contract_number, assessmentNumber);
-
-  const scheduledDate = String(r.scheduled_date_text || '').slice(0, 10);
-  const actualCompletionDate = String(r.completed_date_text || r.completed_at_date_local || '').slice(0, 10);
-  const financialTransactionDate = String(
-    r.financial_txn_date_text || jtRes.rows[0]?.txn_date_text || actualCompletionDate || ''
-  ).slice(0, 10);
-  const receiptIssuanceDate = String(
-    r.receipt_issued_date_local || actualCompletionDate || financialTransactionDate || ''
-  ).slice(0, 10);
-
-  const learnersCount =
-    r.learners_count != null
-      ? Number(r.learners_count)
-      : r.expected_candidates != null
-        ? Number(r.expected_candidates)
-        : null;
-  const actualPagesPerLearner =
-    r.actual_pages_per_learner != null
-      ? Number(r.actual_pages_per_learner)
-      : r.pages_per_learner != null
-        ? Number(r.pages_per_learner)
-        : null;
-  const actualSheetsPerLearner =
-    r.actual_sheets_per_learner != null
-      ? Number(r.actual_sheets_per_learner)
-      : r.sheets_per_learner != null
-        ? Number(r.sheets_per_learner)
-        : null;
-  const wasteSheets = Math.max(0, Math.round(toNum(r.waste_sheets_text ?? 0)));
-  const wastePages = Math.max(0, Math.round(toNum(r.waste_pages_text ?? 0)));
-  const goodSheets =
-    learnersCount && actualSheetsPerLearner
-      ? learnersCount * actualSheetsPerLearner
-      : Math.max(0, Math.round(toNum(r.estimated_sheets_text ?? 0)) - wasteSheets);
-  const goodPages =
-    learnersCount && actualPagesPerLearner
-      ? learnersCount * actualPagesPerLearner
-      : Math.max(0, Math.round(toNum(r.estimated_impressions_text ?? 0)) - wastePages);
-
-  const pricingModel = r.pricing_model ? String(r.pricing_model) : null;
-  const chargePerCandidate =
-    r.charge_per_candidate_text != null ? toMoneyNumber(parseDecimal4(r.charge_per_candidate_text)) : null;
-  const pricingBasis =
-    pricingModel === 'per_candidate' && chargePerCandidate != null
-      ? `Per learner (${learnersCount ?? '—'} learners)`
-      : 'Fixed assessment fee';
-
-  const descParts = [
-    learnersCount ? `${learnersCount.toLocaleString()} learners` : null,
-    actualPagesPerLearner ? `${actualPagesPerLearner} pages per copy` : null,
-    actualSheetsPerLearner ? `${actualSheetsPerLearner} sheets per copy` : null,
-    r.print_sides ? String(r.print_sides) : null,
-    `Wastage: ${wasteSheets} sheets (${wastePages} pages)`,
-  ].filter(Boolean);
-  const customerReadableDescription = descParts.join(' · ');
-
-  const isDept = r.account_role === 'department' || r.account_role === 'legacy_sub';
-  const branchNameFromNotesMatch = String(r.contract_notes || '').match(/\[Branch:\s*([^\]]+)\]/i);
-  const resolvedBranchName = r.branch_name || branchNameFromNotesMatch?.[1]?.trim() || undefined;
-
-  const fundingSource =
-    allocRes.rows.length > 0 || walletTransactionId
-      ? 'Prepaid Contract Retainer (Allocated from Customer Wallet)'
-      : 'Prepaid Contract Retainer (Direct Contract Deposit)';
-
-  const rawNotes = String(r.exam_batch_note || '').trim();
-  const isAutoNote =
-    !rawNotes || /^Assessment #\d+ production completed \(CR-/i.test(rawNotes);
-  const notes = isAutoNote
-    ? `Assessment #${assessmentNumber} (${r.label}) printing production completed and fulfilled under Contract ${r.contract_number}.`
-    : rawNotes;
-
-  const contentHash = computeCompletionReceiptCanonicalHash({
-    milestoneId,
-    receiptNumber,
-    contractNumber: String(r.contract_number),
-    academicYear: String(r.academic_year || ''),
-    schoolCustomerId: Number(r.school_customer_id),
-    assessmentNumber,
-    assessmentLabel: String(r.label || ''),
-    status: receiptStatus === 'voided' || receiptStatus === 'cancelled' ? receiptStatus : assessmentStatus,
-    completedDate: actualCompletionDate,
-    financialTransactionDate,
-    learnersCount,
-    actualPagesPerLearner,
-    actualSheetsPerLearner,
-    wasteSheets4: formatDecimal4(parseDecimal4(wasteSheets)),
-    wastePages4: formatDecimal4(parseDecimal4(wastePages)),
-    contractValue4: formatDecimal4(contractValue4),
-    previousConsumption4: formatDecimal4(previousConsumption4),
-    currentAssessmentCharge4: formatDecimal4(currentAssessmentCharge4),
-    cumulativeConsumption4: formatDecimal4(cumulativeConsumption4),
-    remainingContractBalance4: formatDecimal4(remainingContractBalance4),
-    ledgerEntryRef: ledgerEntryId,
-    walletTxnRef: walletTransactionId,
-  });
-
-  const totalAssessments = Number(r.total_assessments || siblingsRes.rows.length);
-  const currentChargeNum = toMoneyNumber(currentAssessmentCharge4);
-
-  return {
-    milestoneId,
-    contractId,
-    receiptNumber,
-    contractNumber: String(r.contract_number),
-    contractTitle: String(r.contract_title || ''),
-    academicYear: String(r.academic_year || ''),
-    version: 1,
-    contractStatus,
-    assessmentStatus,
-    receiptStatus,
-    status: receiptStatus === 'voided' || receiptStatus === 'cancelled' ? receiptStatus : assessmentStatus,
-    scheduledDate,
-    actualCompletionDate,
-    financialTransactionDate,
-    receiptIssuanceDate,
-    receiptIssuedAt: r.receipt_issued_at_text ? String(r.receipt_issued_at_text) : (r.completed_at_text ? String(r.completed_at_text) : null),
-    sealedAt,
-    date: receiptIssuanceDate || actualCompletionDate || scheduledDate,
-    customerId: Number(r.school_customer_id),
-    customerName: String(r.school_name || ''),
-    schoolName: String(r.school_name || ''),
-    customerAddress: String(r.customer_address || ''),
-    customerPhone: String(r.customer_phone || ''),
-    customerEmail: String(r.customer_email || ''),
-    customerCode: r.customer_code ? String(r.customer_code) : undefined,
-    accountRole: r.account_role ? String(r.account_role) : undefined,
-    departmentName: isDept ? String(r.school_name || '') : undefined,
-    departmentCode: r.department_code ? String(r.department_code) : undefined,
-    parentSchoolName: r.parent_school_name ? String(r.parent_school_name) : undefined,
-    parentAddress: r.parent_billing_address ? String(r.parent_billing_address) : undefined,
-    parentPhone: r.parent_phone ? String(r.parent_phone) : undefined,
-    branchId: r.branch_id != null ? Number(r.branch_id) : undefined,
-    branchName: resolvedBranchName,
-    branchCode: r.branch_code ? String(r.branch_code) : undefined,
-    branchAddress: r.branch_address ? String(r.branch_address) : undefined,
-    branchPhone: r.branch_phone ? String(r.branch_phone) : undefined,
-    branchAccountCode: r.branch_code || r.department_code || undefined,
-    assessmentNumber,
-    sequence: assessmentNumber,
-    totalAssessments,
-    completedToDate,
-    remainingAssessments: Math.max(0, totalAssessments - completedToDate),
-    assessmentLabel: String(r.label || ''),
-    learnersCount,
-    pricingModel,
-    pricingBasis,
-    chargePerCandidate,
-    printSides: r.print_sides ? String(r.print_sides) : null,
-    actualPagesPerLearner,
-    actualSheetsPerLearner,
-    goodSheets,
-    goodPages,
-    wasteSheets,
-    wastePages,
-    item: {
-      assessmentName: String(r.label || `Assessment #${assessmentNumber}`),
-      description: customerReadableDescription,
-      consumedAt: actualCompletionDate,
-      unitPrice: currentChargeNum,
-      learnersCount,
-      pagesPerLearner: actualPagesPerLearner,
-      sheetsPerLearner: actualSheetsPerLearner,
-      goodSheets,
-      goodPages,
-      wasteSheets,
-      wastePages,
-      pricingBasis,
-    },
-    contractValue: toMoneyNumber(contractValue4),
-    previousConsumption: toMoneyNumber(previousConsumption4),
-    currentAssessmentCharge: currentChargeNum,
-    amountDebited: currentChargeNum,
-    cumulativeConsumption: toMoneyNumber(cumulativeConsumption4),
-    totalConsumedToDate: toMoneyNumber(cumulativeConsumption4),
-    remainingContractBalance: toMoneyNumber(remainingContractBalance4),
-    remainingReservedFunds: toMoneyNumber(reservedFunds4),
-    unallocatedFunds: toMoneyNumber(unallocatedFunds4),
-    walletBalanceAvailable,
-    walletBalanceAfter,
-    actualWalletDebit: 0,
-    fundingSource,
-    walletTransactionId,
-    ledgerEntryId,
-    balanceReconciled,
-    notes,
-    contentHash,
-    documentHash: contentHash,
-    documentKind: 'contract_completion_receipt',
-    backendId: milestoneId,
-  };
-}
-
 export async function suspendContract(
   tx: Transaction,
   companyId: number,
@@ -1771,7 +1209,8 @@ export async function cancelPrintingContract(
       settledAmount = remaining;
       settlementJournalId = refund.walletTransaction.journalTxnId;
     } else {
-      const today = await companyToday(tx, companyId);
+      const todayRes = await tx.query<{ today: string }>(`SELECT CURRENT_DATE::TEXT AS today`);
+      const today = todayRes.rows[0].today;
       const forfeitureIncomeAccountId = await resolveForfeitureIncomeAccount(tx, companyId);
 
       const posted = await postJournalEntry(tx, companyId, actor, {
@@ -3581,6 +3020,7 @@ type ContractRow = {
   unallocated_amount?: string;
   allocated_amount?: string;
   credit_balance?: boolean;
+  signatures_json?: any;
   updated_at?: string | null;
 };
 
@@ -3645,6 +3085,16 @@ async function loadContract(
               WHERE cs.company_id = printing_contracts.company_id
                 AND cs.contract_id = printing_contracts.id
                 AND cs.signer_role = 'customer') AS customer_signed_at,
+            (SELECT json_agg(json_build_object(
+                      'signer_role', cs.signer_role,
+                      'signer_name', cs.signer_name,
+                      'method', cs.method,
+                      'signature_data', cs.signature_data,
+                      'signed_at', cs.signed_at::text
+                    ) ORDER BY cs.signed_at DESC, cs.id DESC)
+               FROM contract_signatures cs
+              WHERE cs.company_id = printing_contracts.company_id
+                AND cs.contract_id = printing_contracts.id) AS signatures_json,
             updated_at::text AS updated_at
        FROM printing_contracts
       WHERE company_id = $1 AND id = $2
@@ -3708,82 +3158,13 @@ function serializeMilestone(m: MilestoneRow) {
   };
 }
 
-type ContractSignatureSummary = {
-  company?: {
-    name: string;
-    role: string;
-    method: string;
-    signatureDataUrl: string | null;
-    signatureText: string | null;
-    signedAt: string;
-  };
-  customer?: {
-    name: string;
-    role: string;
-    method: string;
-    signatureDataUrl: string | null;
-    signatureText: string | null;
-    signedAt: string;
-  };
-};
-
-async function loadContractSignaturesMap(
-  tx: Transaction,
-  companyId: number,
-  contractIds: number[]
-): Promise<Map<number, ContractSignatureSummary>> {
-  const result = new Map<number, ContractSignatureSummary>();
-  if (contractIds.length === 0) return result;
-  const sigRes = await tx.query<{
-    contract_id: number;
-    signer_role: string;
-    signer_name: string | null;
-    method: string | null;
-    signature_data: string | null;
-    signed_at: string | null;
-  }>(
-    `SELECT DISTINCT ON (contract_id, signer_role)
-            contract_id, signer_role, signer_name, method, signature_data,
-            signed_at::text AS signed_at
-       FROM contract_signatures
-      WHERE company_id = $1 AND contract_id = ANY($2::BIGINT[])
-      ORDER BY contract_id ASC, signer_role ASC, signed_at DESC, id DESC`,
-    [companyId, contractIds]
-  ).catch(() => ({ rows: [] as any[] }));
-
-  for (const r of sigRes.rows) {
-    const cid = Number(r.contract_id);
-    const entry = result.get(cid) ?? {};
-    const rawData = typeof r.signature_data === 'string' ? r.signature_data.trim() : '';
-    const isImage = /^data:image\//i.test(rawData);
-    const roleKey = r.signer_role === 'company' ? 'company' : r.signer_role === 'customer' ? 'customer' : null;
-    if (!roleKey) continue;
-    entry[roleKey] = {
-      name: String(r.signer_name || '').trim(),
-      role: roleKey === 'company' ? 'Authorised signatory' : 'Authorised signatory',
-      method: String(r.method || '').trim(),
-      signatureDataUrl: isImage ? rawData : null,
-      signatureText: !isImage ? (rawData || String(r.signer_name || '').trim() || null) : null,
-      signedAt: r.signed_at ? String(r.signed_at).slice(0, 10) : '',
-    };
-    result.set(cid, entry);
-  }
-  return result;
-}
-
 async function hydrateContract(
   tx: Transaction,
   companyId: number,
   row: ContractRow,
-  milestones?: MilestoneRow[],
-  signaturesSummary?: ContractSignatureSummary
+  milestones?: MilestoneRow[]
 ) {
   const ms = milestones ?? (await loadMilestones(tx, companyId, row.id));
-  const sigs = signaturesSummary ?? (await loadContractSignaturesMap(tx, companyId, [Number(row.id)])).get(Number(row.id));
-  const hasCompanySig = Boolean(sigs?.company?.signedAt || sigs?.company?.signatureDataUrl || sigs?.company?.signatureText);
-  const hasCustomerSig = Boolean(sigs?.customer?.signedAt || sigs?.customer?.signatureDataUrl || sigs?.customer?.signatureText || row.customer_signed_at);
-  const isLifecycleActiveOrDone = ['active', 'completed', 'exhausted'].includes(String(row.status || '').toLowerCase());
-  const fullySigned = (hasCompanySig && hasCustomerSig) || isLifecycleActiveOrDone;
   return {
     id: String(row.id),
     backendId: Number(row.id),
@@ -3821,8 +3202,51 @@ async function hydrateContract(
     customerAcceptanceId:
       row.customer_acceptance_id != null ? Number(row.customer_acceptance_id) : undefined,
     customerSignedAt: row.customer_signed_at ?? undefined,
-    signatures: sigs,
-    fullySigned,
+    ...(() => {
+      const rawSigs: any[] = Array.isArray(row.signatures_json)
+        ? row.signatures_json
+        : typeof row.signatures_json === 'string'
+          ? (() => {
+              try {
+                const parsed = JSON.parse(row.signatures_json);
+                return Array.isArray(parsed) ? parsed : [];
+              } catch {
+                return [];
+              }
+            })()
+          : [];
+      const toBlock = (role: 'company' | 'customer', fallbackRole: string) => {
+        const s = rawSigs.find((item: any) => item?.signer_role === role);
+        if (!s) return undefined;
+        const rawData = typeof s.signature_data === 'string' ? s.signature_data.trim() : '';
+        const isImg = rawData.startsWith('data:image');
+        return {
+          name: String(s.signer_name || ''),
+          role: fallbackRole,
+          method: String(s.method || ''),
+          signatureDataUrl: isImg ? rawData : null,
+          signatureText: !isImg && rawData ? rawData : null,
+          signedAt: s.signed_at ? String(s.signed_at).slice(0, 10) : '',
+        };
+      };
+      const companySig = toBlock('company', 'Authorised signatory');
+      const customerSig = toBlock('customer', 'Authorised signatory');
+      const lifecycle = String(row.status || '').trim().toLowerCase();
+      const fullySigned =
+        Boolean(companySig && customerSig) ||
+        ['active', 'completed', 'exhausted'].includes(lifecycle);
+      return {
+        ...(companySig || customerSig
+          ? {
+              signatures: {
+                company: companySig,
+                customer: customerSig,
+              },
+            }
+          : {}),
+        fullySigned,
+      };
+    })(),
     depositInvoiceId: row.deposit_invoice_id != null ? Number(row.deposit_invoice_id) : undefined,
     depositBackendInvoiceId:
       row.deposit_invoice_id != null ? Number(row.deposit_invoice_id) : undefined,
@@ -3837,7 +3261,7 @@ async function hydrateContract(
 }
 
 export async function listPrintingContracts(tx: Transaction, companyId: number) {
-  // One query for contracts, one for all milestones, one for all signatures — no per-row N+1 (G-19).
+  // One query for contracts, one for all milestones — no per-row N+1 (G-19).
   const res = await tx.query<ContractRow>(
     `SELECT id, contract_number, school_customer_id, title, academic_year,
             start_date::text AS start_date, end_date::text AS end_date,
@@ -3857,6 +3281,16 @@ export async function listPrintingContracts(tx: Transaction, companyId: number) 
               WHERE cs.company_id = printing_contracts.company_id
                 AND cs.contract_id = printing_contracts.id
                 AND cs.signer_role = 'customer') AS customer_signed_at,
+            (SELECT json_agg(json_build_object(
+                      'signer_role', cs.signer_role,
+                      'signer_name', cs.signer_name,
+                      'method', cs.method,
+                      'signature_data', cs.signature_data,
+                      'signed_at', cs.signed_at::text
+                    ) ORDER BY cs.signed_at DESC, cs.id DESC)
+               FROM contract_signatures cs
+              WHERE cs.company_id = printing_contracts.company_id
+                AND cs.contract_id = printing_contracts.id) AS signatures_json,
             updated_at::text AS updated_at
        FROM printing_contracts
       WHERE company_id = $1
@@ -3866,26 +3300,22 @@ export async function listPrintingContracts(tx: Transaction, companyId: number) 
 
   if (res.rows.length === 0) return [];
 
-  const contractIds = res.rows.map(r => Number(r.id));
-  const [milestones, sigsMap] = await Promise.all([
-    tx.query<MilestoneRow & { contract_id: number }>(
-      `SELECT id, contract_id, assessment_number, label,
-              scheduled_date::text AS scheduled_date, agreed_amount,
-              raw_paper_item_id, raw_toner_item_id,
-              learners_count, pages_per_learner, sheets_per_learner,
-              actual_pages_per_learner, actual_sheets_per_learner,
-              waste_sheets::text AS waste_sheets, waste_pages::text AS waste_pages,
-              completion_receipt_number,
-              estimated_sheets, estimated_impressions, paper_cost, toner_cost, total_cost, profit, status,
-              completed_date::text AS completed_date, journal_txn_id, linked_invoice_id,
-              linked_invoice_number, exam_batch_note
-         FROM contract_assessment_milestones
-        WHERE company_id = $1 AND contract_id = ANY($2::BIGINT[])
-        ORDER BY contract_id ASC, assessment_number ASC`,
-      [companyId, contractIds]
-    ),
-    loadContractSignaturesMap(tx, companyId, contractIds),
-  ]);
+  const milestones = await tx.query<MilestoneRow & { contract_id: number }>(
+    `SELECT id, contract_id, assessment_number, label,
+            scheduled_date::text AS scheduled_date, agreed_amount,
+            raw_paper_item_id, raw_toner_item_id,
+            learners_count, pages_per_learner, sheets_per_learner,
+            actual_pages_per_learner, actual_sheets_per_learner,
+            waste_sheets::text AS waste_sheets, waste_pages::text AS waste_pages,
+            completion_receipt_number,
+            estimated_sheets, estimated_impressions, paper_cost, toner_cost, total_cost, profit, status,
+            completed_date::text AS completed_date, journal_txn_id, linked_invoice_id,
+            linked_invoice_number, exam_batch_note
+       FROM contract_assessment_milestones
+      WHERE company_id = $1 AND contract_id = ANY($2::BIGINT[])
+      ORDER BY contract_id ASC, assessment_number ASC`,
+    [companyId, res.rows.map(r => Number(r.id))]
+  );
 
   const byContract = new Map<number, MilestoneRow[]>();
   for (const m of milestones.rows) {
@@ -3897,8 +3327,7 @@ export async function listPrintingContracts(tx: Transaction, companyId: number) 
 
   const out = [];
   for (const row of res.rows) {
-    const cid = Number(row.id);
-    out.push(await hydrateContract(tx, companyId, row, byContract.get(cid) ?? [], sigsMap.get(cid)));
+    out.push(await hydrateContract(tx, companyId, row, byContract.get(Number(row.id)) ?? []));
   }
   return out;
 }
@@ -4923,7 +4352,8 @@ export async function completeContractAssessment(
   }
   const deduction = agreed;
 
-  const today = await companyToday(tx, companyId);
+  const todayRes = await tx.query<{ today: string }>(`SELECT CURRENT_DATE::TEXT AS today`);
+  const today = todayRes.rows[0].today;
   let journalTxnId: number | null = null;
 
   if (deduction > 0n) {
@@ -4966,16 +4396,7 @@ export async function completeContractAssessment(
   let totalTonerPages = Number(milestone.estimated_impressions || 0);
   let actualPaperCost4 = parseDecimal4(milestone.paper_cost ?? 0);
   let actualTonerCost4 = parseDecimal4(milestone.toner_cost ?? 0);
-  let completionReceiptNumber = formatCompletionReceiptNumber(row.contract_number, assessmentNumber);
-  const existingReceipt = await tx.query<{ id: number }>(
-    `SELECT id FROM contract_assessment_milestones
-      WHERE company_id = $1 AND completion_receipt_number = $2 AND id <> $3
-      LIMIT 1`,
-    [companyId, completionReceiptNumber, milestone.id]
-  );
-  if (existingReceipt.rows.length > 0) {
-    completionReceiptNumber = `CR-${row.contract_number}-${String(assessmentNumber).padStart(3, '0')}-${milestone.id}`;
-  }
+  const completionReceiptNumber = formatCompletionReceiptNumber(row.contract_number, assessmentNumber);
 
   if (hasProductionActuals) {
     actualPages = Math.trunc(Number(options.actualPagesPerLearner ?? milestone.pages_per_learner ?? 0));
@@ -5100,19 +4521,6 @@ export async function completeContractAssessment(
         wasteSheets,
         'Paper'
       );
-    } else if (!milestone.raw_paper_item_id) {
-      if (totalPaperSheets <= 0) {
-        actualPaperCost4 = 0n;
-      } else {
-        const estSheets = Math.round(Number(milestone.estimated_sheets || 0));
-        if (estSheets > 0 && actualPaperCost4 > 0n) {
-          actualPaperCost4 = divRoundBigInt(
-            actualPaperCost4 * BigInt(totalPaperSheets),
-            BigInt(estSheets),
-            'HALF_EVEN'
-          );
-        }
-      }
     }
     if (milestone.raw_toner_item_id && totalTonerPages > 0) {
       actualTonerCost4 = await consumeInventory(
@@ -5121,19 +4529,6 @@ export async function completeContractAssessment(
         wastePages,
         'Toner'
       );
-    } else if (!milestone.raw_toner_item_id) {
-      if (totalTonerPages <= 0) {
-        actualTonerCost4 = 0n;
-      } else {
-        const estImp = Math.round(Number(milestone.estimated_impressions || 0));
-        if (estImp > 0 && actualTonerCost4 > 0n) {
-          actualTonerCost4 = divRoundBigInt(
-            actualTonerCost4 * BigInt(totalTonerPages),
-            BigInt(estImp),
-            'HALF_EVEN'
-          );
-        }
-      }
     }
 
     const totalMaterialCost4 = totalGoodCost4 + totalWasteCost4;
@@ -5197,9 +4592,9 @@ export async function completeContractAssessment(
   await tx.query(
     `UPDATE contract_assessment_milestones
         SET status = 'completed', completed_date = $1::DATE,
-            financial_txn_date = $1::DATE,
-            receipt_issued_at = NOW(),
             completed_at = NOW(), completed_by = $6,
+            receipt_issued_at = COALESCE(receipt_issued_at, NOW()),
+            financial_txn_date = $17::DATE,
             exam_batch_note = $2, journal_txn_id = $3, linked_invoice_id = $4,
             actual_pages_per_learner = $8,
             actual_sheets_per_learner = $9,
@@ -5228,47 +4623,9 @@ export async function completeContractAssessment(
       formatDecimal4(actualPaperCost4),
       formatDecimal4(actualTonerCost4),
       completionReceiptNumber,
+      today,
     ]
   );
-
-  // Synchronize wallet retainer allocation consumption (never touches customer_wallets.balance,
-  // because cash was drawn from wallet into contract allocation when the retainer was funded).
-  if (deduction > 0n) {
-    const allocRes = await tx.query<{
-      id: number;
-      amount: string;
-      consumed_amount: string;
-      released_amount: string;
-      forfeited_amount: string;
-    }>(
-      `SELECT id, amount::text, consumed_amount::text, released_amount::text, forfeited_amount::text
-         FROM customer_wallet_allocations
-        WHERE company_id = $1 AND allocation_type = 'contract' AND reference_id = $2
-        ORDER BY id DESC LIMIT 1
-        FOR UPDATE`,
-      [companyId, contractId]
-    );
-    if (allocRes.rows.length > 0) {
-      const alloc = allocRes.rows[0];
-      const allocAmt = parseDecimal4(alloc.amount);
-      const consumedAmt = parseDecimal4(alloc.consumed_amount);
-      const releasedAmt = parseDecimal4(alloc.released_amount);
-      const forfeitedAmt = parseDecimal4(alloc.forfeited_amount);
-      const remainingAlloc = allocAmt - consumedAmt - releasedAmt - forfeitedAmt;
-      const consumeDelta = deduction <= remainingAlloc ? deduction : remainingAlloc;
-      if (consumeDelta > 0n) {
-        const nextConsumed = consumedAmt + consumeDelta;
-        const exhausted = nextConsumed + releasedAmt + forfeitedAmt >= allocAmt;
-        await tx.query(
-          `UPDATE customer_wallet_allocations
-              SET consumed_amount = $3::NUMERIC(19,4),
-                  status = CASE WHEN $4 THEN 'completed' ELSE status END
-            WHERE company_id = $1 AND id = $2`,
-          [companyId, Number(alloc.id), formatDecimal4(nextConsumed), exhausted]
-        );
-      }
-    }
-  }
 
   await tx.query(
     `UPDATE printing_contracts
@@ -5314,6 +4671,407 @@ export async function completeContractAssessment(
   });
 
   return getPrintingContract(tx, companyId, contractId);
+}
+
+function formatDateInTimeZone(isoTimestamp: string | null | undefined, timeZone: string): string {
+  const raw = String(isoTimestamp || '').trim();
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return raw.slice(0, 10);
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: timeZone || 'Africa/Blantyre',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(parsed);
+  } catch {
+    return parsed.toISOString().slice(0, 10);
+  }
+}
+
+export async function getContractCompletionReceiptPayload(
+  tx: Transaction,
+  companyId: number,
+  params: { contractId?: number; assessmentNumber?: number; milestoneId?: number }
+) {
+  let resolvedContractId = params.contractId != null ? Number(params.contractId) : null;
+  if (params.milestoneId != null && !resolvedContractId) {
+    const mLookup = await tx.query<{ contract_id: number }>(
+      `SELECT contract_id FROM contract_assessment_milestones WHERE company_id = $1 AND id = $2 LIMIT 1`,
+      [companyId, Number(params.milestoneId)]
+    );
+    if (mLookup.rows.length === 0) {
+      throw new AccountingError(404, 'Assessment completion milestone not found', 'ASSESSMENT_NOT_FOUND');
+    }
+    resolvedContractId = Number(mLookup.rows[0].contract_id);
+  }
+  if (!resolvedContractId) {
+    throw new AccountingError(400, 'contractId or milestoneId is required', 'INVALID_CONTRACT_ID');
+  }
+
+  const cRes = await tx.query<any>(
+    `SELECT pc.id, pc.contract_number, pc.title, pc.academic_year,
+            pc.start_date::text AS start_date, pc.end_date::text AS end_date,
+            pc.total_prepaid_amount::text AS total_prepaid_amount,
+            pc.remaining_balance::text AS remaining_balance,
+            pc.total_assessments, pc.completed_assessments,
+            pc.unallocated_amount::text AS unallocated_amount,
+            pc.allocated_amount::text AS allocated_amount,
+            pc.status, pc.school_customer_id, pc.branch_id,
+            pc.expected_candidates, pc.pricing_model, pc.charge_per_candidate::text AS charge_per_candidate,
+            pc.print_sides,
+            comp.name AS company_name, comp.base_currency, comp.currency_symbol,
+            COALESCE(comp.timezone, 'Africa/Blantyre') AS company_timezone,
+            c.company_name AS customer_name, c.email AS customer_email,
+            c.phone AS customer_phone, c.billing_address AS customer_address,
+            c.customer_code, c.account_role, c.department_code,
+            p.company_name AS parent_school_name, p.billing_address AS parent_billing_address,
+            p.phone AS parent_phone,
+            cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone
+       FROM printing_contracts pc
+       JOIN companies comp ON comp.id = pc.company_id
+       JOIN customers c ON c.company_id = pc.company_id AND c.id = pc.school_customer_id
+       LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+       LEFT JOIN customer_branches cb ON cb.company_id = pc.company_id AND cb.id = pc.branch_id
+      WHERE pc.company_id = $1 AND pc.id = $2
+      LIMIT 1`,
+    [companyId, resolvedContractId]
+  );
+  if (cRes.rows.length === 0) {
+    throw new AccountingError(404, 'Printing contract not found in active company', 'CONTRACT_NOT_FOUND');
+  }
+  const ctr = cRes.rows[0];
+  const companyTimezone = String(ctr.company_timezone || 'Africa/Blantyre');
+  const currency = String(ctr.currency_symbol || ctr.base_currency || 'K');
+  const currencyCode = String(ctr.base_currency || 'ZMW');
+
+  const mRes = await tx.query<any>(
+    `SELECT m.id, m.contract_id, m.assessment_number, m.label,
+            m.scheduled_date::text AS scheduled_date,
+            m.completed_date::text AS completed_date,
+            m.completed_at::text AS completed_at,
+            m.receipt_issued_at::text AS receipt_issued_at,
+            m.financial_txn_date::text AS financial_txn_date,
+            m.agreed_amount::text AS agreed_amount,
+            m.learners_count, m.pages_per_learner, m.sheets_per_learner,
+            m.actual_pages_per_learner, m.actual_sheets_per_learner,
+            m.waste_sheets::text AS waste_sheets,
+            m.waste_pages::text AS waste_pages,
+            m.estimated_sheets::text AS estimated_sheets,
+            m.estimated_impressions::text AS estimated_impressions,
+            m.completion_receipt_number,
+            m.status, m.journal_txn_id, m.exam_batch_note,
+            jt.entry_number AS journal_entry_number,
+            jt.txn_date::text AS journal_txn_date
+       FROM contract_assessment_milestones m
+       LEFT JOIN journal_transactions jt ON jt.company_id = m.company_id AND jt.id = m.journal_txn_id
+      WHERE m.company_id = $1 AND m.contract_id = $2
+      ORDER BY m.assessment_number ASC`,
+    [companyId, resolvedContractId]
+  );
+
+  const target =
+    params.milestoneId != null
+      ? mRes.rows.find(m => Number(m.id) === Number(params.milestoneId))
+      : mRes.rows.find(m => Number(m.assessment_number) === Number(params.assessmentNumber));
+
+  if (!target) {
+    throw new AccountingError(
+      404,
+      `Assessment #${params.assessmentNumber ?? params.milestoneId} not found on contract ${ctr.contract_number}`,
+      'ASSESSMENT_NOT_FOUND'
+    );
+  }
+
+  const receiptNumber =
+    target.completion_receipt_number && String(target.completion_receipt_number).trim()
+      ? String(target.completion_receipt_number).trim()
+      : formatCompletionReceiptNumber(ctr.contract_number, Number(target.assessment_number));
+
+  const contractStatusKey = String(ctr.status || 'active').trim().toLowerCase();
+  const assessmentStatusKey = String(target.status || 'pending').trim().toLowerCase();
+  const receiptStatus: 'issued' | 'pending' | 'cancelled' | 'voided' =
+    contractStatusKey === 'voided'
+      ? 'voided'
+      : contractStatusKey === 'cancelled'
+        ? 'cancelled'
+        : assessmentStatusKey === 'completed'
+          ? 'issued'
+          : 'pending';
+  const effectiveStatus =
+    receiptStatus === 'voided' || receiptStatus === 'cancelled'
+      ? receiptStatus
+      : assessmentStatusKey;
+
+  const isTargetCompleted = assessmentStatusKey === 'completed';
+  const targetCompDate = target.completed_date ? String(target.completed_date).slice(0, 10) : '';
+  const targetCompAt = target.completed_at ? String(target.completed_at) : '';
+  const targetSeq = Number(target.assessment_number);
+
+  const isCompletedBeforeTarget = (sib: any): boolean => {
+    if (Number(sib.id) === Number(target.id)) return false;
+    if (String(sib.status || '').toLowerCase() !== 'completed') return false;
+    if (!isTargetCompleted) return true;
+    const sibDate = sib.completed_date ? String(sib.completed_date).slice(0, 10) : '';
+    const sibAt = sib.completed_at ? String(sib.completed_at) : '';
+    if (sibDate && targetCompDate) {
+      if (sibDate < targetCompDate) return true;
+      if (sibDate > targetCompDate) return false;
+      if (sibAt && targetCompAt && sibAt !== targetCompAt) {
+        return sibAt < targetCompAt;
+      }
+      return Number(sib.assessment_number) < targetSeq;
+    }
+    return Number(sib.assessment_number) < targetSeq;
+  };
+
+  let previousConsumption4 = 0n;
+  let reservedAsOfReceipt4 = 0n;
+  let completedAsOfReceipt = isTargetCompleted ? 1 : 0;
+
+  for (const sib of mRes.rows) {
+    const amt4 = parseDecimal4(sib.agreed_amount ?? 0);
+    const sibStatus = String(sib.status || '').toLowerCase();
+    if (isCompletedBeforeTarget(sib)) {
+      previousConsumption4 += amt4;
+      completedAsOfReceipt += 1;
+    } else if (Number(sib.id) !== Number(target.id) && sibStatus !== 'cancelled' && sibStatus !== 'voided') {
+      reservedAsOfReceipt4 += amt4;
+    }
+  }
+
+  const contractValue4 = parseDecimal4(ctr.total_prepaid_amount ?? 0);
+  const currentAssessmentCharge4 = parseDecimal4(target.agreed_amount ?? 0);
+  const cumulativeConsumption4 = isTargetCompleted
+    ? previousConsumption4 + currentAssessmentCharge4
+    : previousConsumption4;
+  const remainingContractBalance4 = contractValue4 - cumulativeConsumption4;
+  const unallocatedFunds4 =
+    remainingContractBalance4 > reservedAsOfReceipt4
+      ? remainingContractBalance4 - reservedAsOfReceipt4
+      : 0n;
+
+  const balanceReconciled =
+    (isTargetCompleted
+      ? previousConsumption4 + currentAssessmentCharge4 === cumulativeConsumption4
+      : previousConsumption4 === cumulativeConsumption4) &&
+    contractValue4 - cumulativeConsumption4 === remainingContractBalance4;
+
+  // Wallet lookup: distinguish missing wallet from zero balance (never fabricate 0)
+  const walletRes = await tx.query<{ id: number; balance: string }>(
+    `SELECT id, balance::text
+       FROM customer_wallets
+      WHERE company_id = $1 AND customer_id = $2
+      ORDER BY id ASC
+      LIMIT 1`,
+    [companyId, Number(ctr.school_customer_id)]
+  );
+  const walletBalanceAvailable = walletRes.rows.length > 0;
+  const walletBalanceAfter = walletBalanceAvailable
+    ? toMoneyNumber(parseDecimal4(walletRes.rows[0].balance))
+    : null;
+
+  const walletTxnRes = await tx.query<{
+    wallet_number: string;
+    txn_type: string;
+    direction: string;
+  }>(
+    `SELECT wt.wallet_number, wt.txn_type, wt.direction
+       FROM customer_wallet_transactions wt
+       LEFT JOIN customer_wallet_allocations wa
+         ON wa.company_id = wt.company_id AND wa.id = wt.allocation_id
+      WHERE wt.company_id = $1
+        AND ((wt.reference_type = 'contract' AND wt.reference_id = $2) OR wa.contract_id = $2)
+      ORDER BY wt.id DESC
+      LIMIT 1`,
+    [companyId, resolvedContractId]
+  );
+  const walletTransactionId = walletTxnRes.rows[0]?.wallet_number
+    ? String(walletTxnRes.rows[0].wallet_number)
+    : '';
+  const ledgerEntryId = target.journal_entry_number
+    ? String(target.journal_entry_number)
+    : '';
+
+  const fundingSource =
+    walletTxnRes.rows.length > 0
+      ? 'Customer Wallet Allocation -> Prepaid Contract Retainer'
+      : 'Prepaid Contract Retainer';
+
+  const scheduledDate = target.scheduled_date ? String(target.scheduled_date).slice(0, 10) : '';
+  const actualCompletionDate = targetCompDate;
+  const financialTransactionDate =
+    (target.financial_txn_date ? String(target.financial_txn_date).slice(0, 10) : '') ||
+    (target.journal_txn_date ? String(target.journal_txn_date).slice(0, 10) : '') ||
+    actualCompletionDate;
+  const rawSealIso = target.receipt_issued_at || target.completed_at || null;
+  const sealedAt = rawSealIso ? String(rawSealIso) : null;
+  const receiptIssuanceDate =
+    (sealedAt ? formatDateInTimeZone(sealedAt, companyTimezone) : '') ||
+    actualCompletionDate ||
+    financialTransactionDate ||
+    scheduledDate ||
+    String(ctr.start_date || '').slice(0, 10);
+
+  const learnersCount =
+    target.learners_count != null
+      ? Number(target.learners_count)
+      : ctr.expected_candidates != null
+        ? Number(ctr.expected_candidates)
+        : null;
+  const actualPagesPerLearner =
+    target.actual_pages_per_learner != null
+      ? Number(target.actual_pages_per_learner)
+      : target.pages_per_learner != null
+        ? Number(target.pages_per_learner)
+        : null;
+  const actualSheetsPerLearner =
+    target.actual_sheets_per_learner != null
+      ? Number(target.actual_sheets_per_learner)
+      : target.sheets_per_learner != null
+        ? Number(target.sheets_per_learner)
+        : null;
+  const wasteSheets4 = parseDecimal4(target.waste_sheets ?? 0);
+  const wastePages4 = parseDecimal4(target.waste_pages ?? 0);
+  const wasteSheets = Math.max(0, Math.round(toMoneyNumber(wasteSheets4)));
+  const wastePages = Math.max(0, Math.round(toMoneyNumber(wastePages4)));
+  const goodSheets =
+    learnersCount && actualSheetsPerLearner ? learnersCount * actualSheetsPerLearner : 0;
+  const goodPages =
+    learnersCount && actualPagesPerLearner ? learnersCount * actualPagesPerLearner : 0;
+
+  const productionDescription = [
+    learnersCount ? `${learnersCount.toLocaleString()} learners` : null,
+    actualPagesPerLearner ? `${actualPagesPerLearner} pages per copy` : null,
+    actualSheetsPerLearner ? `${actualSheetsPerLearner} sheets per copy` : null,
+    ctr.print_sides ? String(ctr.print_sides) : null,
+    `Wastage: ${wasteSheets} sheets (${wastePages} pages)`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const pricingBasis =
+    String(ctr.pricing_model || '').toLowerCase() === 'per_candidate' && ctr.charge_per_candidate != null
+      ? `Per learner (${learnersCount != null ? `${learnersCount.toLocaleString()} learners` : 'candidate rate'})`
+      : 'Agreed contract schedule';
+
+  const contentHash = computeCompletionReceiptCanonicalHash({
+    milestoneId: Number(target.id),
+    receiptNumber,
+    contractNumber: String(ctr.contract_number),
+    academicYear: String(ctr.academic_year || ''),
+    schoolCustomerId: Number(ctr.school_customer_id),
+    assessmentNumber: targetSeq,
+    assessmentLabel: String(target.label || ''),
+    status: effectiveStatus,
+    completedDate: actualCompletionDate,
+    financialTransactionDate,
+    learnersCount,
+    actualPagesPerLearner,
+    actualSheetsPerLearner,
+    wasteSheets4: formatDecimal4(wasteSheets4),
+    wastePages4: formatDecimal4(wastePages4),
+    contractValue4: formatDecimal4(contractValue4),
+    previousConsumption4: formatDecimal4(previousConsumption4),
+    currentAssessmentCharge4: formatDecimal4(currentAssessmentCharge4),
+    cumulativeConsumption4: formatDecimal4(cumulativeConsumption4),
+    remainingContractBalance4: formatDecimal4(remainingContractBalance4),
+    ledgerEntryRef: ledgerEntryId,
+    walletTxnRef: walletTransactionId,
+  });
+
+  const totalAssessments = Number(ctr.total_assessments || mRes.rows.length || 1);
+  const isDept = ctr.account_role === 'department' || ctr.account_role === 'legacy_sub';
+
+  return {
+    milestoneId: Number(target.id),
+    contractId: resolvedContractId,
+    schoolCustomerId: Number(ctr.school_customer_id),
+    receiptNumber,
+    contractNumber: String(ctr.contract_number),
+    contractTitle: String(ctr.title || ''),
+    date: receiptIssuanceDate,
+    scheduledDate,
+    actualCompletionDate,
+    financialTransactionDate,
+    receiptIssuanceDate,
+    sealedAt,
+    timezone: companyTimezone,
+    version: 1,
+    status: effectiveStatus,
+    contractStatus: contractStatusKey,
+    assessmentStatus: assessmentStatusKey,
+    receiptStatus,
+    customerName: String(ctr.customer_name || ''),
+    schoolName: String(ctr.customer_name || ''),
+    customerAddress: String(ctr.customer_address || ''),
+    customerPhone: String(ctr.customer_phone || ''),
+    customerEmail: String(ctr.customer_email || ''),
+    customerCode: ctr.customer_code || undefined,
+    accountRole: ctr.account_role || undefined,
+    departmentName: isDept ? String(ctr.customer_name || '') : undefined,
+    departmentCode: ctr.department_code || undefined,
+    parentSchoolName: ctr.parent_school_name || undefined,
+    parentAddress: ctr.parent_billing_address || undefined,
+    parentPhone: ctr.parent_phone || undefined,
+    branchId: ctr.branch_id != null ? Number(ctr.branch_id) : undefined,
+    branchName: ctr.branch_name || undefined,
+    branchCode: ctr.branch_code || undefined,
+    branchAddress: ctr.branch_address || undefined,
+    branchPhone: ctr.branch_phone || undefined,
+    branchAccountCode: ctr.branch_code || ctr.department_code || undefined,
+    currency,
+    currencyCode,
+    academicYear: String(ctr.academic_year || ''),
+    learnersCount,
+    pricingBasis,
+    actualPagesPerLearner,
+    actualSheetsPerLearner,
+    goodSheets,
+    goodPages,
+    wasteSheets,
+    wastePages,
+    printSides: ctr.print_sides || undefined,
+    item: {
+      assessmentName: String(target.label || `Assessment #${targetSeq}`),
+      description: productionDescription || undefined,
+      consumedAt: actualCompletionDate || undefined,
+      unitPrice: toMoneyNumber(currentAssessmentCharge4),
+      learnersCount,
+      pagesPerLearner: actualPagesPerLearner,
+      sheetsPerLearner: actualSheetsPerLearner,
+      goodSheets,
+      goodPages,
+      wasteSheets,
+      wastePages,
+      pricingBasis,
+    },
+    sequence: targetSeq,
+    totalAssessments,
+    completedToDate: completedAsOfReceipt,
+    remainingAssessments: Math.max(0, totalAssessments - completedAsOfReceipt),
+    contractValue: toMoneyNumber(contractValue4),
+    previousConsumption: toMoneyNumber(previousConsumption4),
+    currentAssessmentCharge: toMoneyNumber(currentAssessmentCharge4),
+    amountDebited: toMoneyNumber(currentAssessmentCharge4),
+    cumulativeConsumption: toMoneyNumber(cumulativeConsumption4),
+    totalConsumedToDate: toMoneyNumber(cumulativeConsumption4),
+    remainingContractBalance: toMoneyNumber(remainingContractBalance4),
+    remainingReservedFunds: toMoneyNumber(reservedAsOfReceipt4),
+    unallocatedFunds: toMoneyNumber(unallocatedFunds4),
+    walletBalanceAvailable,
+    walletBalanceAfter,
+    actualWalletDebit: 0,
+    fundingSource,
+    walletTransactionId,
+    ledgerEntryId,
+    balanceReconciled,
+    notes: target.exam_batch_note || undefined,
+    contentHash,
+    documentHash: contentHash,
+  };
 }
 
 export interface ContractWalletMovement {
@@ -6673,46 +6431,23 @@ export async function completeExamClassProduction(
       notes: input.notes ?? `Exact actuals verified (${actualPagesPerLearner} pp, ${actualSheetsPerLearner} shts/learner)`,
     });
 
-    // Compute exact FIFO-backed paper & toner cost aligned with job.actual_material_cost (WIP),
-    // accounting for any unused materials returned to stock when actuals < issued.
+    // Compute exact FIFO-backed paper & toner cost aligned with job.actual_material_cost (WIP).
     const freshReqs = await tx.query<{
       material_role: string;
-      raw_material_item_id: number;
       issued_usage_qty: string;
-      returned_usage_qty: string;
       issued_avg_unit_cost: string;
     }>(
-      `SELECT material_role, raw_material_item_id, issued_usage_qty::text,
-              COALESCE(returned_usage_qty, 0)::text AS returned_usage_qty,
-              issued_avg_unit_cost::text
+      `SELECT material_role, issued_usage_qty::text, issued_avg_unit_cost::text
          FROM job_material_requirements
         WHERE company_id = $1 AND printing_job_id = $2`,
       [companyId, jobId]
     );
-    const fp = freshReqs.rows.find(r => r.material_role === 'paper' || Number(r.raw_material_item_id) === Number(p.raw_paper_item_id));
+    const fp = freshReqs.rows.find(r => r.material_role === 'paper');
+    const ft = freshReqs.rows.find(r => r.material_role === 'toner');
     const jobActualMat4 = parseDecimal4(freshJob.actual_material_cost);
-    let rawPaperCost4 = 0n;
-    if (fp) {
-      const issuedQty6 = parseDecimal6(fp.issued_usage_qty);
-      const returnedQty6 = parseDecimal6(fp.returned_usage_qty);
-      const netPaperQty6 = issuedQty6 > returnedQty6 ? issuedQty6 - returnedQty6 : 0n;
-      if (netPaperQty6 > 0n) {
-        const allocNetRes = await tx.query<{ net_cost: string }>(
-          `SELECT COALESCE(-SUM(extended_cost), 0)::text AS net_cost
-             FROM inventory_lot_allocations
-            WHERE company_id = $1
-              AND item_id = $2
-              AND source_id = $3
-              AND source_type IN ('production_issue', 'production_return')`,
-          [companyId, Number(fp.raw_material_item_id), jobId]
-        );
-        const allocPaperCost4 = parseDecimal4(allocNetRes.rows[0]?.net_cost ?? '0');
-        rawPaperCost4 =
-          allocPaperCost4 > 0n
-            ? allocPaperCost4
-            : divRoundBigInt(netPaperQty6 * parseDecimal6(fp.issued_avg_unit_cost), 100000000n, 'HALF_EVEN');
-      }
-    }
+    const rawPaperCost4 = fp
+      ? divRoundBigInt(parseDecimal6(fp.issued_usage_qty) * parseDecimal6(fp.issued_avg_unit_cost), 100000000n, 'HALF_EVEN')
+      : 0n;
     const paperCost4 = rawPaperCost4 > jobActualMat4 ? jobActualMat4 : rawPaperCost4;
     const tonerCost4 = jobActualMat4 - paperCost4;
 
