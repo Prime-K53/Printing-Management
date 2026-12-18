@@ -9,6 +9,8 @@ const state = vi.hoisted(() => ({
   financialStatus: 'ready' as string,
   permissions: ['printing:read', 'printing:write', 'printing:contracts:manage', 'invoices:write'] as string[],
   completeContractAssessment: vi.fn(),
+  generateAndSyncWorkflowInvoice: vi.fn(),
+  openPrimePreview: vi.fn(),
   triggerShortcutNotice: vi.fn(),
 }));
 
@@ -32,10 +34,10 @@ vi.mock('../../context/AccountingContext', () => ({
     activatePrintingContract: vi.fn(),
     suspendContract: vi.fn(),
     resumeContract: vi.fn(),
-    generateAndSyncWorkflowInvoice: vi.fn(),
+    generateAndSyncWorkflowInvoice: state.generateAndSyncWorkflowInvoice,
     getInvoiceById: vi.fn(),
     openDocumentPreview: vi.fn(),
-    openPrimePreview: vi.fn(),
+    openPrimePreview: state.openPrimePreview,
     getRawUsageUnitCost: (id: string) => (id === 'rm-paper' ? 0.29 : id === 'rm-toner' ? 0.032 : 0),
     getAssessmentActualStats: () => ({ papersCount: 0, totalCost: 0, sheets: 0, impressions: 0, paperCost: 0, tonerCost: 0 }),
     setCurrentView: vi.fn(),
@@ -147,15 +149,59 @@ describe('PrintingContractsView register states', () => {
     expect(await screen.findByText(/Dated Assessment & Profit Schedule/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Actions for Assessment #1/i }));
-    await user.click(await screen.findByRole('menuitem', { name: /Mark Completed & Deduct/i }));
+    await user.click(await screen.findByRole('menuitem', { name: /Complete Production/i }));
 
-    const confirm = await screen.findByRole('button', { name: /Confirm & Deduct Amount/i });
+    const confirm = await screen.findByRole('button', { name: /Confirm & Complete Production/i });
     await user.click(confirm);
 
     await waitFor(() =>
       expect(state.triggerShortcutNotice).toHaveBeenCalledWith('Server rejected the deduction', 'error')
     );
-    expect(screen.getByRole('button', { name: /Confirm & Deduct Amount/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Confirm & Complete Production/i })).toBeInTheDocument();
+  });
+
+  it('completes production via the Complete Production button and issues a Completion Receipt without creating an invoice', async () => {
+    const user = userEvent.setup();
+    const updated = makeContract({
+      id: 'c1',
+      contractNumber: 'PC-0001',
+      status: 'active',
+      backendId: 1,
+      completedAssessments: 1,
+      assessments: [
+        {
+          ...twoContracts()[0].assessments[0],
+          status: 'completed',
+          completedDate: '2026-04-10',
+          completionReceiptNumber: 'CR-PC-0001-1',
+        },
+        twoContracts()[0].assessments[1],
+      ],
+    });
+    state.completeContractAssessment.mockResolvedValueOnce(updated);
+    render(<PrintingContractsView />);
+
+    await user.click(screen.getByText('PC-0001'));
+    expect(await screen.findByText(/Dated Assessment & Profit Schedule/i)).toBeInTheDocument();
+
+    const completeButtons = screen.getAllByRole('button', { name: /^Complete Production$/i });
+    await user.click(completeButtons[0]);
+
+    const confirm = await screen.findByRole('button', { name: /Confirm & Complete Production/i });
+    await user.click(confirm);
+
+    await waitFor(() => expect(state.completeContractAssessment).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(state.openPrimePreview).toHaveBeenCalledWith(
+        'CONTRACT_COMPLETION_RECEIPT',
+        expect.objectContaining({
+          receiptNumber: 'CR-PC-0001-1',
+          contractNumber: 'PC-0001',
+        }),
+        expect.stringContaining('Completion Receipt')
+      )
+    );
+    expect(state.generateAndSyncWorkflowInvoice).not.toHaveBeenCalled();
   });
 
   it('exports selected contracts to CSV', async () => {
@@ -170,5 +216,116 @@ describe('PrintingContractsView register states', () => {
     expect(createObjectURL).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(screen.queryByText(/1 selected/i)).not.toBeInTheDocument();
+  });
+
+  it('updates live cost, profit margin, and schedule totals when completing assessment with lower papers and toner', async () => {
+    const user = userEvent.setup();
+    const baseContract = makeContract({
+      id: 'c-low',
+      contractNumber: 'PC-LOW-1',
+      status: 'active',
+      backendId: 10,
+      expectedCandidates: 50,
+      totalPrepaidAmount: 10000,
+      remainingBalance: 10000,
+      assessments: [
+        {
+          assessmentNumber: 1,
+          label: 'Assessment 1',
+          scheduledDate: '2026-04-01',
+          agreedAmount: 5000,
+          rawPaperItemId: 'rm-paper',
+          rawTonerItemId: 'rm-toner',
+          learnersCount: 50,
+          pagesPerLearner: 24,
+          sheetsPerLearner: 12,
+          estimatedSheets: 600,
+          estimatedImpressions: 1200,
+          paperCost: 174,
+          tonerCost: 38.4,
+          totalCost: 212.4,
+          profit: 4787.6,
+          status: 'pending',
+        },
+        {
+          assessmentNumber: 2,
+          label: 'Assessment 2',
+          scheduledDate: '2026-08-01',
+          agreedAmount: 5000,
+          rawPaperItemId: 'rm-paper',
+          rawTonerItemId: 'rm-toner',
+          learnersCount: 50,
+          pagesPerLearner: 24,
+          sheetsPerLearner: 12,
+          estimatedSheets: 600,
+          estimatedImpressions: 1200,
+          paperCost: 174,
+          tonerCost: 38.4,
+          totalCost: 212.4,
+          profit: 4787.6,
+          status: 'pending',
+        },
+      ],
+    });
+    state.contracts = [baseContract];
+    state.completeContractAssessment.mockResolvedValueOnce({
+      ...baseContract,
+      remainingBalance: 5000,
+      completedAssessments: 1,
+      assessments: [
+        {
+          ...baseContract.assessments[0],
+          status: 'completed',
+          completedDate: '2026-04-02',
+          completionReceiptNumber: 'CR-PC-LOW-1-1',
+          actualPagesPerLearner: 12,
+          actualSheetsPerLearner: 6,
+          estimatedSheets: 300,
+          estimatedImpressions: 600,
+          paperCost: 87,
+          tonerCost: 19.2,
+          totalCost: 106.2,
+          profit: 4893.8,
+        },
+        baseContract.assessments[1],
+      ],
+    });
+
+    render(<PrintingContractsView />);
+    await user.click(screen.getByText('PC-LOW-1'));
+    expect(await screen.findByText(/Dated Assessment & Profit Schedule/i)).toBeInTheDocument();
+
+    const completeButtons = screen.getAllByRole('button', { name: /^Complete Production$/i });
+    await user.click(completeButtons[0]);
+
+    const pagesInput = await screen.findByLabelText(/Exact Printed Pages per Learner/i);
+    const sheetsInput = screen.getByLabelText(/Exact Sheets per Learner/i);
+    fireEvent.change(pagesInput, { target: { value: '12' } });
+    fireEvent.change(sheetsInput, { target: { value: '6' } });
+
+    // Lower actuals: 300 sheets * 0.29 = 87.00, 600 pages * 0.032 = 19.20, total = 106.20, profit = 4,893.80 (97.9% margin)
+    expect(screen.getByText(/300 sheets/i)).toBeInTheDocument();
+    expect(screen.getByText(/600 pages/i)).toBeInTheDocument();
+    expect(screen.getByText(/Total Material Cost:.*106\.20/i)).toBeInTheDocument();
+    expect(screen.getByText(/Est\. Profit:.*4,893\.80 \(97\.9% margin\)/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Confirm & Complete Production/i }));
+
+    await waitFor(() =>
+      expect(state.completeContractAssessment).toHaveBeenCalledWith(
+        'c-low',
+        1,
+        '',
+        undefined,
+        expect.any(String),
+        expect.objectContaining({
+          actualPagesPerLearner: 12,
+          actualSheetsPerLearner: 6,
+          wastageSheets: 0,
+          wastagePrintedPages: 0,
+          copies: 50,
+        })
+      )
+    );
   });
 });

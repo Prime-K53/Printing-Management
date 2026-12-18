@@ -651,6 +651,10 @@ export const ContractInfoModal: React.FC<{
           <div className="record-card-list">
             {(contract.assessments || []).map(a => {
               const s = getAssessmentActualStats(contract.id, a.assessmentNumber);
+              const displaySheets = s.papersCount > 0 ? s.sheets : (a.estimatedSheets || 0);
+              const displayImpressions = s.papersCount > 0 ? s.impressions : (a.estimatedImpressions || 0);
+              const displayCost = s.papersCount > 0 ? s.totalCost : (a.totalCost || 0);
+              const displayJobs = s.papersCount > 0 ? s.papersCount : (a.status === 'completed' ? 1 : 0);
               return (
                 <MobileRecordCard
                   key={a.assessmentNumber}
@@ -663,12 +667,12 @@ export const ContractInfoModal: React.FC<{
                       <StatusBadge tone="warning">Pending</StatusBadge>
                     )
                   }
-                  amount={formatCurrency(s.totalCost, currency)}
+                  amount={formatCurrency(displayCost, currency)}
                   amountLabel="Cost"
                   fields={[
-                    { label: 'Jobs', value: String(s.papersCount), mono: true },
-                    { label: 'Sheets', value: s.sheets.toLocaleString(), mono: true },
-                    { label: 'Impressions', value: s.impressions.toLocaleString(), mono: true },
+                    { label: 'Jobs', value: String(displayJobs), mono: true },
+                    { label: 'Sheets', value: displaySheets.toLocaleString(), mono: true },
+                    { label: 'Impressions', value: displayImpressions.toLocaleString(), mono: true },
                   ]}
                 />
               );
@@ -691,6 +695,10 @@ export const ContractInfoModal: React.FC<{
               <tbody className="font-mono">
                 {(contract.assessments || []).map(a => {
                   const s = getAssessmentActualStats(contract.id, a.assessmentNumber);
+                  const displaySheets = s.papersCount > 0 ? s.sheets : (a.estimatedSheets || 0);
+                  const displayImpressions = s.papersCount > 0 ? s.impressions : (a.estimatedImpressions || 0);
+                  const displayCost = s.papersCount > 0 ? s.totalCost : (a.totalCost || 0);
+                  const displayJobs = s.papersCount > 0 ? s.papersCount : (a.status === 'completed' ? 1 : 0);
                   return (
                     <tr key={a.assessmentNumber}>
                       <td className="font-sans">
@@ -699,10 +707,10 @@ export const ContractInfoModal: React.FC<{
                         </div>
                         <div className="text-2xs text-ink-3">Scheduled {a.scheduledDate}</div>
                       </td>
-                      <td className="text-center">{s.papersCount}</td>
-                      <td className="text-right">{s.sheets.toLocaleString()}</td>
-                      <td className="text-right">{s.impressions.toLocaleString()}</td>
-                      <td className="text-right">{formatCurrency(s.totalCost, currency)}</td>
+                      <td className="text-center">{displayJobs}</td>
+                      <td className="text-right">{displaySheets.toLocaleString()}</td>
+                      <td className="text-right">{displayImpressions.toLocaleString()}</td>
+                      <td className="text-right">{formatCurrency(displayCost, currency)}</td>
                       <td className="text-center font-sans">
                         {a.status === 'completed' ? (
                           <span className="inline-flex items-center gap-1 font-semibold text-success">

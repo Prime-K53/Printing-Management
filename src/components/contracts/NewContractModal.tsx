@@ -98,15 +98,16 @@ export const NewContractModal: React.FC<{
   } = useCustomerBranches(open ? schoolCustomerId : '');
   const [title, setTitle] = useState('2026 School Term Examination Printing Retainer');
   const [academicYear, setAcademicYear] = useState('2026');
+  const defaultContractEndDate = () => {
+    const now = new Date();
+    const year = now.getMonth() === 11 && now.getDate() > 15 ? now.getFullYear() + 1 : now.getFullYear();
+    return `${year}-12-15`;
+  };
   const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
   // Default to the academic year-end (15 Dec) of the start year, rolling to
   // the next year when today is already past it — a fixed date here would
   // eventually make the form born-invalid (end before start).
-  const [endDate, setEndDate] = useState(() => {
-    const now = new Date();
-    const year = now.getMonth() === 11 && now.getDate() > 15 ? now.getFullYear() + 1 : now.getFullYear();
-    return `${year}-12-15`;
-  });
+  const [endDate, setEndDate] = useState(defaultContractEndDate);
   const [draftPaperItemId, setDraftPaperItemId] = useState<string>(defaultPaperId);
   const [draftTonerItemId, setDraftTonerItemId] = useState<string>(defaultTonerId);
   const [contractSubmitError, setContractSubmitError] = useState<string | null>(null);
@@ -142,12 +143,13 @@ export const NewContractModal: React.FC<{
     sheetsPerLearner: number;
     printedPagesPerLearner: number;
   };
+  const SUBJECTS_PER_ASSESSMENT = 6;
   const newAssessmentRow = (over: Partial<DraftContractAssessmentRow> = {}): DraftContractAssessmentRow => ({
     id: `ca-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     className: '',
-    pricePerLearner: 12.0,
-    sheetsPerLearner: 10,
-    printedPagesPerLearner: 18,
+    pricePerLearner: 0,
+    sheetsPerLearner: 0,
+    printedPagesPerLearner: 0,
     ...over,
   });
   const assessmentTypes = useMemo(
@@ -162,32 +164,36 @@ export const NewContractModal: React.FC<{
     () => assessmentTypes.find(t => t.id === selectedAssessmentTypeId) || null,
     [assessmentTypes, selectedAssessmentTypeId]
   );
-  const computeSheetsForPages = (pages: number, currentSides: string) => {
-    const cleanPages = Math.max(1, Math.trunc(Number(pages) || 1));
-    return currentSides === 'Single-Sided' ? cleanPages : Math.ceil(cleanPages / 2);
+  const computeSheetsForPages = (pagesPerSubject: number, currentSides: string) => {
+    const cleanPages = Math.max(1, Math.trunc(Number(pagesPerSubject) || 1));
+    const sheetsPerSubject = currentSides === 'Single-Sided' ? cleanPages : Math.ceil(cleanPages / 2);
+    return sheetsPerSubject * SUBJECTS_PER_ASSESSMENT;
   };
+  const computePrintedPages = (pagesPerSubject: number) =>
+    Math.max(1, Math.trunc(Number(pagesPerSubject) || 1)) * SUBJECTS_PER_ASSESSMENT;
   const [expectedCandidates, setExpectedCandidates] = useState<number>(0);
   const [pricingModel, setPricingModel] = useState<'' | 'per_candidate'>('');
   const [chargePerCandidate, setChargePerCandidate] = useState<number>(0);
   const [taxHandling, setTaxHandling] = useState('');
   const [discount, setDiscount] = useState('');
   const [pricingNotes, setPricingNotes] = useState('');
-  const [assessmentRows, setAssessmentRows] = useState<DraftContractAssessmentRow[]>([
+  const defaultAssessmentRows = (): DraftContractAssessmentRow[] => [
     newAssessmentRow({
       id: 'ca-default-1',
       className: 'Assessment 1 — Term 1 Mid-Term',
-      pricePerLearner: 12.0,
-      sheetsPerLearner: 12,
-      printedPagesPerLearner: 22,
+      pricePerLearner: 0,
+      sheetsPerLearner: 0,
+      printedPagesPerLearner: 0,
     }),
     newAssessmentRow({
       id: 'ca-default-2',
       className: 'Assessment 2 — Term 1 End-of-Term',
-      pricePerLearner: 12.0,
-      sheetsPerLearner: 14,
-      printedPagesPerLearner: 26,
+      pricePerLearner: 0,
+      sheetsPerLearner: 0,
+      printedPagesPerLearner: 0,
     }),
-  ]);
+  ];
+  const [assessmentRows, setAssessmentRows] = useState<DraftContractAssessmentRow[]>(defaultAssessmentRows);
   const [sides, setSides] = useState('');
   const [pagesPerCopy, setPagesPerCopy] = useState<number>(0);
   const [copies, setCopies] = useState<number>(0);
@@ -213,29 +219,12 @@ export const NewContractModal: React.FC<{
     assessmentRows.length <= 5 &&
     assessmentRows.every(r => r.className.trim().length > 0);
 
-  const defaultAssessmentRows = (): DraftContractAssessmentRow[] => [
-    newAssessmentRow({
-      id: 'ca-default-1',
-      className: 'Assessment 1 — Term 1 Mid-Term',
-      pricePerLearner: 12.0,
-      sheetsPerLearner: 12,
-      printedPagesPerLearner: 22,
-    }),
-    newAssessmentRow({
-      id: 'ca-default-2',
-      className: 'Assessment 2 — Term 1 End-of-Term',
-      pricePerLearner: 12.0,
-      sheetsPerLearner: 14,
-      printedPagesPerLearner: 26,
-    }),
-  ];
-
   const resetNewContractForm = () => {
     setSchoolCustomerId(customers.find(c => c.customerType === 'school')?.id || customers[0]?.id || '');
     setTitle('2026 School Term Examination Printing Retainer');
     setAcademicYear('2026');
     setStartDate(new Date().toISOString().split('T')[0]);
-    setEndDate('2026-12-15');
+    setEndDate(defaultContractEndDate());
     setDraftPaperItemId(defaultPaperId);
     setDraftTonerItemId(defaultTonerId);
     setContractSubmitError(null);
@@ -311,8 +300,8 @@ export const NewContractModal: React.FC<{
     let totalSheets = 0;
     let totalImp = 0;
     for (const row of assessmentRows) {
-      const sheetsPerLrnr = Math.max(1, Math.trunc(Number(row.sheetsPerLearner) || 1));
-      const pagesPerLrnr = Math.max(1, Math.trunc(Number(row.printedPagesPerLearner) || 1));
+      const sheetsPerLrnr = Math.max(0, Math.trunc(Number(row.sheetsPerLearner) || 0));
+      const pagesPerLrnr = Math.max(0, Math.trunc(Number(row.printedPagesPerLearner) || 0));
       totalSheets += learnersPerAssessment * sheetsPerLrnr;
       totalImp += learnersPerAssessment * pagesPerLrnr;
     }
@@ -345,7 +334,7 @@ export const NewContractModal: React.FC<{
     const found = assessmentTypes.find(t => t.id === typeId);
     if (!found) return;
     const calcSheets = computeSheetsForPages(found.pagesPerLearner, currentSides);
-    const calcPages = Math.max(1, Math.trunc(found.pagesPerLearner));
+    const calcPages = computePrintedPages(found.pagesPerLearner);
     const unitRate = Math.max(0, Number(found.amountPerLearner) || 0);
     setAssessmentRows(prev =>
       prev.map(row => ({
@@ -365,6 +354,19 @@ export const NewContractModal: React.FC<{
     setSelectedAssessmentTypeId(typeId);
     if (typeId) {
       applyAssessmentTypeToRows(typeId, sides, pricingModel, assessmentRows.length);
+    } else {
+      setAssessmentRows(prev =>
+        prev.map(row => ({
+          ...row,
+          pricePerLearner: 0,
+          sheetsPerLearner: 0,
+          printedPagesPerLearner: 0,
+        }))
+      );
+      setPagesPerCopy(0);
+      if (pricingModel === 'per_candidate') {
+        setChargePerCandidate(0);
+      }
     }
   };
 
@@ -375,6 +377,7 @@ export const NewContractModal: React.FC<{
       if (nextModel === 'per_candidate') {
         setChargePerCandidate(Math.round(unitRate * assessmentRows.length * 100) / 100);
       } else {
+        setChargePerCandidate(0);
         setAssessmentRows(prev => prev.map(r => ({ ...r, pricePerLearner: unitRate })));
       }
     } else if (nextModel === 'per_candidate') {
@@ -382,6 +385,8 @@ export const NewContractModal: React.FC<{
       if (chargePerCandidate <= 0 && sumRates > 0) {
         setChargePerCandidate(Math.round(sumRates * 100) / 100);
       }
+    } else {
+      setChargePerCandidate(0);
     }
   };
 
@@ -400,13 +405,13 @@ export const NewContractModal: React.FC<{
       ...assessmentRows,
       newAssessmentRow({
         className: `Assessment ${assessmentRows.length + 1}`,
-        pricePerLearner: selectedAssessmentType ? selectedAssessmentType.amountPerLearner : (last?.pricePerLearner ?? 12.0),
+        pricePerLearner: selectedAssessmentType ? selectedAssessmentType.amountPerLearner : (last?.pricePerLearner ?? 0),
         sheetsPerLearner: selectedAssessmentType
           ? computeSheetsForPages(selectedAssessmentType.pagesPerLearner, sides)
-          : (last?.sheetsPerLearner ?? 10),
+          : (last?.sheetsPerLearner ?? 0),
         printedPagesPerLearner: selectedAssessmentType
-          ? selectedAssessmentType.pagesPerLearner
-          : (last?.printedPagesPerLearner ?? 18),
+          ? computePrintedPages(selectedAssessmentType.pagesPerLearner)
+          : (last?.printedPagesPerLearner ?? 0),
       }),
     ];
     setAssessmentRows(nextRows);
@@ -437,6 +442,12 @@ export const NewContractModal: React.FC<{
   const handleCreateContract = async (e: React.FormEvent) => {
     e.preventDefault();
     setContractSubmitError(null);
+    if (!selectedAssessmentType) {
+      const msg = 'Select an Assessment type in Candidature to calculate rates, sheets, and printed pages.';
+      setContractSubmitError(msg);
+      triggerShortcutNotice(msg, 'error');
+      return;
+    }
     if (!schoolCustomerId || learnersPerAssessment <= 0 || effectiveContractTotal <= 0 || !assessmentRowsValid) {
       const msg =
         learnersPerAssessment <= 0
@@ -708,7 +719,9 @@ export const NewContractModal: React.FC<{
                   </div>
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="contract-assessment-type" className="font-semibold text-ink-2 dark:text-ink-2">Assessment type</label>
+                      <label htmlFor="contract-assessment-type" className="font-semibold text-ink-2 dark:text-ink-2">
+                        Assessment type <span className="text-danger">*</span>
+                      </label>
                       {openSettingsDestination && (
                         <button
                           type="button"
@@ -730,6 +743,7 @@ export const NewContractModal: React.FC<{
                       value={selectedAssessmentTypeId}
                       onChange={e => handleAssessmentTypeChange(e.target.value)}
                       className="app-input"
+                      required
                     >
                       <option value="">-- Select Assessment Type --</option>
                       {assessmentTypes.map(at => (
@@ -849,19 +863,32 @@ export const NewContractModal: React.FC<{
                   </div>
                 )}
 
+                {!selectedAssessmentType && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-2xs font-medium text-warning dark:bg-warning/10">
+                    <span>Select an Assessment type in Candidature above to auto-calculate Rate / Lrnr, Sheets / Lrnr, and Printed Pgs / Lrnr (× 6 subjects).</span>
+                    <button
+                      type="button"
+                      onClick={() => document.getElementById('contract-assessment-type')?.focus()}
+                      className="font-semibold underline underline-offset-2"
+                    >
+                      Select Assessment type
+                    </button>
+                  </div>
+                )}
+
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="modal-section-title" style={{ marginBottom: 0 }}>Class Examination Packs (Assessments)</span>
                     <span className="font-mono text-2xs text-ink-3">
-                      {assessmentRows.length} assessment{assessmentRows.length === 1 ? '' : 's'} · {learnersPerAssessment.toLocaleString()} learners/assessment
+                      {assessmentRows.length} assessment{assessmentRows.length === 1 ? '' : 's'} · {SUBJECTS_PER_ASSESSMENT} subjects · {learnersPerAssessment.toLocaleString()} learners/assessment
                     </span>
                   </div>
                   <div className="surface overflow-hidden">
                     {isMobileLayout ? (
                       <div className="divide-y divide-hairline dark:divide-white/[0.06]">
                         {assessmentRows.map((row, idx) => {
-                          const sheetsPerLrnr = Math.max(1, Math.trunc(Number(row.sheetsPerLearner) || 1));
-                          const pagesPerLrnr = Math.max(1, Math.trunc(Number(row.printedPagesPerLearner) || 1));
+                          const sheetsPerLrnr = Math.max(0, Math.trunc(Number(row.sheetsPerLearner) || 0));
+                          const pagesPerLrnr = Math.max(0, Math.trunc(Number(row.printedPagesPerLearner) || 0));
                           const totalRowSheets = learnersPerAssessment * sheetsPerLrnr;
                           const totalRowImps = learnersPerAssessment * pagesPerLrnr;
                           const rowMatCost = totalRowSheets * paperUnitCost + totalRowImps * tonerUnitCost;
@@ -893,45 +920,36 @@ export const NewContractModal: React.FC<{
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>
                               </div>
-                              <div className="grid grid-cols-1 gap-2 min-[390px]:grid-cols-3">
-                                <div className="space-y-1">
-                                  <label className="text-2xs font-medium text-ink-3">Rate / Lrnr ({currencySymbol})</label>
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0"
-                                    value={row.pricePerLearner}
-                                    onChange={e => handleUpdateAssessmentRow(row.id, 'pricePerLearner', Math.max(0, parseFloat(e.target.value) || 0))}
+                              <div className="grid grid-cols-1 gap-2 rounded-lg border border-hairline bg-paper-subtle px-2.5 py-2 min-[390px]:grid-cols-3 dark:border-white/10 dark:bg-white/[0.02]">
+                                <div className="space-y-0.5">
+                                  <div className="text-2xs font-medium text-ink-3">Rate / Lrnr ({currencySymbol})</div>
+                                  <div
                                     aria-label={`Rate per learner row ${idx + 1}`}
-                                    className="app-input app-input-mono min-w-0 text-right tabular-nums"
-                                    required
-                                  />
+                                    className="font-mono text-xs font-semibold tabular-nums text-ink-2"
+                                  >
+                                    {row.pricePerLearner.toLocaleString(undefined, {
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 2,
+                                    })}
+                                  </div>
                                 </div>
-                                <div className="space-y-1">
-                                  <label className="text-2xs font-medium text-ink-3">Sheets / Lrnr</label>
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    step="1"
-                                    value={row.sheetsPerLearner}
-                                    onChange={e => handleUpdateAssessmentRow(row.id, 'sheetsPerLearner', Math.max(1, parseInt(e.target.value, 10) || 1))}
+                                <div className="space-y-0.5">
+                                  <div className="text-2xs font-medium text-ink-3">Sheets / Lrnr</div>
+                                  <div
                                     aria-label={`Sheets per learner row ${idx + 1}`}
-                                    className="app-input app-input-mono min-w-0 text-right tabular-nums"
-                                    required
-                                  />
+                                    className="font-mono text-xs font-semibold tabular-nums text-ink-2"
+                                  >
+                                    {sheetsPerLrnr.toLocaleString()}
+                                  </div>
                                 </div>
-                                <div className="space-y-1">
-                                  <label className="text-2xs font-medium text-ink-3">Pages / Lrnr</label>
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    step="1"
-                                    value={row.printedPagesPerLearner}
-                                    onChange={e => handleUpdateAssessmentRow(row.id, 'printedPagesPerLearner', Math.max(1, parseInt(e.target.value, 10) || 1))}
+                                <div className="space-y-0.5">
+                                  <div className="text-2xs font-medium text-ink-3">Pages / Lrnr</div>
+                                  <div
                                     aria-label={`Printed pages per learner row ${idx + 1}`}
-                                    className="app-input app-input-mono min-w-0 text-right tabular-nums"
-                                    required
-                                  />
+                                    className="font-mono text-xs font-semibold tabular-nums text-ink-2"
+                                  >
+                                    {pagesPerLrnr.toLocaleString()}
+                                  </div>
                                 </div>
                               </div>
                               <div className="flex flex-wrap items-center justify-between gap-2 text-2xs font-mono text-ink-3">
@@ -959,8 +977,8 @@ export const NewContractModal: React.FC<{
                         </thead>
                         <tbody>
                           {assessmentRows.map((row, idx) => {
-                            const sheetsPerLrnr = Math.max(1, Math.trunc(Number(row.sheetsPerLearner) || 1));
-                            const pagesPerLrnr = Math.max(1, Math.trunc(Number(row.printedPagesPerLearner) || 1));
+                            const sheetsPerLrnr = Math.max(0, Math.trunc(Number(row.sheetsPerLearner) || 0));
+                            const pagesPerLrnr = Math.max(0, Math.trunc(Number(row.printedPagesPerLearner) || 0));
                             const totalRowSheets = learnersPerAssessment * sheetsPerLrnr;
                             const totalRowImps = learnersPerAssessment * pagesPerLrnr;
                             const rowMatCost = totalRowSheets * paperUnitCost + totalRowImps * tonerUnitCost;
@@ -984,41 +1002,29 @@ export const NewContractModal: React.FC<{
                                 >
                                   {learnersPerAssessment.toLocaleString()}
                                 </td>
-                                <td>
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0"
-                                    value={row.pricePerLearner}
-                                    onChange={e => handleUpdateAssessmentRow(row.id, 'pricePerLearner', Math.max(0, parseFloat(e.target.value) || 0))}
-                                    aria-label={`Rate per learner row ${idx + 1}`}
-                                    className="app-input app-input-mono min-w-0 text-right tabular-nums"
-                                    required
-                                  />
+                                <td
+                                  className="px-2 py-2 text-right font-mono text-xs font-semibold tabular-nums text-ink-2"
+                                  title="Auto-filled from selected Assessment type in Settings"
+                                  aria-label={`Rate per learner row ${idx + 1}`}
+                                >
+                                  {row.pricePerLearner.toLocaleString(undefined, {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}
                                 </td>
-                                <td>
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    step="1"
-                                    value={row.sheetsPerLearner}
-                                    onChange={e => handleUpdateAssessmentRow(row.id, 'sheetsPerLearner', Math.max(1, parseInt(e.target.value, 10) || 1))}
-                                    aria-label={`Sheets per learner row ${idx + 1}`}
-                                    className="app-input app-input-mono min-w-0 text-right tabular-nums"
-                                    required
-                                  />
+                                <td
+                                  className="px-2 py-2 text-right font-mono text-xs font-semibold tabular-nums text-ink-2"
+                                  title="Auto-calculated: sheets per subject × 6 subjects"
+                                  aria-label={`Sheets per learner row ${idx + 1}`}
+                                >
+                                  {sheetsPerLrnr.toLocaleString()}
                                 </td>
-                                <td>
-                                  <input
-                                    type="number"
-                                    min="1"
-                                    step="1"
-                                    value={row.printedPagesPerLearner}
-                                    onChange={e => handleUpdateAssessmentRow(row.id, 'printedPagesPerLearner', Math.max(1, parseInt(e.target.value, 10) || 1))}
-                                    aria-label={`Printed pages per learner row ${idx + 1}`}
-                                    className="app-input app-input-mono min-w-0 text-right tabular-nums"
-                                    required
-                                  />
+                                <td
+                                  className="px-2 py-2 text-right font-mono text-xs font-semibold tabular-nums text-ink-2"
+                                  title="Auto-calculated: pages per subject × 6 subjects"
+                                  aria-label={`Printed pages per learner row ${idx + 1}`}
+                                >
+                                  {pagesPerLrnr.toLocaleString()}
                                 </td>
                                 <td className="text-right font-mono text-xs tabular-nums">
                                   <div className="font-semibold text-ink-heading text-ink" title="Cost per sheet">
@@ -1277,8 +1283,10 @@ export const NewContractModal: React.FC<{
 
           <footer className="modal-foot flex flex-wrap items-center justify-between gap-3 border-t border-hairline px-[22px] py-3.5 dark:border-white/10">
             <span className="modal-status">
-              {assessmentRowsValid && learnersPerAssessment > 0 && effectiveContractTotal > 0
+              {selectedAssessmentType && assessmentRowsValid && learnersPerAssessment > 0 && effectiveContractTotal > 0
                 ? `Ready to save · ${assessmentRows.length} assessments · ${contractPreview.totalSheets.toLocaleString()} sheets · ${formatCurrency(effectiveContractTotal, currency)}`
+                : !selectedAssessmentType
+                ? 'Select an Assessment type above to calculate rates, sheets, and pages'
                 : learnersPerAssessment <= 0
                 ? 'Set Expected candidates above to calculate learners & papers'
                 : 'A contract requires 2–5 named assessments with positive billing'}
@@ -1297,7 +1305,7 @@ export const NewContractModal: React.FC<{
               <button
                 type="submit"
                 form="new-contract-form"
-                disabled={!assessmentRowsValid || learnersPerAssessment <= 0 || effectiveContractTotal <= 0 || !depositBankAccountId || contractSubmitting}
+                disabled={!selectedAssessmentType || !assessmentRowsValid || learnersPerAssessment <= 0 || effectiveContractTotal <= 0 || !depositBankAccountId || contractSubmitting}
                 className="btn modal-btn-primary disabled:opacity-50"
               >
                 {contractSubmitting ? 'Saving…' : 'Save Contract'}

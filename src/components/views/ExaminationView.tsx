@@ -394,8 +394,8 @@ export const ExaminationView: React.FC = () => {
           allInvoiced: p.status === 'invoiced',
           allCompleted: !isCancelledOrReprint && DONE_PROD.has(p.status),
           hasPendingProduction: !isCancelledOrReprint && PENDING_PROD.has(p.status),
-          actualPagesPerLearner: p.actualPagesPerLearner ?? null,
-          actualSheetsPerLearner: p.actualSheetsPerLearner ?? null,
+          actualPagesPerLearner: !isCancelledOrReprint ? (p.actualPagesPerLearner ?? null) : null,
+          actualSheetsPerLearner: !isCancelledOrReprint ? (p.actualSheetsPerLearner ?? null) : null,
           totalWasteSheets: Number(p.wasteSheets || 0),
           totalWastePages: Number(p.wastePages || 0),
         });
@@ -416,11 +416,13 @@ export const ExaminationView: React.FC = () => {
           if (!DONE_PROD.has(p.status)) existing.allCompleted = false;
           if (PENDING_PROD.has(p.status)) existing.hasPendingProduction = true;
         }
-        if (p.actualPagesPerLearner != null && existing.actualPagesPerLearner == null) {
-          existing.actualPagesPerLearner = p.actualPagesPerLearner;
-        }
-        if (p.actualSheetsPerLearner != null && existing.actualSheetsPerLearner == null) {
-          existing.actualSheetsPerLearner = p.actualSheetsPerLearner;
+        if (!isCancelledOrReprint) {
+          if (p.actualPagesPerLearner != null) {
+            existing.actualPagesPerLearner = (existing.actualPagesPerLearner ?? 0) + p.actualPagesPerLearner;
+          }
+          if (p.actualSheetsPerLearner != null) {
+            existing.actualSheetsPerLearner = (existing.actualSheetsPerLearner ?? 0) + p.actualSheetsPerLearner;
+          }
         }
         existing.totalWasteSheets += Number(p.wasteSheets || 0);
         existing.totalWastePages += Number(p.wastePages || 0);

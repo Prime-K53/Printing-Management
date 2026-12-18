@@ -177,6 +177,9 @@ const SalaryAdvanceModal = lazyWithRetry(() =>
 const FinanceControlsView = lazyWithRetry(() =>
   import('../views/FinanceControlsView').then(m => ({ default: m.FinanceControlsView }))
 );
+const TransportReserveView = lazyWithRetry(() =>
+  import('../views/TransportReserveView').then(m => ({ default: m.TransportReserveView }))
+);
 const AiAgentView = lazyWithRetry(() =>
   import('../views/AiAgentView').then(m => ({ default: m.AiAgentView }))
 );
@@ -762,6 +765,8 @@ const AppContent: React.FC = () => {
         return <ReportsView />;
       case 'finance-controls':
         return <FinanceControlsView />;
+      case 'transport-reserve':
+        return <TransportReserveView />;
       case 'ai-agent':
         return <AiAgentView />;
       case 'settings':

@@ -284,4 +284,51 @@ describe('ExaminationView consolidated batch workflow & Batch Planner inputs', (
     const invBtn = screen.getByRole('button', { name: /Generate Sales Invoice/i }) as HTMLButtonElement;
     expect(invBtn.disabled).toBe(false);
   });
+
+  it('updates live inventory deduction preview and displays lower material cost & higher margin when fewer papers and toner are used', async () => {
+    const { rerender } = render(<ExaminationView />);
+    fireEvent.click(screen.getByRole('button', { name: /Open St\. Mary Academy examination batch/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Complete Production/i }));
+
+    // Planned was 8 pages / 4 sheets for 122 copies (976 imp / 488 sheets); enter LOWER 4 pages / 2 sheets => 488 imp / 244 sheets
+    fireEvent.change(screen.getByLabelText(/Exact Printed Pages per Learner/i), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText(/Exact Sheets per Learner/i), { target: { value: '2' } });
+
+    expect(screen.getByText(/^244 sheets$/i)).toBeInTheDocument();
+    expect(screen.getByText(/^488 pages$/i)).toBeInTheDocument();
+    // 244 * 0.05 + 488 * 0.05 = 36.60 (mock getRawUsageUnitCost returns 0.05 for both)
+    expect(screen.getByText(/Total Material:.*36\.60/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Confirm & Deduct Inventory/i }));
+    await waitFor(() =>
+      expect(completeExamClassProductionMock).toHaveBeenCalledWith(501, {
+        actualPagesPerLearner: 4,
+        actualSheetsPerLearner: 2,
+        wastageSheets: 0,
+        wastagePrintedPages: 0,
+        notes: undefined,
+      })
+    );
+
+    // Simulate refreshed backend paper after lower actual completion:
+    // Revenue = 120 * 15 = 1800, Material = 16.80 (half of 33.60), Profit = 1783.20 (99.1%)
+    mockExamPapers = [
+      {
+        ...mockExamPapers[0],
+        status: 'completed',
+        qcStatus: 'passed',
+        pages: 4,
+        sheetsPerLearner: 2,
+        actualPagesPerLearner: 4,
+        actualSheetsPerLearner: 2,
+        sheetsUsed: 244,
+        impressionsUsed: 488,
+        paperCost: 12,
+        tonerCost: 4.8,
+        materialCost: 16.8,
+      },
+    ];
+    rerender(<ExaminationView />);
+    expect(screen.getByText(/1,783\.20 \(99\.1%\)/i)).toBeInTheDocument();
+  });
 });

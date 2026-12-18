@@ -3021,7 +3021,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
         throw new Error(`Unsupported server transition: ${nextStatus}`);
       }
       await printingApi.updateExamPaperStatus(target.backendId, nextStatus as any, options);
-      await refreshExamPapersFromBackend();
+      if (nextStatus === 'printing' || nextStatus === 'completed') {
+        await Promise.all([refreshExamPapersFromBackend(), refreshInventoryFromBackend()]);
+      } else {
+        await refreshExamPapersFromBackend();
+      }
     }
 
     setExamPapers(prev =>
@@ -3051,7 +3055,10 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       ...payload,
       idempotencyKey: payload.idempotencyKey ?? `exam-class-complete-${batchId}-${Date.now()}`,
     });
-    await refreshExamPapersFromBackend();
+    await Promise.all([
+      refreshExamPapersFromBackend(),
+      refreshInventoryFromBackend(),
+    ]);
     await logAuditAction(
       'COMPLETE_EXAM_CLASS_PRODUCTION',
       'ExamAssessmentBatch',
@@ -3747,6 +3754,39 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       const actualSheets = productionActuals?.actualSheetsPerLearner ?? milestone.sheetsPerLearner;
       const wasteSh = productionActuals?.wastageSheets ?? 0;
       const wastePg = productionActuals?.wastagePrintedPages ?? 0;
+      const nextSheets =
+        actualSheets != null ? actualCopies * actualSheets + wasteSh : milestone.estimatedSheets;
+      const nextImps =
+        actualPages != null ? actualCopies * actualPages + wastePg : milestone.estimatedImpressions;
+      const paperUnit = milestone.rawPaperItemId ? getRawUsageUnitCost(milestone.rawPaperItemId) : 0;
+      const tonerUnit = milestone.rawTonerItemId ? getRawUsageUnitCost(milestone.rawTonerItemId) : 0;
+      const nextPaperCost = milestone.rawPaperItemId
+        ? round2(nextSheets * paperUnit)
+        : milestone.estimatedSheets > 0
+          ? round2((milestone.paperCost || 0) * (nextSheets / milestone.estimatedSheets))
+          : 0;
+      const nextTonerCost = milestone.rawTonerItemId
+        ? round2(nextImps * tonerUnit)
+        : milestone.estimatedImpressions > 0
+          ? round2((milestone.tonerCost || 0) * (nextImps / milestone.estimatedImpressions))
+          : 0;
+      const nextTotalCost = round2(nextPaperCost + nextTonerCost);
+      const nextProfit = round2(milestone.agreedAmount - nextTotalCost);
+
+      if (productionActuals) {
+        setInventoryItems(prev =>
+          prev.map(item => {
+            if (milestone.rawPaperItemId && item.id === milestone.rawPaperItemId && nextSheets > 0) {
+              return { ...item, onHand: Math.max(0, round2(item.onHand - nextSheets)) };
+            }
+            if (milestone.rawTonerItemId && item.id === milestone.rawTonerItemId && nextImps > 0) {
+              return { ...item, onHand: Math.max(0, round2(item.onHand - nextImps)) };
+            }
+            return item;
+          })
+        );
+      }
+
       const updatedContract: PrintingContract = {
         ...targetContract,
         remainingBalance: nextRemaining,
@@ -3763,10 +3803,12 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
                 actualSheetsPerLearner: actualSheets,
                 wasteSheets: wasteSh,
                 wastePages: wastePg,
-                estimatedSheets:
-                  actualSheets != null ? actualCopies * actualSheets + wasteSh : a.estimatedSheets,
-                estimatedImpressions:
-                  actualPages != null ? actualCopies * actualPages + wastePg : a.estimatedImpressions,
+                estimatedSheets: nextSheets,
+                estimatedImpressions: nextImps,
+                paperCost: nextPaperCost,
+                tonerCost: nextTonerCost,
+                totalCost: nextTotalCost,
+                profit: nextProfit,
                 examBatchNote: examBatchNote || `Assessment #${assessmentNumber} production completed (${receiptNo})`,
                 linkedInvoiceId,
               }

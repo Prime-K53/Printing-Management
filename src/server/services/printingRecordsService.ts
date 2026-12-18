@@ -490,9 +490,40 @@ export async function createPrintingContract(
   );
   const contractId = Number(contractIns.rows[0].id);
 
+  const resolveItemUsageUnitCost6 = async (itemId: number): Promise<bigint> => {
+    const itemRes = await tx.query<{
+      avg_cost: string | null;
+      purchase_unit_cost: string | null;
+      unit_cost: string | null;
+      conversion_factor: string | null;
+    }>(
+      `SELECT avg_cost::text, purchase_unit_cost::text, unit_cost::text, conversion_factor::text
+         FROM inventory_items
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, itemId]
+    );
+    if (itemRes.rows.length === 0) return 0n;
+    const it = itemRes.rows[0];
+    const avg6 = parseDecimal6(it.avg_cost ?? 0);
+    if (avg6 > 0n) return avg6;
+    const purchase6 = parseDecimal6(it.purchase_unit_cost ?? it.unit_cost ?? 0);
+    const factor = Math.max(1, Number(it.conversion_factor ?? 1) || 1);
+    return purchase6 > 0n ? divRoundBigInt(purchase6 * 1000000n, BigInt(Math.round(factor * 1000000)), 'HALF_EVEN') : 0n;
+  };
+
   for (const a of assessments) {
-    const paperCost = parseDecimal4(a.paperCost ?? 0);
-    const tonerCost = parseDecimal4(a.tonerCost ?? 0);
+    const estSheetsVal = Number(a.estimatedSheets ?? 0);
+    const estImpsVal = Number(a.estimatedImpressions ?? 0);
+    let paperCost = parseDecimal4(a.paperCost ?? 0);
+    if (a.paperCost == null && a.rawPaperItemId && estSheetsVal > 0) {
+      const unit6 = await resolveItemUsageUnitCost6(Number(a.rawPaperItemId));
+      paperCost = divRoundBigInt(parseDecimal6(estSheetsVal) * unit6, 100000000n, 'HALF_EVEN');
+    }
+    let tonerCost = parseDecimal4(a.tonerCost ?? 0);
+    if (a.tonerCost == null && a.rawTonerItemId && estImpsVal > 0) {
+      const unit6 = await resolveItemUsageUnitCost6(Number(a.rawTonerItemId));
+      tonerCost = divRoundBigInt(parseDecimal6(estImpsVal) * unit6, 100000000n, 'HALF_EVEN');
+    }
     const rowLearners =
       a.learnersCount != null && Number.isFinite(Number(a.learnersCount))
         ? Math.max(0, Math.trunc(Number(a.learnersCount)))
@@ -4451,6 +4482,19 @@ export async function completeContractAssessment(
         wasteSheets,
         'Paper'
       );
+    } else if (!milestone.raw_paper_item_id) {
+      if (totalPaperSheets <= 0) {
+        actualPaperCost4 = 0n;
+      } else {
+        const estSheets = Math.round(Number(milestone.estimated_sheets || 0));
+        if (estSheets > 0 && actualPaperCost4 > 0n) {
+          actualPaperCost4 = divRoundBigInt(
+            actualPaperCost4 * BigInt(totalPaperSheets),
+            BigInt(estSheets),
+            'HALF_EVEN'
+          );
+        }
+      }
     }
     if (milestone.raw_toner_item_id && totalTonerPages > 0) {
       actualTonerCost4 = await consumeInventory(
@@ -4459,6 +4503,19 @@ export async function completeContractAssessment(
         wastePages,
         'Toner'
       );
+    } else if (!milestone.raw_toner_item_id) {
+      if (totalTonerPages <= 0) {
+        actualTonerCost4 = 0n;
+      } else {
+        const estImp = Math.round(Number(milestone.estimated_impressions || 0));
+        if (estImp > 0 && actualTonerCost4 > 0n) {
+          actualTonerCost4 = divRoundBigInt(
+            actualTonerCost4 * BigInt(totalTonerPages),
+            BigInt(estImp),
+            'HALF_EVEN'
+          );
+        }
+      }
     }
 
     const totalMaterialCost4 = totalGoodCost4 + totalWasteCost4;
@@ -5957,23 +6014,46 @@ export async function completeExamClassProduction(
       notes: input.notes ?? `Exact actuals verified (${actualPagesPerLearner} pp, ${actualSheetsPerLearner} shts/learner)`,
     });
 
-    // Compute exact FIFO-backed paper & toner cost aligned with job.actual_material_cost (WIP).
+    // Compute exact FIFO-backed paper & toner cost aligned with job.actual_material_cost (WIP),
+    // accounting for any unused materials returned to stock when actuals < issued.
     const freshReqs = await tx.query<{
       material_role: string;
+      raw_material_item_id: number;
       issued_usage_qty: string;
+      returned_usage_qty: string;
       issued_avg_unit_cost: string;
     }>(
-      `SELECT material_role, issued_usage_qty::text, issued_avg_unit_cost::text
+      `SELECT material_role, raw_material_item_id, issued_usage_qty::text,
+              COALESCE(returned_usage_qty, 0)::text AS returned_usage_qty,
+              issued_avg_unit_cost::text
          FROM job_material_requirements
         WHERE company_id = $1 AND printing_job_id = $2`,
       [companyId, jobId]
     );
-    const fp = freshReqs.rows.find(r => r.material_role === 'paper');
-    const ft = freshReqs.rows.find(r => r.material_role === 'toner');
+    const fp = freshReqs.rows.find(r => r.material_role === 'paper' || Number(r.raw_material_item_id) === Number(p.raw_paper_item_id));
     const jobActualMat4 = parseDecimal4(freshJob.actual_material_cost);
-    const rawPaperCost4 = fp
-      ? divRoundBigInt(parseDecimal6(fp.issued_usage_qty) * parseDecimal6(fp.issued_avg_unit_cost), 100000000n, 'HALF_EVEN')
-      : 0n;
+    let rawPaperCost4 = 0n;
+    if (fp) {
+      const issuedQty6 = parseDecimal6(fp.issued_usage_qty);
+      const returnedQty6 = parseDecimal6(fp.returned_usage_qty);
+      const netPaperQty6 = issuedQty6 > returnedQty6 ? issuedQty6 - returnedQty6 : 0n;
+      if (netPaperQty6 > 0n) {
+        const allocNetRes = await tx.query<{ net_cost: string }>(
+          `SELECT COALESCE(-SUM(extended_cost), 0)::text AS net_cost
+             FROM inventory_lot_allocations
+            WHERE company_id = $1
+              AND item_id = $2
+              AND source_id = $3
+              AND source_type IN ('production_issue', 'production_return')`,
+          [companyId, Number(fp.raw_material_item_id), jobId]
+        );
+        const allocPaperCost4 = parseDecimal4(allocNetRes.rows[0]?.net_cost ?? '0');
+        rawPaperCost4 =
+          allocPaperCost4 > 0n
+            ? allocPaperCost4
+            : divRoundBigInt(netPaperQty6 * parseDecimal6(fp.issued_avg_unit_cost), 100000000n, 'HALF_EVEN');
+      }
+    }
     const paperCost4 = rawPaperCost4 > jobActualMat4 ? jobActualMat4 : rawPaperCost4;
     const tonerCost4 = jobActualMat4 - paperCost4;
 

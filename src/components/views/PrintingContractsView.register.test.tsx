@@ -3,9 +3,12 @@ import { render, screen, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { makeContract, makeCustomer } from '../../test/fixtures/contracts';
 
+import { DEFAULT_MASTER_SETTINGS } from '../../shared/settingsSchema';
+
 // --- Mock the two contexts the view consumes ---------------------------------
 const suspendContract = vi.fn();
 const resumeContract = vi.fn();
+const openSettingsDestinationMock = vi.fn();
 const addPrintingContractMock = vi.fn().mockResolvedValue({
   id: 'ctr-99',
   contractNumber: 'CTR-2026-99',
@@ -14,7 +17,7 @@ const addPrintingContractMock = vi.fn().mockResolvedValue({
   academicYear: '2026',
   startDate: '2026-01-01',
   endDate: '2026-12-15',
-  totalPrepaidAmount: 2400,
+  totalPrepaidAmount: 200000,
   totalAssessments: 2,
   status: 'draft',
 });
@@ -22,6 +25,8 @@ const addPrintingContractMock = vi.fn().mockResolvedValue({
 vi.mock('../../context/AccountingContext', () => ({
   useAccounting: () => ({
     companyProfile: { currency: 'MWK', defaultBankAccountId: 'bank-1' },
+    masterSettings: DEFAULT_MASTER_SETTINGS,
+    openSettingsDestination: openSettingsDestinationMock,
     customers: [makeCustomer()],
     accounts: [
       { id: 'bank-1', code: '1010', name: 'Main Operating Bank', type: 'Bank', balance: 50000 },
@@ -86,6 +91,7 @@ describe('PrintingContractsView register', () => {
   beforeEach(() => {
     suspendContract.mockClear();
     resumeContract.mockClear();
+    openSettingsDestinationMock.mockClear();
     addPrintingContractMock.mockClear();
   });
 
@@ -138,7 +144,7 @@ describe('PrintingContractsView register', () => {
     expect(toolbar).toContainElement(status);
   });
 
-  it('opens the new-contract modal with the sectioned form', async () => {
+  it('opens the new-contract modal with View Settings and sectioned form', async () => {
     const user = userEvent.setup();
     render(<PrintingContractsView />);
     await user.click(screen.getByRole('button', { name: /New Prepaid School Contract/i }));
@@ -148,9 +154,12 @@ describe('PrintingContractsView register', () => {
     expect(screen.getByText(/Printing Specification/i)).toBeInTheDocument();
     expect(screen.getByText(/Delivery Terms/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/2026 Term 2 examination printing agreement/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /View Settings/i }));
+    expect(openSettingsDestinationMock).toHaveBeenCalledWith('production_manufacturing');
   });
 
-  it('uses Expected candidates for learners in Commercials & Period assessment packs and computes paper/toner totals on save', async () => {
+  it('multiplies Sheets/Lrnr and Pages/Lrnr by 6 subjects, renders Rate/Sheets/Pages as non-editable text (no textboxes), and saves computed totals', async () => {
     const user = userEvent.setup();
     render(<PrintingContractsView />);
     await user.click(screen.getByRole('button', { name: /New Prepaid School Contract/i }));
@@ -160,31 +169,106 @@ describe('PrintingContractsView register', () => {
     await user.clear(expectedCandidatesInput);
     await user.type(expectedCandidatesInput, '100');
 
-    // Table uses Class Examination Packs columns (Assessment, Learners, Rate / Lrnr, Sheets / Lrnr, Printed Pgs / Lrnr, CPS, Cost)
+    // Select "Four pages" (4 pages/subject, 1000/lrnr)
+    await user.selectOptions(screen.getByLabelText(/Assessment type/i), 'assess_4p');
+
+    // Table uses Class Examination Packs columns with non-editable Rate / Lrnr, Sheets / Lrnr, Printed Pgs / Lrnr
     const assessmentInput = screen.getByLabelText('Assessment row 1');
     const table = assessmentInput.closest('table');
     expect(table?.className).toContain('table-fixed');
     expect(within(table!).getAllByText('100')).toHaveLength(2);
 
+    // Rate / Lrnr (1,000.00), Sheets / Lrnr (2 * 6 = 12), Printed Pgs / Lrnr (4 * 6 = 24)
+    // must be plain read-only cells, NOT <input> or <textarea> textboxes
+    const rateCell = screen.getByLabelText('Rate per learner row 1');
+    const sheetsCell = screen.getByLabelText('Sheets per learner row 1');
+    const pagesCell = screen.getByLabelText('Printed pages per learner row 1');
+    expect(rateCell.tagName).toBe('TD');
+    expect(sheetsCell.tagName).toBe('TD');
+    expect(pagesCell.tagName).toBe('TD');
+    expect(rateCell).toHaveTextContent('1,000.00');
+    expect(sheetsCell).toHaveTextContent('12');
+    expect(pagesCell).toHaveTextContent('24');
+    expect(within(table!).queryAllByRole('spinbutton')).toHaveLength(0);
+
+    // Switching print sides to Single-Sided updates Sheets / Lrnr to 4 * 6 = 24
+    await user.selectOptions(screen.getByLabelText(/Sides/i), 'Single-Sided');
+    expect(screen.getByLabelText('Sheets per learner row 1')).toHaveTextContent('24');
+    // Switch back to Duplex -> 12 sheets/lrnr
+    await user.selectOptions(screen.getByLabelText(/Sides/i), 'Duplex');
+    expect(screen.getByLabelText('Sheets per learner row 1')).toHaveTextContent('12');
+
     // Deposit payment method must be chosen explicitly (Save stays disabled until then).
     await user.selectOptions(screen.getByLabelText('Payment Method'), 'bank-1');
-    // Pin the end date so the test does not depend on the wall clock.
-    // (The label has no htmlFor association, so query within its field wrapper.)
     const endDateInput = screen.getByText(/End date \(may cross FY\)/).parentElement?.querySelector('input');
     fireEvent.change(endDateInput!, { target: { value: '2027-12-15' } });
 
-    // 100 learners * (12 + 14) sheets = 2,600 sh; 100 * (22 + 26) imp = 4,800 imp
-    // Assessment 1 & 2 at rate 12 each => 100*12 + 100*12 = 2,400 total
+    // 100 learners * 12 sheets = 1,200 sh per assessment; 100 * 24 imp = 2,400 imp per assessment
+    // 2 assessments at 1,000/lrnr => 100*1000 * 2 = 200,000 total
     await user.click(screen.getByRole('button', { name: /Save Contract/i }));
 
     expect(addPrintingContractMock).toHaveBeenCalledTimes(1);
     const payload = addPrintingContractMock.mock.calls[0][0];
     expect(payload.expectedCandidates).toBe(100);
-    expect(payload.totalPrepaidAmount).toBe(2400);
+    expect(payload.assessmentTypeId).toBe('assess_4p');
+    expect(payload.totalPrepaidAmount).toBe(200000);
     expect(payload.assessments).toHaveLength(2);
+    expect(payload.assessments[0].sheetsPerLearner).toBe(12);
+    expect(payload.assessments[0].pagesPerLearner).toBe(24);
     expect(payload.assessments[0].estimatedSheets).toBe(1200);
-    expect(payload.assessments[0].estimatedImpressions).toBe(2200);
-    expect(payload.assessments[1].estimatedSheets).toBe(1400);
-    expect(payload.assessments[1].estimatedImpressions).toBe(2600);
+    expect(payload.assessments[0].estimatedImpressions).toBe(2400);
+    expect(payload.assessments[1].estimatedSheets).toBe(1200);
+    expect(payload.assessments[1].estimatedImpressions).toBe(2400);
+  });
+
+  it('supports 5 assessments with per-assessment rate (1000 each) and Charge per candidate (5000)', async () => {
+    const user = userEvent.setup();
+    render(<PrintingContractsView />);
+    await user.click(screen.getByRole('button', { name: /New Prepaid School Contract/i }));
+
+    await user.selectOptions(screen.getByLabelText(/Assessment type/i), 'assess_4p');
+    const expectedCandidatesInput = screen.getByLabelText(/Expected candidates/i);
+    await user.clear(expectedCandidatesInput);
+    await user.type(expectedCandidatesInput, '10');
+
+    // Add 3 more assessments -> 5 total
+    const addBtn = screen.getByRole('button', { name: /Add assessment/i });
+    await user.click(addBtn);
+    await user.click(addBtn);
+    await user.click(addBtn);
+
+    for (let i = 1; i <= 5; i += 1) {
+      expect(screen.getByLabelText(`Rate per learner row ${i}`)).toHaveTextContent('1,000.00');
+      expect(screen.getByLabelText(`Sheets per learner row ${i}`)).toHaveTextContent('12');
+      expect(screen.getByLabelText(`Printed pages per learner row ${i}`)).toHaveTextContent('24');
+    }
+
+    // Switch pricing model to Charge per candidate -> auto 1000 * 5 = 5000
+    await user.selectOptions(screen.getByLabelText(/Pricing model/i), 'per_candidate');
+    expect(screen.getByLabelText(/Charge per candidate/i)).toHaveValue(5000);
+  });
+
+  it('renders Rate/Sheets/Pages as non-editable text (no textboxes) in mobile layout too', async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    window.dispatchEvent(new Event('resize'));
+    try {
+      render(<PrintingContractsView />);
+      await user.click(screen.getByRole('button', { name: /New Prepaid School Contract/i }));
+      await user.selectOptions(screen.getByLabelText(/Assessment type/i), 'assess_4p');
+
+      const rateEl = screen.getByLabelText('Rate per learner row 1');
+      const sheetsEl = screen.getByLabelText('Sheets per learner row 1');
+      const pagesEl = screen.getByLabelText('Printed pages per learner row 1');
+      expect(rateEl.tagName).not.toBe('INPUT');
+      expect(sheetsEl.tagName).not.toBe('INPUT');
+      expect(pagesEl.tagName).not.toBe('INPUT');
+      expect(rateEl).toHaveTextContent('1,000.00');
+      expect(sheetsEl).toHaveTextContent('12');
+      expect(pagesEl).toHaveTextContent('24');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true });
+      window.dispatchEvent(new Event('resize'));
+    }
   });
 });

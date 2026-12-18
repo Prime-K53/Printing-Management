@@ -622,6 +622,16 @@ export const BUSINESS_HUBS: BusinessHubDefinition[] = [
         badgeAriaSuffix: 'pending approvals',
         badgeRouteQuery: { tab: 'approvals' },
       },
+      {
+        id: 'transport-reserve',
+        hubId: 'hub-finance-accounting',
+        label: 'Transport Reserve Fund',
+        description: 'Reserve a configurable % of sales for transport expenses, approvals, and fund statements.',
+        icon: Truck,
+        routeViewId: 'transport-reserve',
+        requiredPermission: 'transport_reserve:read',
+        aliases: ['transport reserve', 'transport fund', 'transport allocation', 'delivery expenses', 'fuel reserve'],
+      },
     ],
   },
   {

@@ -120,7 +120,6 @@ export const PrintingContractsView: React.FC = () => {
     updateContractAssessment,
     completeContractAssessment,
     linkContractDepositInvoice,
-    linkMilestoneInvoice,
     activatePrintingContract,
     suspendContract,
     resumeContract,
@@ -594,69 +593,6 @@ export const PrintingContractsView: React.FC = () => {
       await openGeneratedInvoicePreview(apiInvoice, localInvoice, school);
     } catch (err: any) {
       triggerShortcutNotice(err?.message || 'Failed to generate retainer invoice', 'error');
-    } finally {
-      setContractActionBusy(false);
-    }
-  };
-
-  const handleGenerateMilestoneInvoice = async (
-    contract: PrintingContract,
-    milestone: ContractAssessmentMilestone
-  ) => {
-    if (!canInvoice || contractActionBusy) return;
-    const school = customerById.get(String(contract.schoolCustomerId));
-    setContractActionBusy(true);
-    try {
-      const { apiInvoice, localInvoice } = await generateAndSyncWorkflowInvoice(
-        {
-          sourceKind: 'contract_milestone',
-          sourceRef: `${contract.contractNumber}-A${milestone.assessmentNumber}`,
-          customerName: school?.companyName || school?.name || 'School Institution',
-          customerEmail: school?.email,
-          customerPhone: school?.phone,
-          customerAddress: school?.billingAddress,
-          customerType: school?.customerType || 'school',
-          invoiceDate: new Date().toISOString().slice(0, 10),
-          dueDate: milestone.scheduledDate,
-          terms: school?.terms || 'Net 30',
-          taxRate: 0,
-          notes: `Assessment #${milestone.assessmentNumber} Invoice under Contract ${contract.contractNumber} (${contract.title}).`,
-          idempotencyKey: invoiceKeyFor(`milestone-${contract.id}-${milestone.assessmentNumber}`),
-          lines: [
-            {
-              description: `${contract.contractNumber} · #${milestone.assessmentNumber}: ${milestone.label} (${milestone.scheduledDate})`,
-              quantity: 1,
-              rate: milestone.agreedAmount,
-              unitCost: milestone.totalCost || 0,
-              taxable: false,
-            },
-          ],
-        },
-        { localCustomerId: contract.schoolCustomerId }
-      );
-      // Persist the link server-side first (G-09); context patches local state
-      // only after the server confirms, so no local-only link can diverge.
-      try {
-        await linkMilestoneInvoice(contract.id, milestone.assessmentNumber, {
-          invoiceId: localInvoice.id,
-          backendInvoiceId: apiInvoice.id,
-          invoiceNumber: apiInvoice.invoiceNumber,
-          idempotencyKey: invoiceKeyFor(`milestone-${contract.id}-${milestone.assessmentNumber}`),
-        });
-      } catch (err: any) {
-        triggerShortcutNotice(
-          `Assessment invoice ${apiInvoice.invoiceNumber} was generated but linking failed: ${contractMutationErrorMessage(err, 'unknown error')}`,
-          'error'
-        );
-        return;
-      }
-      invoiceIdemKeys.current.delete(`milestone-${contract.id}-${milestone.assessmentNumber}`);
-      triggerShortcutNotice(
-        `Generated assessment invoice ${apiInvoice.invoiceNumber} for #${milestone.assessmentNumber}`
-      );
-      await openGeneratedInvoicePreview(apiInvoice, localInvoice, school);
-    } catch (err: any) {
-      triggerShortcutNotice(err?.message || 'Failed to generate assessment invoice', 'error');
     } finally {
       setContractActionBusy(false);
     }

@@ -272,8 +272,12 @@ export const resolveRecipientIdentity = (
     cp.parentBillingAddress,
   );
   const parentPhone = firstNonEmpty(d.parentPhone, cp.parentPhone);
-  const branchAddress = firstNonEmpty(d.branchAddress, cp.branchAddress);
-  const branchPhone = firstNonEmpty(d.branchPhone, cp.branchPhone);
+  // Departmental accounts are billed as their own customer record, so the
+  // department's billing address/phone are its branch contact details. Without
+  // this fallback they vanish whenever a parent school address/phone takes
+  // over the BILL TO column.
+  const branchAddress = firstNonEmpty(d.branchAddress, cp.branchAddress, isDeptRole ? address : '');
+  const branchPhone = firstNonEmpty(d.branchPhone, cp.branchPhone, isDeptRole ? phone : '');
 
   const deptAccountName = firstNonEmpty(
     departmentName,

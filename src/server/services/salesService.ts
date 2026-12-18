@@ -66,6 +66,11 @@ import {
   voidPendingInvoiceReferral,
 } from './invoiceReferralService.ts';
 import { resolveSmartOpsAccounts } from './smartOpsService.ts';
+import {
+  recordSalesInvoiceContribution,
+  reverseContributionForCreditApplication,
+  reverseSalesInvoiceContribution,
+} from './transportReserveService.ts';
 
 // ============================================================================
 // CUSTOMERS & RESELLER PERMITS & PAYMENT TERMS
@@ -2426,6 +2431,16 @@ export async function createInvoiceOrSalesReceipt(
     });
   }
 
+  if (!isSalesReceipt) {
+    await recordSalesInvoiceContribution(tx, companyId, actor, {
+      invoiceId,
+      invoiceNumber,
+      invoiceDate,
+      subtotalExclTax: baseSubtotal4,
+      customerName: customer.company_name,
+    });
+  }
+
   await writeAuditLog(tx, {
     companyId,
     actorUserId: actor.userId,
@@ -2786,6 +2801,13 @@ export async function voidInvoice(
     `UPDATE invoices SET status = 'voided' WHERE company_id = $1 AND id = $2`,
     [companyId, invoiceId]
   );
+  if (!inv.is_sales_receipt) {
+    await reverseSalesInvoiceContribution(tx, companyId, actor, {
+      invoiceId,
+      invoiceNumber: inv.invoice_number,
+      reason,
+    });
+  }
   await voidPendingInvoiceReferral(tx, companyId, invoiceId, reason);
   await recalculateCustomerBalance(tx, companyId, Number(inv.customer_id));
 
@@ -4307,6 +4329,7 @@ export async function applyCreditMemoToInvoice(
     invoice_number: string;
     customer_id: number;
     status: string;
+    subtotal: string;
     total: string;
     amount_paid: string;
     balance_due: string;
@@ -4315,7 +4338,7 @@ export async function applyCreditMemoToInvoice(
     exchange_rate: string;
     foreign_balance_due: string;
   }>(
-    `SELECT id, invoice_number, customer_id, status, total::text, amount_paid::text, balance_due::text,
+    `SELECT id, invoice_number, customer_id, status, subtotal::text, total::text, amount_paid::text, balance_due::text,
             due_date::text, currency_code, exchange_rate::text, foreign_balance_due::text
        FROM invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, Number(input.invoiceId)]
@@ -4410,6 +4433,16 @@ export async function applyCreditMemoToInvoice(
   );
 
   await recalculateCustomerBalance(tx, companyId, Number(cm.customer_id));
+  await reverseContributionForCreditApplication(tx, companyId, actor, {
+    invoiceId: inv.id,
+    invoiceNumber: inv.invoice_number,
+    invoiceSubtotal4: parseDecimal4(inv.subtotal),
+    invoiceTotal4: parseDecimal4(inv.total),
+    creditMemoId,
+    creditNumber: cm.credit_number,
+    appliedAmount4: apply4,
+    appliedDate,
+  });
   if (nextInvBal4 === 0n) {
     await tryQualifyAndAwardInvoiceReferral(tx, companyId, actor, inv.id);
   }

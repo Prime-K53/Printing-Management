@@ -316,6 +316,8 @@ export const CompleteAssessmentModal: React.FC<{
     const wasteCost = Math.round((wasteSheets * paperUnitCost + wastePages * tonerUnitCost) * 100) / 100;
     const totalMatCost = Math.round((estPaperCost + estTonerCost) * 100) / 100;
     const estProfit = Math.round((target.milestone.agreedAmount - totalMatCost) * 100) / 100;
+    const estMarginPct =
+      target.milestone.agreedAmount > 0 ? (estProfit / target.milestone.agreedAmount) * 100 : 0;
     return {
       pagesPerLearner,
       sheetsPerLearner,
@@ -330,6 +332,7 @@ export const CompleteAssessmentModal: React.FC<{
       wasteCost,
       totalMatCost,
       estProfit,
+      estMarginPct,
     };
   }, [
     pagesPerLearnerInput,
@@ -396,7 +399,9 @@ export const CompleteAssessmentModal: React.FC<{
         examBatchNote,
       });
     } catch (err: any) {
-      triggerShortcutNotice(mutationErrorMessage(err, 'Failed to complete assessment production'), 'error');
+      const msg = mutationErrorMessage(err, 'Failed to complete assessment production');
+      setFormError(msg);
+      triggerShortcutNotice(msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -560,7 +565,7 @@ export const CompleteAssessmentModal: React.FC<{
               <div>Waste Cost: {formatCurrency(preview.wasteCost, currency)}</div>
               <div>Total Material Cost: {formatCurrency(preview.totalMatCost, currency)}</div>
               <div className="font-semibold text-success">
-                Est. Profit: {formatCurrency(preview.estProfit, currency)}
+                Est. Profit: {formatCurrency(preview.estProfit, currency)} ({preview.estMarginPct.toFixed(1)}% margin)
               </div>
             </div>
           </div>

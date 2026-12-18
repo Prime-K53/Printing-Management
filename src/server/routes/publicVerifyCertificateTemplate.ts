@@ -260,8 +260,8 @@ export function renderPublicVerifyHtml(
     z-index: 0;
   }
   body::before {
-    width: 420px;
-    height: 420px;
+    width: 26.25rem;
+    height: 26.25rem;
     background: radial-gradient(circle, rgba(52, 211, 153, 0.32), transparent 65%);
     top: -120px;
     left: -100px;

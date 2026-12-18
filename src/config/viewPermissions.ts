@@ -60,6 +60,7 @@ export const VIEW_REQUIRED_PERMISSION: Record<string, string | null> = {
   'sales-trends': 'bi:read',
   'kpi-scorecard': 'bi:read',
   'finance-controls': 'approvals:read',
+  'transport-reserve': 'transport_reserve:read',
   'delivery-fleet': 'delivery:read',
   'delivery-notes': 'delivery:read',
   'sales-orders': 'sales_orders:read',

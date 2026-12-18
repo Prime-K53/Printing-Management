@@ -81,10 +81,12 @@ async function main() {
       body: { identifier: 'admin', password: 'PrintingAdmin#2026' },
     });
     assert.equal(loginAdmin.status, 200);
-    const companyId = Number(loginAdmin.json.user.companyId);
+    const companyId = Number(loginAdmin.json.activeCompany.id);
 
+    // The second approver must hold bills:write (replenishment approve/reject
+    // routes require it); Accountant is read-only for bills, Bookkeeper is not.
     const loginApprover = await secondAdmin.request('POST', '/api/auth/login', {
-      body: { identifier: 'accountant', password: 'PrintingAdmin#2026' },
+      body: { identifier: 'bookkeeper', password: 'PrintingAdmin#2026' },
     });
     assert.equal(loginApprover.status, 200);
 
@@ -185,18 +187,27 @@ async function main() {
 
       // Seed 30-day consumption history (6000 sheets / 30d = 200 sheets/day) via a printing job & jmr
       const jobId = await db.withCompanyDb(companyId, async tx => {
-        const custRes = await tx.query<{ id: number }>(`SELECT id FROM customers WHERE company_id=$1 LIMIT 1`, [companyId]);
+        const custRes = await tx.query<{ id: number; company_name: string }>(
+          `SELECT id, company_name FROM customers WHERE company_id=$1 LIMIT 1`,
+          [companyId]
+        );
         const custId = Number(custRes.rows[0].id);
         const jRes = await tx.query<{ id: number }>(
-          `INSERT INTO printing_jobs (company_id, job_number, customer_id, title, status, sheets_used)
-           VALUES ($1, $2, $3, 'Booklet Run', 'in_production', 1500) RETURNING id`,
-          [companyId, `JOB-AUTO-${Date.now()}`, custId]
+          `INSERT INTO printing_jobs (
+             company_id, job_number, job_type, customer_id, customer_name,
+             raw_paper_item_id, raw_toner_item_id, title, pages, copies,
+             sheets_used, impressions_used, job_date, status
+           )
+           VALUES ($1, $2, 'general_print', $3, $4, $5, $6, 'Booklet Run', 10, 150, 1500, 1500, CURRENT_DATE, 'in_production') RETURNING id`,
+          [companyId, `JOB-AUTO-${Date.now()}`, custId, custRes.rows[0].company_name, paperItemId, tonerItemId]
         );
         const jid = Number(jRes.rows[0].id);
+        // Consumption bounds require actual+waste+returned <= issued; the
+        // unissued balance (planned - issued = 1500) is the committed demand.
         await tx.query(
           `INSERT INTO job_material_requirements
              (company_id, printing_job_id, raw_material_item_id, material_role, planned_usage_qty, issued_usage_qty, actual_good_usage_qty, waste_usage_qty, returned_usage_qty)
-           VALUES ($1, $2, $3, 'paper', 2000, 500, 6000, 0, 0)`,
+           VALUES ($1, $2, $3, 'paper', 7500, 6000, 6000, 0, 0)`,
           [companyId, jid, paperItemId]
         );
         return jid;
@@ -213,7 +224,8 @@ async function main() {
       assert.equal(paperRec.committedJobDemandUsage, 1500);
       assert.ok(paperRec.recommendedPurchaseQty >= 10, 'Expected MOQ & cover qty >= 10 Reams');
       assert.equal(paperRec.selectedVendor.vendorId, vGoodId, 'Preferred active supplier should rank #1 over on_hold vendor');
-      assert.ok(paperRec.selectedVendor.compositeScore > 70);
+      // No order history: 72 (default perf) x 0.45 + 25 (item-preferred) + 5 (goods) + 4 = 66.4.
+      assert.ok(paperRec.selectedVendor.compositeScore > 60, `Expected preferred vendor score > 60, got ${paperRec.selectedVendor.compositeScore}`);
       const holdCandidate = paperRec.candidateVendors.find((c: any) => c.vendorId === vHoldId);
       assert.ok(holdCandidate.compositeScore < paperRec.selectedVendor.compositeScore);
     });
@@ -256,9 +268,9 @@ async function main() {
       // Enable strict maker-checker for procurement_replenishment
       await db.withCompanyDb(companyId, async tx => {
         await tx.query(
-          `INSERT INTO approval_policies (company_id, action_type, is_enabled, min_amount, requires_second_approver)
-           VALUES ($1, 'procurement_replenishment', TRUE, 0.0000, TRUE)
-           ON CONFLICT (company_id, action_type) DO UPDATE SET is_enabled = TRUE, requires_second_approver = TRUE`,
+          `INSERT INTO approval_policies (company_id, action_type, is_enabled, threshold_amount)
+           VALUES ($1, 'procurement_replenishment', TRUE, 0.0000)
+           ON CONFLICT (company_id, action_type) DO UPDATE SET is_enabled = TRUE, threshold_amount = 0.0000`,
           [companyId]
         );
       });

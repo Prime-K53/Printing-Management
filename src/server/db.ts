@@ -19,6 +19,7 @@ import { recordWalletDeposit } from './services/customerWalletService.ts';
 import { seedDefaultMalawiConfig } from './services/malawiPayroll.ts';
 import { seedCompanySettingsDefaults } from './services/settingsService.ts';
 import { seedDefaultFinancialYearsInTx } from './services/financialYearService.ts';
+import { ensureTransportReserveDefaults } from './services/transportReserveService.ts';
 
 /**
  * Driver-neutral transaction surface.
@@ -209,6 +210,7 @@ export async function createCompanyInTx(
 
   await seedCompanySettingsDefaults(tx, companyId);
   await seedDefaultFinancialYearsInTx(tx, companyId, params.fiscalYearStartMonth ?? 1);
+  await ensureTransportReserveDefaults(tx, companyId);
 
   await writeAuditLog(tx, {
     companyId,

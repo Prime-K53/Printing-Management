@@ -46,6 +46,10 @@ import { releaseReservation } from './referralBudgetService.ts';
 import { reverseReferralReward } from './referralReversalService.ts';
 import { serializeTerms } from './referralConfigService.ts';
 import { listDomainTables, readMasterSettingsBundle } from './settingsService.ts';
+import {
+  recordSalesInvoiceContribution,
+  reverseSalesInvoiceContribution,
+} from './transportReserveService.ts';
 
 export interface PosLineInput {
   itemId?: number | null;
@@ -1176,6 +1180,16 @@ export async function checkoutPosOrder(
 
   await recalculateCustomerBalance(tx, companyId, customerId);
 
+  if (!isSalesReceipt) {
+    await recordSalesInvoiceContribution(tx, companyId, actor, {
+      invoiceId,
+      invoiceNumber,
+      invoiceDate: orderDate,
+      subtotalExclTax: pricing.netSubtotal4,
+      customerName: customer.company_name,
+    });
+  }
+
   // Auto-trigger post_pos_receipt WhatsApp automation if enabled (or requested)
   if (input.sendWhatsAppReceipt || customer.phone) {
     const autoRules = await tx.query<any>(
@@ -1368,6 +1382,13 @@ export async function voidPosOrder(
     companyId,
     posOrderId,
   ]);
+  if (po.invoice_id) {
+    await reverseSalesInvoiceContribution(tx, companyId, actor, {
+      invoiceId: Number(po.invoice_id),
+      invoiceNumber: po.receipt_number,
+      reason,
+    });
+  }
 
   if (po.promo_id) {
     await tx.query(

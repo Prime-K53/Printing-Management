@@ -167,7 +167,11 @@ export type Permission =
   | 'documents:control:read'
   | 'documents:control:write'
   | 'accounting:controls:read'
-  | 'accounting:controls:write';
+  | 'accounting:controls:write'
+  | 'transport_reserve:read'
+  | 'transport_reserve:write'
+  | 'transport_reserve:approve'
+  | 'transport_reserve:manage';
 
 export interface RoleDefinition {
   role: CompanyRole;
@@ -333,6 +337,10 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'documents:control:write',
       'accounting:controls:read',
       'accounting:controls:write',
+      'transport_reserve:read',
+      'transport_reserve:write',
+      'transport_reserve:approve',
+      'transport_reserve:manage',
     ],
   },
   Bookkeeper: {
@@ -413,6 +421,8 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'expenses:write',
       'banking:rules:read',
       'banking:rules:manage',
+      'transport_reserve:read',
+      'transport_reserve:write',
     ],
   },
   Accountant: {
@@ -496,6 +506,8 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'documents:control:write',
       'accounting:controls:read',
       'accounting:controls:write',
+      'transport_reserve:read',
+      'transport_reserve:write',
     ],
   },
   ProductionManager: {
