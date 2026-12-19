@@ -25,6 +25,8 @@ export const VIEW_REQUIRED_PERMISSION: Record<string, string | null> = {
   'transcription-redesign': 'smart_ops:read',
   quotes: 'invoices:read',
   customers: 'customers:read',
+  'segments-pricing': 'pricing:read',
+  'customer-contracts': 'contracts:read',
   'smart-operations': 'smart_ops:read',
   bills: 'bills:read',
   expenses: 'expenses:read',

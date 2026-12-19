@@ -35,7 +35,6 @@ import { resolveActions } from '../../actions/evaluateActions';
 import type { ActionEligibilityContext, AdvancedActionDefinition } from '../../actions/types';
 import { CustomerContactsTab } from '../customers/CustomerContactsTab';
 import { CustomerBranchesTab } from '../customers/CustomerBranchesTab';
-import { SegmentsAndPriceListsHub } from '../customers/pricing/SegmentsAndPriceListsHub';
 import { CustomerPricingTab } from '../customers/pricing/CustomerPricingTab';
 import { CustomerCommunicationHistoryPanel } from '../notifications/CustomerCommunicationHistoryPanel';
 import { SecureUploadModal } from '../modals/SecureUploadModal';
@@ -98,8 +97,10 @@ import {
   Users,
 } from 'lucide-react';
 
-type DetailTab = 'invoices' | 'statements' | 'open' | 'contacts_branches' | 'communications' | 'permits_fx' | 'pricing';
-type ListFilter = 'all' | 'active' | 'balance' | 'hold' | 'segments_pricing';
+import { CustomerContractsTab } from '../customers/CustomerContractsTab';
+
+type DetailTab = 'invoices' | 'statements' | 'open' | 'contacts_branches' | 'communications' | 'permits_fx' | 'pricing' | 'contracts';
+type ListFilter = 'all' | 'active' | 'balance' | 'hold';
 
 function initialsFor(name: string): string {
   const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
@@ -330,10 +331,9 @@ export const CustomersView: React.FC = () => {
   useEffect(() => {
     const pending = consumePendingViewTabTarget('customers');
     if (pending?.tab === 'segments_pricing') {
-      setViewMode('list');
-      setListFilter('segments_pricing');
+      setCurrentView('segments-pricing');
     }
-  }, []);
+  }, [setCurrentView]);
 
   useEffect(() => {
     if (!actionsMenuOpen) return;
@@ -1256,10 +1256,8 @@ export const CustomersView: React.FC = () => {
                   badge: customers.filter(c => c.balance > 0).length,
                 },
                 { id: 'hold', label: 'Hold / Inactive', badge: holdCount },
-                { id: 'segments_pricing', label: 'Segments & Price Lists' },
               ]}
             />
-            {listFilter !== 'segments_pricing' && (
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2 min-[900px]:w-auto min-[900px]:flex-nowrap">
               <div className="w-full min-[600px]:w-44 min-w-0">
                 <select
@@ -1286,14 +1284,8 @@ export const CustomersView: React.FC = () => {
                 />
               </div>
             </div>
-            )}
           </div>
 
-          {listFilter === 'segments_pricing' ? (
-            <div className="p-4">
-              <SegmentsAndPriceListsHub />
-            </div>
-          ) : (
           <ContentReveal
             loading={loading && customers.length === 0}
             fallback={<LoadingState label="Loading customer directory…" />}
@@ -1494,7 +1486,6 @@ export const CustomersView: React.FC = () => {
             </>
           )}
           </ContentReveal>
-          )}
         </div>
 
         {/* Hover Quick-Detail Card (portaled to body so position: fixed always anchors to viewport cursor) */}
@@ -2379,6 +2370,7 @@ export const CustomersView: React.FC = () => {
                     { id: 'open', label: 'Open Invoices', badge: openInvoices.length },
                     { id: 'contacts_branches', label: 'Contacts & Addresses', badge: customerBranches.length },
                     { id: 'pricing', label: 'Pricing' },
+                    { id: 'contracts', label: 'Contracts' },
                     { id: 'communications', label: 'Communication History' },
                     { id: 'permits_fx', label: 'Permits & FX', badge: customerPermits.length },
                   ]}
@@ -2905,6 +2897,16 @@ export const CustomersView: React.FC = () => {
               <CustomerCommunicationHistoryPanel
                 customerId={selectedCustomer.id}
                 customerName={selectedCustomer.companyName}
+              />
+            )}
+
+            {detailTab === 'contracts' && selectedCustomer && (
+              <CustomerContractsTab
+                customerId={selectedCustomer.id}
+                customerName={selectedCustomer.companyName || selectedCustomer.name || 'Customer'}
+                customerPhone={selectedCustomer.phone}
+                customerEmail={selectedCustomer.email}
+                branches={customerBranches.map(b => ({ id: b.id, branchName: b.branchName }))}
               />
             )}
 

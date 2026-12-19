@@ -4,6 +4,7 @@ import { motion, MotionConfig, useReducedMotion } from 'motion/react';
 import { SpotlightProvider } from './components/animation';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AuthPortal } from './components/auth/AuthPortal';
+import { PublicContractSigningPage } from './components/contracts/PublicContractSigningPage';
 import { AppDialogHost } from './design-system';
 import { InstallAppPrompt } from './pwa/InstallAppPrompt';
 import {
@@ -251,6 +252,16 @@ const AuthenticatedWorkspace: React.FC = () => {
 };
 
 export default function App() {
+  const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
+  const signMatch = pathname.match(/^\/sign\/contract\/([^/]+)\/?$/);
+  if (signMatch) {
+    return (
+      <AppErrorBoundary>
+        <PublicContractSigningPage token={decodeURIComponent(signMatch[1])} />
+      </AppErrorBoundary>
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
       <SpotlightProvider>

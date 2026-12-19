@@ -44,6 +44,8 @@ import { resolveTaxRatePct } from './taxService.ts';
 import { getConfiguredPaymentTermsDays, readMasterSettingsBundle } from './settingsService.ts';
 import {
   resolveCustomerSegmentAndPriceList,
+  computeProfitMetrics4,
+  enforceDocumentPricingPolicy,
   resolveItemPrice,
 } from './pricingEngineService.ts';
 import { stripTransportReserveFields } from '../../shared/transportReserveSanitizer.ts';
@@ -76,6 +78,7 @@ import {
   reverseContributionForCreditApplication,
   reverseSalesInvoiceContribution,
 } from './transportReserveService.ts';
+import { checkCustomerContractCompliance } from './customerAgreementService.ts';
 
 // ============================================================================
 // CUSTOMERS & RESELLER PERMITS & PAYMENT TERMS
@@ -1074,6 +1077,7 @@ export interface CreateInvoiceInput {
   isSalesReceipt?: boolean;
   isTaxExempt?: boolean;
   creditOverrideReason?: string | null;
+  contractOverrideReason?: string | null;
   taxRate?: string | number | null;
   taxCodeId?: number | null;
   depositToAccountId?: number | null;
@@ -1934,6 +1938,25 @@ export async function createInvoiceOrSalesReceipt(
     throw new AccountingError(409, `Customer ${customer.company_name} is inactive and cannot transact`, 'CUSTOMER_INACTIVE');
   }
 
+  // Server-side customer contract enforcement (never blocks ordinary cash sales receipts unless policy explicitly requires it)
+  if (!isSalesReceipt) {
+    const contractCheck = await checkCustomerContractCompliance(tx, companyId, customerId, {
+      actionType: 'invoice',
+      branchId: resolvedBranchId,
+      documentRef: input.invoiceNumber?.trim() || null,
+      overrideReason: input.contractOverrideReason || null,
+      actor,
+      canOverride: hasPermission(actor.role, 'contracts:override_supply'),
+    });
+    if (!contractCheck.allowed) {
+      throw new AccountingError(
+        409,
+        contractCheck.reason || 'An executed customer Payment Agreement Contract is required before issuing a credit invoice.',
+        'CONTRACT_REQUIRED'
+      );
+    }
+  }
+
   const invoiceDate = input.invoiceDate ? assertIsoDate(input.invoiceDate, 'invoiceDate') : todayIsoDate();
   const defaultTermsDays = isSalesReceipt ? 0 : await getConfiguredPaymentTermsDays(tx, companyId, 30);
   const dueDate = input.dueDate
@@ -2048,7 +2071,13 @@ export async function createInvoiceOrSalesReceipt(
     appliedPriceSource: string | null;
     appliedRuleName: string | null;
     appliedDiscountPct: number | null;
+    appliedAdjustmentAmount: number | null;
+    appliedAdjustmentPct: number | null;
+    resolvedUnitCost: number | null;
   }> = [];
+
+  const { settings: invoiceMasterSettings } = await readMasterSettingsBundle(tx, companyId);
+  const allowManualOverrides = invoiceMasterSettings.pricingRules?.allowManualPriceOverrides !== false;
 
   for (let i = 0; i < input.lines.length; i++) {
     const raw = input.lines[i];
@@ -2065,10 +2094,14 @@ export async function createInvoiceOrSalesReceipt(
     let appliedPriceSource: string | null = null;
     let appliedRuleName: string | null = null;
     let appliedDiscountPct: number | null = null;
+    let appliedAdjustmentAmount: number | null = null;
+    let appliedAdjustmentPct: number | null = null;
+    let resolvedUnitCost: number | null = null;
 
     if (raw.itemId) {
       const resolved = await resolveItemPrice(tx, companyId, {
         customerId,
+        branchId: resolvedBranchId ?? null,
         itemId: Number(raw.itemId),
         variantId: raw.variantId ? Number(raw.variantId) : null,
         quantity: Number(formatDecimal6(qty6)),
@@ -2080,9 +2113,13 @@ export async function createInvoiceOrSalesReceipt(
       appliedPriceSource = resolved.appliedSource;
       appliedRuleName = resolved.appliedRuleName;
       appliedDiscountPct = resolved.discountPct;
+      appliedAdjustmentAmount = resolved.adjustmentAmount ?? null;
+      appliedAdjustmentPct = resolved.adjustmentPct ?? null;
+      resolvedUnitCost = resolved.unitCost ?? null;
 
       const salesOrderLineIdCheck = raw.salesOrderLineId ? Number(raw.salesOrderLineId) : null;
       const canManualOverride =
+        allowManualOverrides &&
         Boolean(raw.priceOverride) &&
         hasPermission(actor.role, 'companies:settings:write');
       if (!salesOrderLineIdCheck && !canManualOverride) {
@@ -2167,6 +2204,9 @@ export async function createInvoiceOrSalesReceipt(
       appliedPriceSource,
       appliedRuleName,
       appliedDiscountPct,
+      appliedAdjustmentAmount,
+      appliedAdjustmentPct,
+      resolvedUnitCost,
     });
   }
 
@@ -2209,6 +2249,29 @@ export async function createInvoiceOrSalesReceipt(
   const baseSubtotal4 = baseGrossSubtotal4 - baseDiscount4 + baseOtherCharges4;
   const baseTax4 = convertForeign4ToBase4(foreignTax4, fx.rate6, ctx.roundingMode);
   const baseTotal4 = baseSubtotal4 + baseTax4;
+
+  // Enforce global document discount & below-cost policy on invoices/sales receipts
+  if (baseDiscount4 > 0n) {
+    const estCost4 = preparedLines.reduce((sum, l) => {
+      if (l.explicitUnitCost6 > 0n) {
+        return sum + divRoundBigInt(l.quantity6 * l.explicitUnitCost6, 100000000n, ctx.roundingMode);
+      }
+      if (l.resolvedUnitCost !== null && l.resolvedUnitCost > 0) {
+        return sum + multiplyQty6ByRate4(l.quantity6, parseDecimal4(l.resolvedUnitCost), ctx.roundingMode);
+      }
+      return sum;
+    }, 0n);
+    const hasExplicitManualDisc =
+      (input.discountValue !== undefined && input.discountValue !== null && String(input.discountValue).trim() !== '') ||
+      (input.discountAmount !== undefined && input.discountAmount !== null && String(input.discountAmount).trim() !== '');
+    await enforceDocumentPricingPolicy(tx, companyId, {
+      channel: 'invoice',
+      grossSubtotal4: baseGrossSubtotal4,
+      discount4: baseDiscount4,
+      totalEstimatedCost4: estCost4,
+      isManualDiscount: hasExplicitManualDisc,
+    });
+  }
 
   // Enforce Customer Credit Limit for open AR invoices (D-9). An approved
   // override requires customers:change_credit_limit plus a written reason.
@@ -2341,18 +2404,38 @@ export async function createInvoiceOrSalesReceipt(
     revenueByAcct.set(incomeAcctId, (revenueByAcct.get(incomeAcctId) ?? 0n) + l.baseAmount4);
 
     const baseRate4 = convertForeign4ToBase4(l.foreignRate4, fx.rate6, ctx.roundingMode);
+    const unitCostAtSale4 =
+      unitCost6 > 0n
+        ? divRoundBigInt(unitCost6, 100n, ctx.roundingMode)
+        : l.resolvedUnitCost !== null
+        ? parseDecimal4(l.resolvedUnitCost)
+        : null;
+    const grossProfitAtSale4 =
+      lineTotalCost4 > 0n
+        ? l.baseAmount4 - lineTotalCost4
+        : unitCostAtSale4 !== null && unitCostAtSale4 > 0n
+        ? l.baseAmount4 - multiplyQty6ByRate4(l.quantity6, unitCostAtSale4, ctx.roundingMode)
+        : null;
+    const grossMarginAtSale =
+      grossProfitAtSale4 !== null && l.baseAmount4 > 0n
+        ? computeProfitMetrics4(l.baseAmount4, l.baseAmount4 - grossProfitAtSale4).grossMarginPct
+        : null;
     await tx.query(
       `INSERT INTO invoice_lines (
          company_id, invoice_id, line_order, item_id, variant_id, variant_name, description,
          quantity, rate, amount, unit_cost, total_cost, taxable, class_id,
          sales_order_line_id, work_order_id, delivery_note_id,
          list_price, applied_price_list_id, applied_pricing_rule_id,
-         applied_price_source, applied_rule_name, applied_discount_pct
+         applied_price_source, applied_rule_name, applied_discount_pct,
+         applied_adjustment_amount, applied_adjustment_pct,
+         unit_cost_at_sale, gross_profit_at_sale, gross_margin_at_sale
        ) VALUES (
          $1, $2, $3, $4, $5, $6, $7,
          $8::NUMERIC(19,6), $9::NUMERIC(19,4), $10::NUMERIC(19,4), $11::NUMERIC(19,6), $12::NUMERIC(19,4), $13, $14,
          $15, $16, $17,
-         $18::NUMERIC(19,4), $19, $20, $21, $22, $23::NUMERIC(9,4)
+         $18::NUMERIC(19,4), $19, $20, $21, $22, $23::NUMERIC(9,4),
+         $24::NUMERIC(19,4), $25::NUMERIC(9,4),
+         $26::NUMERIC(19,4), $27::NUMERIC(19,4), $28::NUMERIC(9,4)
        )`,
       [
         companyId,
@@ -2378,6 +2461,11 @@ export async function createInvoiceOrSalesReceipt(
         l.appliedPriceSource,
         l.appliedRuleName,
         l.appliedDiscountPct !== null ? l.appliedDiscountPct : null,
+        l.appliedAdjustmentAmount !== null ? formatDecimal4(parseDecimal4(l.appliedAdjustmentAmount)) : null,
+        l.appliedAdjustmentPct !== null ? l.appliedAdjustmentPct : null,
+        unitCostAtSale4 !== null ? formatDecimal4(unitCostAtSale4) : null,
+        grossProfitAtSale4 !== null ? formatDecimal4(grossProfitAtSale4) : null,
+        grossMarginAtSale,
       ]
     );
     if (l.salesOrderLineId != null) {

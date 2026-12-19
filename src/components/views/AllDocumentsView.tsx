@@ -8,13 +8,8 @@ import { openSalesOrderRecord } from '../../services/recordNavigation';
 import { TransactionDetailDrawer } from '../../transaction-interaction';
 import {
   DocumentPreviewKind,
-  UnifiedDocumentCategory,
   UnifiedDocumentRecord,
   mapApiPreviewToModel,
-  mapContractToPreviewModel,
-  mapExamBatchToPreviewModel,
-  mapLocalInvoiceToPreviewModel,
-  mapQuickPrintToPreviewModel,
 } from '../../types/documents';
 import { formatCurrency } from '../../utils/currency';
 import { AdvancedActionsMenu } from '../actions/AdvancedActionsMenu';
@@ -172,18 +167,8 @@ function formatStatusLabel(status: string): string {
 export const AllDocumentsView: React.FC = () => {
   const {
     companyProfile,
-    customers,
-    invoices: localInvoices,
-    printingContracts,
-    examPapers,
-    quickPrintJobs,
     tableDensity,
     openDocumentPreview,
-    generateAndSyncWorkflowInvoice,
-    linkContractDepositInvoice,
-    linkExamPapersInvoice,
-    linkQuickPrintInvoice,
-    getInvoiceById,
     setCurrentView,
     triggerShortcutNotice,
   } = useAccounting();
@@ -209,8 +194,8 @@ export const AllDocumentsView: React.FC = () => {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [categoryFilter, setCategoryFilter] = useState<'all' | UnifiedDocumentCategory>('all');
-  const [kindFilter, setKindFilter] = useState<'all' | DocumentPreviewKind>('all');
+  const [fileTypeFilter, setFileTypeFilter] = useState<'all' | 'pdf' | 'image' | 'office' | 'other'>('all');
+  const [entityFilter, setEntityFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Upload Attachment Modal
@@ -255,188 +240,85 @@ export const AllDocumentsView: React.FC = () => {
     return () => window.removeEventListener(ACCOUNTING_UPDATED_EVENT, handler);
   }, [loadDocuments]);
 
-  // Merge Postgres records cleanly with active AccountingContext workflows, deduplicated by doc number/uid
-  const mergedDocuments = useMemo(() => {
-    const seenDocNumbers = new Set<string>(
-      pgDocuments.map(d => d.documentNumber.trim().toLowerCase())
-    );
-    const seenUids = new Set<string>(pgDocuments.map(d => d.uid));
-    const list: UnifiedDocumentRecord[] = [...pgDocuments];
-
-    // 1. Active Contracts in AccountingContext
-    for (const ctr of printingContracts) {
-      const docKey = ctr.contractNumber.trim().toLowerCase();
-      if (seenDocNumbers.has(docKey)) continue;
-      seenDocNumbers.add(docKey);
-      const school = customers.find(c => c.id === ctr.schoolCustomerId);
-      list.push({
-        uid: `ws-contract-${ctr.id}`,
-        id: ctr.id,
-        kind: 'contract',
-        category: 'contracts_exams',
-        documentNumber: ctr.contractNumber,
-        title: ctr.title,
-        counterpartyName: school?.companyName || 'School Institution',
-        counterpartyId: ctr.schoolCustomerId,
-        documentDate: ctr.startDate,
-        dueDate: ctr.endDate,
-        status: ctr.status,
-        amount: ctr.totalPrepaidAmount,
-        balanceDue: ctr.remainingBalance,
-        currencyCode: currency,
-        journalTxnId: null,
-        linkedInvoiceId: ctr.depositBackendInvoiceId ?? ctr.depositInvoiceId ?? null,
-        linkedInvoiceNumber: ctr.depositInvoiceNumber ?? null,
-        canGenerateInvoice: !ctr.depositInvoiceId && !ctr.depositBackendInvoiceId,
-        notes: ctr.notes || '',
-        source: 'workspace',
-        workspaceRef: { contractId: ctr.id },
-      });
-    }
-
-    // 2. Active Examination Class Batches in AccountingContext
-    const examGroups = new Map<string, typeof examPapers>();
-    for (const paper of examPapers) {
-      const key = `${paper.schoolCustomerId}__${paper.assessmentName}__${paper.className}`;
-      const arr = examGroups.get(key) || [];
-      arr.push(paper);
-      examGroups.set(key, arr);
-    }
-    for (const [, group] of examGroups) {
-      const lead = group[0];
-      const uid = `ws-exam-${lead.id}`;
-      if (seenUids.has(uid)) continue;
-      const school = customers.find(c => c.id === lead.schoolCustomerId);
-      const allInvoiced = group.every(p => p.status === 'invoiced');
-      const linked = group.find(p => p.backendInvoiceId || p.invoiceId || p.linkedInvoiceNumber);
-      const classRevenue = Math.round(lead.learnersCount * lead.pricePerLearner * 100) / 100;
-      const docNum = lead.jobNumber;
-      if (seenDocNumbers.has(docNum.trim().toLowerCase())) continue;
-
-      list.push({
-        uid,
-        id: lead.id,
-        kind: 'exam_batch',
-        category: 'contracts_exams',
-        documentNumber: docNum,
-        title: `${lead.assessmentName} — ${lead.className} (${group.length} subject papers)`,
-        counterpartyName: school?.companyName || 'School Institution',
-        counterpartyId: lead.schoolCustomerId,
-        documentDate: lead.productionDate,
-        dueDate: null,
-        status: allInvoiced ? 'invoiced' : lead.status,
-        amount: classRevenue,
-        balanceDue: null,
-        currencyCode: currency,
-        journalTxnId: null,
-        linkedInvoiceId: linked?.backendInvoiceId ?? linked?.invoiceId ?? null,
-        linkedInvoiceNumber: linked?.linkedInvoiceNumber ?? null,
-        canGenerateInvoice: group.some(p => p.status !== 'invoiced'),
-        notes: lead.notes || '',
-        source: 'workspace',
-        workspaceRef: { examPaperIds: group.map(p => p.id) },
-      });
-    }
-
-    // 3. Active Quick Print Jobs in AccountingContext
-    for (const job of quickPrintJobs) {
-      const docKey = job.jobNumber.trim().toLowerCase();
-      if (seenDocNumbers.has(docKey)) continue;
-      seenDocNumbers.add(docKey);
-      list.push({
-        uid: `ws-qpr-${job.id}`,
-        id: job.id,
-        kind: 'printing_job',
-        category: 'contracts_exams',
-        documentNumber: job.jobNumber,
-        title: job.title,
-        counterpartyName: job.customerName,
-        counterpartyId: job.customerId || null,
-        documentDate: job.date,
-        dueDate: null,
-        status: job.invoiceId || job.backendInvoiceId ? 'invoiced' : 'completed',
-        amount: job.sellingPriceTotal,
-        balanceDue: null,
-        currencyCode: currency,
-        journalTxnId: null,
-        linkedInvoiceId: job.backendInvoiceId ?? job.invoiceId ?? null,
-        linkedInvoiceNumber: job.linkedInvoiceNumber ?? null,
-        canGenerateInvoice: !job.invoiceId && !job.backendInvoiceId,
-        notes: job.notes || '',
-        source: 'workspace',
-        workspaceRef: { quickPrintJobId: job.id },
-      });
-    }
-
-    // 4. Local-only Invoices not already returned from Postgres
-    for (const inv of localInvoices) {
-      const docKey = inv.invoiceNumber.trim().toLowerCase();
-      if (seenDocNumbers.has(docKey)) continue;
-      seenDocNumbers.add(docKey);
-      const cust = customers.find(c => c.id === inv.customerId);
-      list.push({
-        uid: `ws-inv-${inv.id}`,
-        id: inv.id,
-        kind: 'invoice',
-        category: 'sales',
-        documentNumber: inv.invoiceNumber,
-        title: `Invoice ${inv.invoiceNumber}`,
-        counterpartyName: cust?.companyName || 'Customer',
-        counterpartyId: inv.customerId,
-        documentDate: inv.date,
-        dueDate: inv.dueDate,
-        status: inv.status,
-        amount: inv.total,
-        balanceDue: inv.balanceDue,
-        currencyCode: currency,
-        journalTxnId: null,
-        linkedInvoiceId: inv.backendInvoiceId ?? inv.id,
-        linkedInvoiceNumber: inv.invoiceNumber,
-        canGenerateInvoice: false,
-        notes: inv.notes || '',
-        source: 'workspace',
-      });
-    }
-
+  // All Documents strictly stores uploaded/attached files; module documents live in their own modules.
+  const uploadedDocuments = useMemo(() => {
+    const list = pgDocuments.filter(d => d.kind === 'attachment');
     list.sort((a, b) => (b.documentDate || '').localeCompare(a.documentDate || ''));
     return list;
-  }, [pgDocuments, printingContracts, examPapers, quickPrintJobs, localInvoices, customers, currency]);
+  }, [pgDocuments]);
+
+  const classifyFileType = (doc: UnifiedDocumentRecord): 'pdf' | 'image' | 'office' | 'other' => {
+    const ct = (doc.fileInfo?.contentType || '').toLowerCase();
+    const name = (doc.fileInfo?.originalName || doc.title || '').toLowerCase();
+    if (ct.includes('pdf') || name.endsWith('.pdf')) return 'pdf';
+    if (ct.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|bmp)$/.test(name)) return 'image';
+    if (
+      ct.includes('spreadsheet') ||
+      ct.includes('excel') ||
+      ct.includes('csv') ||
+      ct.includes('word') ||
+      ct.includes('document') ||
+      ct.startsWith('text/') ||
+      /\.(csv|xlsx?|docx?|txt|rtf|odt|ods)$/.test(name)
+    ) {
+      return 'office';
+    }
+    return 'other';
+  };
 
   const counts = useMemo(() => {
-    return {
-      all: mergedDocuments.length,
-      sales: mergedDocuments.filter(d => d.category === 'sales').length,
-      quotes: mergedDocuments.filter(d => d.category === 'quotes').length,
-      contracts_exams: mergedDocuments.filter(d => d.category === 'contracts_exams').length,
-      purchasing: mergedDocuments.filter(d => d.category === 'purchasing').length,
-      files: mergedDocuments.filter(d => d.category === 'files').length,
-    };
-  }, [mergedDocuments]);
+    let pdf = 0;
+    let image = 0;
+    let office = 0;
+    let other = 0;
+    for (const d of uploadedDocuments) {
+      const t = classifyFileType(d);
+      if (t === 'pdf') pdf += 1;
+      else if (t === 'image') image += 1;
+      else if (t === 'office') office += 1;
+      else other += 1;
+    }
+    return { all: uploadedDocuments.length, pdf, image, office, other };
+  }, [uploadedDocuments]);
+
+  const entityTypes = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of uploadedDocuments) {
+      if (d.fileInfo?.entityType) set.add(d.fileInfo.entityType);
+    }
+    return Array.from(set).sort();
+  }, [uploadedDocuments]);
 
   const filteredDocuments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return mergedDocuments.filter(d => {
-      if (categoryFilter !== 'all' && d.category !== categoryFilter) return false;
-      if (kindFilter !== 'all' && d.kind !== kindFilter) return false;
+    return uploadedDocuments.filter(d => {
+      if (fileTypeFilter !== 'all' && classifyFileType(d) !== fileTypeFilter) return false;
+      if (entityFilter !== 'all' && (d.fileInfo?.entityType || '') !== entityFilter) return false;
       if (q) {
         return (
           d.documentNumber.toLowerCase().includes(q) ||
           d.title.toLowerCase().includes(q) ||
           d.counterpartyName.toLowerCase().includes(q) ||
-          d.status.toLowerCase().includes(q) ||
+          (d.fileInfo?.uploadedByUsername || '').toLowerCase().includes(q) ||
           d.notes.toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [mergedDocuments, categoryFilter, kindFilter, searchQuery]);
+  }, [uploadedDocuments, fileTypeFilter, entityFilter, searchQuery]);
 
   // KPIs
-  const salesTotalValue = mergedDocuments
-    .filter(d => d.kind === 'invoice' || d.kind === 'sales_receipt')
-    .reduce((s, d) => s + (d.amount || 0), 0);
-  const contractsAndExamsCount = counts.contracts_exams;
-  const vaultFilesCount = counts.files;
+  const totalStorageBytes = uploadedDocuments.reduce(
+    (sum, d) => sum + (d.fileInfo?.sizeBytes || 0),
+    0
+  );
+  const totalStorageLabel =
+    totalStorageBytes >= 1024 * 1024
+      ? `${(totalStorageBytes / (1024 * 1024)).toFixed(2)} MB`
+      : `${(totalStorageBytes / 1024).toFixed(1)} KB`;
+  const linkedToRecordsCount = uploadedDocuments.filter(
+    d => d.fileInfo?.entityType && d.fileInfo.entityType !== 'company_vault'
+  ).length;
 
   const handlePreviewDocument = async (doc: UnifiedDocumentRecord) => {
     setBusyId(doc.uid);
@@ -445,100 +327,6 @@ export const AllDocumentsView: React.FC = () => {
       if (doc.source === 'postgres' && typeof doc.id === 'number') {
         const preview = await documentsApi.getDocumentPreview(doc.kind, doc.id);
         openDocumentPreview(mapApiPreviewToModel(preview, currency));
-        return;
-      }
-
-      // Workspace fallback mappers
-      if (doc.kind === 'contract' && doc.workspaceRef?.contractId) {
-        const ctr = printingContracts.find(c => c.id === doc.workspaceRef!.contractId);
-        if (ctr) {
-          const cust = customers.find(c => c.id === ctr.schoolCustomerId);
-          openDocumentPreview(
-            mapContractToPreviewModel({
-              contract: ctr,
-              customer: cust,
-              companyProfile,
-              companyNameOverride: activeCompany?.name,
-              includeCosts: canReadCosts,
-              onInvoiceGenerated: ({ apiInvoice, localInvoice }) => {
-                linkContractDepositInvoice(ctr.id, {
-                  invoiceId: localInvoice?.id,
-                  backendInvoiceId: apiInvoice.id,
-                  invoiceNumber: apiInvoice.invoiceNumber,
-                });
-              },
-            })
-          );
-          return;
-        }
-      }
-
-      if (doc.kind === 'exam_batch' && doc.workspaceRef?.examPaperIds) {
-        const papers = examPapers.filter(p => doc.workspaceRef!.examPaperIds!.includes(p.id));
-        if (papers.length > 0) {
-          const cust = customers.find(c => c.id === papers[0].schoolCustomerId);
-          openDocumentPreview(
-            mapExamBatchToPreviewModel({
-              papers,
-              customer: cust,
-              companyProfile,
-              companyNameOverride: activeCompany?.name,
-              includeCosts: canReadCosts,
-              onInvoiceGenerated: ({ apiInvoice, localInvoice }) => {
-                linkExamPapersInvoice(
-                  papers.map(p => p.id),
-                  {
-                    invoiceId: localInvoice?.id,
-                    backendInvoiceId: apiInvoice.id,
-                    invoiceNumber: apiInvoice.invoiceNumber,
-                  }
-                );
-              },
-            })
-          );
-          return;
-        }
-      }
-
-      if (doc.kind === 'printing_job' && doc.workspaceRef?.quickPrintJobId) {
-        const job = quickPrintJobs.find(j => j.id === doc.workspaceRef!.quickPrintJobId);
-        if (job) {
-          const cust = job.customerId
-            ? customers.find(c => c.id === job.customerId)
-            : undefined;
-          openDocumentPreview(
-            mapQuickPrintToPreviewModel({
-              job,
-              customer: cust,
-              companyProfile,
-              companyNameOverride: activeCompany?.name,
-              includeCosts: canReadCosts,
-              onInvoiceGenerated: ({ apiInvoice, localInvoice }) => {
-                linkQuickPrintInvoice(job.id, {
-                  invoiceId: localInvoice?.id,
-                  backendInvoiceId: apiInvoice.id,
-                  invoiceNumber: apiInvoice.invoiceNumber,
-                });
-              },
-            })
-          );
-          return;
-        }
-      }
-
-      if (doc.kind === 'invoice') {
-        const local = getInvoiceById(String(doc.id));
-        if (local) {
-          const cust = customers.find(c => c.id === local.customerId);
-          openDocumentPreview(
-            mapLocalInvoiceToPreviewModel({
-              invoice: local,
-              customer: cust,
-              companyProfile,
-              companyNameOverride: activeCompany?.name,
-            })
-          );
-        }
       }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to load document preview');
@@ -551,7 +339,6 @@ export const AllDocumentsView: React.FC = () => {
     setBusyId(doc.uid);
     setErrorMsg(null);
     try {
-      // If Quote / Estimate in Postgres -> accept sent quotes first, then convert
       if (doc.source === 'postgres' && (doc.kind === 'estimate' || doc.kind === 'quote') && typeof doc.id === 'number') {
         const { quoteApi } = await import('../../services/quoteApi');
         if (doc.status === 'sent') {
@@ -564,129 +351,6 @@ export const AllDocumentsView: React.FC = () => {
           openDocumentPreview(mapApiPreviewToModel(preview, currency));
         }
         await loadDocuments();
-        return;
-      }
-
-      // Workspace Contract
-      if (doc.kind === 'contract' && doc.workspaceRef?.contractId) {
-        const ctr = printingContracts.find(c => c.id === doc.workspaceRef!.contractId);
-        if (!ctr) return;
-        const cust = customers.find(c => c.id === ctr.schoolCustomerId);
-        const model = mapContractToPreviewModel({
-          contract: ctr,
-          customer: cust,
-          companyProfile,
-          companyNameOverride: activeCompany?.name,
-          includeCosts: canReadCosts,
-        });
-        if (!model.generateInvoiceInput) return;
-        const { apiInvoice, localInvoice } = await generateAndSyncWorkflowInvoice(
-          model.generateInvoiceInput,
-          { localCustomerId: ctr.schoolCustomerId }
-        );
-        linkContractDepositInvoice(ctr.id, {
-          invoiceId: localInvoice.id,
-          backendInvoiceId: apiInvoice.id,
-          invoiceNumber: apiInvoice.invoiceNumber,
-        });
-        triggerShortcutNotice(`Generated Invoice ${apiInvoice.invoiceNumber} for ${ctr.contractNumber}`);
-        const preview = await documentsApi.getDocumentPreview('invoice', apiInvoice.id);
-        openDocumentPreview(mapApiPreviewToModel(preview, currency));
-        return;
-      }
-
-      // Workspace Exam Batch
-      if (doc.kind === 'exam_batch' && doc.workspaceRef?.examPaperIds) {
-        const papers = examPapers.filter(
-          p => doc.workspaceRef!.examPaperIds!.includes(p.id) && p.status !== 'invoiced'
-        );
-        if (papers.length === 0) return;
-        const cust = customers.find(c => c.id === papers[0].schoolCustomerId);
-        const model = mapExamBatchToPreviewModel({
-          papers,
-          customer: cust,
-          companyProfile,
-          companyNameOverride: activeCompany?.name,
-          includeCosts: canReadCosts,
-        });
-        if (!model.generateInvoiceInput) return;
-        const { apiInvoice, localInvoice } = await generateAndSyncWorkflowInvoice(
-          model.generateInvoiceInput,
-          { localCustomerId: papers[0].schoolCustomerId }
-        );
-        linkExamPapersInvoice(
-          papers.map(p => p.id),
-          {
-            invoiceId: localInvoice.id,
-            backendInvoiceId: apiInvoice.id,
-            invoiceNumber: apiInvoice.invoiceNumber,
-          }
-        );
-        triggerShortcutNotice(`Generated Exam Invoice ${apiInvoice.invoiceNumber}`);
-        const preview = await documentsApi.getDocumentPreview('invoice', apiInvoice.id);
-        openDocumentPreview(mapApiPreviewToModel(preview, currency));
-        return;
-      }
-
-      // Workspace Quick Print Job
-      if (doc.kind === 'printing_job' && doc.workspaceRef?.quickPrintJobId) {
-        const job = quickPrintJobs.find(j => j.id === doc.workspaceRef!.quickPrintJobId);
-        if (!job) return;
-        const cust = job.customerId ? customers.find(c => c.id === job.customerId) : undefined;
-        const model = mapQuickPrintToPreviewModel({
-          job,
-          customer: cust,
-          companyProfile,
-          companyNameOverride: activeCompany?.name,
-          includeCosts: canReadCosts,
-        });
-        if (!model.generateInvoiceInput) return;
-        const { apiInvoice, localInvoice } = await generateAndSyncWorkflowInvoice(
-          model.generateInvoiceInput,
-          { localCustomerId: job.customerId }
-        );
-        linkQuickPrintInvoice(job.id, {
-          invoiceId: localInvoice.id,
-          backendInvoiceId: apiInvoice.id,
-          invoiceNumber: apiInvoice.invoiceNumber,
-        });
-        triggerShortcutNotice(`Generated Invoice ${apiInvoice.invoiceNumber} for ${job.jobNumber}`);
-        const preview = await documentsApi.getDocumentPreview('invoice', apiInvoice.id);
-        openDocumentPreview(mapApiPreviewToModel(preview, currency));
-        return;
-      }
-
-      // Postgres Contract / Exam Batch / Printing Job
-      if (doc.source === 'postgres' && typeof doc.id === 'number') {
-        const { invoice: apiInvoice } = await documentsApi.generateWorkflowInvoice({
-          sourceKind:
-            doc.kind === 'contract'
-              ? 'contract'
-              : doc.kind === 'exam_batch'
-              ? 'exam_batch'
-              : doc.kind === 'printing_job'
-              ? 'quick_print'
-              : 'custom',
-          sourceRef: doc.documentNumber,
-          customerId: typeof doc.counterpartyId === 'number' ? doc.counterpartyId : undefined,
-          customerName: doc.counterpartyName,
-          notes: `Generated from ${doc.documentNumber}: ${doc.title}`,
-          lines: [
-            {
-              description: `${doc.documentNumber}: ${doc.title}`,
-              quantity: 1,
-              rate: doc.amount > 0 ? doc.amount : 0,
-              taxable: false,
-            },
-          ],
-          postgresContractId: doc.kind === 'contract' ? doc.id : undefined,
-          postgresExamBatchId: doc.kind === 'exam_batch' ? doc.id : undefined,
-          postgresPrintingJobId: doc.kind === 'printing_job' ? doc.id : undefined,
-        });
-        triggerShortcutNotice(`Generated Invoice ${apiInvoice.invoiceNumber}`);
-        await loadDocuments();
-        const preview = await documentsApi.getDocumentPreview('invoice', apiInvoice.id);
-        openDocumentPreview(mapApiPreviewToModel(preview, currency));
       }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Invoice generation failed');
@@ -728,21 +392,6 @@ export const AllDocumentsView: React.FC = () => {
       if (typeof doc.linkedInvoiceId === 'number') {
         const preview = await documentsApi.getDocumentPreview('invoice', doc.linkedInvoiceId);
         openDocumentPreview(mapApiPreviewToModel(preview, currency));
-        return;
-      }
-      if (typeof doc.linkedInvoiceId === 'string') {
-        const local = getInvoiceById(doc.linkedInvoiceId);
-        if (local) {
-          const cust = customers.find(c => c.id === local.customerId);
-          openDocumentPreview(
-            mapLocalInvoiceToPreviewModel({
-              invoice: local,
-              customer: cust,
-              companyProfile,
-              companyNameOverride: activeCompany?.name,
-            })
-          );
-        }
       }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to load linked invoice');
@@ -974,15 +623,12 @@ export const AllDocumentsView: React.FC = () => {
     }
   };
 
-  const categoryTabs: Array<{ id: 'all' | UnifiedDocumentCategory; label: string; badge: number }> = [
-    { id: 'all', label: 'All Documents', badge: counts.all },
-    { id: 'sales', label: 'Invoices & Receipts', badge: counts.sales },
-    { id: 'quotes', label: 'Quotations & Estimates', badge: counts.quotes },
-    { id: 'contracts_exams', label: 'Contracts & Exams', badge: counts.contracts_exams },
-    ...(canReadBills
-      ? [{ id: 'purchasing' as const, label: 'Bills & Purchasing', badge: counts.purchasing }]
-      : []),
-    { id: 'files', label: 'Uploaded Files', badge: counts.files },
+  const fileTypeTabs: Array<{ id: 'all' | 'pdf' | 'image' | 'office' | 'other'; label: string; badge: number }> = [
+    { id: 'all', label: 'All Uploaded Files', badge: counts.all },
+    { id: 'pdf', label: 'PDFs', badge: counts.pdf },
+    { id: 'image', label: 'Images & Scans', badge: counts.image },
+    { id: 'office', label: 'Docs & Sheets', badge: counts.office },
+    { id: 'other', label: 'Other', badge: counts.other },
   ];
 
   const densityPad = tableDensity === 'compact' ? 'py-1.5' : '';
@@ -992,7 +638,7 @@ export const AllDocumentsView: React.FC = () => {
       {/* Header */}
       <PageHeader
         title="All Documents & File Vault"
-        subtitle="Unified repository of Invoices, Sales Receipts, Estimates, School Contracts, Examination Sheets, Vendor Bills, and Uploaded Files."
+        subtitle="Stores uploaded files and attachments only. Invoices, quotes, contracts, exams, bills, and purchase orders remain in their own modules."
         icon={<FileText className="h-5 w-5" />}
         actions={
           canWriteAttachments ? (
@@ -1028,74 +674,71 @@ export const AllDocumentsView: React.FC = () => {
       <div className="kpi-strip">
         <MetricTile
           compact
-          label="Total Indexed Documents"
+          label="Total Uploaded Files"
           value={counts.all}
-          hint="Company-isolated ledger & vault"
+          hint="Company-isolated document vault"
           tone="blue"
           icon={<FolderOpen className="h-4 w-4" />}
         />
         <MetricTile
           compact
-          label="Invoices & Receipts Value"
-          value={formatCurrency(salesTotalValue, currency)}
-          hint={`${counts.sales} commercial documents`}
+          label="Vault Storage Used"
+          value={totalStorageLabel}
+          hint={`${counts.all} stored file(s)`}
           tone="emerald"
+          icon={<Paperclip className="h-4 w-4" />}
+        />
+        <MetricTile
+          compact
+          label="PDFs & Scans"
+          value={counts.pdf + counts.image}
+          hint={`${counts.pdf} PDF · ${counts.image} image`}
+          tone="blue"
           icon={<FileText className="h-4 w-4" />}
         />
         <MetricTile
           compact
-          label="Contracts & Exam Sheets"
-          value={contractsAndExamsCount}
-          hint="Ready for preview & invoicing"
-          tone="blue"
-          icon={<BookOpen className="h-4 w-4" />}
-        />
-        <MetricTile
-          compact
-          label="Uploaded Vault Files"
-          value={vaultFilesCount}
-          hint="PDFs, scans, snapshots & files"
+          label="Linked to Records"
+          value={linkedToRecordsCount}
+          hint="Attached to module records"
           tone="amber"
-          icon={<Paperclip className="h-4 w-4" />}
+          icon={<BookOpen className="h-4 w-4" />}
         />
       </div>
 
-      {/* Unified Documents Register */}
+      {/* Uploaded Documents Register */}
       <div className="register-shell">
         <div className="register-toolbar justify-between gap-3">
           <Tabs
-            tabs={categoryTabs}
-            value={categoryFilter}
-            onChange={setCategoryFilter}
-            ariaLabel="Document categories"
+            tabs={fileTypeTabs}
+            value={fileTypeFilter}
+            onChange={setFileTypeFilter}
+            ariaLabel="Uploaded file types"
           />
 
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <select
-              aria-label="Filter by document type"
-              value={kindFilter}
-              onChange={e => setKindFilter(e.target.value as any)}
+              aria-label="Filter by linked module"
+              value={entityFilter}
+              onChange={e => setEntityFilter(e.target.value)}
               className="app-input w-auto"
             >
-              <option value="all">All Document Types</option>
-              {Object.entries(KIND_LABELS).map(([k, label]) => {
-                if (!canReadBills && (k === 'bill' || k === 'purchase_order')) return null;
-                return (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                );
-              })}
+              <option value="all">All Linked Modules</option>
+              {entityTypes.map(et => (
+                <option key={et} value={et}>
+                  {et.replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase())}
+                </option>
+              ))}
             </select>
 
             <div className="relative flex-1 sm:w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
               <input
                 type="text"
-                aria-label="Search documents"
+                aria-label="Search uploaded documents"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search doc #, title, school, customer..."
+                placeholder="Search file name, link, notes..."
                 className="app-input pl-8"
               />
             </div>
@@ -1104,13 +747,13 @@ export const AllDocumentsView: React.FC = () => {
 
         <ContentReveal
           loading={loading && pgDocuments.length === 0}
-          fallback={<LoadingState label="Loading unified document index…" />}
-          revealKey={`${categoryFilter}-${isCompactCardLayout ? 'mobile' : 'table'}`}
+          fallback={<LoadingState label="Loading uploaded documents…" />}
+          revealKey={`${fileTypeFilter}-${isCompactCardLayout ? 'mobile' : 'table'}`}
         >
         {filteredDocuments.length === 0 ? (
           <EmptyState
-            title="No documents match the current filter"
-            description="Adjust the category tab, document type filter, or search text."
+            title="No uploaded documents found"
+            description="Upload a file to store it in the company vault. Module records like invoices and quotes stay in their own modules."
             icon={<FolderOpen className="h-5 w-5" />}
           />
         ) : isCompactCardLayout ? (
@@ -1170,12 +813,12 @@ export const AllDocumentsView: React.FC = () => {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>DOCUMENT #</th>
+                  <th>FILE #</th>
                   <th>TYPE</th>
-                  <th>TITLE &amp; REFERENCE</th>
-                  <th>COUNTERPARTY</th>
-                  <th>DATE</th>
-                  <th className="numeric-cell">AMOUNT</th>
+                  <th>FILE NAME &amp; NOTES</th>
+                  <th>LINKED TO</th>
+                  <th>UPLOADED</th>
+                  <th className="numeric-cell">SIZE</th>
                   <th className="text-center">STATUS</th>
                   <th className="text-right">ACTIONS</th>
                 </tr>

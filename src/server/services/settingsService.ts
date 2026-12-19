@@ -1349,6 +1349,15 @@ export async function updateSettingsSection(
       const nextRoles = Array.isArray(patch.exceptionalPricingRoles)
         ? Array.from(new Set(patch.exceptionalPricingRoles.filter((r: unknown) => typeof r === 'string' && allowedRoles.includes(r))))
         : prev.exceptionalPricingRoles;
+      const adjOrder = ['before_discount', 'after_discount'].includes(patch.adjustmentApplicationOrder)
+        ? patch.adjustmentApplicationOrder
+        : prev.adjustmentApplicationOrder || 'before_discount';
+      const effFrom =
+        patch.policyEffectiveFrom === null || patch.policyEffectiveFrom === ''
+          ? null
+          : typeof patch.policyEffectiveFrom === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(patch.policyEffectiveFrom.trim())
+          ? patch.policyEffectiveFrom.trim()
+          : prev.policyEffectiveFrom ?? null;
       const next = {
         pricingPoliciesActive: boolVal(patch.pricingPoliciesActive, prev.pricingPoliciesActive),
         enforceMinimumSellingPrice: boolVal(patch.enforceMinimumSellingPrice, prev.enforceMinimumSellingPrice),
@@ -1357,15 +1366,21 @@ export async function updateSettingsSection(
         blockBelowCostSales: boolVal(patch.blockBelowCostSales, prev.blockBelowCostSales),
         allowBelowCostWithApproval: boolVal(patch.allowBelowCostWithApproval, prev.allowBelowCostWithApproval),
         discountStackingPolicy: stacking,
+        adjustmentApplicationOrder: adjOrder,
         maxStackedDiscountPct: clampNum(patch.maxStackedDiscountPct, 0, 100, prev.maxStackedDiscountPct),
+        allowManualDiscounts: boolVal(patch.allowManualDiscounts, prev.allowManualDiscounts ?? true),
+        maxManualDiscountPct: clampNum(patch.maxManualDiscountPct, 0, 100, prev.maxManualDiscountPct ?? 25),
+        allowManualPriceOverrides: boolVal(patch.allowManualPriceOverrides, prev.allowManualPriceOverrides ?? true),
         promotionCompatibility: promoCompat,
         quantityDiscountPolicy: qtyPolicy,
         approvalThresholdDiscountPct: clampNum(patch.approvalThresholdDiscountPct, 0, 100, prev.approvalThresholdDiscountPct),
+        approvalThresholdPriceReductionPct: clampNum(patch.approvalThresholdPriceReductionPct, 0, 100, prev.approvalThresholdPriceReductionPct ?? 15),
         approvalThresholdBelowMarginPct: clampNum(patch.approvalThresholdBelowMarginPct, 0, 99, prev.approvalThresholdBelowMarginPct),
         requireMakerCheckerForApprovals: boolVal(patch.requireMakerCheckerForApprovals, prev.requireMakerCheckerForApprovals),
         exceptionalPricingRoles: nextRoles.length > 0 ? nextRoles : ['Administrator'],
         defaultPricingBehavior: defaultBehavior,
         branchPolicyInheritance: branchInherit,
+        policyEffectiveFrom: effFrom,
       };
       await upsertSettingKey(tx, companyId, `${SECTION_SETTING_PREFIX}pricingRules`, JSON.stringify(next));
       break;

@@ -60,6 +60,12 @@ export const TranscriptionRedesignView = lazyWithRetry(() =>
 export const CustomersView = lazyWithRetry(() =>
   import('../components/views/CustomersView').then(m => ({ default: m.CustomersView }))
 );
+export const SegmentsPriceListsView = lazyWithRetry(() =>
+  import('../components/views/SegmentsPriceListsView').then(m => ({ default: m.SegmentsPriceListsView }))
+);
+export const CustomerContractsAdminView = lazyWithRetry(() =>
+  import('../components/views/CustomerContractsAdminView').then(m => ({ default: m.CustomerContractsAdminView }))
+);
 export const BillsView = lazyWithRetry(() =>
   import('../components/views/BillsView').then(m => ({ default: m.BillsView }))
 );
@@ -214,6 +220,8 @@ const VIEW_PRELOAD_MAP: Record<string, Array<PreloadableComponent<any>>> = {
   quotes: [QuotesView],
   estimates: [QuotesView],
   customers: [CustomersView],
+  'segments-pricing': [SegmentsPriceListsView],
+  'customer-contracts': [CustomerContractsAdminView],
   bills: [BillsView],
   'purchase-orders': [PurchaseOrdersView],
   'auto-replenish': [AutoReplenishView],

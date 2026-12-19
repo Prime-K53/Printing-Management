@@ -122,7 +122,7 @@ describe('standalone Operations Hub module views', () => {
     expect(screen.getByTestId('refund-panel')).toBeInTheDocument();
 
     rerender(<PromotionsView />);
-    expect(screen.getByRole('heading', { name: 'Promotions' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Promo Codes & Offers' })).toBeInTheDocument();
     expect(screen.getByTestId('promotions-tab')).toBeInTheDocument();
 
     rerender(<TranscriptionRedesignView />);

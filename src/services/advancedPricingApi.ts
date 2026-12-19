@@ -79,7 +79,16 @@ export interface AdvPricingRule {
   contractNumber?: string | null;
   minQty: number;
   maxQty: number | null;
-  priceMode: 'fixed_price' | 'percent_discount' | 'markup_override';
+  priceMode:
+    | 'fixed_price'
+    | 'percent_discount'
+    | 'fixed_discount'
+    | 'markup_override'
+    | 'fixed_increase'
+    | 'fixed_decrease'
+    | 'percent_increase'
+    | 'percent_decrease';
+  ruleClass?: 'base_rate' | 'discount' | 'price_adjustment';
   ruleValue: number;
   minSellingPrice: number | null;
   priority: number;
@@ -107,7 +116,11 @@ export interface AdvResolvedPrice {
   itemType: string;
   quantity: number;
   listPrice: number;
+  adjustedBasePrice?: number;
+  adjustmentAmount?: number;
+  adjustmentPct?: number;
   unitCost: number;
+  costMethod?: string;
   resolvedPrice: number;
   grossProfit: number;
   grossMarginPct: number;
@@ -116,6 +129,7 @@ export interface AdvResolvedPrice {
   discountPct: number;
   lineTotal: number;
   appliedSource: string;
+  ruleClass?: 'base_rate' | 'discount' | 'price_adjustment';
   precedenceLevel: number;
   appliedRuleId: number | null;
   appliedRuleName: string | null;
@@ -270,6 +284,7 @@ export const advancedPricingApi = {
     proposedPriceListId?: number | null;
     proposedRule?: { name?: string; ruleType?: string; priceMode: string; ruleValue: number; minQty?: number; stackingMode?: string } | null;
     proposedPromo?: { name?: string; priceMode: string; ruleValue: number; minQty?: number; stackingMode?: string } | null;
+    proposedAdjustment?: { name?: string; priceMode: string; ruleValue: number; minQty?: number; stackingMode?: string } | null;
     proposedPolicy?: Partial<PricingRulesSettings> | null;
   }) =>
     apiClient.post<{
@@ -342,6 +357,46 @@ export const advancedPricingApi = {
     if (filters?.limit) qs.set('limit', String(filters.limit));
     const q = qs.toString();
     return apiClient.get<{ logs: PricingAuditLog[] }>(`/api/pricing/audit${q ? `?${q}` : ''}`);
+  },
+
+  // Analytics & Profitability
+  getAnalytics: (filters?: { dateFrom?: string | null; dateTo?: string | null; branchId?: number | null }) => {
+    const qs = new URLSearchParams();
+    if (filters?.dateFrom) qs.set('dateFrom', filters.dateFrom);
+    if (filters?.dateTo) qs.set('dateTo', filters.dateTo);
+    if (filters?.branchId) qs.set('branchId', String(filters.branchId));
+    const q = qs.toString();
+    return apiClient.get<{
+      analytics: {
+        dateFrom: string | null;
+        dateTo: string | null;
+        branchId: number | null;
+        dataCompleteness: {
+          totalInvoiceLines: number;
+          linesWithPriceSnapshot: number;
+          linesWithCostSnapshot: number;
+          incompleteHistoricalLines: number;
+          note: string;
+        };
+        totals: {
+          grossSalesBeforeDiscounts: number;
+          totalDiscounts: number;
+          netSalesAfterDiscounts: number;
+          costOfGoodsAndServices: number;
+          grossProfit: number;
+          grossMarginPct: number | null;
+          belowMinMarginTransactions: number;
+        };
+        byCustomer: Array<{ customerId: number; customerName: string; segmentName: string | null; grossSales: number; totalDiscounts: number; netSales: number; lineCount: number }>;
+        bySegment: Array<{ segmentName: string; grossSales: number; totalDiscounts: number; netSales: number; lineCount: number }>;
+        byBranch: Array<{ branchId: number | null; branchName: string; grossSales: number; totalDiscounts: number; netSales: number; lineCount: number }>;
+        byProduct: Array<{ itemId: number; itemName: string; grossSales: number; totalDiscounts: number; netSales: number; costTotal: number; grossProfit: number; grossMarginPct: number | null; lineCount: number }>;
+        byRuleSource: Array<{ appliedSource: string; lineCount: number; totalDiscounts: number; netSales: number }>;
+        approvalsSummary: { pending: number; approved: number; rejected: number; expired: number; cancelled: number };
+        adjustmentsSummary: { increasesCount: number; decreasesCount: number; netAdjustmentDelta: number; manualCorrectionsCount: number };
+        belowMarginExceptions: Array<{ invoiceId: number; invoiceNumber: string; invoiceDate: string; customerName: string; itemName: string; soldRate: number; unitCost: number; grossMarginPct: number; appliedRuleName: string | null }>;
+      };
+    }>(`/api/pricing/analytics${q ? `?${q}` : ''}`);
   },
 
   // Customer detail pricing profile

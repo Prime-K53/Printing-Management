@@ -15,6 +15,7 @@ import {
   executeBulkPriceUpdate,
   exportPriceListCsv,
   getCustomerPricingProfile,
+  getPricingAnalyticsReport,
   importPriceListRows,
   listPricingAuditLogs,
   previewBulkPriceUpdate,
@@ -25,11 +26,15 @@ import {
 } from '../services/advancedPricingService.ts';
 import {
   computeProfitMetrics4,
+  computeRulePrice4,
+  inferRuleClass,
+  isPriceAdjustmentMode,
   listCustomerSegments,
   listPriceLists,
   resolveItemPrice,
   upsertCustomerSegment,
   upsertPriceList,
+  VALID_PRICE_MODES,
 } from '../services/pricingEngineService.ts';
 import { readMasterSettingsBundle } from '../services/settingsService.ts';
 import { listApprovalRequests } from '../services/approvalService.ts';
@@ -297,6 +302,7 @@ export function createPricingRouter(db: ServerDatabase): Router {
       const priceListId = req.query.priceListId ? Number(req.query.priceListId) : null;
       const customerId = req.query.customerId ? Number(req.query.customerId) : null;
       const onlyPromos = req.query.onlyPromos === 'true';
+      const ruleClassFilter = req.query.ruleClass ? String(req.query.ruleClass).trim() : null;
       const data = await db.withCompanyDb(req.auth!.companyId, async tx => {
         const clauses = ['pr.company_id = $1', `pr.status <> 'archived'`];
         const params: any[] = [req.auth!.companyId];
@@ -310,6 +316,10 @@ export function createPricingRouter(db: ServerDatabase): Router {
         }
         if (onlyPromos) {
           clauses.push(`(pr.is_promotional = TRUE OR pr.rule_type IN ('promotional', 'customer_promotional'))`);
+        }
+        if (ruleClassFilter && ['base_rate', 'discount', 'price_adjustment'].includes(ruleClassFilter)) {
+          params.push(ruleClassFilter);
+          clauses.push(`pr.rule_class = $${params.length}`);
         }
         const rows = await tx.query<any>(
           `SELECT pr.*, c.company_name AS customer_name, i.name AS item_name, i.sku AS item_sku,
@@ -348,6 +358,7 @@ export function createPricingRouter(db: ServerDatabase): Router {
             minQty: Number(r.min_qty ?? 1),
             maxQty: r.max_qty != null ? Number(r.max_qty) : null,
             priceMode: r.price_mode,
+            ruleClass: r.rule_class || inferRuleClass(r.price_mode, r.rule_type),
             ruleValue: Number(r.rule_value ?? 0),
             minSellingPrice: r.min_selling_price != null ? Number(r.min_selling_price) : null,
             priority: Number(r.priority ?? 100),
@@ -400,11 +411,16 @@ export function createPricingRouter(db: ServerDatabase): Router {
             if (effFrom && effTo && effTo < effFrom) {
               throw new AccountingError(400, 'effectiveTo cannot precede effectiveFrom', 'INVALID_DATE_RANGE');
             }
-            const priceMode = ['fixed_price', 'percent_discount', 'markup_override'].includes(b.priceMode)
-              ? b.priceMode
+            const priceMode = VALID_PRICE_MODES.has(String(b.priceMode || ''))
+              ? String(b.priceMode)
               : 'percent_discount';
+            const ruleClass = inferRuleClass(priceMode, ruleType, b.ruleClass);
             const ruleValue = Number(b.ruleValue ?? 0);
-            if (!Number.isFinite(ruleValue) || ruleValue < 0 || (priceMode === 'percent_discount' && ruleValue > 100)) {
+            if (
+              !Number.isFinite(ruleValue) ||
+              ruleValue < 0 ||
+              ((priceMode === 'percent_discount' || priceMode === 'percent_decrease') && ruleValue > 100)
+            ) {
               throw new AccountingError(400, 'Invalid rule value', 'INVALID_RULE_VALUE');
             }
 
@@ -425,12 +441,7 @@ export function createPricingRouter(db: ServerDatabase): Router {
               if (iRes.rows.length > 0) {
                 base4 = parseDecimal4(iRes.rows[0].sales_price ?? 0);
                 cost4 = parseDecimal4(iRes.rows[0].cost ?? 0);
-                if (priceMode === 'fixed_price') evalPrice4 = parseDecimal4(ruleValue);
-                else if (priceMode === 'percent_discount') {
-                  evalPrice4 = base4 - (base4 * parseDecimal4(ruleValue)) / 1000000n;
-                } else {
-                  evalPrice4 = cost4 + (cost4 * parseDecimal4(ruleValue)) / 1000000n;
-                }
+                evalPrice4 = computeRulePrice4({ price_mode: priceMode, rule_value: ruleValue }, base4, cost4);
                 const metrics = computeProfitMetrics4(evalPrice4, cost4);
                 if (cost4 > 0n && evalPrice4 < cost4) {
                   if (policy.blockBelowCostSales && !policy.allowBelowCostWithApproval) {
@@ -442,11 +453,24 @@ export function createPricingRouter(db: ServerDatabase): Router {
                   needsApproval = true;
                   approvalReasons.push(`Gross margin ${metrics.grossMarginPct.toFixed(1)}% below threshold (${policy.approvalThresholdBelowMarginPct}%)`);
                 }
+                if (base4 > 0n && evalPrice4 < base4 && policy.approvalThresholdPriceReductionPct > 0) {
+                  const reductionPct = ((toMoneyNumber(base4) - toMoneyNumber(evalPrice4)) / toMoneyNumber(base4)) * 100;
+                  if (reductionPct >= policy.approvalThresholdPriceReductionPct - 0.0001) {
+                    needsApproval = true;
+                    approvalReasons.push(
+                      `Price reduction ${reductionPct.toFixed(1)}% meets/exceeds approval threshold (${policy.approvalThresholdPriceReductionPct}%)`
+                    );
+                  }
+                }
               }
             }
             if (priceMode === 'percent_discount' && ruleValue >= policy.approvalThresholdDiscountPct && policy.approvalThresholdDiscountPct > 0) {
               needsApproval = true;
               approvalReasons.push(`Discount ${ruleValue}% meets/exceeds approval threshold (${policy.approvalThresholdDiscountPct}%)`);
+            }
+            if (priceMode === 'percent_decrease' && ruleValue >= policy.approvalThresholdPriceReductionPct && policy.approvalThresholdPriceReductionPct > 0) {
+              needsApproval = true;
+              approvalReasons.push(`Price adjustment decrease ${ruleValue}% meets/exceeds approval threshold (${policy.approvalThresholdPriceReductionPct}%)`);
             }
 
             const conflicts = await detectPricingRuleConflicts(tx, req.auth!.companyId, {
@@ -475,11 +499,11 @@ export function createPricingRouter(db: ServerDatabase): Router {
               `INSERT INTO pricing_rules (
                  company_id, name, rule_type, customer_id, customer_tier, price_list_id,
                  item_id, item_type, category_name, branch_id, warehouse_id, contract_id, contract_ref,
-                 min_qty, max_qty, price_mode, rule_value, min_selling_price, priority,
+                 min_qty, max_qty, price_mode, rule_class, rule_value, min_selling_price, priority,
                  is_promotional, stacking_mode, status, approval_status, description, reason,
                  effective_from, effective_to, is_active, created_by, updated_by
                ) VALUES (
-                 $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$29
+                 $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$30
                )
                RETURNING *`,
               [
@@ -499,6 +523,7 @@ export function createPricingRouter(db: ServerDatabase): Router {
                 minQty,
                 maxQty,
                 priceMode,
+                ruleClass,
                 formatDecimal4(parseDecimal4(ruleValue)),
                 b.minSellingPrice !== undefined && b.minSellingPrice !== '' && b.minSellingPrice !== null
                   ? formatDecimal4(parseDecimal4(b.minSellingPrice))
@@ -569,7 +594,32 @@ export function createPricingRouter(db: ServerDatabase): Router {
     try {
       const id = parseId(req.params.id, 'rule id');
       const b = req.body || {};
-      return requirePermission('pricing:negotiated_rates:manage')(req, res, async () => {
+      // Resolve rule type first to enforce the matching granular permission
+      const existingMeta = await db.withCompanyDb(req.auth!.companyId, async tx => {
+        const r = await tx.query<any>(
+          `SELECT rule_type, is_promotional FROM pricing_rules WHERE company_id = $1 AND id = $2 LIMIT 1`,
+          [req.auth!.companyId, id]
+        );
+        return r.rows[0] ?? null;
+      });
+      if (!existingMeta) {
+        return res.status(404).json({ error: 'Pricing rule not found' });
+      }
+      const isPromo =
+        Boolean(existingMeta.is_promotional) ||
+        existingMeta.rule_type === 'promotional' ||
+        existingMeta.rule_type === 'customer_promotional';
+      const isCustomerRate =
+        existingMeta.rule_type === 'customer_specific' ||
+        existingMeta.rule_type === 'contract_specific' ||
+        existingMeta.rule_type === 'customer_promotional';
+      const requiredPerm = isPromo
+        ? 'pricing:promotions:manage'
+        : isCustomerRate
+        ? 'pricing:negotiated_rates:manage'
+        : 'pricing:price_lists:manage';
+
+      return requirePermission(requiredPerm)(req, res, async () => {
         try {
           const result = await db.withCompanyDb(req.auth!.companyId, async tx => {
             const prevRes = await tx.query<any>(
@@ -578,54 +628,270 @@ export function createPricingRouter(db: ServerDatabase): Router {
             );
             if (prevRes.rows.length === 0) throw new AccountingError(404, 'Pricing rule not found');
             const prev = prevRes.rows[0];
-            const nextActive = b.isActive !== undefined ? Boolean(b.isActive) : Boolean(prev.is_active);
-            const nextFrom = b.effectiveFrom !== undefined ? (b.effectiveFrom || null) : prev.effective_from;
-            const nextTo = b.effectiveTo !== undefined ? (b.effectiveTo || null) : prev.effective_to;
-            const nextStatus =
-              b.status === 'archived'
-                ? 'archived'
-                : inferRuleStatus(nextActive, nextFrom ? String(nextFrom).slice(0, 10) : null, nextTo ? String(nextTo).slice(0, 10) : null);
+
+            const nextPriceMode =
+              b.priceMode !== undefined && VALID_PRICE_MODES.has(String(b.priceMode))
+                ? String(b.priceMode)
+                : String(prev.price_mode);
+            const nextRuleClass = inferRuleClass(nextPriceMode, prev.rule_type, b.ruleClass ?? prev.rule_class);
             const nextVal = b.ruleValue !== undefined ? Number(b.ruleValue) : Number(prev.rule_value ?? 0);
+            if (
+              !Number.isFinite(nextVal) ||
+              nextVal < 0 ||
+              ((nextPriceMode === 'percent_discount' || nextPriceMode === 'percent_decrease') && nextVal > 100)
+            ) {
+              throw new AccountingError(400, 'Invalid rule value', 'INVALID_RULE_VALUE');
+            }
+            const nextMinQty = b.minQty !== undefined ? Math.max(0.0001, Number(b.minQty)) : Number(prev.min_qty ?? 1);
+            const nextMaxQty =
+              b.maxQty !== undefined
+                ? b.maxQty === '' || b.maxQty === null
+                  ? null
+                  : Number(b.maxQty)
+                : prev.max_qty != null
+                ? Number(prev.max_qty)
+                : null;
+            if (nextMaxQty !== null && nextMaxQty < nextMinQty) {
+              throw new AccountingError(400, 'maxQty cannot be less than minQty', 'INVALID_QTY_RANGE');
+            }
+            const nextFrom =
+              b.effectiveFrom !== undefined
+                ? b.effectiveFrom
+                  ? String(b.effectiveFrom).slice(0, 10)
+                  : null
+                : prev.effective_from
+                ? String(prev.effective_from).slice(0, 10)
+                : null;
+            const nextTo =
+              b.effectiveTo !== undefined
+                ? b.effectiveTo
+                  ? String(b.effectiveTo).slice(0, 10)
+                  : null
+                : prev.effective_to
+                ? String(prev.effective_to).slice(0, 10)
+                : null;
+            if (nextFrom && nextTo && nextTo < nextFrom) {
+              throw new AccountingError(400, 'effectiveTo cannot precede effectiveFrom', 'INVALID_DATE_RANGE');
+            }
+
+            const isArchiving = b.status === 'archived';
+            const nextPriceListId =
+              b.priceListId !== undefined ? (b.priceListId ? Number(b.priceListId) : null) : prev.price_list_id;
+            const nextBranchId =
+              b.branchId !== undefined ? (b.branchId ? Number(b.branchId) : null) : prev.branch_id;
+            const nextWarehouseId =
+              b.warehouseId !== undefined ? (b.warehouseId ? Number(b.warehouseId) : null) : prev.warehouse_id;
+            const nextCategoryName =
+              b.categoryName !== undefined
+                ? b.categoryName
+                  ? String(b.categoryName).trim()
+                  : null
+                : prev.category_name;
+            const nextStackingMode =
+              b.stackingMode !== undefined && ['exclusive', 'stackable', 'best_price'].includes(b.stackingMode)
+                ? b.stackingMode
+                : prev.stacking_mode || 'exclusive';
+            const nextMinSelling =
+              b.minSellingPrice !== undefined
+                ? b.minSellingPrice === '' || b.minSellingPrice === null
+                  ? null
+                  : formatDecimal4(parseDecimal4(b.minSellingPrice))
+                : prev.min_selling_price;
+            const nextDescription =
+              b.description !== undefined
+                ? b.description
+                  ? String(b.description).trim()
+                  : null
+                : prev.description;
+
+            // Validate financial controls & approval thresholds when updating a non-archived rule
+            let needsApproval = false;
+            const approvalReasons: string[] = [];
+            let cost4 = 0n;
+            let evalPrice4 = 0n;
+            let base4 = 0n;
+
+            if (!isArchiving) {
+              const { settings } = await readMasterSettingsBundle(tx, req.auth!.companyId);
+              const policy = settings.pricingRules;
+              const valueOrModeChanged =
+                nextVal !== Number(prev.rule_value ?? 0) || nextPriceMode !== String(prev.price_mode);
+
+              if (prev.item_id) {
+                const iRes = await tx.query<any>(
+                  `SELECT sales_price::text, COALESCE(avg_cost, unit_cost, 0)::text AS cost
+                     FROM inventory_items WHERE company_id = $1 AND id = $2`,
+                  [req.auth!.companyId, Number(prev.item_id)]
+                );
+                if (iRes.rows.length > 0) {
+                  base4 = parseDecimal4(iRes.rows[0].sales_price ?? 0);
+                  cost4 = parseDecimal4(iRes.rows[0].cost ?? 0);
+                  evalPrice4 = computeRulePrice4({ price_mode: nextPriceMode, rule_value: nextVal }, base4, cost4);
+                  const metrics = computeProfitMetrics4(evalPrice4, cost4);
+                  if (cost4 > 0n && evalPrice4 < cost4) {
+                    if (policy.blockBelowCostSales && !policy.allowBelowCostWithApproval) {
+                      throw new AccountingError(
+                        422,
+                        'Updated rule price is below item cost and blocked by global pricing policy',
+                        'BELOW_COST_BLOCKED'
+                      );
+                    }
+                    if (valueOrModeChanged) {
+                      needsApproval = true;
+                      approvalReasons.push('Below-cost pricing exception');
+                    }
+                  } else if (
+                    valueOrModeChanged &&
+                    cost4 > 0n &&
+                    metrics.grossMarginPct < policy.approvalThresholdBelowMarginPct
+                  ) {
+                    needsApproval = true;
+                    approvalReasons.push(
+                      `Gross margin ${metrics.grossMarginPct.toFixed(1)}% below threshold (${policy.approvalThresholdBelowMarginPct}%)`
+                    );
+                  }
+                  if (valueOrModeChanged && base4 > 0n && evalPrice4 < base4 && policy.approvalThresholdPriceReductionPct > 0) {
+                    const reductionPct = ((toMoneyNumber(base4) - toMoneyNumber(evalPrice4)) / toMoneyNumber(base4)) * 100;
+                    if (reductionPct >= policy.approvalThresholdPriceReductionPct - 0.0001) {
+                      needsApproval = true;
+                      approvalReasons.push(
+                        `Price reduction ${reductionPct.toFixed(1)}% meets/exceeds approval threshold (${policy.approvalThresholdPriceReductionPct}%)`
+                      );
+                    }
+                  }
+                }
+              }
+              if (
+                valueOrModeChanged &&
+                nextPriceMode === 'percent_discount' &&
+                nextVal >= policy.approvalThresholdDiscountPct &&
+                policy.approvalThresholdDiscountPct > 0
+              ) {
+                needsApproval = true;
+                approvalReasons.push(
+                  `Discount ${nextVal}% meets/exceeds approval threshold (${policy.approvalThresholdDiscountPct}%)`
+                );
+              }
+              if (
+                valueOrModeChanged &&
+                nextPriceMode === 'percent_decrease' &&
+                nextVal >= policy.approvalThresholdPriceReductionPct &&
+                policy.approvalThresholdPriceReductionPct > 0
+              ) {
+                needsApproval = true;
+                approvalReasons.push(
+                  `Price adjustment decrease ${nextVal}% meets/exceeds approval threshold (${policy.approvalThresholdPriceReductionPct}%)`
+                );
+              }
+
+              // Conflict detection excluding self
+              const conflicts = await detectPricingRuleConflicts(tx, req.auth!.companyId, {
+                id,
+                ruleType: prev.rule_type,
+                customerId: prev.customer_id != null ? Number(prev.customer_id) : null,
+                priceListId: nextPriceListId != null ? Number(nextPriceListId) : null,
+                customerTier: prev.customer_tier || null,
+                itemId: prev.item_id != null ? Number(prev.item_id) : null,
+                itemType: prev.item_type || null,
+                minQty: nextMinQty,
+                maxQty: nextMaxQty,
+                effectiveFrom: nextFrom,
+                effectiveTo: nextTo,
+                isPromotional: Boolean(prev.is_promotional),
+              });
+              const blockingConflict = conflicts.find(c => c.severity === 'error');
+              if (blockingConflict && !b.allowOverlap) {
+                throw new AccountingError(409, blockingConflict.message, 'PRICING_RULE_OVERLAP');
+              }
+            }
+
+            const requestedActive = b.isActive !== undefined ? Boolean(b.isActive) : Boolean(prev.is_active);
+            const nextActive = isArchiving || needsApproval ? false : requestedActive;
+            const nextStatus = isArchiving
+              ? 'archived'
+              : needsApproval
+              ? 'suspended'
+              : inferRuleStatus(nextActive, nextFrom, nextTo);
+            const nextApprovalStatus = needsApproval ? 'pending_approval' : String(prev.approval_status || 'approved');
 
             await tx.query(
               `UPDATE pricing_rules
-                  SET name = $3, rule_value = $4::NUMERIC(19,4), min_qty = $5, max_qty = $6,
-                      priority = $7, effective_from = $8, effective_to = $9,
-                      is_active = $10, status = $11, reason = COALESCE($12, reason), updated_by = $13
+                  SET name = $3, price_mode = $4, rule_class = $5, rule_value = $6::NUMERIC(19,4),
+                      min_qty = $7, max_qty = $8, priority = $9,
+                      price_list_id = $10, branch_id = $11, warehouse_id = $12,
+                      category_name = $13, stacking_mode = $14,
+                      min_selling_price = $15, description = $16,
+                      effective_from = $17, effective_to = $18,
+                      is_active = $19, status = $20, approval_status = $21,
+                      reason = COALESCE($22, reason), updated_by = $23, updated_at = NOW()
                 WHERE company_id = $1 AND id = $2`,
               [
                 req.auth!.companyId,
                 id,
                 b.name !== undefined ? String(b.name).trim() || prev.name : prev.name,
+                nextPriceMode,
+                nextRuleClass,
                 formatDecimal4(parseDecimal4(nextVal)),
-                b.minQty !== undefined ? Math.max(0.0001, Number(b.minQty)) : Number(prev.min_qty ?? 1),
-                b.maxQty !== undefined ? (b.maxQty === '' || b.maxQty === null ? null : Number(b.maxQty)) : prev.max_qty,
+                nextMinQty,
+                nextMaxQty,
                 b.priority !== undefined ? Math.trunc(Number(b.priority)) : Number(prev.priority ?? 100),
+                nextPriceListId,
+                nextBranchId,
+                nextWarehouseId,
+                nextCategoryName,
+                nextStackingMode,
+                nextMinSelling,
+                nextDescription,
                 nextFrom,
                 nextTo,
-                nextStatus === 'archived' ? false : nextActive,
+                nextActive,
                 nextStatus,
+                nextApprovalStatus,
                 b.reason ? String(b.reason).trim() : null,
                 req.auth!.userId,
               ]
             );
 
+            let approvalRequestId: number | null = null;
+            if (needsApproval) {
+              const reqRes = await requestPricingRuleApproval(tx, req.auth!.companyId, toActor(req), {
+                ruleId: id,
+                reason: String(b.reason || approvalReasons.join('; ')),
+                actionType: evalPrice4 < cost4 && cost4 > 0n ? 'pricing_exception' : 'pricing_rule_approval',
+              });
+              approvalRequestId = reqRes.approvalRequestId;
+            }
+
             await recordPricingAudit(tx, req.auth!.companyId, {
-              eventType: nextStatus === 'archived' ? 'PRICING_RULE_ARCHIVED' : 'PRICING_RULE_UPDATED',
+              eventType: isArchiving
+                ? 'PRICING_RULE_ARCHIVED'
+                : isPriceAdjustmentMode(nextPriceMode)
+                ? 'PRICE_ADJUSTMENT_UPDATED'
+                : 'PRICING_RULE_UPDATED',
               entityType: 'pricing_rule',
               entityId: id,
               ruleId: id,
               customerId: prev.customer_id != null ? Number(prev.customer_id) : null,
               itemId: prev.item_id != null ? Number(prev.item_id) : null,
-              priceListId: prev.price_list_id != null ? Number(prev.price_list_id) : null,
+              priceListId: nextPriceListId != null ? Number(nextPriceListId) : null,
               previousPrice: Number(prev.rule_value ?? 0),
               newPrice: nextVal,
+              costAtEval: cost4 > 0n ? toMoneyNumber(cost4) : null,
               initiatedBy: req.auth!.userId,
               initiatedByName: req.auth!.username,
-              reason: b.reason || `Updated pricing rule "${prev.name}"`,
-              status: nextStatus,
+              approvalRequestId,
+              reason: b.reason || (needsApproval ? approvalReasons.join('; ') : `Updated pricing rule "${prev.name}"`),
+              status: nextApprovalStatus,
             });
-            return { id, status: nextStatus, isActive: nextStatus === 'archived' ? false : nextActive };
+            return {
+              id,
+              status: nextStatus,
+              isActive: nextActive,
+              approvalStatus: nextApprovalStatus,
+              approvalRequestId,
+              approvalReasons,
+              ruleClass: nextRuleClass,
+            };
           });
           return res.json(result);
         } catch (err) {
@@ -665,10 +931,27 @@ export function createPricingRouter(db: ServerDatabase): Router {
           proposedPriceListId: b.proposedPriceListId ? Number(b.proposedPriceListId) : null,
           proposedRule: b.proposedRule || null,
           proposedPromo: b.proposedPromo || null,
+          proposedAdjustment: b.proposedAdjustment || null,
           proposedPolicy: b.proposedPolicy || null,
         })
       );
       return res.json(result);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  // ---- Pricing & Profitability Analytics ----
+  router.get('/pricing/analytics', requirePermission('pricing:read'), async (req: Request, res: Response) => {
+    try {
+      const report = await db.withCompanyDb(req.auth!.companyId, tx =>
+        getPricingAnalyticsReport(tx, req.auth!.companyId, {
+          dateFrom: req.query.dateFrom ? String(req.query.dateFrom) : null,
+          dateTo: req.query.dateTo ? String(req.query.dateTo) : null,
+          branchId: req.query.branchId ? Number(req.query.branchId) : null,
+        })
+      );
+      return res.json({ analytics: report });
     } catch (err) {
       return handleError(res, err);
     }

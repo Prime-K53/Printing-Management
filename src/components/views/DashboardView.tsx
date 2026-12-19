@@ -783,13 +783,14 @@ export const DashboardView: React.FC = () => {
                 {latestUnpaidInvoice ? (
                   <>
                     <span
+                      className="min-w-0 truncate"
                       title={`Last unpaid: ${latestUnpaidInvoice.invoiceNumber} — ${latestUnpaidInvoice.customerName} (due ${latestUnpaidInvoice.dueDate})`}
                     >
-                      Last unpaid · {truncateName(latestUnpaidInvoice.customerName)}
+                      {latestUnpaidInvoice.customerName}
                     </span>
                     <span
                       title={formatCurrency(latestUnpaidInvoice.balanceDue, currency)}
-                      className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100"
+                      className="shrink-0 font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100"
                     >
                       <AnimatedCounter
                         value={latestUnpaidInvoice.balanceDue}

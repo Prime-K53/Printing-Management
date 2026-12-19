@@ -3,8 +3,62 @@ import { writeAuditLog } from '../audit.ts';
 import { formatDecimal4, parseDecimal4, toMoneyNumber } from '../lib/decimal.ts';
 import { AccountingError, ActorContext } from './accountingEngine.ts';
 import { divRoundBigInt, todayIsoDate } from './commercialHelpers.ts';
+import { resolveAuthoritativeItemCost } from './costingService.ts';
 import { readMasterSettingsBundle } from './settingsService.ts';
 import type { PricingRulesSettings } from '../../shared/settingsSchema.ts';
+
+export type PricingRuleClass = 'base_rate' | 'discount' | 'price_adjustment';
+
+export type PricingPriceMode =
+  | 'fixed_price'
+  | 'percent_discount'
+  | 'fixed_discount'
+  | 'markup_override'
+  | 'fixed_increase'
+  | 'fixed_decrease'
+  | 'percent_increase'
+  | 'percent_decrease';
+
+export const VALID_PRICE_MODES: ReadonlySet<string> = new Set([
+  'fixed_price',
+  'percent_discount',
+  'fixed_discount',
+  'markup_override',
+  'fixed_increase',
+  'fixed_decrease',
+  'percent_increase',
+  'percent_decrease',
+]);
+
+export function isPriceAdjustmentMode(mode: string | null | undefined): boolean {
+  return (
+    mode === 'fixed_increase' ||
+    mode === 'fixed_decrease' ||
+    mode === 'percent_increase' ||
+    mode === 'percent_decrease'
+  );
+}
+
+export function inferRuleClass(
+  priceMode: string | null | undefined,
+  ruleType?: string | null,
+  explicitClass?: string | null
+): PricingRuleClass {
+  if (isPriceAdjustmentMode(priceMode) || explicitClass === 'price_adjustment') {
+    return 'price_adjustment';
+  }
+  if (
+    explicitClass === 'discount' ||
+    priceMode === 'percent_discount' ||
+    priceMode === 'fixed_discount' ||
+    ruleType === 'volume_discount' ||
+    ruleType === 'promotional' ||
+    ruleType === 'customer_promotional'
+  ) {
+    return 'discount';
+  }
+  return 'base_rate';
+}
 
 export type Queryable = {
   query: <T = any>(sql: string, params?: any[]) => Promise<{ rows: T[] }>;
@@ -97,7 +151,11 @@ export interface ResolvedPriceResult {
   priceListId: number | null;
   priceListName: string | null;
   listPrice: number;
+  adjustedBasePrice: number;
+  adjustmentAmount: number;
+  adjustmentPct: number;
   unitCost: number;
+  costMethod: string;
   resolvedPrice: number;
   grossProfit: number;
   grossMarginPct: number;
@@ -106,6 +164,7 @@ export interface ResolvedPriceResult {
   discountPct: number;
   lineTotal: number;
   appliedSource: AppliedPriceSource;
+  ruleClass: PricingRuleClass;
   precedenceLevel: number;
   appliedRuleId: number | null;
   appliedRuleName: string | null;
@@ -166,7 +225,8 @@ export interface ReorderPriceChangeLine {
 export interface ProposedRuleInput {
   name?: string;
   ruleType?: string;
-  priceMode: 'fixed_price' | 'percent_discount' | 'markup_override';
+  ruleClass?: PricingRuleClass;
+  priceMode: PricingPriceMode;
   ruleValue: number;
   minQty?: number;
   maxQty?: number | null;
@@ -189,6 +249,7 @@ export interface ResolveItemPriceInput {
   policyOverride?: Partial<PricingRulesSettings>;
   proposedRule?: ProposedRuleInput | null;
   proposedPromo?: ProposedRuleInput | null;
+  proposedAdjustment?: ProposedRuleInput | null;
 }
 
 export const DEFAULT_CUSTOMER_SEGMENTS: Array<{
@@ -802,6 +863,23 @@ export async function upsertPriceList(
   return list.find(pl => pl.id === id)!;
 }
 
+export function computeAdjustmentDelta4(
+  rule: any,
+  basePrice4: bigint
+): bigint {
+  const mode = String(rule.price_mode || '');
+  const val4 = parseDecimal4(rule.rule_value ?? 0);
+  if (val4 <= 0n) return 0n;
+  if (mode === 'fixed_increase') return val4;
+  if (mode === 'fixed_decrease') return -val4;
+  if (mode === 'percent_increase') return pctOf4(basePrice4, val4);
+  if (mode === 'percent_decrease') {
+    const pct4 = val4 > 1000000n ? 1000000n : val4;
+    return -pctOf4(basePrice4, pct4);
+  }
+  return 0n;
+}
+
 export function computeRulePrice4(
   rule: any,
   basePrice4: bigint,
@@ -817,10 +895,18 @@ export function computeRulePrice4(
     const disc4 = pctOf4(basePrice4, pct4);
     return basePrice4 > disc4 ? basePrice4 - disc4 : 0n;
   }
+  if (mode === 'fixed_discount') {
+    const disc4 = val4 > 0n ? val4 : 0n;
+    return basePrice4 > disc4 ? basePrice4 - disc4 : 0n;
+  }
   if (mode === 'markup_override') {
     if (unitCost4 <= 0n) return basePrice4;
     const markup4 = pctOf4(unitCost4, val4);
     return unitCost4 + markup4;
+  }
+  if (isPriceAdjustmentMode(mode)) {
+    const next = basePrice4 + computeAdjustmentDelta4(rule, basePrice4);
+    return next > 0n ? next : 0n;
   }
   return basePrice4;
 }
@@ -982,6 +1068,7 @@ export async function resolveItemPrice(
   const item = itemRes.rows[0];
   let basePrice4 = parseDecimal4(item.sales_price ?? 0);
   let unitCost4 = parseDecimal4(Number(item.avg_cost ?? 0) > 0 ? item.avg_cost : item.unit_cost ?? 0);
+  let costMethod = 'inventory_avg_cost';
 
   const variantId = input.variantId ? Number(input.variantId) : null;
   if (variantId) {
@@ -998,6 +1085,24 @@ export async function resolveItemPrice(
       if (vPrice4 > 0n) basePrice4 = vPrice4;
       if (vCost4 > 0n) unitCost4 = vCost4;
     }
+  }
+
+  // Pull authoritative cost from FIFO/BOM costing service (stays strictly separate from selling-price adjustments)
+  try {
+    const authCost = await resolveAuthoritativeItemCost(
+      tx as Transaction,
+      companyId,
+      Number(input.itemId),
+      'HALF_EVEN',
+      variantId
+    );
+    const authCost4 = parseDecimal4(authCost.effectiveUnitCost ?? '0');
+    if (authCost4 > 0n) {
+      unitCost4 = authCost4;
+      costMethod = authCost.costingMethod;
+    }
+  } catch {
+    // Fallback to item/variant avg_cost if costing helper encounters an unconfigured schema edge case
   }
 
   await ensureDefaultSegmentsAndPriceLists(tx, companyId);
@@ -1122,7 +1227,7 @@ export async function resolveItemPrice(
 
   // Fetch only active, approved, non-expired, non-future-dated rules
   const rulesRes = await tx.query<any>(
-    `SELECT pr.id, pr.name, pr.rule_type, pr.customer_id, pr.customer_tier,
+    `SELECT pr.id, pr.name, pr.rule_type, pr.rule_class, pr.customer_id, pr.customer_tier,
             pr.price_list_id, pr.item_id, pr.item_type, pr.category_name,
             pr.branch_id, pr.warehouse_id, pr.contract_id, pr.contract_ref,
             pr.min_qty::text, pr.max_qty::text, pr.price_mode, pr.rule_value::text,
@@ -1190,6 +1295,33 @@ export async function resolveItemPrice(
       priority: 2,
       is_promotional: true,
       stacking_mode: input.proposedPromo.stackingMode || 'stackable',
+      status: 'active',
+      approval_status: 'approved',
+    });
+  }
+  if (input.proposedAdjustment) {
+    candidateRows.unshift({
+      id: -3,
+      name: input.proposedAdjustment.name || 'Simulated Selling-Price Adjustment',
+      rule_type: input.proposedAdjustment.ruleType || (customerId ? 'customer_specific' : 'product_pricing'),
+      rule_class: 'price_adjustment',
+      customer_id: customerId,
+      customer_tier: null,
+      price_list_id: null,
+      item_id: Number(item.id),
+      item_type: null,
+      category_name: null,
+      branch_id: null,
+      warehouse_id: null,
+      contract_id: null,
+      min_qty: String(input.proposedAdjustment.minQty ?? 1),
+      max_qty: input.proposedAdjustment.maxQty != null ? String(input.proposedAdjustment.maxQty) : null,
+      price_mode: input.proposedAdjustment.priceMode,
+      rule_value: String(input.proposedAdjustment.ruleValue),
+      min_selling_price: null,
+      priority: 1,
+      is_promotional: false,
+      stacking_mode: input.proposedAdjustment.stackingMode || 'stackable',
       status: 'active',
       approval_status: 'approved',
     });
@@ -1270,19 +1402,75 @@ export async function resolveItemPrice(
     }
   }
 
-  let chosenPrice4 = basePrice4;
-  let appliedSource: AppliedPriceSource = 'base_list';
-  let appliedLevel = 7;
-  let appliedRuleId: number | null = null;
-  let appliedRuleName: string | null = null;
+  const adjOrder = pricingCfg.adjustmentApplicationOrder || 'before_discount';
+  const adjQtyMatches = qtyMatches.filter(
+    m => inferRuleClass(m.rule.price_mode, m.rule.rule_type, m.rule.rule_class) === 'price_adjustment'
+  );
+  const nonAdjQtyMatches = qtyMatches.filter(
+    m => inferRuleClass(m.rule.price_mode, m.rule.rule_type, m.rule.rule_class) !== 'price_adjustment'
+  );
+
+  // Compute total selling-price adjustment delta separately from discounts
+  let adjustmentDeltaBefore4 = 0n;
+  let adjustmentDeltaAfter4 = 0n;
+  const appliedAdjNames: string[] = [];
+  if (adjQtyMatches.length > 0) {
+    // Sort adjustments by rank/specificity/priority
+    const sortedAdj = [...adjQtyMatches].sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      if (a.specificity !== b.specificity) return b.specificity - a.specificity;
+      return Number(a.rule.priority) - Number(b.rule.priority);
+    });
+    // If highest-priority adjustment is exclusive, apply only that one; otherwise combine stackable adjustments
+    const activeAdjs = sortedAdj[0].rule.stacking_mode === 'exclusive'
+      ? [sortedAdj[0]]
+      : sortedAdj.filter((a, idx) => idx === 0 || a.rule.stacking_mode !== 'exclusive');
+    for (const a of activeAdjs) {
+      const d4 = computeAdjustmentDelta4(a.rule, basePrice4);
+      if (adjOrder === 'before_discount') {
+        adjustmentDeltaBefore4 += d4;
+      } else {
+        adjustmentDeltaAfter4 += d4;
+      }
+      appliedAdjNames.push(`${a.rule.name} (${d4 >= 0n ? '+' : ''}${toMoneyNumber(d4)})`);
+    }
+  }
+
+  // Recompute base price for discount evaluation when adjustment precedes discounts
+  const adjustedBase4 =
+    basePrice4 + adjustmentDeltaBefore4 > 0n ? basePrice4 + adjustmentDeltaBefore4 : 0n;
+
+  let chosenPrice4 = adjustedBase4;
+  let appliedSource: AppliedPriceSource = adjQtyMatches.length > 0 && nonAdjQtyMatches.length === 0 ? adjQtyMatches[0].bucket : 'base_list';
+  let appliedRuleClass: PricingRuleClass = adjQtyMatches.length > 0 && nonAdjQtyMatches.length === 0 ? 'price_adjustment' : 'base_rate';
+  let appliedLevel = adjQtyMatches.length > 0 && nonAdjQtyMatches.length === 0 ? adjQtyMatches[0].level : 7;
+  let appliedRuleId: number | null = adjQtyMatches.length > 0 && nonAdjQtyMatches.length === 0 ? Number(adjQtyMatches[0].rule.id) : null;
+  let appliedRuleName: string | null = adjQtyMatches.length > 0 && nonAdjQtyMatches.length === 0 ? String(adjQtyMatches[0].rule.name) : null;
   let appliedRuleMinSelling4: bigint | null = null;
-  let winningReason = 'No matching rule; standard selling price applied.';
+  let winningReason =
+    adjQtyMatches.length > 0 && nonAdjQtyMatches.length === 0
+      ? `Selling-price adjustment applied (${appliedAdjNames.join(', ')}).`
+      : 'No matching rule; standard selling price applied.';
   const stackingSteps: string[] = [];
   const candidateExplanations: CandidateRuleExplanation[] = [];
 
-  if (qtyMatches.length > 0) {
+  if (adjOrder === 'before_discount' && adjustmentDeltaBefore4 !== 0n) {
+    stackingSteps.push(
+      `Adjustment (before discount): ${appliedAdjNames.join(', ')} → ${toMoneyNumber(basePrice4)} → ${toMoneyNumber(adjustedBase4)}`
+    );
+  }
+
+  if (nonAdjQtyMatches.length > 0) {
+    // Recompute non-adjustment candidates against adjustedBase4 when adjustment precedes discount
+    const evalMatches = adjOrder === 'before_discount' && adjustmentDeltaBefore4 !== 0n
+      ? nonAdjQtyMatches.map(m => ({
+          ...m,
+          computedPrice4: computeRulePrice4(m.rule, adjustedBase4, unitCost4),
+        }))
+      : [...nonAdjQtyMatches];
+
     if (precedence === 'lowest_price' || stackingPolicy === 'best_for_customer') {
-      qtyMatches.sort((a, b) =>
+      evalMatches.sort((a, b) =>
         a.computedPrice4 < b.computedPrice4
           ? -1
           : a.computedPrice4 > b.computedPrice4
@@ -1290,14 +1478,14 @@ export async function resolveItemPrice(
           : a.rank - b.rank
       );
     } else if (qtyPolicy === 'apply_best_tier') {
-      qtyMatches.sort((a, b) => {
+      evalMatches.sort((a, b) => {
         if (a.rank !== b.rank) return a.rank - b.rank;
         if (a.specificity !== b.specificity) return b.specificity - a.specificity;
         if (a.computedPrice4 !== b.computedPrice4) return a.computedPrice4 < b.computedPrice4 ? -1 : 1;
         return Number(a.rule.priority) - Number(b.rule.priority);
       });
     } else {
-      qtyMatches.sort((a, b) => {
+      evalMatches.sort((a, b) => {
         if (a.rank !== b.rank) return a.rank - b.rank;
         if (a.specificity !== b.specificity) return b.specificity - a.specificity;
         if (a.minQty !== b.minQty) return b.minQty - a.minQty;
@@ -1305,9 +1493,10 @@ export async function resolveItemPrice(
       });
     }
 
-    const win = qtyMatches[0];
+    const win = evalMatches[0];
     chosenPrice4 = win.computedPrice4;
     appliedSource = win.bucket;
+    appliedRuleClass = inferRuleClass(win.rule.price_mode, win.rule.rule_type, win.rule.rule_class);
     appliedLevel = win.level;
     appliedRuleId = Number(win.rule.id);
     appliedRuleName = String(win.rule.name);
@@ -1320,12 +1509,12 @@ export async function resolveItemPrice(
       stackingPolicy === 'stack_compatible' ||
       (promoCompatibility !== 'exclusive' && (win.bucket === 'promotional' || win.bucket === 'customer_promotional'));
 
-    if (allowStack && win.rule.stacking_mode !== 'exclusive' && basePrice4 > 0n) {
+    if (allowStack && win.rule.stacking_mode !== 'exclusive' && adjustedBase4 > 0n) {
       const capPct4 = parseDecimal4(Math.min(100, Math.max(0, pricingCfg.maxStackedDiscountPct ?? 35)));
-      const floorByCap4 = basePrice4 - pctOf4(basePrice4, capPct4);
-      for (let i = 1; i < qtyMatches.length; i++) {
-        const extra = qtyMatches[i];
-        if (extra.rule.price_mode !== 'percent_discount') continue;
+      const floorByCap4 = adjustedBase4 - pctOf4(adjustedBase4, capPct4);
+      for (let i = 1; i < evalMatches.length; i++) {
+        const extra = evalMatches[i];
+        if (extra.rule.price_mode !== 'percent_discount' && extra.rule.price_mode !== 'fixed_discount') continue;
         if (extra.rule.stacking_mode === 'exclusive') continue;
         const promoAllowed =
           promoCompatibility === 'stack_all_capped' ||
@@ -1333,18 +1522,20 @@ export async function resolveItemPrice(
           (promoCompatibility === 'stack_with_volume' && extra.bucket === 'volume_discount') ||
           stackingPolicy === 'stack_compatible';
         if (!promoAllowed) continue;
-        const extraPct4 = parseDecimal4(Math.min(100, Math.max(0, Number(extra.rule.rule_value ?? 0))));
-        const nextPrice4 = chosenPrice4 - pctOf4(chosenPrice4, extraPct4);
+        const nextPrice4 = computeRulePrice4(extra.rule, chosenPrice4, unitCost4);
         const clamped4 = nextPrice4 < floorByCap4 ? floorByCap4 : nextPrice4;
         if (clamped4 < chosenPrice4) {
           chosenPrice4 = clamped4;
-          stackingSteps.push(`Stacked: ${extra.rule.name} (-${Number(extra.rule.rule_value)}%) → ${toMoneyNumber(chosenPrice4)}`);
+          const label = extra.rule.price_mode === 'fixed_discount'
+            ? `-${Number(extra.rule.rule_value)}`
+            : `-${Number(extra.rule.rule_value)}%`;
+          stackingSteps.push(`Stacked: ${extra.rule.name} (${label}) → ${toMoneyNumber(chosenPrice4)}`);
         }
       }
     }
 
-    for (let i = 0; i < qtyMatches.length; i++) {
-      const m = qtyMatches[i];
+    for (let i = 0; i < evalMatches.length; i++) {
+      const m = evalMatches[i];
       candidateExplanations.push({
         ruleId: Number(m.rule.id),
         name: String(m.rule.name),
@@ -1359,14 +1550,15 @@ export async function resolveItemPrice(
         outcome: i === 0 ? 'Selected winner' : `Outranked by "${win.rule.name}" (level ${win.level})`,
       });
     }
-  } else if (policiesActive && segmentDefaultDiscountPct > 0 && basePrice4 > 0n) {
+  } else if (policiesActive && segmentDefaultDiscountPct > 0 && adjustedBase4 > 0n) {
     const pct4 = parseDecimal4(Math.min(100, segmentDefaultDiscountPct));
-    const disc4 = pctOf4(basePrice4, pct4);
-    chosenPrice4 = basePrice4 > disc4 ? basePrice4 - disc4 : 0n;
+    const disc4 = pctOf4(adjustedBase4, pct4);
+    chosenPrice4 = adjustedBase4 > disc4 ? adjustedBase4 - disc4 : 0n;
     appliedSource = 'segment_default';
+    appliedRuleClass = 'discount';
     appliedLevel = 6;
     appliedRuleName = segmentName ? `${segmentName} default discount` : 'Segment default discount';
-    winningReason = `Level 6 (Customer segment default): ${segmentDefaultDiscountPct}% off standard price.`;
+    winningReason = `Level 6 (Customer segment default): ${segmentDefaultDiscountPct}% off ${adjOrder === 'before_discount' && adjustmentDeltaBefore4 !== 0n ? 'adjusted ' : ''}price.`;
     stackingSteps.push(`${appliedRuleName} → ${toMoneyNumber(chosenPrice4)}`);
   } else if (
     (precedence === 'markup_default' || pricingCfg.defaultPricingBehavior === 'cost_plus_markup') &&
@@ -1382,12 +1574,49 @@ export async function resolveItemPrice(
       chosenPrice4 = unitCost4 + pctOf4(unitCost4, parseDecimal4(pct));
     }
     appliedSource = 'markup_default';
+    appliedRuleClass = 'base_rate';
     appliedLevel = 7;
     appliedRuleName = `Global ${pct}% markup`;
     winningReason = `Fallback cost-plus markup (${pct}%) applied.`;
   }
 
-  // Higher precedence rules NEVER bypass financial floor controls
+  // Record adjustment candidates in explanation trace too
+  for (const adj of adjQtyMatches) {
+    candidateExplanations.push({
+      ruleId: Number(adj.rule.id),
+      name: String(adj.rule.name),
+      ruleType: String(adj.rule.rule_type),
+      bucket: adj.bucket,
+      precedenceLevel: adj.level,
+      computedPrice: toMoneyNumber(adj.computedPrice4),
+      minQty: adj.minQty,
+      maxQty: adj.maxQty,
+      stackingMode: String(adj.rule.stacking_mode || 'stackable'),
+      selected: true,
+      outcome: `Selling-price adjustment (${adjOrder === 'before_discount' ? 'applied before discount' : 'applied after discount'})`,
+    });
+  }
+
+  // Capture discount strictly relative to the price before discounts (adjustedBase4 when before_discount, else basePrice4)
+  const priceBeforeDiscount4 = adjOrder === 'before_discount' ? adjustedBase4 : basePrice4;
+  const disc4 = priceBeforeDiscount4 > chosenPrice4 ? priceBeforeDiscount4 - chosenPrice4 : 0n;
+  const discountPct4 =
+    priceBeforeDiscount4 > 0n ? divRoundBigInt(disc4 * 1000000n, priceBeforeDiscount4, 'HALF_EVEN') : 0n;
+
+  // Apply post-discount selling-price adjustments when policy dictates after_discount
+  if (adjOrder === 'after_discount' && adjustmentDeltaAfter4 !== 0n) {
+    const preAdj4 = chosenPrice4;
+    chosenPrice4 = chosenPrice4 + adjustmentDeltaAfter4 > 0n ? chosenPrice4 + adjustmentDeltaAfter4 : 0n;
+    stackingSteps.push(
+      `Adjustment (after discount): ${appliedAdjNames.join(', ')} → ${toMoneyNumber(preAdj4)} → ${toMoneyNumber(chosenPrice4)}`
+    );
+  }
+
+  const totalAdjustmentDelta4 = adjustmentDeltaBefore4 + adjustmentDeltaAfter4;
+  const adjustmentPct4 =
+    basePrice4 > 0n ? divRoundBigInt(totalAdjustmentDelta4 * 1000000n, basePrice4, 'HALF_EVEN') : 0n;
+
+  // Higher precedence rules AND adjustments NEVER bypass financial floor controls
   const rawPriceBeforeFloor4 = chosenPrice4;
   const floor4 = policiesActive
     ? computeFloor4(
@@ -1406,8 +1635,6 @@ export async function resolveItemPrice(
   }
 
   const profit = computeProfitMetrics4(chosenPrice4, unitCost4);
-  const disc4 = basePrice4 > chosenPrice4 ? basePrice4 - chosenPrice4 : 0n;
-  const discountPct4 = basePrice4 > 0n ? divRoundBigInt(disc4 * 1000000n, basePrice4, 'HALF_EVEN') : 0n;
   const lineTotal4 = divRoundBigInt(chosenPrice4 * parseDecimal4(qty), 10000n, 'HALF_EVEN');
 
   const belowCost = unitCost4 > 0n && chosenPrice4 < unitCost4;
@@ -1426,6 +1653,15 @@ export async function resolveItemPrice(
       `Discount ${toMoneyNumber(discountPct4).toFixed(2)}% meets/exceeds approval threshold (${pricingCfg.approvalThresholdDiscountPct}%)`
     );
   }
+  const reductionPct = totalAdjustmentDelta4 < 0n ? Math.abs(toMoneyNumber(adjustmentPct4)) : 0;
+  if (
+    (pricingCfg.approvalThresholdPriceReductionPct ?? 15) > 0 &&
+    reductionPct >= (pricingCfg.approvalThresholdPriceReductionPct ?? 15)
+  ) {
+    approvalReasons.push(
+      `Selling-price reduction ${reductionPct.toFixed(2)}% meets/exceeds approval threshold (${pricingCfg.approvalThresholdPriceReductionPct}%)`
+    );
+  }
   if (
     unitCost4 > 0n &&
     pricingCfg.approvalThresholdBelowMarginPct > 0 &&
@@ -1438,7 +1674,7 @@ export async function resolveItemPrice(
 
   // Quantity break tiers for UI hints
   const tierCandidates = scopeMatches
-    .filter(c => c.minQty > 1)
+    .filter(c => c.minQty > 1 && inferRuleClass(c.rule.price_mode, c.rule.rule_type, c.rule.rule_class) !== 'price_adjustment')
     .sort((a, b) => a.minQty - b.minQty)
     .map(c => {
       const tp4 = floor4 !== null && c.computedPrice4 < floor4 ? floor4 : c.computedPrice4;
@@ -1472,7 +1708,11 @@ export async function resolveItemPrice(
     priceListId,
     priceListName,
     listPrice: toMoneyNumber(basePrice4),
+    adjustedBasePrice: toMoneyNumber(adjustedBase4),
+    adjustmentAmount: toMoneyNumber(totalAdjustmentDelta4),
+    adjustmentPct: toMoneyNumber(adjustmentPct4),
     unitCost: toMoneyNumber(unitCost4),
+    costMethod,
     resolvedPrice,
     grossProfit: toMoneyNumber(profit.grossProfit4),
     grossMarginPct: profit.grossMarginPct,
@@ -1481,6 +1721,7 @@ export async function resolveItemPrice(
     discountPct: toMoneyNumber(discountPct4),
     lineTotal: toMoneyNumber(lineTotal4),
     appliedSource,
+    ruleClass: appliedRuleClass,
     precedenceLevel: appliedLevel,
     appliedRuleId,
     appliedRuleName,
@@ -1634,6 +1875,85 @@ export async function previewReorderPriceChanges(
     netDelta: toMoneyNumber(currentSubtotal4 - previousSubtotal4),
     lines: out,
   };
+}
+
+/**
+ * Shared server-side document discount & margin policy enforcement.
+ * Prevents bypassing pricing policies via header/manual/promo discounts on
+ * POS checkouts, quotations, or invoices.
+ */
+export async function enforceDocumentPricingPolicy(
+  tx: Queryable,
+  companyId: number,
+  input: {
+    channel: 'pos' | 'invoice' | 'quote' | 'sales_order';
+    grossSubtotal4: bigint;
+    discount4: bigint;
+    totalEstimatedCost4?: bigint;
+    isManualDiscount?: boolean;
+    hasApprovedException?: boolean;
+  }
+): Promise<{ effectiveDiscountPct: number; warnings: string[] }> {
+  const { settings } = await readMasterSettingsBundle(tx, companyId);
+  const policy = settings.pricingRules;
+  if (policy.pricingPoliciesActive === false || input.discount4 <= 0n || input.grossSubtotal4 <= 0n) {
+    return { effectiveDiscountPct: 0, warnings: [] };
+  }
+
+  const pct4 = divRoundBigInt(input.discount4 * 1000000n, input.grossSubtotal4, 'HALF_EVEN');
+  const pct = toMoneyNumber(pct4);
+  const warnings: string[] = [];
+
+  if (input.isManualDiscount && policy.allowManualDiscounts === false && !input.hasApprovedException) {
+    throw new AccountingError(
+      403,
+      `Manual discounts are disabled by global pricing policy on ${input.channel}.`,
+      'MANUAL_DISCOUNT_DISABLED'
+    );
+  }
+
+  const maxManual = Number(policy.maxManualDiscountPct ?? 100);
+  if (input.isManualDiscount && maxManual < 100 && pct > maxManual + 0.0001 && !input.hasApprovedException) {
+    throw new AccountingError(
+      422,
+      `Manual discount (${pct.toFixed(2)}%) exceeds the maximum allowed manual discount (${maxManual}%).`,
+      'MANUAL_DISCOUNT_EXCEEDED'
+    );
+  }
+
+  const maxStacked = Number(policy.maxStackedDiscountPct ?? 100);
+  if (maxStacked < 100 && pct > maxStacked + 0.0001 && !input.hasApprovedException) {
+    throw new AccountingError(
+      422,
+      `Total discount (${pct.toFixed(2)}%) exceeds the maximum cumulative discount cap (${maxStacked}%).`,
+      'MAX_DISCOUNT_CAP_EXCEEDED'
+    );
+  }
+
+  const netSubtotal4 = input.grossSubtotal4 - input.discount4;
+  const cost4 = input.totalEstimatedCost4 ?? 0n;
+  if (cost4 > 0n) {
+    if (policy.blockBelowCostSales && netSubtotal4 < cost4 && !input.hasApprovedException) {
+      throw new AccountingError(
+        422,
+        `Discounted total is below authoritative cost on ${input.channel} and blocked by global pricing policy.`,
+        'BELOW_COST_BLOCKED'
+      );
+    }
+    const metrics = computeProfitMetrics4(netSubtotal4, cost4);
+    if (
+      policy.enforceMinimumSellingPrice &&
+      policy.defaultMinimumMarginPct > 0 &&
+      metrics.grossMarginPct < policy.defaultMinimumMarginPct - 0.0001 &&
+      !input.hasApprovedException
+    ) {
+      warnings.push(
+        `Net margin ${metrics.grossMarginPct.toFixed(2)}% falls below default minimum gross margin (${policy.defaultMinimumMarginPct}%).`
+      );
+    }
+  }
+
+  return { effectiveDiscountPct: pct, warnings };
 }
 
 export { formatDecimal4 };

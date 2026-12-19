@@ -219,8 +219,10 @@ describe('DashboardView (desktop)', () => {
     });
     const { container } = render(<DashboardView />);
 
-    expect(await screen.findByText(/Last unpaid/)).toBeInTheDocument();
-    expect(screen.getByText(/Sable Textiles/)).toBeInTheDocument();
+    const customerEl = await screen.findByText('Sable Textiles');
+    expect(customerEl).toBeInTheDocument();
+    expect(customerEl).toHaveAttribute('title', expect.stringContaining('Last unpaid: INV-1042'));
+    expect(container.textContent).not.toContain('Last unpaid ·');
     expect(container.textContent).toContain('K2.5k');
     // The aggregate overdue label/value is replaced by the concrete invoice.
     expect(screen.queryByText('Overdue Balance')).not.toBeInTheDocument();

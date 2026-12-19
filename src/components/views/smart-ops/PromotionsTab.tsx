@@ -24,7 +24,7 @@ interface PromotionsTabProps {
 }
 
 export const PromotionsTab: React.FC<PromotionsTabProps> = ({ onDataChanged }) => {
-  const { accounts, companyProfile, triggerShortcutNotice } = useAccounting();
+  const { accounts, companyProfile, triggerShortcutNotice, setCurrentView } = useAccounting();
   const { activeCompany } = useAuth();
   const { width } = useResponsiveHeader();
   const isCompactCardLayout = width < 1200;
@@ -157,6 +157,20 @@ export const PromotionsTab: React.FC<PromotionsTabProps> = ({ onDataChanged }) =
           {error}
         </InlineAlert>
       )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.02] dark:text-slate-300">
+        <span>
+          <strong className="font-semibold text-slate-900 dark:text-white">Code-based POS Offers:</strong>{' '}
+          Coupon codes, BOGO deals, and bundles entered at checkout (synced to Price Cards). For automatic no-code customer/item promo prices, use Segments &amp; Price Lists.
+        </span>
+        <button
+          type="button"
+          onClick={() => setCurrentView('segments-pricing')}
+          className="btn btn-secondary btn-sm shrink-0"
+        >
+          Open Auto-Promo Rules
+        </button>
+      </div>
 
       <ContentReveal
         loading={loading && promotions.length === 0}

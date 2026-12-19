@@ -34,13 +34,15 @@ import { releaseActiveReservationsForLine, reserveStockForSalesOrderLine } from 
 import { createWorkOrderForSalesOrderLine } from './workOrderService.ts';
 import { allocateFifoForIssue, restockReturnedGoods } from './fifoLotService.ts';
 import { selectEffectiveBomRows } from './costingService.ts';
+import { hasPermission } from '../permissions.ts';
+import { checkCustomerContractCompliance } from './customerAgreementService.ts';
 
 export async function confirmSalesOrder(
   tx: Transaction,
   companyId: number,
   actor: ActorContext,
   salesOrderId: number,
-  options: { idempotencyKey?: string | null } = {}
+  options: { idempotencyKey?: string | null; contractOverrideReason?: string | null } = {}
 ) {
   const idem = await checkRouteIdempotency<{ salesOrder: any }>(
     tx, companyId, 'sales_order_confirm', options.idempotencyKey, { salesOrderId }
@@ -55,6 +57,22 @@ export async function confirmSalesOrder(
   const so = soRes.rows[0];
   if (so.status !== 'draft') {
     throw new AccountingError(409, `Only draft Sales Orders can be confirmed (current: ${so.status})`, 'INVALID_SO_STATUS');
+  }
+
+  const contractCheck = await checkCustomerContractCompliance(tx, companyId, Number(so.customer_id), {
+    actionType: 'sales_order',
+    branchId: so.branch_id ? Number(so.branch_id) : null,
+    documentRef: so.sales_order_number || null,
+    overrideReason: options.contractOverrideReason || null,
+    actor,
+    canOverride: hasPermission(actor.role, 'contracts:override_supply'),
+  });
+  if (!contractCheck.allowed) {
+    throw new AccountingError(
+      409,
+      contractCheck.reason || 'An executed customer Payment Agreement Contract is required before confirming this sales order.',
+      'CONTRACT_REQUIRED'
+    );
   }
 
   const linesRes = await tx.query<any>(

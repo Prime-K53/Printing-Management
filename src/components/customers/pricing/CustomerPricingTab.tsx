@@ -496,7 +496,7 @@ export const CustomerPricingTab: React.FC<CustomerPricingTabProps> = ({
                 >
                   <option value="customer_specific">Negotiated Product/Service Price</option>
                   <option value="contract_specific">Contract-Specific Price (Tier 1)</option>
-                  <option value="customer_promotional">Customer-Specific Promotion (Tier 3)</option>
+                  <option value="customer_promotional">Customer-Specific Auto-Promo Rule (Tier 3)</option>
                 </select>
               </FormField>
               <FormField label="Item / Service">

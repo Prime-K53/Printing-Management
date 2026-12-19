@@ -18,12 +18,15 @@ import { writeAuditLog } from '../audit.ts';
 import { convertEstimateToSalesOrder, createInvoiceOrSalesReceipt } from './salesService.ts';
 import { completeAndInvoiceSalesOrder, type CompleteAndInvoiceSalesOrderInput } from './salesOrderService.ts';
 import { resolveAuthoritativeItemCost } from './costingService.ts';
-import { resolveItemPrice } from './pricingEngineService.ts';
+import { enforceDocumentPricingPolicy, resolveItemPrice, type ResolvedPriceResult } from './pricingEngineService.ts';
+import { readMasterSettingsBundle } from './settingsService.ts';
 import { extractBranchNameFromNotes, resolveCustomerBranchId } from './customerService.ts';
 import {
   estimateTransportReserveContribution,
   type TransportReserveEstimateResult,
 } from './transportReserveService.ts';
+import { hasPermission } from '../permissions.ts';
+import { checkCustomerContractCompliance } from './customerAgreementService.ts';
 
 /**
  * Versioned quote documents for commercial work.
@@ -79,6 +82,7 @@ export interface CreateQuoteInput {
   discountValue?: string | number | null;
   discountAmount?: string | number | null;
   otherCharges?: string | number | null;
+  contractOverrideReason?: string | null;
   lines: QuoteLineInput[];
 }
 
@@ -157,7 +161,8 @@ async function normalizeLines(
   tx: Transaction,
   companyId: number,
   lines: QuoteLineInput[],
-  customerId?: number | null
+  customerId?: number | null,
+  branchId?: number | null
 ): Promise<Array<{ itemId: number | null; variantId: number | null; variantName: string | null; description: string; quantity: string; rate: string; unitCost: string; amount: string; taxable: boolean; fulfillmentType: 'stock' | 'custom_print'; bomComponentCount: number; printSpec: any; depositPercent: string; preDeliveryInvoiceAllowed: boolean }>> {
   if (!Array.isArray(lines) || lines.length === 0) {
     throw new AccountingError(400, 'At least one line is required', 'LINES_REQUIRED');
@@ -222,24 +227,24 @@ async function normalizeLines(
     });
   }
 
-  // Pre-resolve authoritative customer-specific prices for catalog lines without explicit rate overrides
-  const resolvedPricesByIdx = new Map<number, string>();
-  if (customerId) {
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i];
-      const hasExplicitRate = l.rate !== undefined && l.rate !== null && String(l.rate).trim() !== '';
-      if (hasExplicitRate || l.itemId === null || l.itemId === undefined || String(l.itemId).trim() === '') continue;
-      const itemIdNum = Number(l.itemId);
-      const variantIdNum = l.variantId !== null && l.variantId !== undefined && String(l.variantId).trim() !== '' ? Number(l.variantId) : null;
-      const qtyNum = Math.max(0.0001, Number(l.quantity ?? 1) || 1);
-      const rp = await resolveItemPrice(tx, companyId, {
-        customerId,
-        itemId: itemIdNum,
-        variantId: variantIdNum,
-        quantity: qtyNum,
-      });
-      resolvedPricesByIdx.set(i, String(rp.resolvedPrice));
-    }
+  // Always resolve authoritative pricing & floor guards for ALL catalog lines (even with explicit rates)
+  const { settings: quoteSettings } = await readMasterSettingsBundle(tx, companyId);
+  const allowQuoteManualOverrides = quoteSettings.pricingRules?.allowManualPriceOverrides !== false;
+  const resolvedPricesByIdx = new Map<number, ResolvedPriceResult>();
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.itemId === null || l.itemId === undefined || String(l.itemId).trim() === '') continue;
+    const itemIdNum = Number(l.itemId);
+    const variantIdNum = l.variantId !== null && l.variantId !== undefined && String(l.variantId).trim() !== '' ? Number(l.variantId) : null;
+    const qtyNum = Math.max(0.0001, Number(l.quantity ?? 1) || 1);
+    const rp = await resolveItemPrice(tx, companyId, {
+      customerId: customerId ?? null,
+      branchId: branchId ?? null,
+      itemId: itemIdNum,
+      variantId: variantIdNum,
+      quantity: qtyNum,
+    });
+    resolvedPricesByIdx.set(i, rp);
   }
 
   return lines.map((l, i) => {
@@ -269,12 +274,28 @@ async function normalizeLines(
 
     const qty4 = parseDecimal4(l.quantity ?? 0);
     const hasExplicitRate = l.rate !== undefined && l.rate !== null && String(l.rate).trim() !== '';
+    const resolvedPrice = resolvedPricesByIdx.get(i);
     const defaultRate =
-      resolvedPricesByIdx.get(i) ??
-      (catalogVariant && Number(catalogVariant.sales_price) > 0
+      resolvedPrice !== undefined
+        ? String(resolvedPrice.resolvedPrice)
+        : catalogVariant && Number(catalogVariant.sales_price) > 0
         ? catalogVariant.sales_price
-        : catalogItem?.sales_price ?? 0);
-    const rate4 = parseDecimal4(hasExplicitRate ? l.rate! : defaultRate);
+        : catalogItem?.sales_price ?? 0;
+    let rate4 = parseDecimal4(hasExplicitRate ? l.rate! : defaultRate);
+    if (hasExplicitRate && resolvedPrice) {
+      if (!allowQuoteManualOverrides) {
+        rate4 = parseDecimal4(resolvedPrice.resolvedPrice);
+      } else if (
+        resolvedPrice.minAllowedPrice !== null &&
+        Number(formatDecimal4(rate4)) < resolvedPrice.minAllowedPrice - 0.0001
+      ) {
+        throw new AccountingError(
+          409,
+          `Line ${i + 1} quote rate is below the configured minimum selling price (${resolvedPrice.minAllowedPrice.toFixed(2)}).`,
+          'BELOW_MIN_SELLING_PRICE'
+        );
+      }
+    }
     const hasPositiveExplicitCost =
       l.unitCost !== undefined && l.unitCost !== null && String(l.unitCost).trim() !== '' && Number(l.unitCost) > 0;
     const defaultCost =
@@ -687,6 +708,20 @@ export async function createQuote(
   }
 
   const ctx = await resolveCommercialContext(tx, companyId, actor);
+  const contractCheck = await checkCustomerContractCompliance(tx, companyId, customerId, {
+    actionType: 'quote',
+    branchId: resolvedBranchId,
+    overrideReason: input.contractOverrideReason || null,
+    actor,
+    canOverride: hasPermission(actor.role, 'contracts:override_supply'),
+  });
+  if (!contractCheck.allowed) {
+    throw new AccountingError(
+      409,
+      contractCheck.reason || 'An executed customer Payment Agreement Contract is required before creating this quote.',
+      'CONTRACT_REQUIRED'
+    );
+  }
   const fx = await resolveExchangeRate6(
     tx,
     companyId,
@@ -697,7 +732,7 @@ export async function createQuote(
   );
   const validUntil = input.validUntil ? assertIsoDate(input.validUntil, 'validUntil') : null;
   const taxRate = customerRow.is_tax_exempt ? 0 : (input.taxRate ?? 0);
-  const lines = await normalizeLines(tx, companyId, input.lines, customerId);
+  const lines = await normalizeLines(tx, companyId, input.lines, customerId, resolvedBranchId);
   const calc = computeDocumentDiscountsAndTotals({
     lines: lines.map(l => ({ foreignAmount4: parseDecimal4(l.amount), taxable: l.taxable })),
     discountType: input.discountType,
@@ -709,6 +744,18 @@ export async function createQuote(
     roundingMode: 'HALF_EVEN',
   });
   const totalCost4 = sumCosts(lines);
+  if (calc.discount4 > 0n) {
+    const hasManualDisc =
+      (input.discountValue !== undefined && input.discountValue !== null && String(input.discountValue).trim() !== '') ||
+      (input.discountAmount !== undefined && input.discountAmount !== null && String(input.discountAmount).trim() !== '');
+    await enforceDocumentPricingPolicy(tx, companyId, {
+      channel: 'quote',
+      grossSubtotal4: calc.grossSubtotal4,
+      discount4: calc.discount4,
+      totalEstimatedCost4: totalCost4,
+      isManualDiscount: hasManualDisc,
+    });
+  }
   const quoteNumber = await nextQuoteNumber(tx, companyId);
 
   const ins = await tx.query<{ id: number }>(
@@ -799,7 +846,13 @@ export async function addQuoteVersion(
     throw new AccountingError(409, `Cannot revise a ${quote.status} quote`, 'QUOTE_NOT_REVISABLE');
   }
 
-  const lines = await normalizeLines(tx, companyId, input.lines, Number(quote.customer_id));
+  const lines = await normalizeLines(
+    tx,
+    companyId,
+    input.lines,
+    Number(quote.customer_id),
+    quote.branch_id !== null ? Number(quote.branch_id) : null
+  );
   const totalCost4 = sumCosts(lines);
   const isExempt = Boolean(quote.customer_is_tax_exempt);
   const taxRate = isExempt ? 0 : (input.taxRate !== undefined ? input.taxRate : quote.tax_rate);
@@ -817,6 +870,15 @@ export async function addQuoteVersion(
     taxRatePct6: parseDecimal6(taxRate ?? 0),
     roundingMode: 'HALF_EVEN',
   });
+  if (calc.discount4 > 0n) {
+    await enforceDocumentPricingPolicy(tx, companyId, {
+      channel: 'quote',
+      grossSubtotal4: calc.grossSubtotal4,
+      discount4: calc.discount4,
+      totalEstimatedCost4: totalCost4,
+      isManualDiscount: hasExplicitDiscount,
+    });
+  }
   const nextVersion = Number(quote.current_version) + 1;
 
   await tx.query(

@@ -40,6 +40,11 @@ import { createSmartOpsRouter } from './routes/smartOpsRoutes.ts';
 import { createAiRoutes } from './routes/aiRoutes.ts';
 import { createPayrollRoutes } from './routes/payrollRoutes.ts';
 import { createDocumentQrRoutes, renderPublicVerifyPageHandler } from './routes/documentQrRoutes.ts';
+import {
+  createCustomerAgreementRoutes,
+  createPublicCustomerAgreementRoutes,
+  renderPublicContractVerifyPageHandler,
+} from './routes/customerAgreementRoutes.ts';
 import { createCustomerRoutes } from './routes/customerRoutes.ts';
 import { createTwoFactorRoutes } from './routes/twoFactorRoutes.ts';
 import { createDeliveryRoutes } from './routes/deliveryRoutes.ts';
@@ -114,6 +119,8 @@ export function createApiExpressApp(db: ServerDatabase): Express {
     max: db.config.isProduction ? 90 : 2000,
   });
   app.get('/verify', verifyPageLimiter, renderPublicVerifyPageHandler(db));
+  app.get('/verify/contract', verifyPageLimiter, renderPublicContractVerifyPageHandler(db));
+  app.use('/api', createPublicCustomerAgreementRoutes(db));
 
   app.post('/api/twilio-webhook', (req: Request, res: Response) => {
     const ok = validateTwilioSignature({
@@ -178,6 +185,7 @@ export function createApiExpressApp(db: ServerDatabase): Express {
   app.use('/api', createAiRoutes(db));
   app.use('/api', createPayrollRoutes(db));
   app.use('/api', createCustomerRoutes(db));
+  app.use('/api', createCustomerAgreementRoutes(db));
   app.use('/api', createTwoFactorRoutes(db));
   app.use('/api', createDeliveryRoutes(db));
   app.use('/api', createSyncRoutes(db));

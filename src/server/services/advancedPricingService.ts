@@ -7,13 +7,16 @@ import { divRoundBigInt, todayIsoDate } from './commercialHelpers.ts';
 import {
   computeProfitMetrics4,
   computeRulePrice4,
+  inferRuleClass,
   listCustomerSegments,
   listPriceLists,
   pctOf4,
   type PricingConflictNotice,
+  type PricingPriceMode,
   type ProposedRuleInput,
   type Queryable,
   resolveItemPrice,
+  VALID_PRICE_MODES,
 } from './pricingEngineService.ts';
 import { readMasterSettingsBundle } from './settingsService.ts';
 import type { PricingRulesSettings } from '../../shared/settingsSchema.ts';
@@ -303,6 +306,7 @@ export async function simulatePricing(
     proposedPriceListId?: number | null;
     proposedRule?: ProposedRuleInput | null;
     proposedPromo?: ProposedRuleInput | null;
+    proposedAdjustment?: ProposedRuleInput | null;
     proposedPolicy?: Partial<PricingRulesSettings> | null;
   }
 ) {
@@ -329,6 +333,7 @@ export async function simulatePricing(
     asOfDate: input.asOfDate,
     proposedRule: input.proposedRule ?? null,
     proposedPromo: input.proposedPromo ?? null,
+    proposedAdjustment: input.proposedAdjustment ?? null,
     policyOverride: input.proposedPolicy ?? undefined,
   });
 
@@ -1014,7 +1019,7 @@ export async function validatePriceImportRows(
     itemId: number | null;
     itemName: string | null;
     sku: string | null;
-    priceMode: 'fixed_price' | 'percent_discount' | 'markup_override';
+    priceMode: PricingPriceMode;
     value: number;
     minQty: number;
     maxQty: number | null;
@@ -1060,10 +1065,15 @@ export async function validatePriceImportRows(
     }
 
     const modeRaw = String(raw.priceMode || 'fixed_price').trim();
-    const priceMode =
-      modeRaw === 'percent_discount' || modeRaw === 'markup_override' ? modeRaw : 'fixed_price';
+    const priceMode: PricingPriceMode = VALID_PRICE_MODES.has(modeRaw)
+      ? (modeRaw as PricingPriceMode)
+      : 'fixed_price';
     const val = Number(raw.value);
-    if (!Number.isFinite(val) || val < 0 || (priceMode === 'percent_discount' && val > 100)) {
+    if (
+      !Number.isFinite(val) ||
+      val < 0 ||
+      ((priceMode === 'percent_discount' || priceMode === 'percent_decrease') && val > 100)
+    ) {
       validated.push({
         rowNumber,
         valid: false,
@@ -1166,9 +1176,9 @@ export async function importPriceListRows(
     await tx.query(
       `INSERT INTO pricing_rules (
          company_id, name, rule_type, price_list_id, item_id,
-         min_qty, max_qty, price_mode, rule_value, priority,
+         min_qty, max_qty, price_mode, rule_class, rule_value, priority,
          status, approval_status, effective_from, effective_to, is_active, created_by, updated_by
-       ) VALUES ($1,$2,'customer_tier',$3,$4,$5,$6,$7,$8,100,'active','approved',$9,$10,TRUE,$11,$11)`,
+       ) VALUES ($1,$2,'customer_tier',$3,$4,$5,$6,$7,$8,$9,100,'active','approved',$10,$11,TRUE,$12,$12)`,
       [
         companyId,
         r.ruleName,
@@ -1177,6 +1187,7 @@ export async function importPriceListRows(
         r.minQty,
         r.maxQty,
         r.priceMode,
+        inferRuleClass(r.priceMode, 'customer_tier'),
         formatDecimal4(parseDecimal4(r.value)),
         r.effectiveFrom,
         r.effectiveTo,
@@ -1467,3 +1478,316 @@ export async function getCustomerPricingProfile(
     history,
   };
 }
+
+export interface PricingAnalyticsReport {
+  dateFrom: string | null;
+  dateTo: string | null;
+  branchId: number | null;
+  dataCompleteness: {
+    totalInvoiceLines: number;
+    linesWithPriceSnapshot: number;
+    linesWithCostSnapshot: number;
+    incompleteHistoricalLines: number;
+    note: string;
+  };
+  totals: {
+    grossSalesBeforeDiscounts: number;
+    totalDiscounts: number;
+    netSalesAfterDiscounts: number;
+    costOfGoodsAndServices: number;
+    grossProfit: number;
+    grossMarginPct: number | null;
+    belowMinMarginTransactions: number;
+  };
+  byCustomer: Array<{ customerId: number; customerName: string; segmentName: string | null; grossSales: number; totalDiscounts: number; netSales: number; lineCount: number }>;
+  bySegment: Array<{ segmentName: string; grossSales: number; totalDiscounts: number; netSales: number; lineCount: number }>;
+  byBranch: Array<{ branchId: number | null; branchName: string; grossSales: number; totalDiscounts: number; netSales: number; lineCount: number }>;
+  byProduct: Array<{ itemId: number; itemName: string; grossSales: number; totalDiscounts: number; netSales: number; costTotal: number; grossProfit: number; grossMarginPct: number | null; lineCount: number }>;
+  byRuleSource: Array<{ appliedSource: string; lineCount: number; totalDiscounts: number; netSales: number }>;
+  approvalsSummary: { pending: number; approved: number; rejected: number; expired: number; cancelled: number };
+  adjustmentsSummary: { increasesCount: number; decreasesCount: number; netAdjustmentDelta: number; manualCorrectionsCount: number };
+  belowMarginExceptions: Array<{
+    invoiceId: number;
+    invoiceNumber: string;
+    invoiceDate: string;
+    customerName: string;
+    itemName: string;
+    soldRate: number;
+    unitCost: number;
+    grossMarginPct: number;
+    appliedRuleName: string | null;
+  }>;
+}
+
+export async function getPricingAnalyticsReport(
+  tx: Queryable,
+  companyId: number,
+  filters: { dateFrom?: string | null; dateTo?: string | null; branchId?: number | null } = {}
+): Promise<PricingAnalyticsReport> {
+  const { settings } = await readMasterSettingsBundle(tx, companyId);
+  const minMarginPct = Number(settings.pricingRules.defaultMinimumMarginPct ?? 12);
+
+  const clauses = ['i.company_id = $1', `i.status NOT IN ('void', 'cancelled', 'draft')`];
+  const params: any[] = [companyId];
+  if (filters.dateFrom) {
+    params.push(String(filters.dateFrom).slice(0, 10));
+    clauses.push(`i.invoice_date >= $${params.length}::DATE`);
+  }
+  if (filters.dateTo) {
+    params.push(String(filters.dateTo).slice(0, 10));
+    clauses.push(`i.invoice_date <= $${params.length}::DATE`);
+  }
+  if (filters.branchId) {
+    params.push(Number(filters.branchId));
+    clauses.push(`i.branch_id = $${params.length}`);
+  }
+  const whereSql = clauses.join(' AND ');
+
+  const linesRes = await tx.query<any>(
+    `SELECT il.id, il.invoice_id, i.invoice_number, i.invoice_date::text,
+            i.customer_id, COALESCE(c.company_name, 'Walk-in') AS customer_name,
+            COALESCE(cs.name, c.customer_type, 'Unassigned') AS segment_name,
+            i.branch_id, COALESCE(cb.branch_name, 'Head Office / Unassigned') AS branch_name,
+            il.item_id, COALESCE(ii.name, il.description) AS item_name,
+            il.quantity::text, il.rate::text, il.amount::text,
+            il.list_price::text, il.total_cost::text,
+            il.unit_cost_at_sale::text, il.gross_profit_at_sale::text, il.gross_margin_at_sale::text,
+            il.applied_price_source, il.applied_rule_name, il.applied_discount_pct::text,
+            il.applied_adjustment_amount::text
+       FROM invoice_lines il
+       JOIN invoices i ON i.company_id = il.company_id AND i.id = il.invoice_id
+       LEFT JOIN customers c ON c.company_id = i.company_id AND c.id = i.customer_id
+       LEFT JOIN customer_segments cs ON cs.company_id = c.company_id AND cs.id = c.customer_segment_id
+       LEFT JOIN customer_branches cb ON cb.company_id = i.company_id AND cb.id = i.branch_id
+       LEFT JOIN inventory_items ii ON ii.company_id = il.company_id AND ii.id = il.item_id
+      WHERE ${whereSql}
+      ORDER BY i.invoice_date DESC, il.id DESC
+      LIMIT 2000`,
+    params
+  );
+
+  // Use invoice-level verified discounts (never invent discounts from list_price - rate when snapshot is missing!)
+  const invDiscRes = await tx.query<any>(
+    `SELECT COALESCE(SUM(COALESCE(i.gross_subtotal, i.subtotal)), 0)::text AS gross_sum,
+            COALESCE(SUM(COALESCE(i.discount_amount, 0)), 0)::text AS disc_sum,
+            COALESCE(SUM(i.subtotal), 0)::text AS net_sum
+       FROM invoices i
+      WHERE ${whereSql}`,
+    params
+  );
+
+  let totalLines = 0;
+  let linesWithPriceSnap = 0;
+  let linesWithCostSnap = 0;
+  let costSum4 = 0n;
+  let grossFromSnap4 = 0n;
+  let netFromLines4 = 0n;
+
+  const custMap = new Map<number, { customerId: number; customerName: string; segmentName: string | null; gross4: bigint; disc4: bigint; net4: bigint; count: number }>();
+  const segMap = new Map<string, { segmentName: string; gross4: bigint; disc4: bigint; net4: bigint; count: number }>();
+  const branchMap = new Map<string, { branchId: number | null; branchName: string; gross4: bigint; disc4: bigint; net4: bigint; count: number }>();
+  const prodMap = new Map<number, { itemId: number; itemName: string; gross4: bigint; disc4: bigint; net4: bigint; cost4: bigint; count: number }>();
+  const srcMap = new Map<string, { appliedSource: string; count: number; disc4: bigint; net4: bigint }>();
+  const belowMargin: PricingAnalyticsReport['belowMarginExceptions'] = [];
+
+  for (const r of linesRes.rows) {
+    totalLines += 1;
+    const net4 = parseDecimal4(r.amount ?? 0);
+    const qty4 = parseDecimal4(r.quantity ?? 0);
+    const rate4 = parseDecimal4(r.rate ?? 0);
+    const hasPriceSnap = r.applied_price_source !== null && r.applied_price_source !== undefined;
+    const hasCostSnap = r.unit_cost_at_sale !== null || Number(r.total_cost ?? 0) > 0;
+    if (hasPriceSnap) linesWithPriceSnap += 1;
+    if (hasCostSnap) linesWithCostSnap += 1;
+
+    // Only treat verified applied_discount_pct snapshot as line discount — never fabricate missing history
+    let lineDisc4 = 0n;
+    if (hasPriceSnap && r.applied_discount_pct !== null && Number(r.applied_discount_pct) > 0 && r.list_price !== null) {
+      const list4 = parseDecimal4(r.list_price);
+      const adj4 = r.applied_adjustment_amount !== null ? parseDecimal4(r.applied_adjustment_amount) : 0n;
+      const baseGross4 = divRoundBigInt((list4 + adj4) * qty4, 10000n, 'HALF_EVEN');
+      lineDisc4 = baseGross4 > net4 ? baseGross4 - net4 : 0n;
+    }
+    const lineGross4 = net4 + lineDisc4;
+    const lineCost4 =
+      r.total_cost !== null && Number(r.total_cost) > 0
+        ? parseDecimal4(r.total_cost)
+        : r.unit_cost_at_sale !== null
+        ? divRoundBigInt(parseDecimal4(r.unit_cost_at_sale) * qty4, 10000n, 'HALF_EVEN')
+        : 0n;
+
+    grossFromSnap4 += lineGross4;
+    netFromLines4 += net4;
+    costSum4 += lineCost4;
+
+    const cId = Number(r.customer_id ?? 0);
+    if (!custMap.has(cId)) {
+      custMap.set(cId, { customerId: cId, customerName: String(r.customer_name), segmentName: r.segment_name || null, gross4: 0n, disc4: 0n, net4: 0n, count: 0 });
+    }
+    const ce = custMap.get(cId)!;
+    ce.gross4 += lineGross4; ce.disc4 += lineDisc4; ce.net4 += net4; ce.count += 1;
+
+    const segKey = String(r.segment_name || 'Unassigned');
+    if (!segMap.has(segKey)) {
+      segMap.set(segKey, { segmentName: segKey, gross4: 0n, disc4: 0n, net4: 0n, count: 0 });
+    }
+    const se = segMap.get(segKey)!;
+    se.gross4 += lineGross4; se.disc4 += lineDisc4; se.net4 += net4; se.count += 1;
+
+    const brKey = String(r.branch_id ?? 'hq');
+    if (!branchMap.has(brKey)) {
+      branchMap.set(brKey, { branchId: r.branch_id != null ? Number(r.branch_id) : null, branchName: String(r.branch_name), gross4: 0n, disc4: 0n, net4: 0n, count: 0 });
+    }
+    const be = branchMap.get(brKey)!;
+    be.gross4 += lineGross4; be.disc4 += lineDisc4; be.net4 += net4; be.count += 1;
+
+    const pId = Number(r.item_id ?? 0);
+    if (pId > 0) {
+      if (!prodMap.has(pId)) {
+        prodMap.set(pId, { itemId: pId, itemName: String(r.item_name), gross4: 0n, disc4: 0n, net4: 0n, cost4: 0n, count: 0 });
+      }
+      const pe = prodMap.get(pId)!;
+      pe.gross4 += lineGross4; pe.disc4 += lineDisc4; pe.net4 += net4; pe.cost4 += lineCost4; pe.count += 1;
+    }
+
+    const srcKey = hasPriceSnap ? String(r.applied_price_source) : 'snapshot_unavailable';
+    if (!srcMap.has(srcKey)) {
+      srcMap.set(srcKey, { appliedSource: srcKey, count: 0, disc4: 0n, net4: 0n });
+    }
+    const sr = srcMap.get(srcKey)!;
+    sr.count += 1; sr.disc4 += lineDisc4; sr.net4 += net4;
+
+    if (hasCostSnap && net4 > 0n) {
+      const mPct =
+        r.gross_margin_at_sale !== null
+          ? Number(r.gross_margin_at_sale)
+          : computeProfitMetrics4(net4, lineCost4).grossMarginPct;
+      if (mPct < minMarginPct - 0.0001) {
+        belowMargin.push({
+          invoiceId: Number(r.invoice_id),
+          invoiceNumber: String(r.invoice_number),
+          invoiceDate: String(r.invoice_date).slice(0, 10),
+          customerName: String(r.customer_name),
+          itemName: String(r.item_name),
+          soldRate: toMoneyNumber(rate4),
+          unitCost: qty4 > 0n ? toMoneyNumber(divRoundBigInt(lineCost4 * 10000n, qty4, 'HALF_EVEN')) : 0,
+          grossMarginPct: mPct,
+          appliedRuleName: r.applied_rule_name || null,
+        });
+      }
+    }
+  }
+
+  // Approvals breakdown
+  const apprRes = await tx.query<any>(
+    `SELECT status, COUNT(*)::int AS cnt
+       FROM approval_requests
+      WHERE company_id = $1
+        AND action_type IN ('pricing_exception', 'pricing_bulk_update', 'pricing_rule_approval')
+      GROUP BY status`,
+    [companyId]
+  );
+  const approvalsSummary = { pending: 0, approved: 0, rejected: 0, expired: 0, cancelled: 0 };
+  for (const r of apprRes.rows) {
+    const k = String(r.status) as keyof typeof approvalsSummary;
+    if (k in approvalsSummary) approvalsSummary[k] = Number(r.cnt ?? 0);
+  }
+
+  // Price adjustment audit summary
+  const auditRes = await tx.query<any>(
+    `SELECT previous_price::text, new_price::text, event_type
+       FROM pricing_audit_logs
+      WHERE company_id = $1
+        AND previous_price IS NOT NULL
+        AND new_price IS NOT NULL`,
+    [companyId]
+  );
+  let increasesCount = 0;
+  let decreasesCount = 0;
+  let manualCorrectionsCount = 0;
+  let netAdj4 = 0n;
+  for (const r of auditRes.rows) {
+    const prev4 = parseDecimal4(r.previous_price);
+    const next4 = parseDecimal4(r.new_price);
+    const diff = next4 - prev4;
+    if (diff > 0n) increasesCount += 1;
+    else if (diff < 0n) decreasesCount += 1;
+    netAdj4 += diff;
+    if (String(r.event_type).includes('MANUAL') || String(r.event_type).includes('OVERRIDE')) {
+      manualCorrectionsCount += 1;
+    }
+  }
+
+  const hdrGross4 = parseDecimal4(invDiscRes.rows[0]?.gross_sum ?? 0);
+  const hdrDisc4 = parseDecimal4(invDiscRes.rows[0]?.disc_sum ?? 0);
+  const hdrNet4 = parseDecimal4(invDiscRes.rows[0]?.net_sum ?? 0);
+
+  const grossProfit4 = hdrNet4 - costSum4;
+  const grossMarginPct =
+    linesWithCostSnap > 0 && hdrNet4 > 0n
+      ? computeProfitMetrics4(hdrNet4, costSum4).grossMarginPct
+      : null;
+
+  const incompleteHistoricalLines = totalLines - linesWithPriceSnap;
+
+  return {
+    dateFrom: filters.dateFrom ? String(filters.dateFrom).slice(0, 10) : null,
+    dateTo: filters.dateTo ? String(filters.dateTo).slice(0, 10) : null,
+    branchId: filters.branchId ?? null,
+    dataCompleteness: {
+      totalInvoiceLines: totalLines,
+      linesWithPriceSnapshot: linesWithPriceSnap,
+      linesWithCostSnapshot: linesWithCostSnap,
+      incompleteHistoricalLines,
+      note:
+        incompleteHistoricalLines > 0
+          ? `${incompleteHistoricalLines} historical line(s) predate pricing snapshot capture and are labelled "snapshot_unavailable" rather than treated as zero discount.`
+          : 'All evaluated invoice lines include pricing snapshot metadata.',
+    },
+    totals: {
+      grossSalesBeforeDiscounts: toMoneyNumber(hdrGross4 > grossFromSnap4 ? hdrGross4 : grossFromSnap4),
+      totalDiscounts: toMoneyNumber(hdrDisc4),
+      netSalesAfterDiscounts: toMoneyNumber(hdrNet4 > 0n ? hdrNet4 : netFromLines4),
+      costOfGoodsAndServices: toMoneyNumber(costSum4),
+      grossProfit: toMoneyNumber(grossProfit4),
+      grossMarginPct,
+      belowMinMarginTransactions: belowMargin.length,
+    },
+    byCustomer: Array.from(custMap.values())
+      .map(v => ({ customerId: v.customerId, customerName: v.customerName, segmentName: v.segmentName, grossSales: toMoneyNumber(v.gross4), totalDiscounts: toMoneyNumber(v.disc4), netSales: toMoneyNumber(v.net4), lineCount: v.count }))
+      .sort((a, b) => b.totalDiscounts - a.totalDiscounts)
+      .slice(0, 25),
+    bySegment: Array.from(segMap.values())
+      .map(v => ({ segmentName: v.segmentName, grossSales: toMoneyNumber(v.gross4), totalDiscounts: toMoneyNumber(v.disc4), netSales: toMoneyNumber(v.net4), lineCount: v.count }))
+      .sort((a, b) => b.netSales - a.netSales),
+    byBranch: Array.from(branchMap.values())
+      .map(v => ({ branchId: v.branchId, branchName: v.branchName, grossSales: toMoneyNumber(v.gross4), totalDiscounts: toMoneyNumber(v.disc4), netSales: toMoneyNumber(v.net4), lineCount: v.count }))
+      .sort((a, b) => b.netSales - a.netSales),
+    byProduct: Array.from(prodMap.values())
+      .map(v => ({
+        itemId: v.itemId,
+        itemName: v.itemName,
+        grossSales: toMoneyNumber(v.gross4),
+        totalDiscounts: toMoneyNumber(v.disc4),
+        netSales: toMoneyNumber(v.net4),
+        costTotal: toMoneyNumber(v.cost4),
+        grossProfit: toMoneyNumber(v.net4 - v.cost4),
+        grossMarginPct: v.cost4 > 0n && v.net4 > 0n ? computeProfitMetrics4(v.net4, v.cost4).grossMarginPct : null,
+        lineCount: v.count,
+      }))
+      .sort((a, b) => b.netSales - a.netSales)
+      .slice(0, 25),
+    byRuleSource: Array.from(srcMap.values())
+      .map(v => ({ appliedSource: v.appliedSource, lineCount: v.count, totalDiscounts: toMoneyNumber(v.disc4), netSales: toMoneyNumber(v.net4) }))
+      .sort((a, b) => b.netSales - a.netSales),
+    approvalsSummary,
+    adjustmentsSummary: {
+      increasesCount,
+      decreasesCount,
+      netAdjustmentDelta: toMoneyNumber(netAdj4),
+      manualCorrectionsCount,
+    },
+    belowMarginExceptions: belowMargin.slice(0, 50),
+  };
+}
+

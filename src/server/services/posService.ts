@@ -47,6 +47,8 @@ import { reverseReferralReward } from './referralReversalService.ts';
 import { serializeTerms } from './referralConfigService.ts';
 import { listDomainTables, readMasterSettingsBundle } from './settingsService.ts';
 import {
+  computeProfitMetrics4,
+  enforceDocumentPricingPolicy,
   listCustomerSegments,
   listPriceLists,
   resolveItemPrice,
@@ -93,6 +95,8 @@ export interface PosCheckoutInput {
   tenders?: PosTenderInput[];
   notes?: string | null;
   sendWhatsAppReceipt?: boolean;
+  branchId?: number | null;
+  warehouseId?: number | null;
   idempotencyKey?: string | null;
   lines: PosLineInput[];
 }
@@ -435,6 +439,8 @@ async function computePosPricing(
     referralCode?: string | null;
     customerId?: number | null;
     orderRef?: string | null;
+    branchId?: number | null;
+    warehouseId?: number | null;
   }
 ) {
   if (!Array.isArray(input.lines) || input.lines.length === 0) {
@@ -442,7 +448,9 @@ async function computePosPricing(
   }
 
   const { settings: masterSettings } = await readMasterSettingsBundle(tx, companyId);
-  const allowPriceOverride = Boolean(masterSettings.salesPos?.allowPriceOverrideInPos);
+  const allowPriceOverride =
+    Boolean(masterSettings.salesPos?.allowPriceOverrideInPos) &&
+    masterSettings.pricingRules?.allowManualPriceOverrides !== false;
 
   const preparedLines: Array<{
     itemId: number | null;
@@ -462,6 +470,9 @@ async function computePosPricing(
     appliedPriceSource: string | null;
     appliedRuleName: string | null;
     appliedDiscountPct: number | null;
+    appliedAdjustmentAmount: number | null;
+    appliedAdjustmentPct: number | null;
+    resolvedUnitCost: number | null;
     nextTierBreak: { minQty: number; unitPrice: number; discountPct: number; ruleName: string } | null;
   }> = [];
 
@@ -484,6 +495,9 @@ async function computePosPricing(
     let appliedPriceSource: string | null = null;
     let appliedRuleName: string | null = null;
     let appliedDiscountPct: number | null = null;
+    let appliedAdjustmentAmount: number | null = null;
+    let appliedAdjustmentPct: number | null = null;
+    let resolvedUnitCost: number | null = null;
     let nextTierBreak: { minQty: number; unitPrice: number; discountPct: number; ruleName: string } | null = null;
 
     if (raw.itemId) {
@@ -499,6 +513,8 @@ async function computePosPricing(
       // Server-authoritative price calculation: ALWAYS recompute from DB rules
       const resolved = await resolveItemPrice(tx, companyId, {
         customerId: input.customerId ?? null,
+        branchId: input.branchId ?? null,
+        warehouseId: input.warehouseId ?? null,
         itemId: Number(raw.itemId),
         variantId: raw.variantId ? Number(raw.variantId) : null,
         quantity: Number(formatDecimal6(qty6)),
@@ -510,6 +526,9 @@ async function computePosPricing(
       appliedPriceSource = resolved.appliedSource;
       appliedRuleName = resolved.appliedRuleName;
       appliedDiscountPct = resolved.discountPct;
+      appliedAdjustmentAmount = resolved.adjustmentAmount ?? null;
+      appliedAdjustmentPct = resolved.adjustmentPct ?? null;
+      resolvedUnitCost = resolved.unitCost ?? null;
       nextTierBreak = resolved.nextTierBreak;
 
       const usingManualOverride = Boolean(raw.manualOverride) && allowPriceOverride;
@@ -549,6 +568,9 @@ async function computePosPricing(
       appliedPriceSource,
       appliedRuleName,
       appliedDiscountPct,
+      appliedAdjustmentAmount,
+      appliedAdjustmentPct,
+      resolvedUnitCost,
       nextTierBreak,
     });
   }
@@ -594,6 +616,21 @@ async function computePosPricing(
   }
   const totalDiscount4 = promoDiscount4 + referralDiscount4;
   const netSubtotal4 = grossSubtotal4 - totalDiscount4;
+
+  // Enforce global document discount & below-cost policy on POS channel
+  if (totalDiscount4 > 0n) {
+    const estCost4 = preparedLines.reduce((sum, l) => {
+      if (!l.resolvedUnitCost || l.resolvedUnitCost <= 0) return sum;
+      return sum + multiplyQty6ByRate4(l.quantity6, parseDecimal4(l.resolvedUnitCost), 'HALF_EVEN');
+    }, 0n);
+    await enforceDocumentPricingPolicy(tx, companyId, {
+      channel: 'pos',
+      grossSubtotal4,
+      discount4: totalDiscount4,
+      totalEstimatedCost4: estCost4,
+      isManualDiscount: false,
+    });
+  }
 
   // Proportionally distribute discount across lines so invoice_lines.amount stays >= 0 and sums to netSubtotal4
   if (totalDiscount4 > 0n && grossSubtotal4 > 0n) {
@@ -648,6 +685,8 @@ export async function previewPosOrder(tx: Transaction, companyId: number, input:
     promoId: input.promoId,
     referralCode: input.referralCode,
     customerId: input.customerId ?? null,
+    branchId: input.branchId ?? null,
+    warehouseId: input.warehouseId ?? null,
   });
 
   return {
@@ -802,6 +841,8 @@ export async function checkoutPosOrder(
     referralCode: input.referralCode,
     customerId,
     orderRef: null,
+    branchId: input.branchId ?? null,
+    warehouseId: input.warehouseId ?? null,
   });
 
   if (pricing.total4 <= 0n) {
@@ -989,16 +1030,36 @@ export async function checkoutPosOrder(
     grossRevenueByAcct.set(incomeAcctId, (grossRevenueByAcct.get(incomeAcctId) ?? 0n) + l.grossAmount4);
 
     const netRate4 = l.quantity6 > 0n ? divRoundBigInt(l.netAmount4 * 1000000n, l.quantity6, 'HALF_EVEN') : l.rate4;
+    const unitCostAtSale4 =
+      unitCost6 > 0n
+        ? divRoundBigInt(unitCost6, 100n, 'HALF_EVEN')
+        : l.resolvedUnitCost !== null
+        ? parseDecimal4(l.resolvedUnitCost)
+        : null;
+    const grossProfitAtSale4 =
+      lineTotalCost4 > 0n
+        ? l.netAmount4 - lineTotalCost4
+        : unitCostAtSale4 !== null && unitCostAtSale4 > 0n
+        ? l.netAmount4 - multiplyQty6ByRate4(l.quantity6, unitCostAtSale4, 'HALF_EVEN')
+        : null;
+    const grossMarginAtSale =
+      grossProfitAtSale4 !== null && l.netAmount4 > 0n
+        ? computeProfitMetrics4(l.netAmount4, l.netAmount4 - grossProfitAtSale4).grossMarginPct
+        : null;
     await tx.query(
       `INSERT INTO invoice_lines (
          company_id, invoice_id, line_order, item_id, variant_id, variant_name, description,
          quantity, rate, amount, unit_cost, total_cost, taxable,
          list_price, applied_price_list_id, applied_pricing_rule_id,
-         applied_price_source, applied_rule_name, applied_discount_pct
+         applied_price_source, applied_rule_name, applied_discount_pct,
+         applied_adjustment_amount, applied_adjustment_pct,
+         unit_cost_at_sale, gross_profit_at_sale, gross_margin_at_sale
        ) VALUES (
          $1, $2, $3, $4, $5, $6, $7,
          $8::NUMERIC(19,6), $9::NUMERIC(19,4), $10::NUMERIC(19,4), $11::NUMERIC(19,6), $12::NUMERIC(19,4), $13,
-         $14::NUMERIC(19,4), $15, $16, $17, $18, $19::NUMERIC(9,4)
+         $14::NUMERIC(19,4), $15, $16, $17, $18, $19::NUMERIC(9,4),
+         $20::NUMERIC(19,4), $21::NUMERIC(9,4),
+         $22::NUMERIC(19,4), $23::NUMERIC(19,4), $24::NUMERIC(9,4)
        )`,
       [
         companyId,
@@ -1020,6 +1081,11 @@ export async function checkoutPosOrder(
         l.appliedPriceSource,
         l.appliedRuleName,
         l.appliedDiscountPct !== null ? l.appliedDiscountPct : null,
+        l.appliedAdjustmentAmount !== null ? formatDecimal4(parseDecimal4(l.appliedAdjustmentAmount)) : null,
+        l.appliedAdjustmentPct !== null ? l.appliedAdjustmentPct : null,
+        unitCostAtSale4 !== null ? formatDecimal4(unitCostAtSale4) : null,
+        grossProfitAtSale4 !== null ? formatDecimal4(grossProfitAtSale4) : null,
+        grossMarginAtSale,
       ]
     );
   }

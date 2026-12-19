@@ -362,8 +362,8 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
     return (
       <div className="space-y-5">
         <SectionCard
-          title="Tax Calculation & Discount Authorization Caps"
-          subtitle="Central default sales/VAT rate, tax mode, and role-based discount authorization ceilings."
+          title="Tax Calculation Defaults"
+          subtitle="Central default sales/VAT rate, default tax code, and inclusive/exclusive calculation mode."
           actions={
             <Button
               variant="secondary"
@@ -421,53 +421,13 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
                 <option value="inclusive">Tax Inclusive (extracted from price)</option>
               </select>
             </FieldRow>
-            <FieldRow label="Max Cashier Discount (%)">
-              <input
-                type="number"
-                min={0}
-                max={100}
-                className="app-input w-full font-mono tabular-nums"
-                value={discForm.maxCashierDiscountPercent}
-                disabled={!canEdit}
-                onChange={e =>
-                  setDiscForm({
-                    ...discForm,
-                    maxCashierDiscountPercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                  })
-                }
-              />
-            </FieldRow>
-            <FieldRow label="Max Manager Discount (%)">
-              <input
-                type="number"
-                min={0}
-                max={100}
-                className="app-input w-full font-mono tabular-nums"
-                value={discForm.maxManagerDiscountPercent}
-                disabled={!canEdit}
-                onChange={e =>
-                  setDiscForm({
-                    ...discForm,
-                    maxManagerDiscountPercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                  })
-                }
-              />
-            </FieldRow>
           </div>
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            <ToggleRow
-              label="Allow Line-Item Discounts on Quotes & Invoices"
-              checked={discForm.allowLineDiscounts}
-              disabled={!canEdit}
-              onChange={v => setDiscForm({ ...discForm, allowLineDiscounts: v })}
-            />
-            <ToggleRow
-              label="Allow Stacking Promotions With Referral Discount"
-              description="When disabled, the 5% referral new-customer discount cannot combine with promo codes."
-              checked={discForm.stackPromotionsWithReferral}
-              disabled={!canEdit}
-              onChange={v => setDiscForm({ ...discForm, stackPromotionsWithReferral: v })}
-            />
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.02] dark:text-slate-300">
+            Discount caps, stacking rules, promotion compatibility, manual price overrides, and margin floors are governed centrally under{' '}
+            <strong className="font-semibold text-slate-900 dark:text-white">
+              05 · Pricing &amp; Profitability → 17 · Pricing Policies
+            </strong>{' '}
+            to prevent duplicate configuration.
           </div>
         </SectionCard>
 

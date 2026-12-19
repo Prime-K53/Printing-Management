@@ -106,9 +106,9 @@ describe('navigationConfig', () => {
     expect(collectionsMatch?.hub.id).toBe('hub-customers-sales');
     expect(collectionsMatch?.module?.id).toBe('reminders-log');
 
-    // Customers hub owns Customer Center, Vendor Center, and Customer Statements
+    // Customers hub owns Customer Center, Segments & Price Lists, Vendor Center, and Customer Statements
     expect(resolveHubForView('hub-customers')?.hub.id).toBe('hub-customers');
-    for (const viewId of ['customers', 'vendors', 'customer-statement']) {
+    for (const viewId of ['customers', 'segments-pricing', 'vendors', 'customer-statement']) {
       const match = resolveHubForView(viewId);
       expect(match?.hub.id).toBe('hub-customers');
       expect(match?.module?.id).toBe(viewId);

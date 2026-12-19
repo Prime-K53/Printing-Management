@@ -174,10 +174,10 @@ export const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
       {
         id: 'discount_pricing_rules',
         number: 10,
-        title: 'Discount & Pricing Rules',
+        title: 'Taxes & Tax Codes',
         categoryId: '03_sales_customer',
-        summary: 'Tax rates and codes, line/volume discounts, discount authorization limits, and promotional stacking.',
-        keywords: ['tax', 'vat', 'discount', 'promotion', 'tier', 'volume', 'authorization'],
+        summary: 'Default sales/VAT rate, tax calculation mode, and jurisdiction tax codes. Discount caps, stacking, and price rules live in Pricing Policies (#17).',
+        keywords: ['tax', 'vat', 'tax code', 'jurisdiction', 'exclusive', 'inclusive'],
       },
       {
         id: 'transaction_policies',
@@ -653,6 +653,8 @@ export type QuantityDiscountPolicy =
   | 'apply_matching_bracket'
   | 'disabled';
 
+export type AdjustmentApplicationOrder = 'before_discount' | 'after_discount';
+
 export interface PricingRulesSettings {
   pricingPoliciesActive: boolean;
   enforceMinimumSellingPrice: boolean;
@@ -661,15 +663,21 @@ export interface PricingRulesSettings {
   blockBelowCostSales: boolean;
   allowBelowCostWithApproval: boolean;
   discountStackingPolicy: DiscountStackingPolicy;
+  adjustmentApplicationOrder: AdjustmentApplicationOrder;
   maxStackedDiscountPct: number;
+  allowManualDiscounts: boolean;
+  maxManualDiscountPct: number;
+  allowManualPriceOverrides: boolean;
   promotionCompatibility: PromotionCompatibilityPolicy;
   quantityDiscountPolicy: QuantityDiscountPolicy;
   approvalThresholdDiscountPct: number;
+  approvalThresholdPriceReductionPct: number;
   approvalThresholdBelowMarginPct: number;
   requireMakerCheckerForApprovals: boolean;
   exceptionalPricingRoles: string[];
   defaultPricingBehavior: 'standard_price' | 'cost_plus_markup' | 'require_price_list';
   branchPolicyInheritance: 'inherit_head_office' | 'allow_branch_override';
+  policyEffectiveFrom: string | null;
 }
 
 export interface TransportSettings {
@@ -1038,15 +1046,21 @@ export const DEFAULT_MASTER_SETTINGS: Omit<MasterSettingsBundle, 'organization' 
     blockBelowCostSales: false,
     allowBelowCostWithApproval: true,
     discountStackingPolicy: 'highest_precedence',
+    adjustmentApplicationOrder: 'before_discount',
     maxStackedDiscountPct: 35,
+    allowManualDiscounts: true,
+    maxManualDiscountPct: 25,
+    allowManualPriceOverrides: true,
     promotionCompatibility: 'exclusive',
     quantityDiscountPolicy: 'apply_best_tier',
     approvalThresholdDiscountPct: 15,
+    approvalThresholdPriceReductionPct: 15,
     approvalThresholdBelowMarginPct: 15,
     requireMakerCheckerForApprovals: true,
     exceptionalPricingRoles: ['Administrator', 'Accountant'],
     defaultPricingBehavior: 'standard_price',
     branchPolicyInheritance: 'inherit_head_office',
+    policyEffectiveFrom: null,
   },
   transport: {
     enableTransportAllocation: true,

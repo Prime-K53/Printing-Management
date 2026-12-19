@@ -366,9 +366,9 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => setCurrentView('customers', { tab: 'segments_pricing' })}
+            onClick={() => setCurrentView('segments-pricing')}
           >
-            Open Customers Hub → Segments &amp; Price Lists
+            Open Segments &amp; Price Lists
             <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
           </Button>
         </div>
@@ -430,6 +430,17 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
               <option value="inherit_head_office">Inherit Head Office pricing rules uniformly</option>
               <option value="allow_branch_override">Allow warehouse / counter-level overrides</option>
             </select>
+          </FieldRow>
+          <FieldRow
+            label="Policy Effective Date"
+            hint="Optional start date for when these global pricing policy rules take effect."
+          >
+            <Input
+              type="date"
+              value={priceForm.policyEffectiveFrom || ''}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, policyEffectiveFrom: e.target.value || null })}
+            />
           </FieldRow>
         </SectionCard>
 
@@ -539,6 +550,48 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
               <option value="disabled">Disable volume discounts globally</option>
             </select>
           </FieldRow>
+          <FieldRow
+            label="Selling-Price Adjustment Order"
+            hint="Controls whether authorized selling-price adjustments apply before discounts (e.g. Base + Adj − Disc%) or after discounts."
+          >
+            <select
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 dark:border-white/[0.12] dark:bg-slate-900 dark:text-slate-100"
+              value={priceForm.adjustmentApplicationOrder || 'before_discount'}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, adjustmentApplicationOrder: e.target.value as any })}
+            >
+              <option value="before_discount">Apply adjustments before discounts (recommended)</option>
+              <option value="after_discount">Apply adjustments after discounts</option>
+            </select>
+          </FieldRow>
+          <ToggleRow
+            label="Allow Manual Document Discounts"
+            description="When disabled, ad-hoc manual discounts entered on invoices or quotations are rejected server-side."
+            checked={priceForm.allowManualDiscounts !== false}
+            disabled={!canEditPolicies}
+            onChange={v => setPriceForm({ ...priceForm, allowManualDiscounts: v })}
+          />
+          <FieldRow
+            label="Maximum Manual Discount (%)"
+            hint="Upper ceiling enforced server-side on manual transaction discounts across Quotes and Invoices."
+          >
+            <Input
+              type="number"
+              min={0}
+              max={100}
+              step="1"
+              value={priceForm.maxManualDiscountPct ?? 25}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, maxManualDiscountPct: Number(e.target.value) })}
+            />
+          </FieldRow>
+          <ToggleRow
+            label="Allow Manual Price Overrides"
+            description="When disabled, POS, Quotes, and Invoices strictly lock line rates to the authoritative pricing engine output."
+            checked={priceForm.allowManualPriceOverrides !== false}
+            disabled={!canEditPolicies}
+            onChange={v => setPriceForm({ ...priceForm, allowManualPriceOverrides: v })}
+          />
         </SectionCard>
 
         <SectionCard
@@ -571,6 +624,20 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
               value={priceForm.approvalThresholdBelowMarginPct ?? 15}
               disabled={!canEditPolicies}
               onChange={e => setPriceForm({ ...priceForm, approvalThresholdBelowMarginPct: Number(e.target.value) })}
+            />
+          </FieldRow>
+          <FieldRow
+            label="Price-Reduction Approval Threshold (%)"
+            hint="Selling-price decreases or adjustments reducing the base selling price by this % or more require maker-checker approval."
+          >
+            <Input
+              type="number"
+              min={0}
+              max={100}
+              step="1"
+              value={priceForm.approvalThresholdPriceReductionPct ?? 15}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, approvalThresholdPriceReductionPct: Number(e.target.value) })}
             />
           </FieldRow>
           <ToggleRow

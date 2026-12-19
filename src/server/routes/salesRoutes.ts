@@ -209,6 +209,8 @@ export function createSalesRouter(db: ServerDatabase): Router {
       const result = await db.withCompanyDb(req.auth!.companyId, tx =>
         resolveItemPrice(tx, req.auth!.companyId, {
           customerId: b.customerId ? Number(b.customerId) : null,
+          branchId: b.branchId ? Number(b.branchId) : null,
+          warehouseId: b.warehouseId ? Number(b.warehouseId) : null,
           segmentCode: b.segmentCode ? String(b.segmentCode) : null,
           priceListId: b.priceListId ? Number(b.priceListId) : null,
           itemId,

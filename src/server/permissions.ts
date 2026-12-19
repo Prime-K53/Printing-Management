@@ -181,7 +181,15 @@ export type Permission =
   | 'pricing:approve'
   | 'pricing:policies:manage'
   | 'pricing:bulk_update'
-  | 'pricing:audit:read';
+  | 'pricing:audit:read'
+  | 'contracts:read'
+  | 'contracts:write'
+  | 'contracts:countersign'
+  | 'contracts:verify_admin'
+  | 'contracts:policies:manage'
+  | 'contracts:templates:manage'
+  | 'contracts:override_supply'
+  | 'contracts:audit:read';
 
 export interface RoleDefinition {
   role: CompanyRole;
@@ -361,6 +369,14 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'pricing:policies:manage',
       'pricing:bulk_update',
       'pricing:audit:read',
+      'contracts:read',
+      'contracts:write',
+      'contracts:countersign',
+      'contracts:verify_admin',
+      'contracts:policies:manage',
+      'contracts:templates:manage',
+      'contracts:override_supply',
+      'contracts:audit:read',
     ],
   },
   Bookkeeper: {
@@ -446,6 +462,8 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'pricing:read',
       'pricing:negotiated_rates:manage',
       'pricing:simulate',
+      'contracts:read',
+      'contracts:write',
     ],
   },
   Accountant: {
@@ -537,6 +555,12 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'pricing:simulate',
       'pricing:approve',
       'pricing:audit:read',
+      'contracts:read',
+      'contracts:write',
+      'contracts:countersign',
+      'contracts:verify_admin',
+      'contracts:override_supply',
+      'contracts:audit:read',
     ],
   },
   ProductionManager: {
@@ -603,6 +627,7 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'accounting:controls:read',
       'pricing:read',
       'pricing:simulate',
+      'contracts:read',
     ],
   },
   'Read-Only': {
@@ -642,6 +667,7 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'documents:control:read',
       'accounting:controls:read',
       'pricing:read',
+      'contracts:read',
     ],
   },
 };

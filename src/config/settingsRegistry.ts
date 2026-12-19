@@ -53,7 +53,7 @@ export const SETTINGS_REGISTRY: SettingsCategory[] = [
   { id: 'sales', label: '03 · Sales & Customer Management', items: [
     { label: 'Sales & POS', desc: 'Checkout, receipts and retail selling preferences', status: 'wired', owner: 'computed', readers: ['posService'], permission: 'pos:read' },
     { label: 'Customers & Suppliers', desc: 'Account defaults, credit limits, terms and departments', status: 'wired', owner: 'customers', readers: ['CustomersView', 'salesService'], permission: 'customers:read' },
-    { label: 'Discount & Pricing Rules', desc: 'Discounts, tiers, eligibility and tax configuration', status: 'none', owner: 'none', readers: [], permission: 'companies:settings:read' },
+    { label: 'Taxes & Tax Codes', desc: 'Default sales/VAT rate, tax mode, and jurisdiction tax codes', status: 'wired', owner: 'company_settings', readers: ['salesService', 'posService', 'TaxCodesView'], permission: 'companies:settings:read' },
     { label: 'Transaction Policies', desc: 'Credit, allocation, cancellation and refund policies', status: 'none', owner: 'none', readers: [], permission: 'companies:settings:read' },
   ]},
   { id: 'inventory', label: '04 · Inventory & Production', items: [
@@ -64,7 +64,7 @@ export const SETTINGS_REGISTRY: SettingsCategory[] = [
   ]},
   { id: 'pricing', label: '05 · Pricing & Profitability', items: [
     { label: 'Profit Markups', desc: 'Global, category and line-item markups', status: 'none', owner: 'none', readers: [], permission: 'companies:settings:read' },
-    { label: 'Pricing Rules', desc: 'Customer/product pricing and margin protection', status: 'none', owner: 'none', readers: [], permission: 'companies:settings:read' },
+    { label: 'Pricing Policies', desc: 'Global discount caps, stacking, precedence, margin protection, and approvals', status: 'wired', owner: 'company_settings', readers: ['pricingEngineService', 'posService', 'salesService', 'quoteService'], permission: 'companies:settings:read' },
     { label: 'Transport Reserve Settings', desc: 'Sales reserve percentage, rate history and expense categories', status: 'wired', owner: 'transport_reserve', readers: ['transportReserveService'], permission: 'transport_reserve:read' },
   ]},
   { id: 'documents', label: '06 · Documents & Automation', items: [

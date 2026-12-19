@@ -86,7 +86,7 @@ export function createDocumentsRouter(db: ServerDatabase): Router {
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
 
-  // Unified All Documents list across commercial, contracts, exams, jobs, and stored files
+  // Uploaded documents & vault files list (operational records remain in their own modules)
   router.get('/documents', requirePermission('attachments:read'), async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;

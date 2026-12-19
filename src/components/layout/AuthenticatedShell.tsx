@@ -74,6 +74,8 @@ import {
   SalaryAdvanceModal,
   SalesOrdersView,
   SalesTrendsView,
+  SegmentsPriceListsView,
+  CustomerContractsAdminView,
   SettingsView,
   SmartOperationsView,
   SubscriptionManager,
@@ -603,6 +605,10 @@ const AppContent: React.FC = () => {
         return <QuotesView />;
       case 'customers':
         return <CustomersView />;
+      case 'segments-pricing':
+        return <SegmentsPriceListsView />;
+      case 'customer-contracts':
+        return <CustomerContractsAdminView />;
       case 'bills':
         return <BillsView />;
       case 'purchase-orders':

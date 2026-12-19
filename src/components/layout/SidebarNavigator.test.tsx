@@ -152,9 +152,10 @@ describe('SidebarNavigator (Hub-Based)', () => {
     // Non-pinned modules stay hidden until their hub accordion is expanded
     expect(screen.queryByRole('link', { name: /Payroll Center/ })).toBeNull();
 
-    // Expanding Customers via its chevron exposes Customer Center, Vendor Center, and Customer Statements
+    // Expanding Customers via its chevron exposes Customer Center, Segments & Price Lists, Vendor Center, and Customer Statements
     fireEvent.click(screen.getByRole('button', { name: 'Expand Customers modules' }));
     expect(screen.getByRole('link', { name: /^Customer Center$/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Segments & Price Lists$/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /^Vendor Center$/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /^Customer Statements$/ })).toBeInTheDocument();
   });

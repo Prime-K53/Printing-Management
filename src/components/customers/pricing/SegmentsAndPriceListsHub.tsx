@@ -49,12 +49,13 @@ type HubSection =
   | 'bulk'
   | 'simulator'
   | 'impact'
+  | 'analytics'
   | 'approvals'
   | 'audit';
 
 export const SegmentsAndPriceListsHub: React.FC = () => {
   const { hasPermission } = useAuth();
-  const { customers, inventoryItems, companyProfile, triggerShortcutNotice, refreshFinancialData } = useAccounting();
+  const { customers, inventoryItems, companyProfile, triggerShortcutNotice, refreshFinancialData, setCurrentView } = useAccounting();
   const currency = companyProfile.currency || 'K';
 
   const canSeg = hasPermission('pricing:segments:manage');
@@ -117,7 +118,7 @@ export const SegmentsAndPriceListsHub: React.FC = () => {
   const [rPlId, setRPlId] = useState('');
   const [rCustId, setRCustId] = useState('');
   const [rItemId, setRItemId] = useState('');
-  const [rMode, setRMode] = useState<'fixed_price' | 'percent_discount' | 'markup_override'>('percent_discount');
+  const [rMode, setRMode] = useState<AdvPricingRule['priceMode']>('percent_discount');
   const [rVal, setRVal] = useState('10');
   const [rMinQty, setRMinQty] = useState('1');
   const [rMaxQty, setRMaxQty] = useState('');
@@ -142,6 +143,8 @@ export const SegmentsAndPriceListsHub: React.FC = () => {
   const [simProposedPl, setSimProposedPl] = useState('');
   const [simProposedDisc, setSimProposedDisc] = useState('');
   const [simProposedPromo, setSimProposedPromo] = useState('');
+  const [simAdjMode, setSimAdjMode] = useState<'fixed_increase' | 'fixed_decrease' | 'percent_increase' | 'percent_decrease'>('fixed_increase');
+  const [simAdjVal, setSimAdjVal] = useState('');
   const [simDate, setSimDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [simResult, setSimResult] = useState<Awaited<ReturnType<typeof advancedPricingApi.simulate>> | null>(null);
 
@@ -149,6 +152,12 @@ export const SegmentsAndPriceListsHub: React.FC = () => {
   const [impPlId, setImpPlId] = useState('');
   const [impSegId, setImpSegId] = useState('');
   const [impResult, setImpResult] = useState<Awaited<ReturnType<typeof advancedPricingApi.impactAnalysis>> | null>(null);
+
+  // Analytics & Profitability
+  const [anaFrom, setAnaFrom] = useState('');
+  const [anaTo, setAnaTo] = useState('');
+  const [anaResult, setAnaResult] = useState<Awaited<ReturnType<typeof advancedPricingApi.getAnalytics>>['analytics'] | null>(null);
+  const [anaLoading, setAnaLoading] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -311,10 +320,11 @@ export const SegmentsAndPriceListsHub: React.FC = () => {
             { id: 'segments', label: 'Segments', badge: segments.length },
             { id: 'price_lists', label: 'Price Lists', badge: priceLists.filter(p => p.status !== 'archived').length },
             { id: 'rules', label: 'Prices & Tiers', badge: standardRules.length },
-            { id: 'promotions', label: 'Promotions', badge: promoRules.length },
+            { id: 'promotions', label: 'Auto-Promo Rules', badge: promoRules.length },
             ...(canBulk ? [{ id: 'bulk' as HubSection, label: 'Bulk Updates' }] : []),
             ...(canSim ? [{ id: 'simulator' as HubSection, label: 'Simulator' }] : []),
             { id: 'impact', label: 'Impact Analysis' },
+            { id: 'analytics', label: 'Analytics' },
             { id: 'approvals', label: 'Approvals', badge: pendingApprovalsCount || undefined },
             ...(canAudit ? [{ id: 'audit' as HubSection, label: 'Audit History' }] : []),
           ]}
@@ -589,14 +599,26 @@ export const SegmentsAndPriceListsHub: React.FC = () => {
         </div>
       )}
 
-      {/* PRICES & TIERS / PROMOTIONS */}
+      {/* PRICES & TIERS / AUTO-PROMO RULES */}
       {(section === 'rules' || section === 'promotions') && (
         <div className="space-y-4">
+          {section === 'promotions' && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.02] dark:text-slate-300">
+              <span>
+                <strong className="font-semibold text-slate-900 dark:text-white">Automatic Pricing Rules (no code required):</strong>{' '}
+                Evaluated silently by the 7-tier pricing engine (Tiers 3 &amp; 5). For coupon codes, BOGO, and bundle offers entered at POS, use Operations Hub.
+              </span>
+              <Button variant="secondary" size="sm" onClick={() => setCurrentView('promotions')}>
+                Open Promo Codes &amp; Offers
+              </Button>
+            </div>
+          )}
           <DataTableShell>
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-white/[0.08] text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                   <th className="py-2 pr-3">Name</th>
+                  <th className="py-2 pr-3">Class</th>
                   <th className="py-2 pr-3">Type</th>
                   <th className="py-2 pr-3">Scope</th>
                   <th className="py-2 pr-3">Qty</th>
@@ -610,13 +632,40 @@ export const SegmentsAndPriceListsHub: React.FC = () => {
                 {(section === 'promotions' ? promoRules : standardRules).map(r => (
                   <tr key={r.id}>
                     <td className="py-2 pr-3 font-medium text-slate-900 dark:text-white">{r.name}</td>
+                    <td className="py-2 pr-3">
+                      <StatusBadge
+                        tone={
+                          r.ruleClass === 'price_adjustment'
+                            ? 'info'
+                            : r.ruleClass === 'discount'
+                            ? 'warning'
+                            : 'neutral'
+                        }
+                      >
+                        {r.ruleClass === 'price_adjustment'
+                          ? 'Adjustment'
+                          : r.ruleClass === 'discount'
+                          ? 'Discount'
+                          : 'Base Rate'}
+                      </StatusBadge>
+                    </td>
                     <td className="py-2 pr-3">{r.ruleType}</td>
                     <td className="py-2 pr-3 text-slate-500">
                       {[r.customerName, r.priceListName, r.itemName || 'All items'].filter(Boolean).join(' · ')}
                     </td>
                     <td className="py-2 pr-3 font-mono text-[11px]">{r.minQty}{r.maxQty ? `–${r.maxQty}` : '+'}</td>
                     <td className="py-2 pr-3 text-right font-mono font-medium">
-                      {r.priceMode === 'fixed_price' ? `${currency} ${r.ruleValue.toLocaleString()}` : r.priceMode === 'percent_discount' ? `-${r.ruleValue}%` : `+${r.ruleValue}%`}
+                      {r.priceMode === 'fixed_price'
+                        ? `${currency} ${r.ruleValue.toLocaleString()}`
+                        : r.priceMode === 'fixed_discount'
+                        ? `-${currency} ${r.ruleValue.toLocaleString()}`
+                        : r.priceMode === 'fixed_increase'
+                        ? `+${currency} ${r.ruleValue.toLocaleString()}`
+                        : r.priceMode === 'fixed_decrease'
+                        ? `-${currency} ${r.ruleValue.toLocaleString()}`
+                        : r.priceMode === 'percent_discount' || r.priceMode === 'percent_decrease'
+                        ? `-${r.ruleValue}%`
+                        : `+${r.ruleValue}%`}
                     </td>
                     <td className="py-2 pr-3 font-mono text-[10px] text-slate-500">{r.effectiveFrom || r.effectiveTo ? `${r.effectiveFrom || '…'} → ${r.effectiveTo || '∞'}` : 'Open'}</td>
                     <td className="py-2 pr-3">
@@ -640,8 +689,8 @@ export const SegmentsAndPriceListsHub: React.FC = () => {
 
           <form onSubmit={e => handleAddRule(e, section === 'promotions')} className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 p-4 dark:border-white/[0.08] md:grid-cols-6">
             <div className="md:col-span-2">
-              <FormField label={section === 'promotions' ? 'Promotion Name' : 'Rule Name'} required>
-                <Input value={rName} onChange={e => setRName(e.target.value)} placeholder={section === 'promotions' ? 'e.g. Back to School 10% Off' : 'e.g. Bulk A4 50+ Tier'} required />
+              <FormField label={section === 'promotions' ? 'Auto-Promo Rule Name' : 'Rule Name'} required>
+                <Input value={rName} onChange={e => setRName(e.target.value)} placeholder={section === 'promotions' ? 'e.g. Back to School Auto 10% Off' : 'e.g. Bulk A4 50+ Tier'} required />
               </FormField>
             </div>
             {section === 'rules' && (
@@ -676,9 +725,20 @@ export const SegmentsAndPriceListsHub: React.FC = () => {
             </FormField>
             <FormField label="Mode">
               <select className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs dark:border-white/[0.12] dark:bg-slate-900" value={rMode} onChange={e => setRMode(e.target.value as any)}>
-                <option value="percent_discount">% Discount</option>
-                <option value="fixed_price">Fixed Price</option>
-                <option value="markup_override">Markup %</option>
+                <optgroup label="Discounts">
+                  <option value="percent_discount">% Discount</option>
+                  <option value="fixed_discount">Fixed Discount ({currency})</option>
+                </optgroup>
+                <optgroup label="Selling-Price Adjustments">
+                  <option value="fixed_increase">Fixed Increase (+{currency})</option>
+                  <option value="fixed_decrease">Fixed Decrease (-{currency})</option>
+                  <option value="percent_increase">% Increase (+%)</option>
+                  <option value="percent_decrease">% Decrease (-%)</option>
+                </optgroup>
+                <optgroup label="Base Rates">
+                  <option value="fixed_price">Fixed Selling Price</option>
+                  <option value="markup_override">Cost + Markup %</option>
+                </optgroup>
               </select>
             </FormField>
             <FormField label="Value"><Input type="number" step="0.01" value={rVal} onChange={e => setRVal(e.target.value)} /></FormField>
@@ -824,6 +884,7 @@ export const SegmentsAndPriceListsHub: React.FC = () => {
                 proposedPriceListId: simProposedPl ? Number(simProposedPl) : null,
                 proposedRule: simProposedDisc ? { name: 'Proposed Negotiated Discount', priceMode: 'percent_discount', ruleValue: Number(simProposedDisc) } : null,
                 proposedPromo: simProposedPromo ? { name: 'Proposed Promo', priceMode: 'percent_discount', ruleValue: Number(simProposedPromo), stackingMode: 'stackable' } : null,
+                proposedAdjustment: simAdjVal ? { name: 'Proposed Price Adjustment', priceMode: simAdjMode, ruleValue: Number(simAdjVal) } : null,
               });
               setSimResult(out);
             } catch (err: any) {
@@ -854,30 +915,60 @@ export const SegmentsAndPriceListsHub: React.FC = () => {
             <FormField label="As-of Date"><Input type="date" value={simDate} onChange={e => setSimDate(e.target.value)} /></FormField>
             <FormField label="Proposed Negotiated Disc %"><Input type="number" step="0.5" min={0} max={100} value={simProposedDisc} onChange={e => setSimProposedDisc(e.target.value)} placeholder="Optional" /></FormField>
             <FormField label="Proposed Promo Disc %"><Input type="number" step="0.5" min={0} max={100} value={simProposedPromo} onChange={e => setSimProposedPromo(e.target.value)} placeholder="Optional" /></FormField>
+            <FormField label="Proposed Adj. Mode">
+              <select className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-white/[0.12] dark:bg-slate-900" value={simAdjMode} onChange={e => setSimAdjMode(e.target.value as any)}>
+                <option value="fixed_increase">Fixed Increase (+{currency})</option>
+                <option value="fixed_decrease">Fixed Decrease (-{currency})</option>
+                <option value="percent_increase">% Increase (+%)</option>
+                <option value="percent_decrease">% Decrease (-%)</option>
+              </select>
+            </FormField>
+            <FormField label="Proposed Adj. Value"><Input type="number" step="0.01" min={0} value={simAdjVal} onChange={e => setSimAdjVal(e.target.value)} placeholder="Optional" /></FormField>
             <div className="flex items-end"><Button type="submit" variant="primary" size="sm" disabled={!simItemId}><Calculator className="mr-1 h-3.5 w-3.5" /> Simulate (Read-Only)</Button></div>
           </form>
 
           {simResult && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {([['Current Resolved Price', simResult.current], ['Proposed Simulated Price', simResult.proposed]] as const).map(([title, res]) => (
-                <div key={title} className="rounded-lg border border-slate-200 p-4 dark:border-white/[0.08]">
-                  <div className="text-xs font-semibold text-slate-500">{title}</div>
-                  <div className="mt-1 font-mono text-2xl font-bold text-slate-900 dark:text-white">
-                    {currency} {res.resolvedPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+            <div className="space-y-3">
+              <InlineAlert tone="info">
+                Variance: <strong>{simResult.comparison.priceDelta >= 0 ? '+' : ''}{currency} {simResult.comparison.priceDelta.toLocaleString(undefined, { minimumFractionDigits: 2 })}</strong> ({simResult.comparison.priceDeltaPct.toFixed(2)}%) · Line Total Δ: {simResult.comparison.lineTotalDelta >= 0 ? '+' : ''}{currency} {simResult.comparison.lineTotalDelta.toLocaleString()} · Margin Δ: {simResult.comparison.grossMarginDeltaPct >= 0 ? '+' : ''}{simResult.comparison.grossMarginDeltaPct.toFixed(2)}%
+              </InlineAlert>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {([['Current Resolved Price', simResult.current], ['Proposed Simulated Price', simResult.proposed]] as const).map(([title, res]) => (
+                  <div key={title} className="rounded-lg border border-slate-200 p-4 dark:border-white/[0.08]">
+                    <div className="text-xs font-semibold text-slate-500">{title}</div>
+                    <div className="mt-1 font-mono text-2xl font-bold text-slate-900 dark:text-white">
+                      {currency} {res.resolvedPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    </div>
+                    <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                      <div>Standard Price: <span className="font-mono">{currency} {res.listPrice.toLocaleString()}</span></div>
+                      <div>Adjusted Base: <span className="font-mono">{currency} {(res.adjustedBasePrice ?? res.listPrice).toLocaleString()}</span></div>
+                      <div>Adjustments: <span className="font-mono">{(res.adjustmentAmount ?? 0) >= 0 ? '+' : ''}{currency} {(res.adjustmentAmount ?? 0).toLocaleString()}</span></div>
+                      <div>Discounts: <span className="font-mono">-{currency} {res.discountAmount.toLocaleString()} ({res.discountPct.toFixed(1)}%)</span></div>
+                      <div>Authoritative Cost: <span className="font-mono">{currency} {res.unitCost.toLocaleString()}</span>{res.costMethod ? ` (${res.costMethod})` : ''}</div>
+                      <div>Gross Profit: <span className="font-mono">{currency} {res.grossProfit.toLocaleString()}</span></div>
+                      <div>Gross Margin: <strong>{res.grossMarginPct.toFixed(2)}%</strong></div>
+                      <div>Markup: <span className="font-mono">{res.markupPct.toFixed(2)}%</span></div>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <StatusBadge tone="neutral">Tier {res.precedenceLevel}: {res.appliedRuleName || res.appliedSource}</StatusBadge>
+                      {res.approvalRequired && <StatusBadge tone="warning">Approval Required</StatusBadge>}
+                      {res.floorApplied && <StatusBadge tone="warning">Floor Applied</StatusBadge>}
+                      {res.belowCost && <StatusBadge tone="danger">Below Cost</StatusBadge>}
+                    </div>
+                    <p className="mt-2 text-[11px] text-slate-500">{res.explanation.winningReason}</p>
+                    {res.stackingSteps.length > 0 && (
+                      <ul className="mt-2 list-disc pl-4 text-[10px] text-slate-500 space-y-0.5">
+                        {res.stackingSteps.map((step, idx) => <li key={idx}>{step}</li>)}
+                      </ul>
+                    )}
+                    {res.approvalReasons.length > 0 && (
+                      <div className="mt-2 rounded bg-amber-50 p-2 text-[10px] text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                        Approval triggers: {res.approvalReasons.join('; ')}
+                      </div>
+                    )}
                   </div>
-                  <div className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                    Cost: {currency} {res.unitCost.toLocaleString()} · Gross Profit: {currency} {res.grossProfit.toLocaleString()} ·{' '}
-                    Gross Margin: <strong>{res.grossMarginPct.toFixed(2)}%</strong> · Markup: {res.markupPct.toFixed(2)}%
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    <StatusBadge tone="neutral">Tier {res.precedenceLevel}: {res.appliedRuleName || res.appliedSource}</StatusBadge>
-                    {res.approvalRequired && <StatusBadge tone="warning">Approval Required</StatusBadge>}
-                    {res.floorApplied && <StatusBadge tone="warning">Floor Applied</StatusBadge>}
-                    {res.belowCost && <StatusBadge tone="danger">Below Cost</StatusBadge>}
-                  </div>
-                  <p className="mt-2 text-[11px] text-slate-500">{res.explanation.winningReason}</p>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -927,6 +1018,119 @@ export const SegmentsAndPriceListsHub: React.FC = () => {
                     <div className="mt-0.5 font-mono text-xl font-bold text-slate-900 dark:text-white">{val}</div>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ANALYTICS & PROFITABILITY */}
+      {section === 'analytics' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 p-4 dark:border-white/[0.08]">
+            <FormField label="Date From"><Input type="date" value={anaFrom} onChange={e => setAnaFrom(e.target.value)} /></FormField>
+            <FormField label="Date To"><Input type="date" value={anaTo} onChange={e => setAnaTo(e.target.value)} /></FormField>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={anaLoading}
+              onClick={async () => {
+                setAnaLoading(true);
+                try {
+                  const res = await advancedPricingApi.getAnalytics({
+                    dateFrom: anaFrom || null,
+                    dateTo: anaTo || null,
+                  });
+                  setAnaResult(res.analytics);
+                } catch (err: any) {
+                  triggerShortcutNotice(err?.message || 'Failed to load pricing analytics.', 'error');
+                } finally {
+                  setAnaLoading(false);
+                }
+              }}
+            >
+              Load Analytics
+            </Button>
+          </div>
+          {anaResult && (
+            <div className="space-y-4">
+              {anaResult.dataCompleteness.incompleteHistoricalLines > 0 && (
+                <InlineAlert tone="warning">{anaResult.dataCompleteness.note}</InlineAlert>
+              )}
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                {[
+                  ['Gross Sales (Before Disc.)', `${currency} ${anaResult.totals.grossSalesBeforeDiscounts.toLocaleString()}`],
+                  ['Total Discounts', `${currency} ${anaResult.totals.totalDiscounts.toLocaleString()}`],
+                  ['Net Sales', `${currency} ${anaResult.totals.netSalesAfterDiscounts.toLocaleString()}`],
+                  ['COGS / Services Cost', `${currency} ${anaResult.totals.costOfGoodsAndServices.toLocaleString()}`],
+                  ['Gross Profit', `${currency} ${anaResult.totals.grossProfit.toLocaleString()}`],
+                  ['Gross Margin %', anaResult.totals.grossMarginPct !== null ? `${anaResult.totals.grossMarginPct.toFixed(2)}%` : 'N/A'],
+                  ['Below-Min-Margin Lines', String(anaResult.totals.belowMinMarginTransactions)],
+                  ['Price Adjustments (+/-)', `+${anaResult.adjustmentsSummary.increasesCount} / -${anaResult.adjustmentsSummary.decreasesCount}`],
+                ].map(([label, val]) => (
+                  <div key={String(label)} className="rounded-lg border border-slate-200 p-3 dark:border-white/[0.08]">
+                    <div className="text-[11px] text-slate-500">{label}</div>
+                    <div className="mt-0.5 font-mono text-lg font-bold text-slate-900 dark:text-white">{val}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <DataTableShell>
+                  <div className="px-3 pt-2 text-[11px] font-semibold uppercase text-slate-500">By Pricing Source</div>
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-white/[0.08] text-[10px] font-semibold uppercase text-slate-500">
+                        <th className="py-2 pr-3">Source</th>
+                        <th className="py-2 pr-3 text-right">Lines</th>
+                        <th className="py-2 pr-3 text-right">Discounts</th>
+                        <th className="py-2 text-right">Net Sales</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05]">
+                      {anaResult.byRuleSource.map(s => (
+                        <tr key={s.appliedSource}>
+                          <td className="py-1.5 pr-3 font-medium">
+                            {s.appliedSource === 'snapshot_unavailable' ? (
+                              <StatusBadge tone="neutral">Snapshot Unavailable</StatusBadge>
+                            ) : s.appliedSource}
+                          </td>
+                          <td className="py-1.5 pr-3 text-right font-mono">{s.lineCount}</td>
+                          <td className="py-1.5 pr-3 text-right font-mono">{currency} {s.totalDiscounts.toLocaleString()}</td>
+                          <td className="py-1.5 text-right font-mono">{currency} {s.netSales.toLocaleString()}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </DataTableShell>
+                <DataTableShell>
+                  <div className="px-3 pt-2 text-[11px] font-semibold uppercase text-slate-500">By Segment</div>
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-white/[0.08] text-[10px] font-semibold uppercase text-slate-500">
+                        <th className="py-2 pr-3">Segment</th>
+                        <th className="py-2 pr-3 text-right">Lines</th>
+                        <th className="py-2 pr-3 text-right">Discounts</th>
+                        <th className="py-2 text-right">Net Sales</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05]">
+                      {anaResult.bySegment.map(s => (
+                        <tr key={s.segmentName}>
+                          <td className="py-1.5 pr-3 font-medium">{s.segmentName}</td>
+                          <td className="py-1.5 pr-3 text-right font-mono">{s.lineCount}</td>
+                          <td className="py-1.5 pr-3 text-right font-mono">{currency} {s.totalDiscounts.toLocaleString()}</td>
+                          <td className="py-1.5 text-right font-mono">{currency} {s.netSales.toLocaleString()}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </DataTableShell>
+              </div>
+              <div className="flex flex-wrap gap-3 text-xs text-slate-600 dark:text-slate-300">
+                <span>Approvals — Pending: <strong>{anaResult.approvalsSummary.pending}</strong></span>
+                <span>Approved: <strong>{anaResult.approvalsSummary.approved}</strong></span>
+                <span>Rejected: <strong>{anaResult.approvalsSummary.rejected}</strong></span>
+                <span>Net Adj. Delta: <strong className="font-mono">{currency} {anaResult.adjustmentsSummary.netAdjustmentDelta.toLocaleString()}</strong></span>
               </div>
             </div>
           )}

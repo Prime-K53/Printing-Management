@@ -6,6 +6,7 @@ import { parseDecimal4, toMoneyNumber } from '../lib/decimal.ts';
 import {
   computeGrossMarginFloor4,
   computeProfitMetrics4,
+  enforceDocumentPricingPolicy,
   ensureDefaultSegmentsAndPriceLists,
   resolveItemPrice,
 } from './pricingEngineService.ts';
@@ -18,6 +19,7 @@ import {
   duplicatePriceList,
   executeBulkPriceUpdate,
   exportPriceListCsv,
+  getPricingAnalyticsReport,
   importPriceListRows,
   listPricingAuditLogs,
   previewBulkPriceUpdate,
@@ -490,5 +492,196 @@ describe('Advanced Pricing Management — real PGlite integration suite', () => 
     expect(hasPermission('Read-Only', 'pricing:read')).toBe(true);
     expect(hasPermission('Read-Only', 'pricing:simulate')).toBe(false);
     expect(hasPermission('Read-Only', 'pricing:policies:manage')).toBe(false);
+  });
+
+  it('separates selling-price adjustments from discounts and enforces before_discount vs after_discount order with exact BigInt math', async () => {
+    await db.withCompanyDb(companyId, async (tx) => {
+      // Dedicated item with standard selling price K6,500 and cost K3,000
+      const refRes = await tx.query<{ asset_account_id: number; income_account_id: number; cogs_account_id: number }>(
+        `SELECT asset_account_id, income_account_id, cogs_account_id FROM inventory_items WHERE company_id = $1 LIMIT 1`,
+        [companyId]
+      );
+      const ref = refRes.rows[0];
+      const adjItemRes = await tx.query<{ id: number }>(
+        `INSERT INTO inventory_items (
+           company_id, sku, name, item_type, sales_price, unit_cost, avg_cost, on_hand,
+           asset_account_id, income_account_id, cogs_account_id, is_active
+         ) VALUES ($1, 'ADJ-PRINT-6500', 'Large Format Banner', 'printing_service', 6500.0000, 3000.000000, 3000.000000, 0, $2, $3, $4, TRUE)
+         RETURNING id`,
+        [companyId, ref.asset_account_id, ref.income_account_id, ref.cogs_account_id]
+      );
+      const adjItemId = Number(adjItemRes.rows[0].id);
+
+      // Add a +K500 fixed_increase selling-price adjustment and a 10% customer discount
+      await tx.query(
+        `INSERT INTO pricing_rules (
+           company_id, name, rule_type, customer_id, item_id, min_qty, price_mode, rule_class, rule_value,
+           priority, status, approval_status, is_active
+         ) VALUES
+           ($1, 'Paper Surcharge +500', 'product_pricing', NULL, $2, 1, 'fixed_increase', 'price_adjustment', 500.0000, 10, 'active', 'approved', TRUE),
+           ($1, 'School 10% Discount', 'customer_specific', $3, $2, 1, 'percent_discount', 'discount', 10.0000, 20, 'active', 'approved', TRUE)`,
+        [companyId, adjItemId, customerId]
+      );
+
+      // Case 1: before_discount => K6,500 + K500 = K7,000, then -10% = K6,300
+      const beforeRes = await resolveItemPrice(tx, companyId, {
+        customerId,
+        itemId: adjItemId,
+        quantity: 1,
+        policyOverride: { adjustmentApplicationOrder: 'before_discount' },
+      });
+      expect(beforeRes.listPrice).toBe(6500);
+      expect(beforeRes.adjustedBasePrice).toBe(7000);
+      expect(beforeRes.adjustmentAmount).toBe(500);
+      expect(beforeRes.resolvedPrice).toBe(6300);
+      expect(beforeRes.costMethod).toBeTruthy();
+
+      // Case 2: after_discount => K6,500 - 10% = K5,850, then + K500 = K6,350
+      const afterRes = await resolveItemPrice(tx, companyId, {
+        customerId,
+        itemId: adjItemId,
+        quantity: 1,
+        policyOverride: { adjustmentApplicationOrder: 'after_discount' },
+      });
+      expect(afterRes.listPrice).toBe(6500);
+      expect(afterRes.adjustmentAmount).toBe(500);
+      expect(afterRes.resolvedPrice).toBe(6350);
+
+      // Case 3: Read-only simulator with proposedAdjustment leaves DB row count unchanged
+      const cntBefore = await tx.query<{ cnt: string }>(
+        `SELECT COUNT(*)::text AS cnt FROM pricing_rules WHERE company_id = $1`,
+        [companyId]
+      );
+      const sim = await simulatePricing(tx, companyId, {
+        customerId,
+        itemId: adjItemId,
+        quantity: 1,
+        proposedAdjustment: {
+          name: 'What-If +1000 Surcharge',
+          priceMode: 'fixed_increase',
+          ruleValue: 1000,
+        },
+        proposedPolicy: { adjustmentApplicationOrder: 'before_discount' },
+      });
+      expect(sim.readOnly).toBe(true);
+      expect(sim.proposed.adjustmentAmount).toBeGreaterThanOrEqual(1000);
+      const cntAfter = await tx.query<{ cnt: string }>(
+        `SELECT COUNT(*)::text AS cnt FROM pricing_rules WHERE company_id = $1`,
+        [companyId]
+      );
+      expect(cntAfter.rows[0].cnt).toBe(cntBefore.rows[0].cnt);
+    }, adminActor.userId);
+  });
+
+  it('supports fixed_discount mode and enforces document-level discount & quote floor guardrails', async () => {
+    await db.withCompanyDb(companyId, async (tx) => {
+      await tx.query(`DELETE FROM pricing_rules WHERE company_id = $1 AND item_id = $2`, [companyId, itemId]);
+      // Fixed K12 discount on K100 item -> K88
+      await tx.query(
+        `INSERT INTO pricing_rules (
+           company_id, name, rule_type, customer_id, item_id, min_qty, price_mode, rule_class, rule_value,
+           status, approval_status, is_active
+         ) VALUES ($1, 'Fixed K12 Off', 'customer_specific', $2, $3, 1, 'fixed_discount', 'discount', 12.0000, 'active', 'approved', TRUE)`,
+        [companyId, customerId, itemId]
+      );
+      const resolved = await resolveItemPrice(tx, companyId, { customerId, itemId, quantity: 1 });
+      // Earlier bulk update raised itemId sales_price +5% (100 -> 105); fixed K12 discount yields 93
+      expect(resolved.listPrice).toBe(105);
+      expect(resolved.resolvedPrice).toBe(93);
+      expect(resolved.ruleClass).toBe('discount');
+
+      // Quote explicit rate below cost/min-margin must be rejected (cannot bypass engine)
+      await expect(
+        createQuote(tx, companyId, adminActor, {
+          customerId,
+          title: 'Attempted Below-Cost Quote',
+          lines: [
+            {
+              itemId,
+              description: 'Exercise Book A4',
+              quantity: 5,
+              rate: 40, // below cost 60 and margin floor
+            } as any,
+          ],
+        })
+      ).rejects.toThrow(/minimum selling price/i);
+
+      // enforceDocumentPricingPolicy blocks max manual discount & below-cost
+      await updateSettingsSection(tx, companyId, adminActor, 'pricingRules', {
+        allowManualDiscounts: true,
+        maxManualDiscountPct: 10,
+        maxStackedDiscountPct: 20,
+        blockBelowCostSales: true,
+      });
+      await expect(
+        enforceDocumentPricingPolicy(tx, companyId, {
+          channel: 'invoice',
+          grossSubtotal4: parseDecimal4(1000),
+          discount4: parseDecimal4(150), // 15% > maxManual 10%
+          totalEstimatedCost4: parseDecimal4(600),
+          isManualDiscount: true,
+        })
+      ).rejects.toThrow(/maximum allowed manual discount/i);
+
+      await expect(
+        enforceDocumentPricingPolicy(tx, companyId, {
+          channel: 'pos',
+          grossSubtotal4: parseDecimal4(1000),
+          discount4: parseDecimal4(250), // 25% > maxStacked 20%
+          totalEstimatedCost4: parseDecimal4(600),
+          isManualDiscount: false,
+        })
+      ).rejects.toThrow(/maximum cumulative discount cap/i);
+
+      await expect(
+        enforceDocumentPricingPolicy(tx, companyId, {
+          channel: 'invoice',
+          grossSubtotal4: parseDecimal4(1000),
+          discount4: parseDecimal4(100), // 10% <= cap 20%, net 900 < cost 950
+          totalEstimatedCost4: parseDecimal4(950),
+          isManualDiscount: false,
+        })
+      ).rejects.toThrow(/below authoritative cost/i);
+
+      // Disable manual discounts entirely
+      await updateSettingsSection(tx, companyId, adminActor, 'pricingRules', {
+        allowManualDiscounts: false,
+      });
+      await expect(
+        enforceDocumentPricingPolicy(tx, companyId, {
+          channel: 'quote',
+          grossSubtotal4: parseDecimal4(1000),
+          discount4: parseDecimal4(50),
+          totalEstimatedCost4: parseDecimal4(500),
+          isManualDiscount: true,
+        })
+      ).rejects.toThrow(/Manual discounts are disabled/i);
+    }, adminActor.userId);
+  });
+
+  it('reports pricing analytics honestly and labels legacy lines without snapshots as snapshot_unavailable', async () => {
+    await db.withCompanyDb(companyId, async (tx) => {
+      // Insert a synthetic legacy invoice line without applied_price_source snapshot
+      const invRes = await tx.query<{ id: number }>(
+        `INSERT INTO invoices (
+           company_id, invoice_number, customer_id, invoice_date, due_date, status,
+           gross_subtotal, discount_amount, subtotal, tax_amount, total, balance_due
+         ) VALUES ($1, 'INV-HIST-TEST-1', $2, CURRENT_DATE, CURRENT_DATE, 'sent', 500, 0, 500, 0, 500, 500)
+         RETURNING id`,
+        [companyId, customerId]
+      );
+      const invId = Number(invRes.rows[0].id);
+      await tx.query(
+        `INSERT INTO invoice_lines (company_id, invoice_id, line_order, item_id, description, quantity, rate, amount, total_cost)
+         VALUES ($1, $2, 1, $3, 'Legacy Historical Line', 5, 100, 500, 300)`,
+        [companyId, invId, itemId]
+      );
+
+      const report = await getPricingAnalyticsReport(tx, companyId, {});
+      expect(report.dataCompleteness.incompleteHistoricalLines).toBeGreaterThanOrEqual(1);
+      expect(report.dataCompleteness.note).toContain('snapshot_unavailable');
+      expect(report.byRuleSource.some((s) => s.appliedSource === 'snapshot_unavailable')).toBe(true);
+      expect(report.totals.netSalesAfterDiscounts).toBeGreaterThanOrEqual(500);
+    }, adminActor.userId);
   });
 });
