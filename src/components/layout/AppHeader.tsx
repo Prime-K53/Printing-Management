@@ -81,8 +81,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   } = useAccounting();
 
   const { triggerSpotlight } = useSpotlight();
-  const { tier, band, width, isNarrow } = useResponsiveHeader();
-  const effectiveSearchTier = isNarrow ? 'mobile' : tier === 'mobile' ? 'compact' : tier;
+  const { tier, band, width, isPhone, isNarrow } = useResponsiveHeader();
+  const effectiveSearchTier = isPhone ? 'mobile' : tier === 'mobile' ? 'compact' : tier;
 
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -130,7 +130,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   };
 
   const handleSidebarAvatarClick = () => {
-    if (isNarrow && onToggleMobileNav) {
+    if (isPhone && onToggleMobileNav) {
       onToggleMobileNav();
       return;
     }
@@ -253,13 +253,17 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     tone: action.tone === 'gold' ? 'accent' : 'default',
   }));
 
-  const sidebarToggleLabel = isNarrow
+  const sidebarToggleLabel = isPhone
     ? isMobileNavOpen
       ? 'Close workspace directory'
       : 'Open workspace directory'
-    : isSidebarCollapsed
-      ? 'Expand sidebar'
-      : 'Collapse sidebar';
+    : isNarrow
+      ? isMobileDrawerOpen
+        ? 'Close navigation drawer'
+        : 'Open navigation drawer'
+      : isSidebarCollapsed
+        ? 'Expand sidebar'
+        : 'Collapse sidebar';
 
   const companyNameForMonogram = (activeCompany?.name || companyProfile.name || 'Prime Printing').trim();
   const companyMonogram =
@@ -276,7 +280,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     setCurrentView(view);
   };
 
-  if (isNarrow) {
+  if (isPhone) {
     return (
       <header
         className="app-topbar app-topbar-mobile no-print select-none"
@@ -365,8 +369,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               onClick={handleSidebarAvatarClick}
               title={sidebarToggleLabel}
               aria-label={sidebarToggleLabel}
-              aria-controls={isNarrow ? 'mobile-navigation-overlay' : 'app-navigation-sidebar'}
-              aria-expanded={isNarrow ? isMobileNavOpen : !isSidebarCollapsed}
+              aria-controls={isNarrow ? 'app-navigation-drawer' : 'app-navigation-sidebar'}
+              aria-expanded={isNarrow ? isMobileDrawerOpen : !isSidebarCollapsed}
               data-header-nav-toggle={isNarrow ? '' : undefined}
             >
               <Printer aria-hidden="true" className="h-4 w-4" strokeWidth={2} />
@@ -408,13 +412,14 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 
         {/* Zone 3: FY Switcher + Tasks + AI Features + Bell + Settings + Help + User */}
         <div className="app-topbar-right">
-          {width >= 768 && (
+          {width >= 600 && (
             <FinancialYearSwitcher
               open={openMenuId === 'fy'}
               onOpenChange={open => setOpenMenuId(open ? 'fy' : null)}
               variant="header"
               placement="bottom"
               align="end"
+              compact={width < 900}
             />
           )}
 
@@ -457,8 +462,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             </DropdownPanel>
           </div>
 
-          {/* AI Features Menu (desktop; mobile/tablet access via Hubs overlay) */}
-          {!isNarrow && (
+          {/* AI Features Menu (tablet landscape 900px+ & desktop; smaller screens access via drawer/overlay) */}
+          {width >= 900 && (
           <div className="hdr-menu-wrap">
             <button
               ref={aiTriggerRef}
@@ -551,8 +556,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             onOpenChange={open => setOpenMenuId(open ? 'bell' : null)}
           />
 
-          {/* Gear: Settings, Lists & Banking (desktop; mobile/tablet access via Hubs overlay) */}
-          {!isNarrow && (
+          {/* Gear: Settings, Lists & Banking (tablet 600px+ & desktop) */}
+          {!isPhone && (
           <div className="hdr-menu-wrap">
             <button
               ref={settingsTriggerRef}

@@ -104,19 +104,79 @@ export interface ProfitMarkupRuleRow {
   isActive: boolean;
 }
 
+export interface CustomerSegmentRow {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  defaultDiscountPct: number;
+  defaultTerms: string;
+  sortOrder: number;
+  isSystem: boolean;
+  isActive: boolean;
+  applicableClassifications?: string[];
+  defaultPriceListId?: number | null;
+  effectiveFrom?: string | null;
+  effectiveTo?: string | null;
+  customerCount?: number;
+}
+
+export interface PriceListRow {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  segmentId: number | null;
+  segmentCode: string | null;
+  segmentName: string | null;
+  currencyCode: string;
+  priority: number;
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+  isDefault: boolean;
+  isActive: boolean;
+  status?: 'active' | 'inactive' | 'archived';
+  branchId?: number | null;
+  warehouseId?: number | null;
+  parentPriceListId?: number | null;
+  archivedAt?: string | null;
+  ruleCount?: number;
+}
+
 export interface PricingRuleRow {
   id: number;
   name: string;
-  ruleType: 'customer_specific' | 'customer_tier' | 'volume_discount' | 'product_pricing' | 'service_pricing';
+  ruleType:
+    | 'contract_specific'
+    | 'customer_specific'
+    | 'customer_promotional'
+    | 'customer_tier'
+    | 'volume_discount'
+    | 'product_pricing'
+    | 'service_pricing'
+    | 'promotional';
   customerId: number | null;
   customerTier: string | null;
+  priceListId: number | null;
   itemId: number | null;
   itemType: string | null;
+  categoryName?: string | null;
+  branchId?: number | null;
+  warehouseId?: number | null;
+  contractId?: number | null;
+  contractRef?: string | null;
   minQty: number;
+  maxQty: number | null;
   priceMode: 'fixed_price' | 'percent_discount' | 'markup_override';
   ruleValue: number;
   minSellingPrice: number | null;
   priority: number;
+  isPromotional: boolean;
+  stackingMode?: 'exclusive' | 'stackable' | 'best_price';
+  status?: 'active' | 'scheduled' | 'suspended' | 'expired' | 'archived';
+  approvalStatus?: 'approved' | 'pending_approval' | 'rejected';
+  description: string | null;
+  reason?: string | null;
   effectiveFrom: string | null;
   effectiveTo: string | null;
   isActive: boolean;
@@ -147,6 +207,8 @@ export interface MasterSettingsPayload {
     finishingOptions: FinishingOptionRow[];
     profitMarkupRules: ProfitMarkupRuleRow[];
     pricingRules: PricingRuleRow[];
+    customerSegments: CustomerSegmentRow[];
+    priceLists: PriceListRow[];
     transportCostRates: TransportCostRateRow[];
   };
   environmentStatus: {
@@ -444,7 +506,7 @@ export async function readMasterSettingsBundle(
 }
 
 export async function listDomainTables(tx: Queryable, companyId: number): Promise<MasterSettingsPayload['tables']> {
-  const [payRes, whRes, uomRes, finRes, markupRes, priceRes, transRes] = await Promise.all([
+  const [payRes, whRes, uomRes, finRes, markupRes, priceRes, transRes, segRes, plRes] = await Promise.all([
     tx.query<any>(
       `SELECT id, account_kind, provider_name, account_name, account_number, branch_or_code,
               currency_code, reference_prefix, payment_instructions, gl_account_id,
@@ -486,9 +548,11 @@ export async function listDomainTables(tx: Queryable, companyId: number): Promis
       [companyId]
     ),
     tx.query<any>(
-      `SELECT id, name, rule_type, customer_id, customer_tier, item_id, item_type,
-              min_qty::text, price_mode, rule_value::text, min_selling_price::text,
-              priority, effective_from::text, effective_to::text, is_active
+      `SELECT id, name, rule_type, customer_id, customer_tier, price_list_id, item_id, item_type,
+              category_name, branch_id, warehouse_id, contract_id, contract_ref,
+              min_qty::text, max_qty::text, price_mode, rule_value::text, min_selling_price::text,
+              priority, is_promotional, stacking_mode, status, approval_status, description, reason,
+              effective_from::text, effective_to::text, is_active
          FROM pricing_rules
         WHERE company_id = $1
         ORDER BY priority ASC, id ASC`,
@@ -500,6 +564,34 @@ export async function listDomainTables(tx: Queryable, companyId: number): Promis
          FROM transport_cost_rates
         WHERE company_id = $1
         ORDER BY effective_from DESC, id ASC`,
+      [companyId]
+    ),
+    tx.query<any>(
+      `SELECT cs.id, cs.code, cs.name, cs.description,
+              cs.default_discount_pct::text AS default_discount_pct,
+              cs.default_terms, cs.sort_order, cs.is_system, cs.is_active,
+              cs.applicable_classifications, cs.default_price_list_id,
+              cs.effective_from::text, cs.effective_to::text,
+              (SELECT COUNT(*)::int FROM customers c
+                WHERE c.company_id = cs.company_id
+                  AND (c.customer_segment_id = cs.id OR (c.customer_segment_id IS NULL AND c.customer_type = cs.code))) AS customer_count
+         FROM customer_segments cs
+        WHERE cs.company_id = $1
+        ORDER BY cs.sort_order ASC, cs.name ASC`,
+      [companyId]
+    ),
+    tx.query<any>(
+      `SELECT pl.id, pl.code, pl.name, pl.description, pl.segment_id,
+              cs.code AS segment_code, cs.name AS segment_name,
+              pl.currency_code, pl.priority, pl.effective_from::text, pl.effective_to::text,
+              pl.is_default, pl.is_active, pl.status, pl.branch_id, pl.warehouse_id,
+              pl.parent_price_list_id, pl.archived_at::text,
+              (SELECT COUNT(*)::int FROM pricing_rules pr
+                WHERE pr.company_id = pl.company_id AND pr.price_list_id = pl.id AND pr.is_active = TRUE AND pr.status <> 'archived') AS rule_count
+         FROM price_lists pl
+         LEFT JOIN customer_segments cs ON cs.company_id = pl.company_id AND cs.id = pl.segment_id
+        WHERE pl.company_id = $1
+        ORDER BY pl.is_default DESC, pl.priority ASC, pl.name ASC`,
       [companyId]
     ),
   ]);
@@ -575,16 +667,66 @@ export async function listDomainTables(tx: Queryable, companyId: number): Promis
       ruleType: r.rule_type,
       customerId: r.customer_id ? Number(r.customer_id) : null,
       customerTier: r.customer_tier,
+      priceListId: r.price_list_id ? Number(r.price_list_id) : null,
       itemId: r.item_id ? Number(r.item_id) : null,
       itemType: r.item_type,
+      categoryName: r.category_name || null,
+      branchId: r.branch_id != null ? Number(r.branch_id) : null,
+      warehouseId: r.warehouse_id != null ? Number(r.warehouse_id) : null,
+      contractId: r.contract_id != null ? Number(r.contract_id) : null,
+      contractRef: r.contract_ref || null,
       minQty: Number(r.min_qty ?? 1),
+      maxQty: r.max_qty != null ? Number(r.max_qty) : null,
       priceMode: r.price_mode,
       ruleValue: Number(r.rule_value ?? 0),
       minSellingPrice: r.min_selling_price != null ? Number(r.min_selling_price) : null,
       priority: Number(r.priority ?? 100),
+      isPromotional: Boolean(r.is_promotional),
+      stackingMode: r.stacking_mode || 'exclusive',
+      status: r.status || (r.is_active ? 'active' : 'suspended'),
+      approvalStatus: r.approval_status || 'approved',
+      description: r.description || null,
+      reason: r.reason || null,
       effectiveFrom: r.effective_from ? String(r.effective_from).slice(0, 10) : null,
       effectiveTo: r.effective_to ? String(r.effective_to).slice(0, 10) : null,
       isActive: Boolean(r.is_active),
+    })),
+    customerSegments: segRes.rows.map(r => ({
+      id: Number(r.id),
+      code: r.code,
+      name: r.name,
+      description: r.description || null,
+      defaultDiscountPct: Number(r.default_discount_pct ?? 0),
+      defaultTerms: r.default_terms || 'Net 30',
+      sortOrder: Number(r.sort_order ?? 100),
+      isSystem: Boolean(r.is_system),
+      isActive: Boolean(r.is_active),
+      applicableClassifications: Array.isArray(r.applicable_classifications) ? r.applicable_classifications : [],
+      defaultPriceListId: r.default_price_list_id != null ? Number(r.default_price_list_id) : null,
+      effectiveFrom: r.effective_from ? String(r.effective_from).slice(0, 10) : null,
+      effectiveTo: r.effective_to ? String(r.effective_to).slice(0, 10) : null,
+      customerCount: Number(r.customer_count ?? 0),
+    })),
+    priceLists: plRes.rows.map(r => ({
+      id: Number(r.id),
+      code: r.code,
+      name: r.name,
+      description: r.description || null,
+      segmentId: r.segment_id != null ? Number(r.segment_id) : null,
+      segmentCode: r.segment_code || null,
+      segmentName: r.segment_name || null,
+      currencyCode: r.currency_code || 'MWK',
+      priority: Number(r.priority ?? 100),
+      effectiveFrom: r.effective_from ? String(r.effective_from).slice(0, 10) : null,
+      effectiveTo: r.effective_to ? String(r.effective_to).slice(0, 10) : null,
+      isDefault: Boolean(r.is_default),
+      isActive: Boolean(r.is_active),
+      status: r.status || (r.is_active ? 'active' : 'inactive'),
+      branchId: r.branch_id != null ? Number(r.branch_id) : null,
+      warehouseId: r.warehouse_id != null ? Number(r.warehouse_id) : null,
+      parentPriceListId: r.parent_price_list_id != null ? Number(r.parent_price_list_id) : null,
+      archivedAt: r.archived_at ? String(r.archived_at) : null,
+      ruleCount: Number(r.rule_count ?? 0),
     })),
     transportCostRates: transRes.rows.map(r => ({
       id: Number(r.id),
@@ -1070,7 +1212,7 @@ export async function updateSettingsSection(
     }
     case 'customersSuppliers': {
       const prev = beforeAll.customersSuppliers;
-      const cls = ['retail', 'corporate', 'school', 'government', 'reseller'].includes(patch.defaultCustomerClassification)
+      const cls = ['individual', 'retail', 'corporate', 'school', 'wholesale', 'government', 'ngo', 'reseller'].includes(patch.defaultCustomerClassification)
         ? patch.defaultCustomerClassification
         : prev.defaultCustomerClassification;
       const next = {
@@ -1157,14 +1299,73 @@ export async function updateSettingsSection(
     }
     case 'pricingRules': {
       const prev = beforeAll.pricingRules;
-      const precedence = ['customer_specific', 'volume_discount', 'lowest_price'].includes(patch.pricingPrecedence)
+      const precedence = [
+        'deterministic_7_tier',
+        'customer_specific',
+        'tier_volume',
+        'product_rule',
+        'markup_default',
+        'lowest_price',
+      ].includes(patch.pricingPrecedence)
         ? patch.pricingPrecedence
         : prev.pricingPrecedence;
+      const stacking = [
+        'highest_precedence',
+        'best_for_customer',
+        'stack_compatible',
+        'no_stacking',
+      ].includes(patch.discountStackingPolicy)
+        ? patch.discountStackingPolicy
+        : prev.discountStackingPolicy;
+      const promoCompat = [
+        'exclusive',
+        'stack_with_segment',
+        'stack_with_volume',
+        'stack_all_capped',
+      ].includes(patch.promotionCompatibility)
+        ? patch.promotionCompatibility
+        : prev.promotionCompatibility;
+      const qtyPolicy = [
+        'apply_best_tier',
+        'apply_matching_bracket',
+        'disabled',
+      ].includes(patch.quantityDiscountPolicy)
+        ? patch.quantityDiscountPolicy
+        : prev.quantityDiscountPolicy;
+      const defaultBehavior = [
+        'standard_price',
+        'cost_plus_markup',
+        'require_price_list',
+      ].includes(patch.defaultPricingBehavior)
+        ? patch.defaultPricingBehavior
+        : prev.defaultPricingBehavior;
+      const branchInherit = [
+        'inherit_head_office',
+        'allow_branch_override',
+      ].includes(patch.branchPolicyInheritance)
+        ? patch.branchPolicyInheritance
+        : prev.branchPolicyInheritance;
+      const allowedRoles = ['Administrator', 'Accountant', 'Bookkeeper', 'ProductionManager'];
+      const nextRoles = Array.isArray(patch.exceptionalPricingRoles)
+        ? Array.from(new Set(patch.exceptionalPricingRoles.filter((r: unknown) => typeof r === 'string' && allowedRoles.includes(r))))
+        : prev.exceptionalPricingRoles;
       const next = {
+        pricingPoliciesActive: boolVal(patch.pricingPoliciesActive, prev.pricingPoliciesActive),
         enforceMinimumSellingPrice: boolVal(patch.enforceMinimumSellingPrice, prev.enforceMinimumSellingPrice),
-        defaultMinimumMarginPct: clampNum(patch.defaultMinimumMarginPct, 0, 100, prev.defaultMinimumMarginPct),
+        defaultMinimumMarginPct: clampNum(patch.defaultMinimumMarginPct, 0, 99, prev.defaultMinimumMarginPct),
         pricingPrecedence: precedence,
         blockBelowCostSales: boolVal(patch.blockBelowCostSales, prev.blockBelowCostSales),
+        allowBelowCostWithApproval: boolVal(patch.allowBelowCostWithApproval, prev.allowBelowCostWithApproval),
+        discountStackingPolicy: stacking,
+        maxStackedDiscountPct: clampNum(patch.maxStackedDiscountPct, 0, 100, prev.maxStackedDiscountPct),
+        promotionCompatibility: promoCompat,
+        quantityDiscountPolicy: qtyPolicy,
+        approvalThresholdDiscountPct: clampNum(patch.approvalThresholdDiscountPct, 0, 100, prev.approvalThresholdDiscountPct),
+        approvalThresholdBelowMarginPct: clampNum(patch.approvalThresholdBelowMarginPct, 0, 99, prev.approvalThresholdBelowMarginPct),
+        requireMakerCheckerForApprovals: boolVal(patch.requireMakerCheckerForApprovals, prev.requireMakerCheckerForApprovals),
+        exceptionalPricingRoles: nextRoles.length > 0 ? nextRoles : ['Administrator'],
+        defaultPricingBehavior: defaultBehavior,
+        branchPolicyInheritance: branchInherit,
       };
       await upsertSettingKey(tx, companyId, `${SECTION_SETTING_PREFIX}pricingRules`, JSON.stringify(next));
       break;

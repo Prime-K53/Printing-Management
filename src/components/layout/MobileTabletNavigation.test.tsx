@@ -111,9 +111,9 @@ beforeEach(() => {
   setViewportWidth(768);
 });
 
-describe('Mobile & Tablet navigation extension (<1200px)', () => {
-  it.each([390, 768, 1024])('renders the mobile monogram header and overlay toggle at %ipx', width => {
-    setViewportWidth(width);
+describe('Three-tier responsive navigation (phone <600px, tablet 600–1199px, desktop >=1200px)', () => {
+  it('renders the mobile monogram header and overlay toggle on phones (<600px)', () => {
+    setViewportWidth(390);
     const onToggleMobileNav = vi.fn();
     const { container } = render(
       <AppHeader isMobileNavOpen={false} onToggleMobileNav={onToggleMobileNav} />
@@ -126,6 +126,25 @@ describe('Mobile & Tablet navigation extension (<1200px)', () => {
     expect(monogramBtn).toHaveAttribute('aria-controls', 'mobile-navigation-overlay');
     fireEvent.click(monogramBtn);
     expect(onToggleMobileNav).toHaveBeenCalledTimes(1);
+    expect(accountingState.setIsMobileDrawerOpen).not.toHaveBeenCalled();
+  });
+
+  it.each([768, 1024])('renders the horizontal topbar and slide-over drawer toggle on tablets (%ipx)', width => {
+    setViewportWidth(width);
+    const onToggleMobileNav = vi.fn();
+    const { container } = render(
+      <AppHeader isMobileNavOpen={false} onToggleMobileNav={onToggleMobileNav} />
+    );
+
+    const header = container.querySelector('header');
+    expect(header?.className).toContain('app-topbar');
+    expect(header?.className).not.toContain('app-topbar-mobile');
+
+    const drawerBtn = screen.getByRole('button', { name: 'Open navigation drawer' });
+    expect(drawerBtn).toHaveAttribute('aria-controls', 'app-navigation-drawer');
+    fireEvent.click(drawerBtn);
+    expect(accountingState.setIsMobileDrawerOpen).toHaveBeenCalledTimes(1);
+    expect(onToggleMobileNav).not.toHaveBeenCalled();
   });
 
   it('renders the full desktop header at 1200px and above', () => {
@@ -137,28 +156,30 @@ describe('Mobile & Tablet navigation extension (<1200px)', () => {
     expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
   });
 
-  it('keeps MobileBottomNav and Quick Create available up to 1199px and opens Quick Create on tablet', () => {
-    setViewportWidth(1024);
+  it('restricts MobileBottomNav and Quick Create to phones (<600px)', () => {
+    setViewportWidth(390);
     const onToggleAllNav = vi.fn();
     render(<MobileBottomNav isAllNavOpen={false} onToggleAllNav={onToggleAllNav} />);
 
     const nav = screen.getByRole('navigation', { name: 'Mobile primary navigation' });
-    expect(nav.className).toContain('min-[1200px]:hidden');
-    expect(nav.className).not.toContain('min-[600px]:hidden');
+    expect(nav.className).toContain('min-[600px]:hidden');
+    expect(nav.className).not.toContain('min-[1200px]:hidden');
 
     fireEvent.click(screen.getByRole('button', { name: 'Quick create transaction' }));
     const quickDialog = screen.getByRole('dialog', { name: 'Quick Create' });
     expect(quickDialog).toBeInTheDocument();
-    expect(quickDialog.parentElement?.className).toContain('min-[1200px]:hidden');
+    expect(quickDialog.parentElement?.className).toContain('min-[600px]:hidden');
+    expect(quickDialog.parentElement?.className).not.toContain('min-[1200px]:hidden');
   });
 
-  it('extends MobileNavigationOverlay to tablet with Account & Preferences actions', () => {
-    setViewportWidth(1024);
+  it('restricts MobileNavigationOverlay to phones (<600px) with Account & Preferences actions', () => {
+    setViewportWidth(390);
     const onClose = vi.fn();
     render(<MobileNavigationOverlay open onClose={onClose} />);
 
     const dialog = screen.getByRole('dialog', { name: 'All workspaces and modules' });
-    expect(dialog.className).toContain('min-[1200px]:hidden');
+    expect(dialog.className).toContain('min-[600px]:hidden');
+    expect(dialog.className).not.toContain('min-[1200px]:hidden');
     expect(screen.getByText('Account & Preferences')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign Out' })).toBeInTheDocument();

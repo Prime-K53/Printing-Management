@@ -159,6 +159,8 @@ function buildTestPayload() {
       finishingOptions: [],
       profitMarkupRules: [],
       pricingRules: [],
+      customerSegments: [],
+      priceLists: [],
       transportCostRates: [],
     },
     environmentStatus: {

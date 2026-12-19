@@ -275,13 +275,13 @@ describe('DashboardView (desktop)', () => {
     expect(pipelineSection?.querySelectorAll('.kpi-progress-fill')).toHaveLength(3);
     screen.getByText('In Production').closest('button')?.click();
     expect(setCurrentViewMock).toHaveBeenCalledWith('production-schedule');
-    // Desktop action row is CSS-hidden below 1200px (still in jsdom DOM).
-    expect(screen.getByRole('button', { name: /Create Invoice/ }).parentElement?.className).toContain('min-[1200px]:flex');
+    // Desktop/tablet action row is CSS-hidden below 600px (still in jsdom DOM).
+    expect(screen.getByRole('button', { name: /Create Invoice/ }).parentElement?.className).toContain('min-[600px]:flex');
     expect(salesTrendsMock).not.toHaveBeenCalled();
   });
 
   it.each([768, 1024])(
-    'extends the compact mobile design to tablet viewports (%ipx)',
+    'renders the full ERP dashboard and full Revenue & Cost Trend chart on tablet viewports (%ipx)',
     async width => {
       setViewportWidth(width);
       dashboardAlertsMock.mockResolvedValue({
@@ -291,30 +291,27 @@ describe('DashboardView (desktop)', () => {
       const { container } = render(<DashboardView />);
 
       expect(await screen.findByText(/Mutinta/)).toBeInTheDocument();
-      expect(screen.getByText('Ledger balanced')).toBeInTheDocument();
-      expect(screen.queryByText(/Live operational exceptions/)).not.toBeInTheDocument();
+      expect(screen.getByText(/Live operational exceptions/)).toBeInTheDocument();
+      expect(screen.queryByText('Ledger balanced')).not.toBeInTheDocument();
 
+      // Full Revenue & Cost Trend chart with totals row (not the compact phone variant)
       expect(screen.getByText('Revenue & Cost Trend (FY-2026)')).toBeInTheDocument();
-      expect(screen.queryByText(/Total income/)).not.toBeInTheDocument();
+      expect(screen.getByText(/Total income/)).toBeInTheDocument();
+      expect(screen.getByText(/Total expenses/)).toBeInTheDocument();
+      expect(screen.getByText('GL revenue vs COGS + operating expenses')).toBeInTheDocument();
       expect(screen.getAllByText(/4 overdue invoices/).length).toBeGreaterThan(0);
 
-      expect(screen.getByText('Gross Profit')).toBeInTheDocument();
+      // Full KPI grid + pipeline + A/R vs A/P panel
+      expect(screen.getByText('Total Revenue')).toBeInTheDocument();
       expect(screen.getByText('Unpaid Invoices')).toBeInTheDocument();
-      expect(screen.queryByText('Cost of Goods')).not.toBeInTheDocument();
-      expect(screen.getByText('6 open · 2 overdue')).toBeInTheDocument();
+      expect(screen.getByText('Net Operating Income')).toBeInTheDocument();
+      expect(screen.getByText('Liquid Business Funds')).toBeInTheDocument();
       expect(container.textContent).toContain('K9.8k');
-      expect(screen.getByText('Operating Exp.')).toBeInTheDocument();
-      expect(container.textContent).toContain('K1.4M');
 
-      screen.getByRole('button', { name: /Unpaid Invoices:/ }).click();
-      expect(setCurrentViewMock).toHaveBeenCalledWith('invoices');
-
-      // Printing Pipeline uses the same compact KPI design on tablets
       expect(screen.getByText('Printing Pipeline')).toBeInTheDocument();
       expect(screen.getByText('Delivered (Period)')).toBeInTheDocument();
-      expect(screen.queryByText('Cost & Expense Analytics')).not.toBeInTheDocument();
-      expect(screen.queryByText(/Receivables \(A\/R\) vs Payables/)).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Create Invoice/ }).parentElement?.className).toContain('min-[1200px]:flex');
+      expect(screen.getByText(/Receivables \(A\/R\) vs Payables/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Create Invoice/ }).parentElement?.className).toContain('min-[600px]:flex');
       expect(salesTrendsMock).not.toHaveBeenCalled();
     }
   );

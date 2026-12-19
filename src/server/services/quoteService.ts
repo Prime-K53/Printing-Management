@@ -18,6 +18,7 @@ import { writeAuditLog } from '../audit.ts';
 import { convertEstimateToSalesOrder, createInvoiceOrSalesReceipt } from './salesService.ts';
 import { completeAndInvoiceSalesOrder, type CompleteAndInvoiceSalesOrderInput } from './salesOrderService.ts';
 import { resolveAuthoritativeItemCost } from './costingService.ts';
+import { resolveItemPrice } from './pricingEngineService.ts';
 import { extractBranchNameFromNotes, resolveCustomerBranchId } from './customerService.ts';
 import {
   estimateTransportReserveContribution,
@@ -155,7 +156,8 @@ function normalizePrintSpec(spec: QuotePrintSpec | null | undefined) {
 async function normalizeLines(
   tx: Transaction,
   companyId: number,
-  lines: QuoteLineInput[]
+  lines: QuoteLineInput[],
+  customerId?: number | null
 ): Promise<Array<{ itemId: number | null; variantId: number | null; variantName: string | null; description: string; quantity: string; rate: string; unitCost: string; amount: string; taxable: boolean; fulfillmentType: 'stock' | 'custom_print'; bomComponentCount: number; printSpec: any; depositPercent: string; preDeliveryInvoiceAllowed: boolean }>> {
   if (!Array.isArray(lines) || lines.length === 0) {
     throw new AccountingError(400, 'At least one line is required', 'LINES_REQUIRED');
@@ -220,6 +222,26 @@ async function normalizeLines(
     });
   }
 
+  // Pre-resolve authoritative customer-specific prices for catalog lines without explicit rate overrides
+  const resolvedPricesByIdx = new Map<number, string>();
+  if (customerId) {
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      const hasExplicitRate = l.rate !== undefined && l.rate !== null && String(l.rate).trim() !== '';
+      if (hasExplicitRate || l.itemId === null || l.itemId === undefined || String(l.itemId).trim() === '') continue;
+      const itemIdNum = Number(l.itemId);
+      const variantIdNum = l.variantId !== null && l.variantId !== undefined && String(l.variantId).trim() !== '' ? Number(l.variantId) : null;
+      const qtyNum = Math.max(0.0001, Number(l.quantity ?? 1) || 1);
+      const rp = await resolveItemPrice(tx, companyId, {
+        customerId,
+        itemId: itemIdNum,
+        variantId: variantIdNum,
+        quantity: qtyNum,
+      });
+      resolvedPricesByIdx.set(i, String(rp.resolvedPrice));
+    }
+  }
+
   return lines.map((l, i) => {
     let itemId: number | null = null;
     let variantId: number | null = null;
@@ -248,9 +270,10 @@ async function normalizeLines(
     const qty4 = parseDecimal4(l.quantity ?? 0);
     const hasExplicitRate = l.rate !== undefined && l.rate !== null && String(l.rate).trim() !== '';
     const defaultRate =
-      catalogVariant && Number(catalogVariant.sales_price) > 0
+      resolvedPricesByIdx.get(i) ??
+      (catalogVariant && Number(catalogVariant.sales_price) > 0
         ? catalogVariant.sales_price
-        : catalogItem?.sales_price ?? 0;
+        : catalogItem?.sales_price ?? 0);
     const rate4 = parseDecimal4(hasExplicitRate ? l.rate! : defaultRate);
     const hasPositiveExplicitCost =
       l.unitCost !== undefined && l.unitCost !== null && String(l.unitCost).trim() !== '' && Number(l.unitCost) > 0;
@@ -674,7 +697,7 @@ export async function createQuote(
   );
   const validUntil = input.validUntil ? assertIsoDate(input.validUntil, 'validUntil') : null;
   const taxRate = customerRow.is_tax_exempt ? 0 : (input.taxRate ?? 0);
-  const lines = await normalizeLines(tx, companyId, input.lines);
+  const lines = await normalizeLines(tx, companyId, input.lines, customerId);
   const calc = computeDocumentDiscountsAndTotals({
     lines: lines.map(l => ({ foreignAmount4: parseDecimal4(l.amount), taxable: l.taxable })),
     discountType: input.discountType,
@@ -776,7 +799,7 @@ export async function addQuoteVersion(
     throw new AccountingError(409, `Cannot revise a ${quote.status} quote`, 'QUOTE_NOT_REVISABLE');
   }
 
-  const lines = await normalizeLines(tx, companyId, input.lines);
+  const lines = await normalizeLines(tx, companyId, input.lines, Number(quote.customer_id));
   const totalCost4 = sumCosts(lines);
   const isExempt = Boolean(quote.customer_is_tax_exempt);
   const taxRate = isExempt ? 0 : (input.taxRate !== undefined ? input.taxRate : quote.tax_rate);

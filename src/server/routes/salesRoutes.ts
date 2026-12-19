@@ -21,6 +21,12 @@ import { computeDocumentDiscountsAndTotals } from '../services/discountMath.ts';
 import { getCustomerReferralEligibility } from '../services/invoiceReferralService.ts';
 import { parseDecimal4 } from '../lib/decimal.ts';
 import { notifyTenantScheduler } from '../scheduler.ts';
+import {
+  listCustomerSegments,
+  listPriceLists,
+  previewReorderPriceChanges,
+  resolveItemPrice,
+} from '../services/pricingEngineService.ts';
 import type { Transaction } from '@electric-sql/pglite';
 import {
   consumeApprovalRequest,
@@ -168,6 +174,87 @@ export function createSalesRouter(db: ServerDatabase): Router {
   });
 
   // Customers & Reseller Permits
+  // ─── Customer Segments, Price Lists & Server-Side Pricing Resolution ─────
+  router.get('/customer-segments', async (req: Request, res: Response) => {
+    try {
+      const includeInactive = req.query.includeInactive === 'true';
+      const customerSegments = await db.withCompanyDb(req.auth!.companyId, tx =>
+        listCustomerSegments(tx, req.auth!.companyId, { includeInactive })
+      );
+      return res.json({ customerSegments });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  router.get('/price-lists', async (req: Request, res: Response) => {
+    try {
+      const includeInactive = req.query.includeInactive === 'true';
+      const priceLists = await db.withCompanyDb(req.auth!.companyId, tx =>
+        listPriceLists(tx, req.auth!.companyId, { includeInactive })
+      );
+      return res.json({ priceLists });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  router.post('/pricing/resolve', async (req: Request, res: Response) => {
+    try {
+      const b = req.body || {};
+      const itemId = Number(b.itemId);
+      if (!Number.isInteger(itemId) || itemId <= 0) {
+        return res.status(400).json({ error: 'Valid itemId is required' });
+      }
+      const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+        resolveItemPrice(tx, req.auth!.companyId, {
+          customerId: b.customerId ? Number(b.customerId) : null,
+          segmentCode: b.segmentCode ? String(b.segmentCode) : null,
+          priceListId: b.priceListId ? Number(b.priceListId) : null,
+          itemId,
+          variantId: b.variantId ? Number(b.variantId) : null,
+          quantity: b.quantity ?? 1,
+          asOfDate: b.asOfDate ? String(b.asOfDate) : null,
+        })
+      );
+      return res.json({ pricing: result });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  router.post('/pricing/batch', async (req: Request, res: Response) => {
+    try {
+      const b = req.body || {};
+      const items = Array.isArray(b.lines) ? b.lines : [];
+      const results = await db.withCompanyDb(req.auth!.companyId, async tx => {
+        const out = [];
+        for (const line of items.slice(0, 200)) {
+          const itemId = Number(line?.itemId);
+          if (!Number.isInteger(itemId) || itemId <= 0) {
+            out.push(null);
+            continue;
+          }
+          out.push(
+            await resolveItemPrice(tx, req.auth!.companyId, {
+              customerId: b.customerId ? Number(b.customerId) : null,
+              segmentCode: b.segmentCode ? String(b.segmentCode) : null,
+              priceListId: b.priceListId ? Number(b.priceListId) : null,
+              itemId,
+              variantId: line?.variantId ? Number(line.variantId) : null,
+              quantity: line?.quantity ?? 1,
+              asOfDate: b.asOfDate ? String(b.asOfDate) : null,
+            })
+          );
+        }
+        return out;
+      });
+      return res.json({ lines: results });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
   router.get('/customers', requirePermission('customers:read'), async (req: Request, res: Response) => {
     try {
       const pagination = parsePaginationParams(req.query as Record<string, any>);
@@ -616,6 +703,21 @@ export function createSalesRouter(db: ServerDatabase): Router {
         })
       );
       return res.json({ workspace });
+    } catch (err) {
+      return handleSalesError(res, err);
+    }
+  });
+
+  router.get('/invoices/:id/reorder-preview', requirePermission('invoices:read'), async (req: Request, res: Response) => {
+    try {
+      const invoiceId = Number(req.params.id);
+      if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
+        return res.status(400).json({ error: 'Invalid invoice id' });
+      }
+      const preview = await db.withCompanyDb(req.auth!.companyId, tx =>
+        previewReorderPriceChanges(tx, req.auth!.companyId, invoiceId)
+      );
+      return res.json(preview);
     } catch (err) {
       return handleSalesError(res, err);
     }

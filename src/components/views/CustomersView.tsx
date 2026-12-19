@@ -7,13 +7,20 @@ import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
 import {
   OPEN_CUSTOMER_EVENT,
   consumePendingCustomer,
+  consumePendingViewTabTarget,
   navigateByRecordReference,
   openCustomerStatementTarget,
   openInvoiceRecord,
 } from '../../services/recordNavigation';
 import { canAccessView } from '../../config/viewPermissions';
 import { RecordNumberLink } from '../common/RecordNumberLink';
-import { ApiCustomer, ApiInvoice, commercialApi } from '../../services/commercialApi';
+import {
+  ApiCustomer,
+  ApiCustomerSegment,
+  ApiInvoice,
+  ApiPriceList,
+  commercialApi,
+} from '../../services/commercialApi';
 import { AttachmentItem, documentsApi } from '../../services/documentsApi';
 import {
   transportReserveApi,
@@ -28,6 +35,8 @@ import { resolveActions } from '../../actions/evaluateActions';
 import type { ActionEligibilityContext, AdvancedActionDefinition } from '../../actions/types';
 import { CustomerContactsTab } from '../customers/CustomerContactsTab';
 import { CustomerBranchesTab } from '../customers/CustomerBranchesTab';
+import { SegmentsAndPriceListsHub } from '../customers/pricing/SegmentsAndPriceListsHub';
+import { CustomerPricingTab } from '../customers/pricing/CustomerPricingTab';
 import { CustomerCommunicationHistoryPanel } from '../notifications/CustomerCommunicationHistoryPanel';
 import { SecureUploadModal } from '../modals/SecureUploadModal';
 import { SendDocumentModal, type SendDocumentPayload } from '../modals/SendDocumentModal';
@@ -89,8 +98,8 @@ import {
   Users,
 } from 'lucide-react';
 
-type DetailTab = 'invoices' | 'statements' | 'open' | 'contacts_branches' | 'communications' | 'permits_fx';
-type ListFilter = 'all' | 'active' | 'balance' | 'hold';
+type DetailTab = 'invoices' | 'statements' | 'open' | 'contacts_branches' | 'communications' | 'permits_fx' | 'pricing';
+type ListFilter = 'all' | 'active' | 'balance' | 'hold' | 'segments_pricing';
 
 function initialsFor(name: string): string {
   const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
@@ -209,7 +218,20 @@ export const CustomersView: React.FC = () => {
   const [uploadOpen, setUploadOpen] = useState(false);
 
   const [editingCust, setEditingCust] = useState(false);
-  const [editForm, setEditForm] = useState({ companyName: '', name: '', email: '', phone: '', creditLimit: '', billingAddress: '', shippingAddress: '', dateJoined: '' });
+  const [customerSegments, setCustomerSegments] = useState<ApiCustomerSegment[]>([]);
+  const [priceLists, setPriceLists] = useState<ApiPriceList[]>([]);
+  const [editForm, setEditForm] = useState({
+    companyName: '',
+    name: '',
+    email: '',
+    phone: '',
+    creditLimit: '',
+    billingAddress: '',
+    shippingAddress: '',
+    dateJoined: '',
+    customerSegmentId: '',
+    priceListId: '',
+  });
   const [unappliedPayments, setUnappliedPayments] = useState<any[]>([]);
   const [statements, setStatements] = useState<any[]>([]);
   const [allocation, setAllocation] = useState({ paymentId: '', invoiceId: '', amount: '' });
@@ -252,14 +274,18 @@ export const CustomersView: React.FC = () => {
     }
     setErrorMsg(null);
     try {
-      const [custs, invs, perms] = await Promise.all([
+      const [custs, invs, perms, segs, pls] = await Promise.all([
         commercialApi.listCustomers(),
         commercialApi.listInvoices(),
         commercialApi.listResellerPermits().catch(() => []),
+        commercialApi.listCustomerSegments().catch(() => []),
+        commercialApi.listPriceLists().catch(() => []),
       ]);
       setCustomers(custs);
       setInvoices(invs);
       setPermits(perms);
+      setCustomerSegments(segs);
+      setPriceLists(pls);
       setViewCache('customers:list', { customers: custs, invoices: invs, permits: perms }, activeCompany?.id);
       setSelectedCustomerId(prev =>
         prev && custs.some(c => c.id === prev) ? prev : custs[0]?.id ?? null
@@ -300,6 +326,14 @@ export const CustomersView: React.FC = () => {
     }
     return () => window.removeEventListener(OPEN_CUSTOMER_EVENT, onOpen);
   }, [customers]);
+
+  useEffect(() => {
+    const pending = consumePendingViewTabTarget('customers');
+    if (pending?.tab === 'segments_pricing') {
+      setViewMode('list');
+      setListFilter('segments_pricing');
+    }
+  }, []);
 
   useEffect(() => {
     if (!actionsMenuOpen) return;
@@ -1109,6 +1143,7 @@ export const CustomersView: React.FC = () => {
     setBusy(true);
     setErrorMsg(null);
     try {
+      const selectedSeg = customerSegments.find(s => String(s.id) === editForm.customerSegmentId) || null;
       await commercialApi.updateCustomer(selectedCustomer.id, {
         companyName: resolvedCompanyName,
         name: resolvedContactName,
@@ -1118,6 +1153,9 @@ export const CustomersView: React.FC = () => {
         shippingAddress: editForm.shippingAddress || undefined,
         creditLimit: editForm.creditLimit ? Number(editForm.creditLimit) : undefined,
         dateJoined: editForm.dateJoined || undefined,
+        customerSegmentId: editForm.customerSegmentId ? Number(editForm.customerSegmentId) : null,
+        customerType: selectedSeg?.code || undefined,
+        priceListId: editForm.priceListId ? Number(editForm.priceListId) : null,
       });
       setEditingCust(false);
       triggerShortcutNotice('Customer details updated');
@@ -1141,6 +1179,8 @@ export const CustomersView: React.FC = () => {
       shippingAddress: selectedCustomer.shippingAddress || '',
       creditLimit: selectedCustomer.creditLimit !== null ? String(selectedCustomer.creditLimit) : '',
       dateJoined: selectedCustomer.dateJoined || '',
+      customerSegmentId: selectedCustomer.customerSegmentId ? String(selectedCustomer.customerSegmentId) : '',
+      priceListId: selectedCustomer.priceListId ? String(selectedCustomer.priceListId) : '',
     });
     setEditingCust(true);
     setActionsMenuOpen(false);
@@ -1216,8 +1256,10 @@ export const CustomersView: React.FC = () => {
                   badge: customers.filter(c => c.balance > 0).length,
                 },
                 { id: 'hold', label: 'Hold / Inactive', badge: holdCount },
+                { id: 'segments_pricing', label: 'Segments & Price Lists' },
               ]}
             />
+            {listFilter !== 'segments_pricing' && (
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2 min-[900px]:w-auto min-[900px]:flex-nowrap">
               <div className="w-full min-[600px]:w-44 min-w-0">
                 <select
@@ -1244,8 +1286,14 @@ export const CustomersView: React.FC = () => {
                 />
               </div>
             </div>
+            )}
           </div>
 
+          {listFilter === 'segments_pricing' ? (
+            <div className="p-4">
+              <SegmentsAndPriceListsHub />
+            </div>
+          ) : (
           <ContentReveal
             loading={loading && customers.length === 0}
             fallback={<LoadingState label="Loading customer directory…" />}
@@ -1446,6 +1494,7 @@ export const CustomersView: React.FC = () => {
             </>
           )}
           </ContentReveal>
+          )}
         </div>
 
         {/* Hover Quick-Detail Card (portaled to body so position: fixed always anchors to viewport cursor) */}
@@ -1832,6 +1881,44 @@ export const CustomersView: React.FC = () => {
                       onChange={e => setEditForm(f => ({ ...f, dateJoined: e.target.value }))}
                     />
                   </FormField>
+                  <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-2">
+                    <FormField label="Customer Segment">
+                      <select
+                        className="app-input"
+                        value={editForm.customerSegmentId}
+                        onChange={e => {
+                          const nextId = e.target.value;
+                          const matchedPl = priceLists.find(pl => String(pl.segmentId) === nextId);
+                          setEditForm(f => ({
+                            ...f,
+                            customerSegmentId: nextId,
+                            priceListId: matchedPl ? String(matchedPl.id) : f.priceListId,
+                          }));
+                        }}
+                      >
+                        <option value="">Select segment…</option>
+                        {customerSegments.map(seg => (
+                          <option key={seg.id} value={seg.id}>
+                            {seg.name}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                    <FormField label="Price List">
+                      <select
+                        className="app-input"
+                        value={editForm.priceListId}
+                        onChange={e => setEditForm(f => ({ ...f, priceListId: e.target.value }))}
+                      >
+                        <option value="">Auto (match segment)</option>
+                        {priceLists.map(pl => (
+                          <option key={pl.id} value={pl.id}>
+                            {pl.name}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                  </div>
                   <FormField label="Billing Address">
                     <input
                       className="app-input"
@@ -1915,6 +2002,27 @@ export const CustomersView: React.FC = () => {
                   </div>
                   <div className="mt-0.5 font-mono font-semibold text-slate-800 dark:text-slate-200 truncate">
                     {selectedCustomer.dateJoined || '—'}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 text-2xs font-medium text-slate-400">
+                    <Users className="h-3 w-3 shrink-0" /> Segment
+                  </div>
+                  <div className="mt-0.5 font-semibold text-slate-800 dark:text-slate-200 truncate">
+                    {selectedCustomer.customerSegmentName ||
+                      customerSegments.find(s => s.code === selectedCustomer.customerType)?.name ||
+                      selectedCustomer.customerType ||
+                      '—'}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 text-2xs font-medium text-slate-400">
+                    <Hash className="h-3 w-3 shrink-0" /> Price List
+                  </div>
+                  <div className="mt-0.5 font-semibold text-brand-700 dark:text-brand-300 truncate">
+                    {selectedCustomer.priceListName ||
+                      priceLists.find(pl => pl.id === selectedCustomer.priceListId)?.name ||
+                      'Default'}
                   </div>
                 </div>
                 {selectedCustomer.referredByName && (
@@ -2270,6 +2378,7 @@ export const CustomersView: React.FC = () => {
                     { id: 'statements', label: 'Statement of Account', badge: statements.length },
                     { id: 'open', label: 'Open Invoices', badge: openInvoices.length },
                     { id: 'contacts_branches', label: 'Contacts & Addresses', badge: customerBranches.length },
+                    { id: 'pricing', label: 'Pricing' },
                     { id: 'communications', label: 'Communication History' },
                     { id: 'permits_fx', label: 'Permits & FX', badge: customerPermits.length },
                   ]}
@@ -2775,6 +2884,20 @@ export const CustomersView: React.FC = () => {
               <div className="p-4 space-y-5">
                 <CustomerContactsTab customerId={selectedCustomer.id} />
                 <CustomerBranchesTab customerId={selectedCustomer.id} />
+              </div>
+            )}
+
+            {detailTab === 'pricing' && (
+              <div className="p-4">
+                <CustomerPricingTab
+                  customerId={Number(selectedCustomer.id)}
+                  customerName={selectedCustomer.companyName}
+                  currency={selectedCustomer.currencyCode || currency}
+                  onUpdated={() => {
+                    void loadCustomerDetail(selectedCustomer.id);
+                    void loadData();
+                  }}
+                />
               </div>
             )}
 

@@ -246,10 +246,10 @@ export const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
       {
         id: 'pricing_rules',
         number: 17,
-        title: 'Pricing Rules',
+        title: 'Pricing Policies',
         categoryId: '05_pricing_profitability',
-        summary: 'Customer-specific rates, minimum selling prices, margin protection guardrails, and rule precedence.',
-        keywords: ['pricing', 'floor', 'minimum price', 'margin protection', 'precedence'],
+        summary: 'Global pricing policies: rule precedence, margin protection, stacking, promo compatibility, approvals, and branch inheritance.',
+        keywords: ['pricing', 'policy', 'policies', 'floor', 'minimum price', 'margin protection', 'precedence', 'stacking', 'approval', 'below cost'],
       },
       {
         id: 'transport_cost_allocation',
@@ -552,7 +552,7 @@ export interface CustomersSuppliersSettings {
   defaultCustomerCreditLimit: number;
   defaultCustomerTerms: string;
   defaultSupplierTerms: string;
-  defaultCustomerClassification: 'retail' | 'corporate' | 'school' | 'government' | 'ngo';
+  defaultCustomerClassification: 'individual' | 'school' | 'corporate' | 'wholesale' | 'government' | 'reseller' | 'retail' | 'ngo';
   enforceCreditLimitOnInvoices: boolean;
   allowSchoolDepartmentSplitBilling: boolean;
   autoCreateCustomerWallet: boolean;
@@ -628,11 +628,48 @@ export interface ProfitMarkupsSettings {
   warnBelowTargetMargin: boolean;
 }
 
+export type PricingPrecedenceMode =
+  | 'deterministic_7_tier'
+  | 'customer_specific'
+  | 'tier_volume'
+  | 'product_rule'
+  | 'markup_default'
+  | 'lowest_price';
+
+export type DiscountStackingPolicy =
+  | 'highest_precedence'
+  | 'best_for_customer'
+  | 'stack_compatible'
+  | 'no_stacking';
+
+export type PromotionCompatibilityPolicy =
+  | 'exclusive'
+  | 'stack_with_segment'
+  | 'stack_with_volume'
+  | 'stack_all_capped';
+
+export type QuantityDiscountPolicy =
+  | 'apply_best_tier'
+  | 'apply_matching_bracket'
+  | 'disabled';
+
 export interface PricingRulesSettings {
+  pricingPoliciesActive: boolean;
   enforceMinimumSellingPrice: boolean;
   defaultMinimumMarginPct: number;
-  pricingPrecedence: 'customer_specific' | 'tier_volume' | 'product_rule' | 'markup_default';
+  pricingPrecedence: PricingPrecedenceMode;
   blockBelowCostSales: boolean;
+  allowBelowCostWithApproval: boolean;
+  discountStackingPolicy: DiscountStackingPolicy;
+  maxStackedDiscountPct: number;
+  promotionCompatibility: PromotionCompatibilityPolicy;
+  quantityDiscountPolicy: QuantityDiscountPolicy;
+  approvalThresholdDiscountPct: number;
+  approvalThresholdBelowMarginPct: number;
+  requireMakerCheckerForApprovals: boolean;
+  exceptionalPricingRoles: string[];
+  defaultPricingBehavior: 'standard_price' | 'cost_plus_markup' | 'require_price_list';
+  branchPolicyInheritance: 'inherit_head_office' | 'allow_branch_override';
 }
 
 export interface TransportSettings {
@@ -926,7 +963,7 @@ export const DEFAULT_MASTER_SETTINGS: Omit<MasterSettingsBundle, 'organization' 
     defaultCustomerCreditLimit: 0,
     defaultCustomerTerms: 'Due on Receipt',
     defaultSupplierTerms: 'Net 30',
-    defaultCustomerClassification: 'retail',
+    defaultCustomerClassification: 'individual',
     enforceCreditLimitOnInvoices: true,
     allowSchoolDepartmentSplitBilling: true,
     autoCreateCustomerWallet: true,
@@ -994,10 +1031,22 @@ export const DEFAULT_MASTER_SETTINGS: Omit<MasterSettingsBundle, 'organization' 
     warnBelowTargetMargin: true,
   },
   pricingRules: {
+    pricingPoliciesActive: true,
     enforceMinimumSellingPrice: true,
     defaultMinimumMarginPct: 12,
-    pricingPrecedence: 'customer_specific',
+    pricingPrecedence: 'deterministic_7_tier',
     blockBelowCostSales: false,
+    allowBelowCostWithApproval: true,
+    discountStackingPolicy: 'highest_precedence',
+    maxStackedDiscountPct: 35,
+    promotionCompatibility: 'exclusive',
+    quantityDiscountPolicy: 'apply_best_tier',
+    approvalThresholdDiscountPct: 15,
+    approvalThresholdBelowMarginPct: 15,
+    requireMakerCheckerForApprovals: true,
+    exceptionalPricingRoles: ['Administrator', 'Accountant'],
+    defaultPricingBehavior: 'standard_price',
+    branchPolicyInheritance: 'inherit_head_office',
   },
   transport: {
     enableTransportAllocation: true,

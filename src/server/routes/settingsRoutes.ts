@@ -15,6 +15,12 @@ import {
 } from '../services/settingsService.ts';
 import { MasterSettingsSectionKey } from '../../shared/settingsSchema.ts';
 import { parsePositiveIntParam } from '../lib/params.ts';
+import {
+  listCustomerSegments,
+  listPriceLists,
+  upsertCustomerSegment,
+  upsertPriceList,
+} from '../services/pricingEngineService.ts';
 
 function toActor(req: Request): ActorContext {
   const auth = req.auth!;
@@ -544,7 +550,7 @@ export function createSettingsRouter(db: ServerDatabase): Router {
         const b = req.body ?? {};
         const name = String(b.name || '').trim();
         if (!name) return res.status(400).json({ error: 'name is required' });
-        const ruleType = ['customer_specific', 'customer_tier', 'volume_discount', 'product_pricing', 'service_pricing'].includes(b.ruleType)
+        const ruleType = ['customer_specific', 'customer_tier', 'volume_discount', 'product_pricing', 'service_pricing', 'promotional'].includes(b.ruleType)
           ? b.ruleType
           : 'customer_tier';
         const priceMode = ['fixed_price', 'percent_discount', 'markup_override'].includes(b.priceMode)
@@ -552,8 +558,12 @@ export function createSettingsRouter(db: ServerDatabase): Router {
           : 'percent_discount';
         const row = await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
           const r = await tx.query<any>(
-            `INSERT INTO pricing_rules (company_id, name, rule_type, customer_id, customer_tier, item_id, item_type, min_qty, price_mode, rule_value, min_selling_price, priority, effective_from, effective_to, is_active)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+            `INSERT INTO pricing_rules (
+               company_id, name, rule_type, customer_id, customer_tier, price_list_id,
+               item_id, item_type, min_qty, max_qty, price_mode, rule_value, min_selling_price,
+               priority, is_promotional, description, effective_from, effective_to, is_active
+             )
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
              RETURNING *`,
             [
               auth.companyId,
@@ -561,23 +571,121 @@ export function createSettingsRouter(db: ServerDatabase): Router {
               ruleType,
               b.customerId ? Number(b.customerId) : null,
               b.customerTier ? String(b.customerTier).trim() : null,
+              b.priceListId ? Number(b.priceListId) : null,
               b.itemId ? Number(b.itemId) : null,
               b.itemType ? String(b.itemType).trim() : null,
               Math.max(0, Number(b.minQty) || 1),
+              b.maxQty !== undefined && b.maxQty !== '' && b.maxQty !== null ? Math.max(0, Number(b.maxQty)) : null,
               priceMode,
               Math.max(0, Number(b.ruleValue) || 0),
               b.minSellingPrice !== undefined && b.minSellingPrice !== '' && b.minSellingPrice !== null
                 ? Math.max(0, Number(b.minSellingPrice))
                 : null,
               Math.trunc(Number(b.priority) || 100),
+              Boolean(b.isPromotional) || ruleType === 'promotional',
+              b.description ? String(b.description).trim() : null,
               b.effectiveFrom || null,
               b.effectiveTo || null,
               b.isActive !== false,
             ]
           );
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'PRICING_RULE_CREATED',
+            tableName: 'pricing_rules',
+            recordId: Number(r.rows[0].id),
+            newValues: { name, ruleType, priceMode, ruleValue: Number(b.ruleValue) || 0 },
+          });
           return r.rows[0];
         });
         return res.status(201).json({ pricingRule: row });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.patch(
+    '/settings/pricing-rules/:id',
+    requirePermission('companies:settings:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const id = parsePositiveIntParam(req.params.id, 'pricing rule id');
+        const b = req.body ?? {};
+        const row = await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
+          const prevRes = await tx.query<any>(
+            `SELECT * FROM pricing_rules WHERE company_id = $1 AND id = $2 LIMIT 1`,
+            [auth.companyId, id]
+          );
+          if (prevRes.rows.length === 0) throw new AccountingError(404, 'Pricing rule not found');
+          const prev = prevRes.rows[0];
+          const ruleType =
+            b.ruleType && ['customer_specific', 'customer_tier', 'volume_discount', 'product_pricing', 'service_pricing', 'promotional'].includes(b.ruleType)
+              ? b.ruleType
+              : prev.rule_type;
+          const priceMode =
+            b.priceMode && ['fixed_price', 'percent_discount', 'markup_override'].includes(b.priceMode)
+              ? b.priceMode
+              : prev.price_mode;
+          const r = await tx.query<any>(
+            `UPDATE pricing_rules
+                SET name = $3,
+                    rule_type = $4,
+                    customer_id = $5,
+                    customer_tier = $6,
+                    price_list_id = $7,
+                    item_id = $8,
+                    item_type = $9,
+                    min_qty = $10,
+                    max_qty = $11,
+                    price_mode = $12,
+                    rule_value = $13,
+                    min_selling_price = $14,
+                    priority = $15,
+                    is_promotional = $16,
+                    description = $17,
+                    effective_from = $18,
+                    effective_to = $19,
+                    is_active = $20
+              WHERE company_id = $1 AND id = $2
+              RETURNING *`,
+            [
+              auth.companyId,
+              id,
+              b.name !== undefined ? String(b.name).trim() || prev.name : prev.name,
+              ruleType,
+              b.customerId !== undefined ? (b.customerId ? Number(b.customerId) : null) : prev.customer_id,
+              b.customerTier !== undefined ? (b.customerTier ? String(b.customerTier).trim() : null) : prev.customer_tier,
+              b.priceListId !== undefined ? (b.priceListId ? Number(b.priceListId) : null) : prev.price_list_id,
+              b.itemId !== undefined ? (b.itemId ? Number(b.itemId) : null) : prev.item_id,
+              b.itemType !== undefined ? (b.itemType ? String(b.itemType).trim() : null) : prev.item_type,
+              b.minQty !== undefined ? Math.max(0, Number(b.minQty) || 1) : Number(prev.min_qty),
+              b.maxQty !== undefined
+                ? b.maxQty !== '' && b.maxQty !== null
+                  ? Math.max(0, Number(b.maxQty))
+                  : null
+                : prev.max_qty,
+              priceMode,
+              b.ruleValue !== undefined ? Math.max(0, Number(b.ruleValue) || 0) : Number(prev.rule_value),
+              b.minSellingPrice !== undefined
+                ? b.minSellingPrice !== '' && b.minSellingPrice !== null
+                  ? Math.max(0, Number(b.minSellingPrice))
+                  : null
+                : prev.min_selling_price,
+              b.priority !== undefined ? Math.trunc(Number(b.priority) || 100) : Number(prev.priority),
+              b.isPromotional !== undefined ? Boolean(b.isPromotional) || ruleType === 'promotional' : Boolean(prev.is_promotional),
+              b.description !== undefined ? (b.description ? String(b.description).trim() : null) : prev.description,
+              b.effectiveFrom !== undefined ? b.effectiveFrom || null : prev.effective_from,
+              b.effectiveTo !== undefined ? b.effectiveTo || null : prev.effective_to,
+              b.isActive !== undefined ? Boolean(b.isActive) : Boolean(prev.is_active),
+            ]
+          );
+          return r.rows[0];
+        });
+        return res.json({ pricingRule: row });
       } catch (err) {
         return handleError(res, err);
       }
@@ -595,6 +703,97 @@ export function createSettingsRouter(db: ServerDatabase): Router {
           await tx.query(`DELETE FROM pricing_rules WHERE company_id = $1 AND id = $2`, [auth.companyId, id]);
         });
         return res.json({ deleted: true });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  // ─── Customer Segments & Price Lists (under Settings 05.17 Pricing Rules) ─
+  router.get('/settings/customer-segments', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const customerSegments = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        listCustomerSegments(tx, auth.companyId, { includeInactive: true })
+      );
+      return res.json({ customerSegments });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post(
+    '/settings/customer-segments',
+    requirePermission('companies:settings:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const customerSegment = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+          upsertCustomerSegment(tx, auth.companyId, toActor(req), null, req.body ?? {})
+        );
+        return res.status(201).json({ customerSegment });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.patch(
+    '/settings/customer-segments/:id',
+    requirePermission('companies:settings:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const id = parsePositiveIntParam(req.params.id, 'customer segment id');
+        const customerSegment = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+          upsertCustomerSegment(tx, auth.companyId, toActor(req), id, req.body ?? {})
+        );
+        return res.json({ customerSegment });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get('/settings/price-lists', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const priceLists = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        listPriceLists(tx, auth.companyId, { includeInactive: true })
+      );
+      return res.json({ priceLists });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post(
+    '/settings/price-lists',
+    requirePermission('companies:settings:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const priceList = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+          upsertPriceList(tx, auth.companyId, toActor(req), null, req.body ?? {})
+        );
+        return res.status(201).json({ priceList });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.patch(
+    '/settings/price-lists/:id',
+    requirePermission('companies:settings:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const id = parsePositiveIntParam(req.params.id, 'price list id');
+        const priceList = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+          upsertPriceList(tx, auth.companyId, toActor(req), id, req.body ?? {})
+        );
+        return res.json({ priceList });
       } catch (err) {
         return handleError(res, err);
       }

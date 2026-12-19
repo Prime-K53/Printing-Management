@@ -32,6 +32,120 @@ export interface ApiCustomer {
   parentSchoolName?: string | null;
   parentBillingAddress?: string | null;
   parentPhone?: string | null;
+  customerType?: string | null;
+  customerSegmentId?: number | null;
+  customerSegmentCode?: string | null;
+  customerSegmentName?: string | null;
+  priceListId?: number | null;
+  priceListName?: string | null;
+}
+
+export interface ApiCustomerSegment {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  defaultDiscountPct: number;
+  defaultTerms: string;
+  sortOrder: number;
+  isSystem: boolean;
+  isActive: boolean;
+  customerCount?: number;
+}
+
+export interface ApiPriceList {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  segmentId: number | null;
+  segmentCode: string | null;
+  segmentName: string | null;
+  currencyCode: string;
+  priority: number;
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+  isDefault: boolean;
+  isActive: boolean;
+  ruleCount?: number;
+}
+
+export interface ApiResolvedPrice {
+  itemId: number;
+  variantId: number | null;
+  itemName: string;
+  itemType: string;
+  quantity: number;
+  customerId: number | null;
+  segmentId: number | null;
+  segmentCode: string | null;
+  segmentName: string | null;
+  priceListId: number | null;
+  priceListName: string | null;
+  listPrice: number;
+  resolvedPrice: number;
+  discountAmount: number;
+  discountPct: number;
+  lineTotal: number;
+  appliedSource:
+    | 'negotiated'
+    | 'promotional'
+    | 'volume_discount'
+    | 'price_list'
+    | 'segment_default'
+    | 'product_rule'
+    | 'markup_default'
+    | 'base_list';
+  appliedRuleId: number | null;
+  appliedRuleName: string | null;
+  floorApplied: boolean;
+  minAllowedPrice: number | null;
+  belowCost: boolean;
+  availableTiers: Array<{
+    ruleId: number;
+    name: string;
+    minQty: number;
+    maxQty: number | null;
+    unitPrice: number;
+    discountPct: number;
+  }>;
+  nextTierBreak: {
+    minQty: number;
+    unitPrice: number;
+    discountPct: number;
+    ruleName: string;
+  } | null;
+}
+
+export interface ApiReorderPricePreview {
+  invoiceId: number;
+  invoiceNumber: string;
+  customerId: number;
+  customerName: string;
+  changedCount: number;
+  previousSubtotal: number;
+  currentSubtotal: number;
+  netDelta: number;
+  lines: Array<{
+    lineOrder: number;
+    itemId: number | null;
+    variantId: number | null;
+    variantName: string | null;
+    description: string;
+    quantity: number;
+    taxable: boolean;
+    previousRate: number;
+    currentRate: number;
+    listPrice: number;
+    deltaAmount: number;
+    deltaPct: number;
+    changed: boolean;
+    appliedSource: string;
+    appliedRuleId: number | null;
+    appliedRuleName: string | null;
+    appliedPriceListId: number | null;
+    appliedDiscountPct: number;
+  }>;
 }
 
 export interface CustomerReferralEligibility {
@@ -152,6 +266,12 @@ export interface ApiInvoice {
     rate: number;
     amount: number;
     taxable: boolean;
+    listPrice?: number | null;
+    appliedPriceListId?: number | null;
+    appliedPricingRuleId?: number | null;
+    appliedPriceSource?: string | null;
+    appliedRuleName?: string | null;
+    appliedDiscountPct?: number | null;
   }>;
 }
 
@@ -613,6 +733,49 @@ function normalizeInvoice(raw: any): ApiInvoice {
 
 export const commercialApi = {
   // Customers & Sales
+  async listCustomerSegments(includeInactive = false): Promise<ApiCustomerSegment[]> {
+    const d = await requestJson<{ customerSegments: ApiCustomerSegment[] }>(
+      `/api/customer-segments${buildQuery({ includeInactive: includeInactive ? 'true' : undefined })}`
+    );
+    return d.customerSegments || [];
+  },
+  async listPriceLists(includeInactive = false): Promise<ApiPriceList[]> {
+    const d = await requestJson<{ priceLists: ApiPriceList[] }>(
+      `/api/price-lists${buildQuery({ includeInactive: includeInactive ? 'true' : undefined })}`
+    );
+    return d.priceLists || [];
+  },
+  async resolveItemPrice(payload: {
+    customerId?: number | null;
+    segmentCode?: string | null;
+    priceListId?: number | null;
+    itemId: number;
+    variantId?: number | null;
+    quantity?: number | string;
+    asOfDate?: string | null;
+  }): Promise<ApiResolvedPrice> {
+    const d = await requestJson<{ pricing: ApiResolvedPrice }>('/api/pricing/resolve', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return d.pricing;
+  },
+  async resolveBatchPrices(payload: {
+    customerId?: number | null;
+    segmentCode?: string | null;
+    priceListId?: number | null;
+    asOfDate?: string | null;
+    lines: Array<{ itemId: number; variantId?: number | null; quantity?: number | string }>;
+  }): Promise<Array<ApiResolvedPrice | null>> {
+    const d = await requestJson<{ lines: Array<ApiResolvedPrice | null> }>('/api/pricing/batch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return d.lines || [];
+  },
+  async getInvoiceReorderPreview(invoiceId: number): Promise<ApiReorderPricePreview> {
+    return requestJson<ApiReorderPricePreview>(`/api/invoices/${invoiceId}/reorder-preview`);
+  },
   async listCustomers(): Promise<ApiCustomer[]> {
     const d = await requestJson<{ customers: ApiCustomer[] }>('/api/customers');
     return d.customers;

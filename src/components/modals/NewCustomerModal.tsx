@@ -1,12 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
-import { commercialApi } from '../../services/commercialApi';
+import { commercialApi, type ApiCustomerSegment, type ApiPriceList } from '../../services/commercialApi';
 import { AlertTriangle, Save, Users, X } from 'lucide-react';
 import { ModalShell } from '../common/ui';
 import { CURRENCY_CODES, DEFAULT_CURRENCY } from '../../utils/currency';
-
-type CustomerType = 'School' | 'Corporate' | 'Individual' | 'Government' | 'Nonprofit';
 
 const TERMS = ['Due on Receipt', 'Net 15', 'Net 30', 'Net 60'] as const;
 
@@ -26,9 +24,12 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [billingAddress, setBillingAddress] = useState('');
-  const [terms, setTerms] = useState<(typeof TERMS)[number]>('Net 30');
+  const [terms, setTerms] = useState<string>('Net 30');
   const [notes, setNotes] = useState('');
-  const [customerType, setCustomerType] = useState<CustomerType>('School');
+  const [segments, setSegments] = useState<ApiCustomerSegment[]>([]);
+  const [priceLists, setPriceLists] = useState<ApiPriceList[]>([]);
+  const [customerSegmentId, setCustomerSegmentId] = useState<string>('');
+  const [priceListId, setPriceListId] = useState<string>('');
   const [creditLimit, setCreditLimit] = useState<number>(0);
   const [doNotContact, setDoNotContact] = useState(false);
   const [isTaxExempt, setIsTaxExempt] = useState(false);
@@ -53,7 +54,8 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
     setBillingAddress('');
     setTerms('Net 30');
     setNotes('');
-    setCustomerType('School');
+    setCustomerSegmentId('');
+    setPriceListId('');
     setCreditLimit(0);
     setDoNotContact(false);
     setIsTaxExempt(false);
@@ -77,11 +79,14 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
         setEmail(customer.email || '');
         setPhone(customer.phone || '');
         setBillingAddress(customer.billingAddress || '');
+        setTerms(customer.terms || 'Net 30');
         setNotes(customer.notes || '');
         setCreditLimit(Number(customer.creditLimit) || 0);
         setDoNotContact(Boolean(customer.doNotContact));
         setDateJoined(customer.dateJoined || today());
         setCurrency(customer.currencyCode || companyCurrency);
+        setCustomerSegmentId(customer.customerSegmentId ? String(customer.customerSegmentId) : '');
+        setPriceListId(customer.priceListId ? String(customer.priceListId) : '');
       } else {
         setEditingId(null);
       }
@@ -89,6 +94,30 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
         .listCustomers()
         .then(list => setCustomerOptions(list))
         .catch(() => setCustomerOptions([]));
+      Promise.all([
+        commercialApi.listCustomerSegments(),
+        commercialApi.listPriceLists(),
+      ])
+        .then(([segList, plList]) => {
+          setSegments(segList);
+          setPriceLists(plList);
+          if (!customer && segList.length > 0) {
+            const firstSeg = segList[0];
+            setCustomerSegmentId(prev => prev || String(firstSeg.id));
+            const matchingPl = plList.find(pl => pl.segmentId === firstSeg.id);
+            if (matchingPl) setPriceListId(prev => prev || String(matchingPl.id));
+            if (firstSeg.defaultTerms) setTerms(firstSeg.defaultTerms);
+          } else if (customer && !customer.customerSegmentId && customer.customerType) {
+            const matched = segList.find(
+              s => s.code.toLowerCase() === String(customer.customerType).toLowerCase()
+            );
+            if (matched) setCustomerSegmentId(String(matched.id));
+          }
+        })
+        .catch(() => {
+          setSegments([]);
+          setPriceLists([]);
+        });
     }
     // Reset only when the modal transitions open; values are intentionally cleared.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -118,6 +147,7 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
 
     setSubmitting(true);
     setErrorMsg(null);
+    const selectedSeg = segments.find(s => String(s.id) === customerSegmentId) || null;
     try {
       if (editingId) {
         await commercialApi.updateCustomer(editingId, {
@@ -126,11 +156,15 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
           email,
           phone,
           billingAddress,
+          terms,
           notes,
           creditLimit: creditLimit > 0 ? creditLimit : null,
           do_not_contact: doNotContact,
           currencyCode: currency,
           dateJoined: dateJoined || undefined,
+          customerSegmentId: customerSegmentId ? Number(customerSegmentId) : null,
+          customerType: selectedSeg?.code || undefined,
+          priceListId: priceListId ? Number(priceListId) : null,
         } as any);
         triggerShortcutNotice('Customer updated');
         setIsNewCustomerOpen(false);
@@ -144,7 +178,9 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
         phone,
         billingAddress,
         terms,
-        customerType: customerType.toLowerCase(),
+        customerType: selectedSeg?.code || undefined,
+        customerSegmentId: customerSegmentId ? Number(customerSegmentId) : null,
+        priceListId: priceListId ? Number(priceListId) : null,
         notes,
         creditLimit: creditLimit > 0 ? creditLimit : null,
         do_not_contact: doNotContact,
@@ -220,18 +256,47 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
             </p>
 
             <label className="mb-1 block text-caption text-slate-500 dark:text-slate-400">
-              Customer type
+              Customer segment
             </label>
             <select
-              value={customerType}
-              onChange={e => setCustomerType(e.target.value as CustomerType)}
+              value={customerSegmentId}
+              onChange={e => {
+                const nextId = e.target.value;
+                setCustomerSegmentId(nextId);
+                const seg = segments.find(s => String(s.id) === nextId);
+                if (seg) {
+                  if (!editingId && seg.defaultTerms) setTerms(seg.defaultTerms);
+                  const matchingPl = priceLists.find(pl => pl.segmentId === seg.id);
+                  if (matchingPl) setPriceListId(String(matchingPl.id));
+                }
+              }}
               className="app-input !py-2"
             >
-              <option value="School">School</option>
-              <option value="Corporate">Corporate</option>
-              <option value="Individual">Individual</option>
-              <option value="Government">Government</option>
-              <option value="Nonprofit">Nonprofit</option>
+              {segments.length === 0 ? (
+                <option value="">Loading segments…</option>
+              ) : (
+                segments.map(seg => (
+                  <option key={seg.id} value={seg.id}>
+                    {seg.name}
+                  </option>
+                ))
+              )}
+            </select>
+
+            <label className="mb-1 mt-2.5 block text-caption text-slate-500 dark:text-slate-400">
+              Assigned price list
+            </label>
+            <select
+              value={priceListId}
+              onChange={e => setPriceListId(e.target.value)}
+              className="app-input !py-2"
+            >
+              <option value="">Auto (match segment)</option>
+              {priceLists.map(pl => (
+                <option key={pl.id} value={pl.id}>
+                  {pl.name}
+                </option>
+              ))}
             </select>
 
             <label className="mb-1 mt-2.5 block text-caption text-slate-500 dark:text-slate-400">
@@ -388,10 +453,10 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
               </label>
               <select
                 value={terms}
-                onChange={e => setTerms(e.target.value as (typeof TERMS)[number])}
+                onChange={e => setTerms(e.target.value)}
                 className="app-input"
               >
-                {TERMS.map(t => (
+                {Array.from(new Set([...TERMS, terms].filter(Boolean))).map(t => (
                   <option key={t} value={t}>
                     {t}
                   </option>
@@ -512,7 +577,8 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
                   {companyName.trim() || name.trim() || 'New customer'}
                 </div>
                 <div className="mt-0.5 truncate text-caption text-slate-500 dark:text-slate-400">
-                  {name.trim() || 'No primary contact'} · {customerType} · {terms}
+                  {name.trim() || 'No primary contact'} ·{' '}
+                  {segments.find(s => String(s.id) === customerSegmentId)?.name || 'Segment pending'} · {terms}
                 </div>
               </div>
               <span className="shrink-0 rounded-md bg-slate-200/70 px-2 py-0.5 font-mono text-2xs font-semibold uppercase tracking-wide text-slate-600 dark:bg-white/[0.08] dark:text-slate-300">

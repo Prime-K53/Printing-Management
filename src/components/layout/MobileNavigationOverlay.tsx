@@ -44,9 +44,8 @@ interface MobileNavigationOverlayProps {
 }
 
 /**
- * Full-screen searchable mobile & tablet navigation directory (< 1200px).
- * Exposes all authorized hubs, modules, pinned shortcuts, quick actions,
- * fiscal year context, and global record search without hiding features.
+ * Full-screen searchable mobile navigation directory (< 600px phones only).
+ * Tablets (600px–1199px) use the slide-over navigation drawer.
  */
 export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = ({
   open,
@@ -224,7 +223,7 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
       role="dialog"
       aria-modal="true"
       aria-label="All workspaces and modules"
-      className="mobile-nav-overlay no-print min-[1200px]:hidden"
+      className="mobile-nav-overlay no-print min-[600px]:hidden"
     >
       <div className="mobile-nav-overlay-header">
         <div className="min-w-0">

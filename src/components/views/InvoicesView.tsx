@@ -2692,20 +2692,54 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
       },
       {
         id: 'invoice.duplicate',
-        label: 'Duplicate Invoice',
+        label: 'Reorder / Duplicate Invoice',
         icon: <Copy className="w-3.5 h-3.5 text-blue-600" />,
         group: 'process',
         groupLabel: 'Document',
         requiredPermission: 'invoices:write',
-        confirmation: { title: `Duplicate ${inv.invoiceNumber}`, message: 'Create a new draft invoice copying all lines from this document.', confirmLabel: 'Duplicate' },
         execute: async () => {
           try {
-            const lines = (inv.lines || []).map((l: any) => ({
+            let preview: Awaited<ReturnType<typeof commercialApi.getInvoiceReorderPreview>> | null = null;
+            try {
+              preview = await commercialApi.getInvoiceReorderPreview(inv.id);
+            } catch {
+              preview = null;
+            }
+            const changedLines = (preview?.lines || []).filter(l => l.changed);
+            const message =
+              preview && changedLines.length > 0
+                ? [
+                    `${changedLines.length} line item(s) have updated pricing compared to ${inv.invoiceNumber}:`,
+                    ...changedLines.slice(0, 8).map(
+                      l =>
+                        `• ${l.description}: ${l.previousRate.toFixed(2)} → ${l.currentRate.toFixed(2)} (${l.deltaPct > 0 ? '+' : ''}${l.deltaPct}%${l.appliedRuleName ? ` · ${l.appliedRuleName}` : ''})`
+                    ),
+                    changedLines.length > 8 ? `…and ${changedLines.length - 8} more line(s).` : '',
+                    `Subtotal: ${preview.previousSubtotal.toFixed(2)} → ${preview.currentSubtotal.toFixed(2)}.`,
+                    `The original invoice (${inv.invoiceNumber}) keeps its historical prices unchanged.`,
+                  ]
+                    .filter(Boolean)
+                    .join('\n')
+                : `Create a new invoice copying all lines from ${inv.invoiceNumber} at current active prices. Historical invoice prices remain unchanged.`;
+
+            const ok = await appDialog.confirm({
+              title:
+                preview && changedLines.length > 0
+                  ? `Price Changes Detected — Reorder ${inv.invoiceNumber}`
+                  : `Duplicate ${inv.invoiceNumber}`,
+              message,
+              confirmLabel: preview && changedLines.length > 0 ? 'Reorder with Current Prices' : 'Duplicate',
+            });
+            if (!ok) return;
+
+            const lines = (preview?.lines?.length ? preview.lines : inv.lines || []).map((l: any) => ({
               itemId: l.itemId,
+              variantId: l.variantId ?? null,
+              variantName: l.variantName ?? null,
               description: l.description,
               quantity: String(l.quantity),
-              rate: String(l.rate),
-              unitCost: String(l.unitCost),
+              rate: String(l.currentRate ?? l.rate),
+              unitCost: String(l.unitCost ?? 0),
               taxable: l.taxable,
             }));
             const created = await commercialApi.createInvoice({
@@ -2725,7 +2759,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
               notes: inv.notes,
               lines: lines.length ? lines : [{ description: 'Duplicated invoice', quantity: '1', rate: '0', unitCost: '0', taxable: false }],
             });
-            triggerShortcutNotice(`Duplicated ${inv.invoiceNumber} -> ${created.invoiceNumber}`);
+            triggerShortcutNotice(`Reordered ${inv.invoiceNumber} -> ${created.invoiceNumber}`);
             await loadData();
           } catch (err: any) {
             setErrorMsg(err?.message || 'Failed to duplicate invoice');

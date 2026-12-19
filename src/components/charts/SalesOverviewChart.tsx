@@ -326,9 +326,11 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
 }) => {
   const isFixedSeries = fixedTrends !== undefined || fixedLoading;
   const chartId = useId().replace(/:/g, '');
+  const canvasRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const { isPhone } = useResponsiveHeader();
+  const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
 
   const [period, setPeriod] = useState<Period>('monthly');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -403,6 +405,22 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
     [effectiveTrends, period, startDate, endDate]
   );
 
+  // Measure the live chart canvas width so the SVG viewBox matches CSS pixels 1:1
+  // on phones, portrait/landscape tablets, and desktops without letterboxing.
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setMeasuredWidth(w);
+    };
+    updateWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateWidth);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [data.length, effectiveError]);
+
   const totals = useMemo(
     () => ({
       revenue: data.reduce((sum, d) => sum + d.revenue, 0),
@@ -423,14 +441,23 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
   }, [data, showIncome, showExpenses]);
 
   const { niceMax, ticks } = useMemo(() => computeNiceScale(maxVal, 4), [maxVal]);
+  const tickPrefix = currency.length <= 2 ? currency : '';
+  const tickLabels = useMemo(
+    () => ticks.map(val => formatCompactTick(val, tickPrefix)),
+    [ticks, tickPrefix]
+  );
+  const maxTickLen = useMemo(
+    () => tickLabels.reduce((max, label) => Math.max(max, label.length), 0),
+    [tickLabels]
+  );
 
-  const chartHeight = compact ? (isPhone ? 150 : 180) : isPhone ? 236 : 250;
-  const chartWidth = isPhone ? 460 : 680;
-  const padLeft = isPhone ? 44 : 50;
-  const padRight = isPhone ? 12 : 18;
+  const chartHeight = compact ? (isPhone ? 128 : 180) : isPhone ? 208 : 256;
+  const chartWidth = measuredWidth ? Math.max(300, measuredWidth) : isPhone ? 460 : 680;
+  const padLeft = Math.max(isPhone ? 44 : 52, maxTickLen * 7 + 16);
+  const padRight = isPhone ? 16 : 22;
   const padTop = compact ? 12 : 18;
-  const padBottom = compact ? 26 : 30;
-  const plotW = chartWidth - padLeft - padRight;
+  const padBottom = compact ? 24 : 28;
+  const plotW = Math.max(100, chartWidth - padLeft - padRight);
   const plotH = chartHeight - padTop - padBottom;
 
   const xForIndex = useCallback(
@@ -478,13 +505,9 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
   const activeDatum = activeIdx !== null && data[activeIdx] ? data[activeIdx] : null;
   const activePoint = activeIdx !== null && pts[activeIdx] ? pts[activeIdx] : null;
 
-  const xLabelStep = isPhone
-    ? data.length > 6
-      ? Math.ceil(data.length / 5)
-      : 1
-    : data.length > 13
-      ? Math.ceil(data.length / 10)
-      : 1;
+  const maxVisibleXLabels = Math.max(4, Math.floor(plotW / (isPhone ? 46 : 48)));
+  const xLabelStep =
+    data.length > maxVisibleXLabels ? Math.ceil(data.length / maxVisibleXLabels) : 1;
   const currentPeriodOption = PERIOD_OPTIONS.find(p => p.value === period) ?? PERIOD_OPTIONS[0];
 
   const toggleIncome = () => {
@@ -551,12 +574,12 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
 
   return (
     <section
-      className={`surface dashboard-panel sales-overview-panel${compact ? ' compact' : ''} ${className}`.trim()}
+      className={`surface dashboard-panel sales-overview-panel flex flex-col${compact ? ' compact' : ''} ${className}`.trim()}
       aria-label={title}
     >
-      <div className="dashboard-panel-header flex-wrap">
-        <div className="min-w-0">
-          <h2 className="text-base min-[600px]:text-[19px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight truncate">
+      <div className="dashboard-panel-header flex-wrap gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1 basis-[220px]">
+          <h2 className="text-base min-[600px]:text-[18px] min-[900px]:text-[19px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight">
             {title}
           </h2>
           {!compact && (
@@ -642,7 +665,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
         </div>
       </div>
 
-      <div className="dashboard-panel-body">
+      <div className="dashboard-panel-body flex flex-1 flex-col justify-center">
         {effectiveLoading && data.length === 0 && (
           <div className="chart-empty-card loading-state-delayed flex-row gap-2">
             <Loader2 className="h-4 w-4 animate-spin text-brand-600 dark:text-brand-400" aria-hidden="true" />
@@ -698,7 +721,10 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
             )}
           </div>
           )}
-          <div className={`chart-canvas transition-opacity duration-200 ${effectiveLoading ? 'opacity-65' : 'opacity-100'}`}>
+          <div
+            ref={canvasRef}
+            className={`chart-canvas transition-opacity duration-200 ${effectiveLoading ? 'opacity-65' : 'opacity-100'}`}
+          >
             {activeDatum && activePoint && (
               <div
                 className={`chart-tooltip ${tooltipAlignRight ? 'left-3' : 'right-3'}`}
@@ -759,7 +785,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
             <svg
               ref={svgRef}
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-              className={`chart-svg-region w-full select-none ${compact ? 'h-32' : 'h-52 min-[600px]:h-64'}`}
+              className={`chart-svg-region block w-full select-none ${compact ? 'h-32 min-[600px]:h-[180px]' : 'h-52 min-[600px]:h-64'}`}
               role="img"
               tabIndex={0}
               aria-label={`${title}: Income versus expenses smooth area line graph across ${data.length} period${data.length === 1 ? '' : 's'}. Use left and right arrow keys to inspect periods.`}
@@ -801,7 +827,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
                       textAnchor="end"
                       className="fill-slate-400 dark:fill-slate-500 font-sans text-[11px] font-medium tabular-nums"
                     >
-                      {formatCompactTick(val, currency.length <= 2 ? currency : '')}
+                      {tickLabels[idx]}
                     </text>
                   </g>
                 );

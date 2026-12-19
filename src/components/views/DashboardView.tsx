@@ -105,7 +105,7 @@ export const DashboardView: React.FC = () => {
   const [alertsError, setAlertsError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(() => cachedDash?.lastUpdated ?? null);
   const [loading, setLoading] = useState(() => !cachedDash?.overview);
-  const { isNarrow } = useResponsiveHeader();
+  const { isPhone } = useResponsiveHeader();
 
   useEffect(() => {
     const nextCached = getViewCache<{
@@ -510,7 +510,7 @@ export const DashboardView: React.FC = () => {
       {/* View Header */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          {isNarrow ? (
+          {isPhone ? (
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h1 className="text-[19px] min-[600px]:text-[22px] font-bold tracking-tight text-slate-900 dark:text-white">
@@ -552,7 +552,7 @@ export const DashboardView: React.FC = () => {
             </>
           )}
         </div>
-        <div className="hidden w-full flex-wrap items-center gap-2 min-[1200px]:flex min-[1200px]:w-auto">
+        <div className="hidden w-full flex-wrap items-center gap-2 min-[600px]:flex min-[600px]:w-auto">
           {lastUpdated && (
             <span className="hidden sm:inline text-2xs font-medium text-slate-600 dark:text-slate-400 font-mono tabular-nums">
               Updated {lastUpdated}
@@ -565,7 +565,7 @@ export const DashboardView: React.FC = () => {
             disabled={loading}
             aria-label="Refresh dashboard"
             title="Refresh dashboard"
-            className="flex-1 min-[1200px]:flex-initial"
+            className="flex-1 min-[600px]:flex-initial"
             icon={<RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} strokeWidth={1.75} aria-hidden="true" />}
           >
             Refresh
@@ -574,7 +574,7 @@ export const DashboardView: React.FC = () => {
             <Button
               variant="secondary"
               size="sm"
-              className="flex-1 min-[1200px]:flex-initial"
+              className="flex-1 min-[600px]:flex-initial"
               icon={<Receipt className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />}
               onClick={() => setIsEnterBillOpen(true)}
             >
@@ -585,7 +585,7 @@ export const DashboardView: React.FC = () => {
             <Button
               variant="primary"
               size="sm"
-              className="flex-1 min-[1200px]:flex-initial"
+              className="flex-1 min-[600px]:flex-initial"
               icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />}
               onClick={() => setIsNewInvoiceOpen(true)}
             >
@@ -711,9 +711,9 @@ export const DashboardView: React.FC = () => {
         </InlineAlert>
       )}
 
-      {/* Mobile & Tablet (<1200px) use the compact hero design; desktop
-          uses the 2x2 KPI grid + trend chart hero below. */}
-      {isNarrow ? (
+      {/* Mobile phones (<600px) use the compact hero design; tablets and
+          desktops render the 2x2 KPI grid + trend chart hero below. */}
+      {isPhone ? (
         mobileDashboard
       ) : (
       <>
@@ -911,7 +911,7 @@ export const DashboardView: React.FC = () => {
           />
         </div>
 
-        {!isNarrow && (
+        {!isPhone && (
           <SalesOverviewChart
             title={
               activeFinancialYear
@@ -933,8 +933,8 @@ export const DashboardView: React.FC = () => {
       </>
       )}
 
-      {/* Printing pipeline strip (backend overview.pipeline) — desktop only */}
-      {pipeline && !isNarrow && (
+      {/* Printing pipeline strip (backend overview.pipeline) — tablet & desktop */}
+      {pipeline && !isPhone && (
         <section className="surface dashboard-panel" aria-label="Printing contract pipeline">
           <div className="dashboard-panel-header">
             <div className="flex items-center gap-2">
@@ -946,12 +946,12 @@ export const DashboardView: React.FC = () => {
             </span>
           </div>
           <div className="dashboard-panel-body">
-            <div className="flex items-stretch gap-2">
+            <div className="grid grid-cols-2 gap-3 min-[900px]:flex min-[900px]:items-stretch min-[900px]:gap-2">
               {pipelineStages.map((stage, stageIndex) => (
                 <React.Fragment key={stage.label}>
                   {stageIndex > 0 && (
                     <ChevronRight
-                      className="h-5 w-5 shrink-0 self-center text-slate-300 dark:text-slate-600"
+                      className="hidden h-5 w-5 shrink-0 self-center text-slate-300 dark:text-slate-600 min-[900px]:block"
                       aria-hidden="true"
                     />
                   )}
@@ -985,7 +985,7 @@ export const DashboardView: React.FC = () => {
       )}
 
       {/* Alerts + Cost & Expense Mix Row */}
-      <div className={isNarrow ? 'dashboard-grid' : 'dashboard-grid dashboard-grid-alerts'}>
+      <div className={isPhone ? 'dashboard-grid' : 'dashboard-grid dashboard-grid-alerts'}>
         {alerts && alerts.alerts.length > 0 ? (
           <section className="surface dashboard-panel" aria-label="Operational risk alerts">
             <div className="dashboard-panel-header">
@@ -1065,7 +1065,7 @@ export const DashboardView: React.FC = () => {
           </section>
         )}
 
-        {!isNarrow && (
+        {!isPhone && (
           <section className="surface dashboard-panel">
             <div className="dashboard-panel-header">
               <div className="flex items-center gap-2">
@@ -1087,8 +1087,8 @@ export const DashboardView: React.FC = () => {
       </div>
 
       {/* Two-Column Operational Ledger Split */}
-      <div className="grid grid-cols-1 min-[1200px]:grid-cols-2 gap-4">
-        {!isNarrow && (
+      <div className="grid grid-cols-1 min-[900px]:grid-cols-2 gap-4">
+        {!isPhone && (
         <section className="surface dashboard-panel">
           <div className="dashboard-panel-header">
             <div className="flex items-center gap-2">

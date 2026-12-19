@@ -424,9 +424,26 @@ export interface ApiPosCatalog {
       onHand: number;
     }>;
   }>;
+  customerSegments?: Array<{
+    id: number;
+    code: string;
+    name: string;
+    defaultDiscountPct: number;
+    isActive: boolean;
+  }>;
+  priceLists?: Array<{
+    id: number;
+    code: string;
+    name: string;
+    segmentId: number | null;
+    isDefault: boolean;
+    isActive: boolean;
+  }>;
   customers: Array<{
     id: number;
     customerType: string;
+    customerSegmentId?: number | null;
+    priceListId?: number | null;
     name: string;
     companyName: string;
     phone: string;
@@ -771,6 +788,24 @@ export const smartOpsApi = {
       netSubtotal: number;
       taxAmount: number;
       total: number;
+      lines?: Array<{
+        itemId: number | null;
+        variantId: number | null;
+        description: string;
+        qty: number;
+        listPrice: number;
+        resolvedPrice: number;
+        lineTotal: number;
+        appliedPriceSource: string;
+        appliedRuleName: string | null;
+        appliedDiscountPct: number;
+        nextTierBreak?: {
+          minQty: number;
+          unitPrice: number;
+          discountPct: number;
+          ruleName: string;
+        } | null;
+      }>;
     }>('/api/pos/preview', {
       method: 'POST',
       body: JSON.stringify(payload),

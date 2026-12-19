@@ -14,6 +14,7 @@ import { createTaxRouter } from './routes/taxRoutes.ts';
 import { createQuoteRouter } from './routes/quoteRoutes.ts';
 import { createOcrRouter } from './routes/ocrRoutes.ts';
 import { createSalesRouter } from './routes/salesRoutes.ts';
+import { createPricingRouter } from './routes/pricingRoutes.ts';
 import { createPurchasingRouter } from './routes/purchasingRoutes.ts';
 import { createBankingRouter } from './routes/bankingRoutes.ts';
 import { createExpenseRouter } from './routes/expenseRoutes.ts';
@@ -192,6 +193,7 @@ export function createApiExpressApp(db: ServerDatabase): Express {
   app.use('/api', createQuoteRouter(db));
   app.use('/api', createOcrRouter(db));
   app.use('/api', createSalesRouter(db));
+  app.use('/api', createPricingRouter(db));
   app.use('/api', createPurchasingRouter(db));
   app.use('/api', createBankingRouter(db));
   app.use('/api', createExpenseRouter(db));

@@ -47,6 +47,7 @@ interface CartLine {
   quantity: number;
   unitPrice: number;
   isTaxable: boolean;
+  manualOverride?: boolean;
   /** A desk print job: quantity and price are fixed by its costing preview. */
   quickPrint?: QuickPrintJobDraft;
 }
@@ -138,6 +139,24 @@ export const PosModal: React.FC = () => {
     netSubtotal: number;
     taxAmount: number;
     total: number;
+    lines?: Array<{
+      itemId: number | null;
+      variantId: number | null;
+      description: string;
+      qty: number;
+      listPrice: number;
+      resolvedPrice: number;
+      lineTotal: number;
+      appliedPriceSource: string;
+      appliedRuleName: string | null;
+      appliedDiscountPct: number;
+      nextTierBreak?: {
+        minQty: number;
+        unitPrice: number;
+        discountPct: number;
+        ruleName: string;
+      } | null;
+    }>;
   } | null>(null);
 
   // Payment Method State
@@ -235,12 +254,14 @@ export const PosModal: React.FC = () => {
     const timer = window.setTimeout(async () => {
       try {
         const res = await smartOpsApi.previewPos({
+          customerId: customerId ? Number(customerId) : undefined,
           lines: cart.map(l => ({
             itemId: l.itemId,
             variantId: l.variantId,
             description: l.description,
             quantity: l.quantity,
             rate: l.unitPrice,
+            manualOverride: Boolean(l.manualOverride),
             taxable: l.isTaxable,
           })),
           promoCode: promoCode.trim() || undefined,
@@ -270,7 +291,7 @@ export const PosModal: React.FC = () => {
       }
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [isPosModalOpen, cart, promoCode, referralCode, taxRate, isTaxExempt]);
+  }, [isPosModalOpen, cart, customerId, promoCode, referralCode, taxRate, isTaxExempt]);
 
   const filteredItems = useMemo(() => {
     if (!catalog) return [];
@@ -378,7 +399,9 @@ export const PosModal: React.FC = () => {
 
   const updateCartPrice = (key: string, nextPrice: number) => {
     setCart(prev =>
-      prev.map(l => (l.key === key ? { ...l, unitPrice: Math.max(0, nextPrice) } : l))
+      prev.map(l =>
+        l.key === key ? { ...l, unitPrice: Math.max(0, nextPrice), manualOverride: true } : l
+      )
     );
   };
 
@@ -485,6 +508,7 @@ export const PosModal: React.FC = () => {
           description: l.description,
           quantity: l.quantity,
           rate: l.unitPrice,
+          manualOverride: Boolean(l.manualOverride),
           taxable: l.isTaxable,
         })),
         promoCode: promoCode.trim() || undefined,
@@ -1138,6 +1162,29 @@ export const PosModal: React.FC = () => {
                                     </div>
                                   )
                                 )}
+                                {(() => {
+                                  const pLine = preview?.lines?.[idx];
+                                  if (!pLine || line.quickPrint) return null;
+                                  const hasSavings = pLine.appliedDiscountPct > 0 || pLine.resolvedPrice !== pLine.listPrice;
+                                  if (!hasSavings && !pLine.nextTierBreak) return null;
+                                  return (
+                                    <div className="mt-0.5 space-y-0.5 text-2xs">
+                                      {hasSavings && (
+                                        <div className="text-emerald-700 dark:text-emerald-400">
+                                          {pLine.appliedRuleName || pLine.appliedPriceSource.replace(/_/g, ' ')} ·{' '}
+                                          <span className="font-mono">{formatCurrency(pLine.resolvedPrice, currency)}</span>
+                                          {pLine.appliedDiscountPct > 0 ? ` (-${pLine.appliedDiscountPct}%)` : ''}
+                                        </div>
+                                      )}
+                                      {pLine.nextTierBreak && (
+                                        <div className="text-brand-600 dark:text-brand-400">
+                                          Buy {pLine.nextTierBreak.minQty}+ for{' '}
+                                          {formatCurrency(pLine.nextTierBreak.unitPrice, currency)}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </div>
                               <button
                                 type="button"
@@ -1196,7 +1243,12 @@ export const PosModal: React.FC = () => {
                                   />
                                 )}
                                 <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
-                                  {formatCurrency(line.quantity * line.unitPrice, currency)}
+                                  {formatCurrency(
+                                    !line.quickPrint && !line.manualOverride && preview?.lines?.[idx]
+                                      ? preview.lines[idx].lineTotal
+                                      : line.quantity * line.unitPrice,
+                                    currency
+                                  )}
                                 </span>
                               </div>
                             </div>
@@ -1249,6 +1301,27 @@ export const PosModal: React.FC = () => {
                                       </div>
                                     )
                                   )}
+                                  {(() => {
+                                    const pLine = preview?.lines?.[idx];
+                                    if (!pLine || line.quickPrint) return null;
+                                    const hasSavings = pLine.appliedDiscountPct > 0 || pLine.resolvedPrice !== pLine.listPrice;
+                                    if (!hasSavings && !pLine.nextTierBreak) return null;
+                                    return (
+                                      <div className="mt-0.5 space-y-0.5 text-2xs">
+                                        {hasSavings && (
+                                          <div className="text-emerald-700 dark:text-emerald-400">
+                                            {pLine.appliedRuleName || pLine.appliedPriceSource.replace(/_/g, ' ')}
+                                            {pLine.appliedDiscountPct > 0 ? ` (-${pLine.appliedDiscountPct}%)` : ''}
+                                          </div>
+                                        )}
+                                        {pLine.nextTierBreak && (
+                                          <div className="text-brand-600 dark:text-brand-400">
+                                            Buy {pLine.nextTierBreak.minQty}+ for {formatCurrency(pLine.nextTierBreak.unitPrice, currency)}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
                                 </td>
                                 <td className="text-center">
                                   {line.quickPrint ? (
@@ -1297,7 +1370,11 @@ export const PosModal: React.FC = () => {
                                   )}
                                 </td>
                                 <td className="text-right numeric-cell font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                                  {plainAmount(line.quantity * line.unitPrice)}
+                                  {plainAmount(
+                                    !line.quickPrint && !line.manualOverride && preview?.lines?.[idx]
+                                      ? preview.lines[idx].lineTotal
+                                      : line.quantity * line.unitPrice
+                                  )}
                                 </td>
                                 <td className="text-center">
                                   <button

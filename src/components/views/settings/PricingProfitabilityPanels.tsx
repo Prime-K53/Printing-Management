@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { History, Percent, Plus, Tag, Trash2 } from 'lucide-react';
+import { ArrowRight, History, Percent, Plus, Power, ShieldCheck, Tag, Trash2 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { useAccounting } from '../../../context/AccountingContext';
 import { appDialog } from '../../../design-system';
 import {
-  PricingRuleRow,
   ProfitMarkupRuleRow,
   settingsApi,
 } from '../../../services/settingsApi';
@@ -50,12 +49,13 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
   onRefresh,
 }) => {
   const { hasPermission } = useAuth();
-  const { triggerShortcutNotice, companyProfile, customers, inventoryItems } = useAccounting();
+  const { triggerShortcutNotice, companyProfile, setCurrentView } = useAccounting();
   const s = payload.settings;
   const currency = companyProfile.currency || 'K';
 
   const canReadReserve = hasPermission('transport_reserve:read');
   const canManageReserve = hasPermission('transport_reserve:manage');
+  const canEditPolicies = canEdit || hasPermission('pricing:policies:manage');
 
   const [markupForm, setMarkupForm] = useState(s.profitMarkups);
   const [priceForm, setPriceForm] = useState(s.pricingRules);
@@ -68,18 +68,6 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
   const [mPct, setMPct] = useState('35');
   const [mMinMargin, setMMinMargin] = useState('15');
   const [mBusy, setMBusy] = useState(false);
-
-  // Pricing rule add
-  const [pName, setPName] = useState('');
-  const [pType, setPType] = useState<PricingRuleRow['ruleType']>('customer_tier');
-  const [pTier, setPTier] = useState('school');
-  const [pCustId, setPCustId] = useState('');
-  const [pItemId, setPItemId] = useState('');
-  const [pMinQty, setPMinQty] = useState('1');
-  const [pMode, setPMode] = useState<PricingRuleRow['priceMode']>('percent_discount');
-  const [pVal, setPVal] = useState('10');
-  const [pFloor, setPFloor] = useState('');
-  const [pBusy, setPBusy] = useState(false);
 
   // Transport Reserve Settings & Categories (Destination 18)
   const [reserveLoading, setReserveLoading] = useState(false);
@@ -347,231 +335,279 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
 
   if (destinationId === 'pricing_rules') {
     const dirty = JSON.stringify(priceForm) !== JSON.stringify(s.pricingRules);
-    const addPricingRule = async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!pName.trim()) return;
-      setPBusy(true);
-      try {
-        await settingsApi.createPricingRule({
-          name: pName.trim(),
-          ruleType: pType,
-          customerId: pCustId ? Number(pCustId) : null,
-          customerTier: pTier.trim() || null,
-          itemId: pItemId ? Number(pItemId) : null,
-          itemType: null,
-          minQty: Math.max(1, Number(pMinQty) || 1),
-          priceMode: pMode,
-          ruleValue: Number(pVal) || 0,
-          minSellingPrice: pFloor ? Number(pFloor) : null,
-          priority: 100,
-          effectiveFrom: null,
-          effectiveTo: null,
-          isActive: true,
-        });
-        setPName('');
-        triggerShortcutNotice('Pricing rule saved');
-        await onRefresh();
-      } catch (err: any) {
-        triggerShortcutNotice(err?.message || 'Failed to add pricing rule', 'error');
-      } finally {
-        setPBusy(false);
-      }
+    const availableRoles = ['Administrator', 'Accountant', 'Bookkeeper', 'ProductionManager'];
+    const selectedRoles = Array.isArray(priceForm.exceptionalPricingRoles)
+      ? priceForm.exceptionalPricingRoles
+      : ['Administrator', 'Accountant'];
+
+    const toggleRole = (role: string) => {
+      if (!canEditPolicies) return;
+      setPriceForm(prev => {
+        const cur = Array.isArray(prev.exceptionalPricingRoles) ? prev.exceptionalPricingRoles : ['Administrator'];
+        const next = cur.includes(role) ? cur.filter(r => r !== role) : [...cur, role];
+        return { ...prev, exceptionalPricingRoles: next.length > 0 ? next : ['Administrator'] };
+      });
     };
 
     return (
-      <div className="space-y-5">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#146b60] dark:text-emerald-400" />
+            <div>
+              <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                Global Pricing Policies Only
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                Customer segments, price lists, product/service rates, quantity tiers, promotions, bulk updates, and pricing simulation are managed operationally inside Customers Hub and Customer Detail.
+              </p>
+            </div>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setCurrentView('customers', { tab: 'segments_pricing' })}
+          >
+            Open Customers Hub → Segments &amp; Price Lists
+            <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+          </Button>
+        </div>
+
         <SectionCard
-          title="Margin Protection & Pricing Precedence"
-          subtitle="Protects profitability by enforcing minimum margins and defining which pricing rule wins."
+          title="Policy Status & Evaluation Precedence"
+          subtitle="Controls whether the automated pricing engine is active and how competing rules are ranked across POS, Quotes, and Invoices."
         >
-          <div className="grid gap-4 sm:grid-cols-2">
-            <FieldRow label="Rule Evaluation Precedence">
-              <select
-                className="app-input w-full"
-                value={priceForm.pricingPrecedence}
-                disabled={!canEdit}
-                onChange={e =>
-                  setPriceForm({ ...priceForm, pricingPrecedence: e.target.value as any })
-                }
-              >
-                <option value="customer_specific">Customer-Specific Rate First</option>
-                <option value="tier_volume">Customer Tier &amp; Volume Break First</option>
-                <option value="product_rule">Product / Service Rate Card First</option>
-                <option value="markup_default">Global Profit Markup Fallback</option>
-              </select>
-            </FieldRow>
-            <FieldRow label="Default Minimum Margin Floor (%)">
-              <input
-                type="number"
-                step="0.5"
-                min={0}
-                max={95}
-                className="app-input w-full font-mono tabular-nums"
-                value={priceForm.defaultMinimumMarginPct}
-                disabled={!canEdit}
-                onChange={e =>
-                  setPriceForm({
-                    ...priceForm,
-                    defaultMinimumMarginPct: Math.max(0, Number(e.target.value) || 0),
-                  })
-                }
-              />
-            </FieldRow>
-          </div>
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            <ToggleRow
-              label="Enforce Minimum Selling Prices"
-              checked={priceForm.enforceMinimumSellingPrice}
-              disabled={!canEdit}
-              onChange={v => setPriceForm({ ...priceForm, enforceMinimumSellingPrice: v })}
+          <ToggleRow
+            label="Activate Automated Pricing Policies"
+            description="When suspended, only standard item selling prices apply and promotional/tier/negotiated rules are bypassed until reactivated."
+            checked={priceForm.pricingPoliciesActive !== false}
+            disabled={!canEditPolicies}
+            onChange={v => setPriceForm({ ...priceForm, pricingPoliciesActive: v })}
+          />
+          <FieldRow
+            label="Pricing Rule Evaluation Precedence"
+            hint="Deterministic 7-tier order: (1) Valid contract-specific agreed price, (2) Approved customer negotiated price, (3) Customer-specific promo, (4) Assigned price list, (5) Standard promo, (6) Segment pricing, (7) Standard selling price."
+          >
+            <select
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 dark:border-white/[0.12] dark:bg-slate-900 dark:text-slate-100"
+              value={priceForm.pricingPrecedence}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, pricingPrecedence: e.target.value as any })}
+            >
+              <option value="deterministic_7_tier">Deterministic 7-tier precedence (Recommended)</option>
+              <option value="customer_specific">Customer-specific first</option>
+              <option value="tier_volume">Promotions &amp; volume tiers first</option>
+              <option value="lowest_price">Lowest eligible price for customer</option>
+              <option value="product_rule">Product/service rule first</option>
+              <option value="markup_default">Cost-plus markup default first</option>
+            </select>
+          </FieldRow>
+          <FieldRow
+            label="Default Pricing Behaviour (No Matching Rule)"
+            hint="Determines what price is returned when no customer, contract, promo, or price-list rule applies."
+          >
+            <select
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 dark:border-white/[0.12] dark:bg-slate-900 dark:text-slate-100"
+              value={priceForm.defaultPricingBehavior || 'standard_price'}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, defaultPricingBehavior: e.target.value as any })}
+            >
+              <option value="standard_price">Use standard item selling price</option>
+              <option value="cost_plus_markup">Calculate from authoritative cost + global markup</option>
+              <option value="require_price_list">Require explicit price-list assignment</option>
+            </select>
+          </FieldRow>
+          <FieldRow
+            label="Branch / Site Policy Inheritance"
+            hint="Controls whether warehouse/counter-scoped pricing overrides can specialize Head Office rules."
+          >
+            <select
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 dark:border-white/[0.12] dark:bg-slate-900 dark:text-slate-100"
+              value={priceForm.branchPolicyInheritance || 'inherit_head_office'}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, branchPolicyInheritance: e.target.value as any })}
+            >
+              <option value="inherit_head_office">Inherit Head Office pricing rules uniformly</option>
+              <option value="allow_branch_override">Allow warehouse / counter-level overrides</option>
+            </select>
+          </FieldRow>
+        </SectionCard>
+
+        <SectionCard
+          title="Financial Protection & Margin Guardrails"
+          subtitle="Enforced server-side after rule resolution. Higher-precedence contracts or promotions can never bypass these financial controls."
+        >
+          <ToggleRow
+            label="Enforce Minimum Selling Price Floor"
+            description="Automatically clamps resolved prices upward to the higher of the rule's minimum selling price or the minimum gross margin floor."
+            checked={priceForm.enforceMinimumSellingPrice}
+            disabled={!canEditPolicies}
+            onChange={v => setPriceForm({ ...priceForm, enforceMinimumSellingPrice: v })}
+          />
+          <FieldRow
+            label="Default Minimum Gross Margin (%)"
+            hint="Calculated strictly as (Selling Price − Cost) / Selling Price × 100 — never markup."
+          >
+            <Input
+              type="number"
+              min={0}
+              max={99}
+              step="0.5"
+              value={priceForm.defaultMinimumMarginPct}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, defaultMinimumMarginPct: Number(e.target.value) })}
             />
-            <ToggleRow
-              label="Block Below-Cost Sales"
-              description="Hard block invoices/POS lines priced below recorded item unit cost."
-              checked={priceForm.blockBelowCostSales}
-              disabled={!canEdit}
-              onChange={v => setPriceForm({ ...priceForm, blockBelowCostSales: v })}
+          </FieldRow>
+          <ToggleRow
+            label="Block Below-Cost Sales"
+            description="Prevents POS checkouts, invoices, and bulk price updates from selling below authoritative unit cost."
+            checked={priceForm.blockBelowCostSales}
+            disabled={!canEditPolicies}
+            onChange={v => setPriceForm({ ...priceForm, blockBelowCostSales: v })}
+          />
+          <ToggleRow
+            label="Allow Below-Cost Exceptions with Approval"
+            description="Permits creating a pending below-cost rule or contract exception only when routed through maker-checker approval."
+            checked={priceForm.allowBelowCostWithApproval !== false}
+            disabled={!canEditPolicies}
+            onChange={v => setPriceForm({ ...priceForm, allowBelowCostWithApproval: v })}
+          />
+        </SectionCard>
+
+        <SectionCard
+          title="Discount Stacking, Promotions & Quantity Policies"
+          subtitle="Defines how overlapping discounts, promotional campaigns, and bulk quantity tiers interact."
+        >
+          <FieldRow
+            label="Discount Stacking Policy"
+            hint="Highest precedence selects one winning rule; stack compatible applies eligible percent discounts sequentially up to the cap."
+          >
+            <select
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 dark:border-white/[0.12] dark:bg-slate-900 dark:text-slate-100"
+              value={priceForm.discountStackingPolicy || 'highest_precedence'}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, discountStackingPolicy: e.target.value as any })}
+            >
+              <option value="highest_precedence">Apply highest-precedence rule only</option>
+              <option value="best_for_customer">Apply single lowest price for customer</option>
+              <option value="stack_compatible">Stack compatible discounts up to cap</option>
+              <option value="no_stacking">Strict no-stacking (exclusive)</option>
+            </select>
+          </FieldRow>
+          <FieldRow
+            label="Maximum Stacked Discount Cap (%)"
+            hint="Hard ceiling applied when compatible discounts or promotions stack."
+          >
+            <Input
+              type="number"
+              min={0}
+              max={100}
+              step="1"
+              value={priceForm.maxStackedDiscountPct ?? 35}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, maxStackedDiscountPct: Number(e.target.value) })}
             />
-          </div>
+          </FieldRow>
+          <FieldRow
+            label="Promotion Compatibility Policy"
+            hint="Controls whether promotional campaigns replace or combine with segment and volume discounts."
+          >
+            <select
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 dark:border-white/[0.12] dark:bg-slate-900 dark:text-slate-100"
+              value={priceForm.promotionCompatibility || 'exclusive'}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, promotionCompatibility: e.target.value as any })}
+            >
+              <option value="exclusive">Exclusive — promotion replaces other discounts</option>
+              <option value="stack_with_segment">Stack with segment discount</option>
+              <option value="stack_with_volume">Stack with quantity / volume tiers</option>
+              <option value="stack_all_capped">Stack all compatible rules (capped)</option>
+            </select>
+          </FieldRow>
+          <FieldRow
+            label="Quantity-Discount Evaluation Policy"
+            hint="Determines how volume brackets are evaluated when a customer buys qualifying quantities."
+          >
+            <select
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 dark:border-white/[0.12] dark:bg-slate-900 dark:text-slate-100"
+              value={priceForm.quantityDiscountPolicy || 'apply_best_tier'}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, quantityDiscountPolicy: e.target.value as any })}
+            >
+              <option value="apply_best_tier">Apply best eligible quantity tier</option>
+              <option value="apply_matching_bracket">Apply exact matching min/max bracket</option>
+              <option value="disabled">Disable volume discounts globally</option>
+            </select>
+          </FieldRow>
+        </SectionCard>
+
+        <SectionCard
+          title="Approval Thresholds & Exceptional Pricing Permissions"
+          subtitle="High-discount, low-margin, or below-cost pricing rules automatically pause in Pending Approval until reviewed."
+        >
+          <FieldRow
+            label="Discount Approval Threshold (%)"
+            hint="Percent discounts at or above this threshold require maker-checker approval before activating."
+          >
+            <Input
+              type="number"
+              min={0}
+              max={100}
+              step="1"
+              value={priceForm.approvalThresholdDiscountPct ?? 15}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, approvalThresholdDiscountPct: Number(e.target.value) })}
+            />
+          </FieldRow>
+          <FieldRow
+            label="Low-Margin Approval Threshold (%)"
+            hint="Rules yielding a gross margin below this percentage require approval before taking effect."
+          >
+            <Input
+              type="number"
+              min={0}
+              max={99}
+              step="0.5"
+              value={priceForm.approvalThresholdBelowMarginPct ?? 15}
+              disabled={!canEditPolicies}
+              onChange={e => setPriceForm({ ...priceForm, approvalThresholdBelowMarginPct: Number(e.target.value) })}
+            />
+          </FieldRow>
+          <ToggleRow
+            label="Enforce Maker-Checker Segregation"
+            description="Prevents the user who proposed a pricing rule or exception from approving their own request."
+            checked={priceForm.requireMakerCheckerForApprovals !== false}
+            disabled={!canEditPolicies}
+            onChange={v => setPriceForm({ ...priceForm, requireMakerCheckerForApprovals: v })}
+          />
+          <FieldRow
+            label="Roles Authorized for Exceptional Pricing"
+            hint="Operational roles allowed to submit exceptional pricing overrides (still subject to approval policy)."
+          >
+            <div className="flex flex-wrap gap-3 pt-1">
+              {availableRoles.map(role => (
+                <label key={role} className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={selectedRoles.includes(role)}
+                    disabled={!canEditPolicies || role === 'Administrator'}
+                    onChange={() => toggleRole(role)}
+                    className="h-4 w-4 rounded border-slate-300"
+                  />
+                  {role}
+                </label>
+              ))}
+            </div>
+          </FieldRow>
         </SectionCard>
 
         <SectionSaveBar
-          canEdit={canEdit}
           dirty={dirty}
           saving={savingSection === 'pricingRules'}
+          canEdit={canEditPolicies}
           onReset={() => setPriceForm(s.pricingRules)}
-          onSave={() => void onSaveSection('pricingRules', priceForm)}
+          onSave={() => onSaveSection('pricingRules', priceForm)}
         />
-
-        <SectionCard
-          title="Customer, Volume & Product Pricing Rules"
-          subtitle="Structured commercial price overrides and minimum selling floors."
-        >
-          {canEdit && (
-            <form onSubmit={addPricingRule} className="grid gap-3 sm:grid-cols-6 items-end">
-              <FieldRow label="Rule Name" className="sm:col-span-2">
-                <input
-                  type="text"
-                  placeholder="Secondary School Bulk Rate"
-                  className="app-input w-full"
-                  value={pName}
-                  onChange={e => setPName(e.target.value)}
-                />
-              </FieldRow>
-              <FieldRow label="Rule Type">
-                <select
-                  className="app-input w-full"
-                  value={pType}
-                  onChange={e => setPType(e.target.value as any)}
-                >
-                  <option value="customer_tier">Customer Tier</option>
-                  <option value="customer_specific">Customer Specific</option>
-                  <option value="volume_discount">Volume Discount</option>
-                  <option value="product_pricing">Product Pricing</option>
-                  <option value="service_pricing">Service Pricing</option>
-                </select>
-              </FieldRow>
-              <FieldRow label="Customer / Tier">
-                {pType === 'customer_specific' ? (
-                  <select
-                    className="app-input w-full"
-                    value={pCustId}
-                    onChange={e => setPCustId(e.target.value)}
-                  >
-                    <option value="">Any customer</option>
-                    {customers.slice(0, 60).map(c => (
-                      <option key={c.id} value={c.id}>{c.companyName || c.name}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    placeholder="school / corporate"
-                    className="app-input w-full"
-                    value={pTier}
-                    onChange={e => setPTier(e.target.value)}
-                  />
-                )}
-              </FieldRow>
-              <FieldRow label="Item (Optional)">
-                <select
-                  className="app-input w-full"
-                  value={pItemId}
-                  onChange={e => setPItemId(e.target.value)}
-                >
-                  <option value="">All items</option>
-                  {inventoryItems.slice(0, 60).map(i => (
-                    <option key={i.id} value={i.id}>{i.name}</option>
-                  ))}
-                </select>
-              </FieldRow>
-              <div className="flex gap-1.5 items-end">
-                <FieldRow label="Value" className="flex-1">
-                  <input
-                    type="number"
-                    step="0.01"
-                    className="app-input w-full font-mono tabular-nums"
-                    value={pVal}
-                    onChange={e => setPVal(e.target.value)}
-                  />
-                </FieldRow>
-                <Button type="submit" variant="primary" size="sm" loading={pBusy} icon={<Plus className="h-3.5 w-3.5" />}>
-                  Add
-                </Button>
-              </div>
-            </form>
-          )}
-          <div className="surface overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="data-table data-table-compact">
-                <thead>
-                  <tr>
-                    <th>Rule</th>
-                    <th>Type</th>
-                    <th>Target</th>
-                    <th>Mode</th>
-                    <th>Value</th>
-                    {canEdit && <th className="text-right">Action</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {payload.tables.pricingRules.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-4 text-center text-slate-400">
-                        No pricing rules registered yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    payload.tables.pricingRules.map(r => (
-                      <tr key={r.id}>
-                        <td className="font-medium">{r.name}</td>
-                        <td className="text-2xs uppercase text-slate-500">{r.ruleType.replace('_', ' ')}</td>
-                        <td className="text-2xs">{r.customerTier || (r.customerId ? `Customer #${r.customerId}` : 'All')}</td>
-                        <td className="text-2xs">{r.priceMode.replace('_', ' ')}</td>
-                        <td className="font-mono tabular-nums">{r.ruleValue}</td>
-                        {canEdit && (
-                          <td className="text-right">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={async () => {
-                                await settingsApi.deletePricingRule(r.id);
-                                await onRefresh();
-                              }}
-                              icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
-                            >
-                              Delete
-                            </Button>
-                          </td>
-                        )}
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </SectionCard>
       </div>
     );
   }

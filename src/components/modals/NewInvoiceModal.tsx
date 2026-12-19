@@ -80,6 +80,11 @@ type Line = {
   printSpec?: { paper?: string; substrate?: string; dimensions?: string; sidesOrColors?: string; finishing?: string; artworkProofStatus?: string; notes?: string } | null;
   depositPercent?: number;
   preDeliveryInvoiceAllowed?: boolean;
+  priceOverride?: boolean;
+  listPrice?: number | null;
+  appliedPriceSource?: string | null;
+  appliedRuleName?: string | null;
+  appliedDiscountPct?: number | null;
 };
 
 type SearchItemVariant = {
@@ -606,6 +611,71 @@ export const NewInvoiceModal: React.FC<{
     };
   }, [open, isQuoteMode, canReadTransportReserve]);
 
+  // Server-authoritative customer-specific / volume / promo pricing resolution.
+  // Never hardcodes pricing formulas or customer categories in the frontend.
+  const pricingSignature = useMemo(
+    () =>
+      lines
+        .filter(l => l.itemId && !l.quickPrint && !l.priceOverride)
+        .map(l => `${l.id}:${l.itemId}:${l.variantId ?? ''}:${l.quantity}`)
+        .join('|'),
+    [lines]
+  );
+
+  useEffect(() => {
+    if (!open || !customerId || !pricingSignature) return;
+    if (typeof commercialApi.resolveBatchPrices !== 'function') return;
+    const targets = lines.filter(l => l.itemId && !l.quickPrint && !l.priceOverride);
+    if (targets.length === 0) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      commercialApi
+        .resolveBatchPrices({
+          customerId: Number(customerId),
+          asOfDate: date || undefined,
+          lines: targets.map(l => ({
+            itemId: Number(l.itemId),
+            variantId: l.variantId ?? null,
+            quantity: l.quantity,
+          })),
+        })
+        .then(results => {
+          if (cancelled) return;
+          setLines(prev =>
+            prev.map(line => {
+              const idx = targets.findIndex(t => t.id === line.id);
+              if (idx < 0 || line.priceOverride) return line;
+              const resolved = results[idx];
+              if (!resolved) return line;
+              if (
+                line.rate === resolved.resolvedPrice &&
+                line.appliedRuleName === resolved.appliedRuleName &&
+                line.appliedPriceSource === resolved.appliedSource
+              ) {
+                return line;
+              }
+              return {
+                ...line,
+                rate: resolved.resolvedPrice,
+                listPrice: resolved.listPrice,
+                appliedPriceSource: resolved.appliedSource,
+                appliedRuleName: resolved.appliedRuleName,
+                appliedDiscountPct: resolved.discountPct,
+              };
+            })
+          );
+        })
+        .catch(() => {
+          // Keep existing displayed rates if offline; server recalculates on save.
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, customerId, date, pricingSignature]);
+
   const [aiRequest, setAiRequest] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [aiAction, setAiAction] = useState<AiProposedAction | null>(null);
@@ -737,7 +807,19 @@ export const NewInvoiceModal: React.FC<{
   };
 
   const updateLine = (id: string, patch: Partial<Line>) => {
-    setLines(prev => prev.map(l => (l.id === id ? { ...l, ...patch } : l)));
+    setLines(prev =>
+      prev.map(l =>
+        l.id === id
+          ? {
+              ...l,
+              ...patch,
+              ...(patch.rate !== undefined && patch.priceOverride === undefined
+                ? { priceOverride: true }
+                : {}),
+            }
+          : l
+      )
+    );
   };
   const setLineNumberDraft = (id: string, field: 'quantity' | 'rate', value: string) => {
     setLineNumberDrafts(prev => ({
@@ -1088,6 +1170,7 @@ export const NewInvoiceModal: React.FC<{
           rate: String(Number(Math.max(0, Number(l.rate) || 0).toFixed(4))),
           unitCost: String(l.unitCost || 0),
           taxable: !isExempt,
+          priceOverride: Boolean(l.priceOverride),
         }));
 
       const payload: any = {
@@ -1668,6 +1751,12 @@ export const NewInvoiceModal: React.FC<{
                             }}
                             className="app-input app-input-mono text-right"
                           />
+                          {!line.priceOverride && line.appliedRuleName && (
+                            <div className="mt-0.5 text-right text-[10px] text-emerald-700 dark:text-emerald-400 truncate" title={line.appliedRuleName}>
+                              {line.appliedRuleName}
+                              {line.appliedDiscountPct ? ` (-${line.appliedDiscountPct}%)` : ''}
+                            </div>
+                          )}
                         </div>
                         <div className="text-right pb-2">
                           <div className="text-2xs text-slate-500 dark:text-slate-400">Amount</div>
@@ -1746,6 +1835,12 @@ export const NewInvoiceModal: React.FC<{
                         }}
                         className="w-full rounded border-0 bg-transparent px-0 py-1 text-right font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
                       />
+                      {!line.priceOverride && line.appliedRuleName && (
+                        <div className="text-right text-[10px] text-emerald-700 dark:text-emerald-400 truncate" title={line.appliedRuleName}>
+                          {line.appliedRuleName}
+                          {line.appliedDiscountPct ? ` (-${line.appliedDiscountPct}%)` : ''}
+                        </div>
+                      )}
                     </td>
                     <td className="w-32 text-right numeric-cell font-mono font-medium tabular-nums whitespace-nowrap text-slate-900 dark:text-white">
                       {fmt(line.quantity * line.rate)}

@@ -174,7 +174,7 @@ export const MobileQuickCreateSheet: React.FC<MobileQuickCreateSheetProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end min-[600px]:items-center justify-center bg-[#062f2b]/45 min-[600px]:p-6 backdrop-blur-[2px] min-[1200px]:hidden"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#062f2b]/45 backdrop-blur-[2px] min-[600px]:hidden"
       onClick={onClose}
     >
       <section

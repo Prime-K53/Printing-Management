@@ -102,9 +102,9 @@
   min-width: 0;
 }
 
-/* ---- Mobile & Tablet top bar (<1200px): monogram tile + stacked identity left,
+/* ---- Mobile top bar (<600px phones only): monogram tile + stacked identity left,
    44px tile icon buttons (search / notifications) right, on the canvas. ---- */
-@media (max-width: 1199px) {
+@media (max-width: 599px) {
   .app-topbar.app-topbar-mobile {
     background: var(--color-canvas);
     border-bottom: 0;
@@ -2439,8 +2439,10 @@
   .nav-hub-toggle {
     min-height: 40px;
   }
+}
 
-  /* Healthy statusbar steps aside for MobileBottomNav on phones & tablets (<1200px);
+@media (max-width: 599px) {
+  /* Healthy statusbar steps aside for MobileBottomNav on phones (<600px);
      errors & stale warnings stay visible */
   .statusbar:not([data-freshness='unavailable']):not([data-freshness='stale']) {
     display: none;
@@ -3504,10 +3506,10 @@
   box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.36);
 }
 
-/* Desktop (>=1200px) must never show the mobile/tablet bottom bar. This rule
+/* Tablet & Desktop (>=600px) must never show the phone bottom bar. This rule
    lives in the same unlayered sheet as the display:flex above, so it wins
-   over Tailwind's layered `min-[1200px]:hidden` utility. */
-@media (min-width: 1200px) {
+   over Tailwind's layered `min-[600px]:hidden` utility. */
+@media (min-width: 600px) {
   .mobile-bottom-nav {
     display: none;
   }

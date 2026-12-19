@@ -76,19 +76,79 @@ export interface ProfitMarkupRuleRow {
   isActive: boolean;
 }
 
+export interface CustomerSegmentRow {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  defaultDiscountPct: number;
+  defaultTerms: string;
+  sortOrder: number;
+  isSystem: boolean;
+  isActive: boolean;
+  applicableClassifications?: string[];
+  defaultPriceListId?: number | null;
+  effectiveFrom?: string | null;
+  effectiveTo?: string | null;
+  customerCount?: number;
+}
+
+export interface PriceListRow {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  segmentId: number | null;
+  segmentCode: string | null;
+  segmentName: string | null;
+  currencyCode: string;
+  priority: number;
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+  isDefault: boolean;
+  isActive: boolean;
+  status?: 'active' | 'inactive' | 'archived';
+  branchId?: number | null;
+  warehouseId?: number | null;
+  parentPriceListId?: number | null;
+  archivedAt?: string | null;
+  ruleCount?: number;
+}
+
 export interface PricingRuleRow {
   id: number;
   name: string;
-  ruleType: 'customer_specific' | 'customer_tier' | 'volume_discount' | 'product_pricing' | 'service_pricing';
+  ruleType:
+    | 'contract_specific'
+    | 'customer_specific'
+    | 'customer_promotional'
+    | 'customer_tier'
+    | 'volume_discount'
+    | 'product_pricing'
+    | 'service_pricing'
+    | 'promotional';
   customerId: number | null;
   customerTier: string | null;
+  priceListId: number | null;
   itemId: number | null;
   itemType: string | null;
+  categoryName?: string | null;
+  branchId?: number | null;
+  warehouseId?: number | null;
+  contractId?: number | null;
+  contractRef?: string | null;
   minQty: number;
+  maxQty: number | null;
   priceMode: 'fixed_price' | 'percent_discount' | 'markup_override';
   ruleValue: number;
   minSellingPrice: number | null;
   priority: number;
+  isPromotional: boolean;
+  stackingMode?: 'exclusive' | 'stackable' | 'best_price';
+  status?: 'active' | 'scheduled' | 'suspended' | 'expired' | 'archived';
+  approvalStatus?: 'approved' | 'pending_approval' | 'rejected';
+  description: string | null;
+  reason?: string | null;
   effectiveFrom: string | null;
   effectiveTo: string | null;
   isActive: boolean;
@@ -119,6 +179,8 @@ export interface MasterSettingsPayload {
     finishingOptions: FinishingOptionRow[];
     profitMarkupRules: ProfitMarkupRuleRow[];
     pricingRules: PricingRuleRow[];
+    customerSegments: CustomerSegmentRow[];
+    priceLists: PriceListRow[];
     transportCostRates: TransportCostRateRow[];
   };
   environmentStatus: {
@@ -318,12 +380,106 @@ export const settingsApi = {
     emitAccountingUpdated();
     return res;
   },
+  async updatePricingRule(id: number, payload: Partial<Omit<PricingRuleRow, 'id'>>) {
+    const res = await requestJson<{ pricingRule: any }>(`/api/settings/pricing-rules/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    emitAccountingUpdated();
+    return res;
+  },
   async deletePricingRule(id: number) {
     const res = await requestJson<{ deleted: boolean }>(`/api/settings/pricing-rules/${id}`, {
       method: 'DELETE',
     });
     emitAccountingUpdated();
     return res;
+  },
+
+  // Customer Segments (Settings 17)
+  async listCustomerSegments(): Promise<CustomerSegmentRow[]> {
+    const res = await requestJson<{ customerSegments: CustomerSegmentRow[] }>('/api/settings/customer-segments');
+    return res.customerSegments || [];
+  },
+  async createCustomerSegment(payload: {
+    code?: string;
+    name: string;
+    description?: string | null;
+    defaultDiscountPct?: number;
+    defaultTerms?: string;
+    sortOrder?: number;
+    isActive?: boolean;
+  }) {
+    const res = await requestJson<{ customerSegment: CustomerSegmentRow }>('/api/settings/customer-segments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    emitAccountingUpdated();
+    return res.customerSegment;
+  },
+  async updateCustomerSegment(
+    id: number,
+    payload: Partial<{
+      name: string;
+      description: string | null;
+      defaultDiscountPct: number;
+      defaultTerms: string;
+      sortOrder: number;
+      isActive: boolean;
+    }>
+  ) {
+    const res = await requestJson<{ customerSegment: CustomerSegmentRow }>(`/api/settings/customer-segments/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    emitAccountingUpdated();
+    return res.customerSegment;
+  },
+
+  // Price Lists (Settings 17)
+  async listPriceLists(): Promise<PriceListRow[]> {
+    const res = await requestJson<{ priceLists: PriceListRow[] }>('/api/settings/price-lists');
+    return res.priceLists || [];
+  },
+  async createPriceList(payload: {
+    code?: string;
+    name: string;
+    description?: string | null;
+    segmentId?: number | null;
+    currencyCode?: string;
+    priority?: number;
+    effectiveFrom?: string | null;
+    effectiveTo?: string | null;
+    isDefault?: boolean;
+    isActive?: boolean;
+  }) {
+    const res = await requestJson<{ priceList: PriceListRow }>('/api/settings/price-lists', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    emitAccountingUpdated();
+    return res.priceList;
+  },
+  async updatePriceList(
+    id: number,
+    payload: Partial<{
+      name: string;
+      description: string | null;
+      segmentId: number | null;
+      currencyCode: string;
+      priority: number;
+      effectiveFrom: string | null;
+      effectiveTo: string | null;
+      isDefault: boolean;
+      isActive: boolean;
+    }>
+  ) {
+    const res = await requestJson<{ priceList: PriceListRow }>(`/api/settings/price-lists/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    emitAccountingUpdated();
+    return res.priceList;
   },
 
   // Transport cost rates

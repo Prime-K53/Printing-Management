@@ -478,18 +478,20 @@ const AppContent: React.FC = () => {
   } = useAccounting();
   const [routeHydrated, setRouteHydrated] = React.useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = React.useState(false);
-  const { isDesktop } = useResponsiveHeader();
+  const { isDesktop, isPhone } = useResponsiveHeader();
 
   useEffect(() => {
     setIsMobileNavOpen(false);
   }, [currentView]);
 
   useEffect(() => {
-    if (isDesktop) {
+    if (!isPhone) {
       setIsMobileNavOpen(false);
+    }
+    if (isDesktop) {
       setIsMobileDrawerOpen(false);
     }
-  }, [isDesktop, setIsMobileDrawerOpen]);
+  }, [isPhone, isDesktop, setIsMobileDrawerOpen]);
 
   useEffect(() => {
     if (!activeCompany) return;
@@ -727,7 +729,7 @@ const AppContent: React.FC = () => {
         <main
           id="main-workspace"
           tabIndex={-1}
-          className="app-canvas relative flex-1 min-w-0 overflow-y-auto overflow-x-hidden pb-4 min-[1200px]:pb-0 focus:outline-none print:overflow-visible"
+          className="app-canvas relative flex-1 min-w-0 overflow-y-auto overflow-x-hidden pb-4 min-[600px]:pb-0 focus:outline-none print:overflow-visible"
         >
           {isViewPending && (
             <div className="view-transition-progress no-print" aria-hidden="true" />
@@ -799,7 +801,7 @@ const AppContent: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className={`animate-toast-enter no-print fixed right-3 left-3 bottom-[calc(4.35rem+env(safe-area-inset-bottom,0px))] z-50 flex items-center gap-3 rounded-xl border py-3 pr-2.5 pl-3.5 text-body font-medium shadow-pop backdrop-blur-md min-[600px]:left-auto min-[600px]:right-4 min-[600px]:max-w-sm min-[1200px]:bottom-11 ${
+          className={`animate-toast-enter no-print fixed right-3 left-3 bottom-[calc(4.35rem+env(safe-area-inset-bottom,0px))] z-50 flex items-center gap-3 rounded-xl border py-3 pr-2.5 pl-3.5 text-body font-medium shadow-pop backdrop-blur-md min-[600px]:left-auto min-[600px]:right-4 min-[600px]:bottom-11 min-[600px]:max-w-sm ${
             activeShortcutNotice.tone === 'error'
               ? 'border-rose-500/30 bg-rose-600 text-white'
               : activeShortcutNotice.tone === 'warning'

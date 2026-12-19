@@ -171,7 +171,17 @@ export type Permission =
   | 'transport_reserve:read'
   | 'transport_reserve:write'
   | 'transport_reserve:approve'
-  | 'transport_reserve:manage';
+  | 'transport_reserve:manage'
+  | 'pricing:read'
+  | 'pricing:segments:manage'
+  | 'pricing:price_lists:manage'
+  | 'pricing:negotiated_rates:manage'
+  | 'pricing:promotions:manage'
+  | 'pricing:simulate'
+  | 'pricing:approve'
+  | 'pricing:policies:manage'
+  | 'pricing:bulk_update'
+  | 'pricing:audit:read';
 
 export interface RoleDefinition {
   role: CompanyRole;
@@ -341,6 +351,16 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'transport_reserve:write',
       'transport_reserve:approve',
       'transport_reserve:manage',
+      'pricing:read',
+      'pricing:segments:manage',
+      'pricing:price_lists:manage',
+      'pricing:negotiated_rates:manage',
+      'pricing:promotions:manage',
+      'pricing:simulate',
+      'pricing:approve',
+      'pricing:policies:manage',
+      'pricing:bulk_update',
+      'pricing:audit:read',
     ],
   },
   Bookkeeper: {
@@ -423,6 +443,9 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'banking:rules:manage',
       'transport_reserve:read',
       'transport_reserve:write',
+      'pricing:read',
+      'pricing:negotiated_rates:manage',
+      'pricing:simulate',
     ],
   },
   Accountant: {
@@ -508,6 +531,12 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'accounting:controls:write',
       'transport_reserve:read',
       'transport_reserve:write',
+      'pricing:read',
+      'pricing:price_lists:manage',
+      'pricing:negotiated_rates:manage',
+      'pricing:simulate',
+      'pricing:approve',
+      'pricing:audit:read',
     ],
   },
   ProductionManager: {
@@ -572,6 +601,8 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'reports:controls:read',
       'documents:control:read',
       'accounting:controls:read',
+      'pricing:read',
+      'pricing:simulate',
     ],
   },
   'Read-Only': {
@@ -610,6 +641,7 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'reports:controls:read',
       'documents:control:read',
       'accounting:controls:read',
+      'pricing:read',
     ],
   },
 };

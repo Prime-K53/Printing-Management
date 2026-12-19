@@ -42,6 +42,10 @@ import {
 } from '../lib/decimal.ts';
 import { resolveTaxRatePct } from './taxService.ts';
 import { getConfiguredPaymentTermsDays, readMasterSettingsBundle } from './settingsService.ts';
+import {
+  resolveCustomerSegmentAndPriceList,
+  resolveItemPrice,
+} from './pricingEngineService.ts';
 import { stripTransportReserveFields } from '../../shared/transportReserveSanitizer.ts';
 import {
   resolveAuthoritativeItemCost,
@@ -113,6 +117,11 @@ function mapCustomerRow(r: any) {
     parentBillingAddress: r.parent_billing_address || null,
     parentPhone: r.parent_phone || null,
     customerType: r.customer_type,
+    customerSegmentId: r.customer_segment_id !== null && r.customer_segment_id !== undefined ? Number(r.customer_segment_id) : null,
+    customerSegmentCode: r.segment_code || r.customer_type || null,
+    customerSegmentName: r.segment_name || null,
+    priceListId: r.price_list_id !== null && r.price_list_id !== undefined ? Number(r.price_list_id) : null,
+    priceListName: r.price_list_name || null,
     name: r.name,
     companyName: r.company_name,
     email: r.email || '',
@@ -142,7 +151,10 @@ function mapCustomerRow(r: any) {
 
 const CUSTOMER_SELECT_SQL = `SELECT c.id, c.parent_customer_id, c.school_parent_customer_id, c.account_role, c.department_code,
             p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
-            c.customer_type, c.name, c.company_name, c.email, c.phone,
+            c.customer_type, c.customer_segment_id, c.price_list_id,
+            cs.code AS segment_code, cs.name AS segment_name,
+            pl.name AS price_list_name,
+            c.name, c.company_name, c.email, c.phone,
             c.billing_address, c.shipping_address, c.payment_term_id, c.terms_label,
             c.credit_limit::text, c.balance::text, c.is_tax_exempt, c.notes, c.is_active,
             c.customer_code, c.customer_status, c.currency_code, c.opening_balance_invoice_id,
@@ -162,7 +174,9 @@ const CUSTOMER_SELECT_SQL = `SELECT c.id, c.parent_customer_id, c.school_parent_
             ) AS tax_exemption_expiry
        FROM customers c
        LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
-       LEFT JOIN customers ref ON ref.company_id = c.company_id AND ref.id = c.referred_by_customer_id`;
+       LEFT JOIN customers ref ON ref.company_id = c.company_id AND ref.id = c.referred_by_customer_id
+       LEFT JOIN customer_segments cs ON cs.company_id = c.company_id AND cs.id = c.customer_segment_id
+       LEFT JOIN price_lists pl ON pl.company_id = c.company_id AND pl.id = c.price_list_id`;
 
 export async function getCustomerById(tx: Transaction, companyId: number, customerId: number) {
   const res = await tx.query<any>(
@@ -333,9 +347,14 @@ export async function createCustomer(
   if (!name) throw new AccountingError(400, 'Customer name is required', 'MISSING_CUSTOMER_NAME');
 
   const customerType = input.customerType || 'corporate';
-  if (!['school', 'corporate', 'individual', 'government', 'nonprofit'].includes(customerType)) {
+  if (!['individual', 'school', 'corporate', 'wholesale', 'government', 'nonprofit', 'reseller'].includes(customerType)) {
     throw new AccountingError(400, `Invalid customerType '${customerType}'`, 'INVALID_CUSTOMER_TYPE');
   }
+  const segLink = await resolveCustomerSegmentAndPriceList(tx, companyId, {
+    customerType,
+    customerSegmentId: (input as any).customerSegmentId ?? null,
+    priceListId: (input as any).priceListId ?? null,
+  });
 
   // Duplicate detection: require company_name, email, or phone uniqueness while
   // allowing distinct companies to share a contact person name (e.g. "John Banda").
@@ -404,18 +423,18 @@ export async function createCustomer(
 
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO customers (
-       company_id, parent_customer_id, customer_type, name, company_name, email, phone,
+       company_id, parent_customer_id, customer_type, customer_segment_id, price_list_id, name, company_name, email, phone,
        billing_address, shipping_address, payment_term_id, terms_label, credit_limit,
        is_tax_exempt, notes, customer_code, customer_status, currency_code,
        tax_registration_number, tax_jurisdiction, exemption_certificate_number,
        exemption_certificate_expiry_date, withholding_tax_classification, do_not_contact,
        date_joined
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::NUMERIC(19,4), $13, $14, $15, 'active', $21, $16, $17, $18, $19::DATE, $20, $22, $23::DATE)
+     ) VALUES ($1, $2, $3, $24, $25, $4, $5, $6, $7, $8, $9, $10, $11, $12::NUMERIC(19,4), $13, $14, $15, 'active', $21, $16, $17, $18, $19::DATE, $20, $22, $23::DATE)
      RETURNING id`,
     [
       companyId,
       input.parentCustomerId ? Number(input.parentCustomerId) : null,
-      customerType,
+      segLink.customerType,
       name,
       companyName,
       input.email?.trim() || null,
@@ -436,6 +455,8 @@ export async function createCustomer(
       currencyCode,
       Boolean((input as any).doNotContact ?? (input as any).do_not_contact),
       dateJoined,
+      segLink.segmentId,
+      segLink.priceListId,
     ]
   );
 
@@ -793,11 +814,31 @@ export async function updateCustomer(
     }
   }
 
+  const segUpdatesRequested =
+    updates.customerType !== undefined ||
+    updates.customerSegmentId !== undefined ||
+    updates.priceListId !== undefined;
+  const resolvedSeg = segUpdatesRequested
+    ? await resolveCustomerSegmentAndPriceList(tx, companyId, {
+        customerType: updates.customerType ?? row.customer_type,
+        customerSegmentId:
+          updates.customerSegmentId !== undefined ? updates.customerSegmentId : row.customer_segment_id,
+        priceListId:
+          updates.priceListId !== undefined ? updates.priceListId : (updates.customerType !== undefined || updates.customerSegmentId !== undefined ? null : row.price_list_id),
+      })
+    : {
+        customerType: row.customer_type,
+        segmentId: row.customer_segment_id ?? null,
+        priceListId: row.price_list_id ?? null,
+      };
+
   await tx.query(
     `UPDATE customers
         SET name = $3,
             company_name = $4,
             customer_type = $5,
+            customer_segment_id = $24,
+            price_list_id = $25,
             email = $6,
             phone = $7,
             billing_address = $8,
@@ -822,7 +863,7 @@ export async function updateCustomer(
       customerId,
       nextName,
       nextCompanyName,
-      updates.customerType ?? row.customer_type,
+      resolvedSeg.customerType,
       updates.email !== undefined ? updates.email?.trim() || null : row.email,
       updates.phone !== undefined ? updates.phone?.trim() || null : row.phone,
       updates.billingAddress !== undefined ? updates.billingAddress?.trim() || null : row.billing_address,
@@ -851,6 +892,8 @@ export async function updateCustomer(
         : row.withholding_tax_classification,
       nextDateJoined,
       nextReferredById,
+      resolvedSeg.segmentId,
+      resolvedSeg.priceListId,
     ]
   );
 
@@ -1017,6 +1060,7 @@ export interface InvoiceLineInput {
   workOrderId?: number | null;
   deliveryNoteId?: number | null;
   skipStockOnHandDeductionQty6?: bigint | number | string;
+  priceOverride?: boolean;
 }
 
 export interface CreateInvoiceInput {
@@ -1560,7 +1604,9 @@ async function hydrateInvoiceRows(tx: Transaction, companyId: number, rows: any[
 
   const linesRes = await tx.query<any>(
     `SELECT id, invoice_id, line_order, item_id, variant_id, variant_name, description,
-            quantity::text, rate::text, amount::text, unit_cost::text, total_cost::text, taxable, class_id
+            quantity::text, rate::text, amount::text, unit_cost::text, total_cost::text, taxable, class_id,
+            list_price::text, applied_price_list_id, applied_pricing_rule_id,
+            applied_price_source, applied_rule_name, applied_discount_pct::text
        FROM invoice_lines
       WHERE company_id = $1 AND invoice_id = ANY($2::BIGINT[])
       ORDER BY invoice_id ASC, line_order ASC, id ASC`,
@@ -1584,6 +1630,12 @@ async function hydrateInvoiceRows(tx: Transaction, companyId: number, rows: any[
       unitCost: Number(l.unit_cost),
       totalCost: toMoneyNumber(parseDecimal4(l.total_cost)),
       taxable: Boolean(l.taxable),
+      listPrice: l.list_price != null ? toMoneyNumber(parseDecimal4(l.list_price)) : null,
+      appliedPriceListId: l.applied_price_list_id != null ? Number(l.applied_price_list_id) : null,
+      appliedPricingRuleId: l.applied_pricing_rule_id != null ? Number(l.applied_pricing_rule_id) : null,
+      appliedPriceSource: l.applied_price_source || null,
+      appliedRuleName: l.applied_rule_name || null,
+      appliedDiscountPct: l.applied_discount_pct != null ? Number(l.applied_discount_pct) : null,
     });
     linesByInv.set(invId, list);
   }
@@ -1990,6 +2042,12 @@ export async function createInvoiceOrSalesReceipt(
     workOrderId: number | null;
     deliveryNoteId: number | null;
     skipStockOnHandDeductionQty6: bigint;
+    listPrice: number | null;
+    appliedPriceListId: number | null;
+    appliedPricingRuleId: number | null;
+    appliedPriceSource: string | null;
+    appliedRuleName: string | null;
+    appliedDiscountPct: number | null;
   }> = [];
 
   for (let i = 0; i < input.lines.length; i++) {
@@ -1998,8 +2056,52 @@ export async function createInvoiceOrSalesReceipt(
     if (!desc) throw new AccountingError(400, `Line ${i + 1}: description is required`);
     const qty6 = parseDecimal6(raw.quantity);
     if (qty6 <= 0n) throw new AccountingError(400, `Line ${i + 1}: quantity must be > 0`);
-    const rate4 = parseDecimal4(raw.rate);
+    let rate4 = parseDecimal4(raw.rate);
     if (rate4 < 0n) throw new AccountingError(400, `Line ${i + 1}: rate cannot be negative`);
+
+    let listPrice: number | null = null;
+    let appliedPriceListId: number | null = null;
+    let appliedPricingRuleId: number | null = null;
+    let appliedPriceSource: string | null = null;
+    let appliedRuleName: string | null = null;
+    let appliedDiscountPct: number | null = null;
+
+    if (raw.itemId) {
+      const resolved = await resolveItemPrice(tx, companyId, {
+        customerId,
+        itemId: Number(raw.itemId),
+        variantId: raw.variantId ? Number(raw.variantId) : null,
+        quantity: Number(formatDecimal6(qty6)),
+        asOfDate: invoiceDate,
+      });
+      listPrice = resolved.listPrice;
+      appliedPriceListId = resolved.priceListId;
+      appliedPricingRuleId = resolved.appliedRuleId;
+      appliedPriceSource = resolved.appliedSource;
+      appliedRuleName = resolved.appliedRuleName;
+      appliedDiscountPct = resolved.discountPct;
+
+      const salesOrderLineIdCheck = raw.salesOrderLineId ? Number(raw.salesOrderLineId) : null;
+      const canManualOverride =
+        Boolean(raw.priceOverride) &&
+        hasPermission(actor.role, 'companies:settings:write');
+      if (!salesOrderLineIdCheck && !canManualOverride) {
+        // Server-authoritative recalculation: prevent unauthorized client price manipulation
+        if (resolved.resolvedPrice > 0) {
+          rate4 = parseDecimal4(resolved.resolvedPrice);
+        }
+      } else if (
+        resolved.minAllowedPrice !== null &&
+        Number(formatDecimal4(rate4)) < resolved.minAllowedPrice - 0.0001
+      ) {
+        throw new AccountingError(
+          409,
+          `Line ${i + 1} price is below the configured minimum selling price (${resolved.minAllowedPrice.toFixed(2)}).`,
+          'BELOW_MIN_SELLING_PRICE'
+        );
+      }
+    }
+
     const foreignAmount4 = multiplyQty6ByRate4(qty6, rate4, ctx.roundingMode);
     const baseAmount4 = convertForeign4ToBase4(foreignAmount4, fx.rate6, ctx.roundingMode);
     const taxable = Boolean(raw.taxable) && !isTaxExempt;
@@ -2059,6 +2161,12 @@ export async function createInvoiceOrSalesReceipt(
         typeof raw.skipStockOnHandDeductionQty6 === 'bigint'
           ? raw.skipStockOnHandDeductionQty6
           : parseDecimal6(raw.skipStockOnHandDeductionQty6 ?? 0),
+      listPrice,
+      appliedPriceListId,
+      appliedPricingRuleId,
+      appliedPriceSource,
+      appliedRuleName,
+      appliedDiscountPct,
     });
   }
 
@@ -2237,11 +2345,14 @@ export async function createInvoiceOrSalesReceipt(
       `INSERT INTO invoice_lines (
          company_id, invoice_id, line_order, item_id, variant_id, variant_name, description,
          quantity, rate, amount, unit_cost, total_cost, taxable, class_id,
-         sales_order_line_id, work_order_id, delivery_note_id
+         sales_order_line_id, work_order_id, delivery_note_id,
+         list_price, applied_price_list_id, applied_pricing_rule_id,
+         applied_price_source, applied_rule_name, applied_discount_pct
        ) VALUES (
          $1, $2, $3, $4, $5, $6, $7,
          $8::NUMERIC(19,6), $9::NUMERIC(19,4), $10::NUMERIC(19,4), $11::NUMERIC(19,6), $12::NUMERIC(19,4), $13, $14,
-         $15, $16, $17
+         $15, $16, $17,
+         $18::NUMERIC(19,4), $19, $20, $21, $22, $23::NUMERIC(9,4)
        )`,
       [
         companyId,
@@ -2261,6 +2372,12 @@ export async function createInvoiceOrSalesReceipt(
         l.salesOrderLineId,
         l.workOrderId,
         l.deliveryNoteId,
+        l.listPrice !== null ? formatDecimal4(parseDecimal4(l.listPrice)) : null,
+        l.appliedPriceListId,
+        l.appliedPricingRuleId,
+        l.appliedPriceSource,
+        l.appliedRuleName,
+        l.appliedDiscountPct !== null ? l.appliedDiscountPct : null,
       ]
     );
     if (l.salesOrderLineId != null) {

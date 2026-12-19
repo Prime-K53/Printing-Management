@@ -47,6 +47,11 @@ import { reverseReferralReward } from './referralReversalService.ts';
 import { serializeTerms } from './referralConfigService.ts';
 import { listDomainTables, readMasterSettingsBundle } from './settingsService.ts';
 import {
+  listCustomerSegments,
+  listPriceLists,
+  resolveItemPrice,
+} from './pricingEngineService.ts';
+import {
   recordSalesInvoiceContribution,
   reverseSalesInvoiceContribution,
 } from './transportReserveService.ts';
@@ -59,6 +64,7 @@ export interface PosLineInput {
   quantity: string | number;
   rate?: string | number;
   unitPrice?: string | number;
+  manualOverride?: boolean;
   taxable?: boolean;
   isTaxable?: boolean;
   incomeAccountId?: number | null;
@@ -176,7 +182,7 @@ export async function getPosCatalogAndOrders(tx: Transaction, companyId: number)
         [companyId]
       ),
       tx.query<any>(
-        `SELECT id, customer_type, name, company_name, phone, email, terms_label,
+        `SELECT id, customer_type, customer_segment_id, price_list_id, name, company_name, phone, email, terms_label,
                 credit_limit::text, balance::text, is_tax_exempt
            FROM customers
           WHERE company_id = $1 AND is_active = TRUE
@@ -336,9 +342,13 @@ export async function getPosCatalogAndOrders(tx: Transaction, companyId: number)
       barcode: it.barcode || null,
       variants: variantsByItem.get(Number(it.id)) ?? [],
     })),
+    customerSegments: domainTables.customerSegments,
+    priceLists: domainTables.priceLists,
     customers: customersRes.rows.map(c => ({
       id: Number(c.id),
       customerType: c.customer_type,
+      customerSegmentId: c.customer_segment_id != null ? Number(c.customer_segment_id) : null,
+      priceListId: c.price_list_id != null ? Number(c.price_list_id) : null,
       name: c.name,
       companyName: c.company_name,
       phone: c.phone || '',
@@ -431,6 +441,9 @@ async function computePosPricing(
     throw new AccountingError(400, 'Cart cannot be empty', 'EMPTY_CART');
   }
 
+  const { settings: masterSettings } = await readMasterSettingsBundle(tx, companyId);
+  const allowPriceOverride = Boolean(masterSettings.salesPos?.allowPriceOverrideInPos);
+
   const preparedLines: Array<{
     itemId: number | null;
     variantId: number | null;
@@ -443,6 +456,13 @@ async function computePosPricing(
     netAmount4: bigint;
     taxable: boolean;
     incomeAccountId: number | null;
+    listPrice: number | null;
+    appliedPriceListId: number | null;
+    appliedPricingRuleId: number | null;
+    appliedPriceSource: string | null;
+    appliedRuleName: string | null;
+    appliedDiscountPct: number | null;
+    nextTierBreak: { minQty: number; unitPrice: number; discountPct: number; ruleName: string } | null;
   }> = [];
 
   let grossSubtotal4 = 0n;
@@ -452,13 +472,20 @@ async function computePosPricing(
     if (!desc) throw new AccountingError(400, `Line ${i + 1}: description is required`);
     const qty6 = parseDecimal6(raw.quantity);
     if (qty6 <= 0n) throw new AccountingError(400, `Line ${i + 1}: quantity must be positive`);
-    const effectiveRate = raw.rate ?? raw.unitPrice ?? '';
-    const rate4 = parseDecimal4(effectiveRate);
+    const effectiveRate = raw.rate ?? raw.unitPrice ?? '0';
+    let rate4 = parseDecimal4(effectiveRate);
     if (rate4 < 0n) throw new AccountingError(400, `Line ${i + 1}: rate cannot be negative`);
-    const grossAmount4 = multiplyQty6ByRate4(qty6, rate4, 'HALF_EVEN');
 
     let itemType: string | null = null;
     let incomeAccountId = raw.incomeAccountId ? Number(raw.incomeAccountId) : null;
+    let listPrice: number | null = null;
+    let appliedPriceListId: number | null = null;
+    let appliedPricingRuleId: number | null = null;
+    let appliedPriceSource: string | null = null;
+    let appliedRuleName: string | null = null;
+    let appliedDiscountPct: number | null = null;
+    let nextTierBreak: { minQty: number; unitPrice: number; discountPct: number; ruleName: string } | null = null;
+
     if (raw.itemId) {
       const itRes = await tx.query<{ item_type: string; income_account_id: number }>(
         `SELECT item_type, income_account_id FROM inventory_items WHERE company_id = $1 AND id = $2 LIMIT 1`,
@@ -468,7 +495,40 @@ async function computePosPricing(
         itemType = itRes.rows[0].item_type;
         if (!incomeAccountId) incomeAccountId = Number(itRes.rows[0].income_account_id);
       }
+
+      // Server-authoritative price calculation: ALWAYS recompute from DB rules
+      const resolved = await resolveItemPrice(tx, companyId, {
+        customerId: input.customerId ?? null,
+        itemId: Number(raw.itemId),
+        variantId: raw.variantId ? Number(raw.variantId) : null,
+        quantity: Number(formatDecimal6(qty6)),
+        asOfDate: orderDate,
+      });
+      listPrice = resolved.listPrice;
+      appliedPriceListId = resolved.priceListId;
+      appliedPricingRuleId = resolved.appliedRuleId;
+      appliedPriceSource = resolved.appliedSource;
+      appliedRuleName = resolved.appliedRuleName;
+      appliedDiscountPct = resolved.discountPct;
+      nextTierBreak = resolved.nextTierBreak;
+
+      const usingManualOverride = Boolean(raw.manualOverride) && allowPriceOverride;
+      if (!usingManualOverride) {
+        // Ignore tampered browser prices completely on catalog items
+        rate4 = parseDecimal4(resolved.resolvedPrice);
+      } else if (
+        resolved.minAllowedPrice !== null &&
+        Number(formatDecimal4(rate4)) < resolved.minAllowedPrice - 0.0001
+      ) {
+        throw new AccountingError(
+          409,
+          `Line ${i + 1} override price is below minimum allowed selling price (${resolved.minAllowedPrice.toFixed(2)}).`,
+          'BELOW_MIN_SELLING_PRICE'
+        );
+      }
     }
+
+    const grossAmount4 = multiplyQty6ByRate4(qty6, rate4, 'HALF_EVEN');
 
     grossSubtotal4 += grossAmount4;
     preparedLines.push({
@@ -483,6 +543,13 @@ async function computePosPricing(
       netAmount4: grossAmount4,
       taxable: (raw.taxable !== undefined ? Boolean(raw.taxable) : Boolean(raw.isTaxable ?? true)) && !input.isTaxExempt,
       incomeAccountId,
+      listPrice,
+      appliedPriceListId,
+      appliedPricingRuleId,
+      appliedPriceSource,
+      appliedRuleName,
+      appliedDiscountPct,
+      nextTierBreak,
     });
   }
 
@@ -602,6 +669,19 @@ export async function previewPosOrder(tx: Transaction, companyId: number, input:
     netSubtotal: toMoneyNumber(calc.netSubtotal4),
     taxAmount: toMoneyNumber(calc.taxAmount4),
     total: toMoneyNumber(calc.total4),
+    lines: calc.preparedLines.map(l => ({
+      itemId: l.itemId,
+      variantId: l.variantId,
+      description: l.description,
+      quantity: Number(formatDecimal6(l.quantity6)),
+      resolvedPrice: toMoneyNumber(l.rate4),
+      listPrice: l.listPrice,
+      grossAmount: toMoneyNumber(l.grossAmount4),
+      appliedPriceSource: l.appliedPriceSource,
+      appliedRuleName: l.appliedRuleName,
+      appliedDiscountPct: l.appliedDiscountPct,
+      nextTierBreak: l.nextTierBreak,
+    })),
   };
 }
 
@@ -912,10 +992,13 @@ export async function checkoutPosOrder(
     await tx.query(
       `INSERT INTO invoice_lines (
          company_id, invoice_id, line_order, item_id, variant_id, variant_name, description,
-         quantity, rate, amount, unit_cost, total_cost, taxable
+         quantity, rate, amount, unit_cost, total_cost, taxable,
+         list_price, applied_price_list_id, applied_pricing_rule_id,
+         applied_price_source, applied_rule_name, applied_discount_pct
        ) VALUES (
          $1, $2, $3, $4, $5, $6, $7,
-         $8::NUMERIC(19,6), $9::NUMERIC(19,4), $10::NUMERIC(19,4), $11::NUMERIC(19,6), $12::NUMERIC(19,4), $13
+         $8::NUMERIC(19,6), $9::NUMERIC(19,4), $10::NUMERIC(19,4), $11::NUMERIC(19,6), $12::NUMERIC(19,4), $13,
+         $14::NUMERIC(19,4), $15, $16, $17, $18, $19::NUMERIC(9,4)
        )`,
       [
         companyId,
@@ -931,6 +1014,12 @@ export async function checkoutPosOrder(
         formatDecimal6(unitCost6),
         formatDecimal4(lineTotalCost4),
         l.taxable,
+        l.listPrice !== null ? formatDecimal4(parseDecimal4(l.listPrice)) : null,
+        l.appliedPriceListId,
+        l.appliedPricingRuleId,
+        l.appliedPriceSource,
+        l.appliedRuleName,
+        l.appliedDiscountPct !== null ? l.appliedDiscountPct : null,
       ]
     );
   }
