@@ -178,7 +178,7 @@ async function main() {
         },
       });
       assert.ok(taxRes.status === 201 || taxRes.status === 200, `tax code create failed: ${taxRes.text}`);
-      taxCodeId = Number(taxRes.json.taxCode?.id || taxRes.json.id);
+      taxCodeId = Number(taxRes.json.code?.id || taxRes.json.taxCode?.id || taxRes.json.id);
 
       // Create a Purchase Order to test document linking
       const itemsRes = await admin.request('GET', '/api/inventory');
@@ -259,7 +259,7 @@ async function main() {
       assert.equal(Number(inv.tax_amount), 165000);
       assert.equal(Number(inv.total), 1165000);
       assert.equal(Number(inv.balance_due), 1165000);
-      assert.equal(Number(inv.amount_paid), 0);
+      assert.equal(Number(inv.amountPaid ?? inv.amount_paid), 0);
       assert.equal(inv.lines.length, 1, 'no transport reserve line may appear on customer invoice');
 
       // Reserve contribution must exist immediately upon creation: 1,000,000 * 3% = 30,000
@@ -538,7 +538,7 @@ async function main() {
       // Verify exactly 1 shortfall notification exists
       const notifBefore = await db.withCompanyDb(1, tx =>
         tx.query<{ cnt: string }>(
-          `SELECT COUNT(*)::text AS cnt FROM notifications WHERE company_id = 1 AND event_type = 'transport_reserve.shortfall'`
+          `SELECT COUNT(*)::text AS cnt FROM notifications WHERE company_id = 1 AND event_type = 'transport_reserve.fund_shortfall'`
         )
       );
       assert.equal(Number(notifBefore.rows[0].cnt), 1, 'should emit 1 shortfall notification on entering shortfall');
@@ -558,7 +558,7 @@ async function main() {
 
       const notifAfterDeepen = await db.withCompanyDb(1, tx =>
         tx.query<{ cnt: string }>(
-          `SELECT COUNT(*)::text AS cnt FROM notifications WHERE company_id = 1 AND event_type = 'transport_reserve.shortfall'`
+          `SELECT COUNT(*)::text AS cnt FROM notifications WHERE company_id = 1 AND event_type = 'transport_reserve.fund_shortfall'`
         )
       );
       assert.equal(Number(notifAfterDeepen.rows[0].cnt), 1, 'must NOT spam duplicate shortfall alerts');

@@ -19,6 +19,10 @@ import { convertEstimateToSalesOrder, createInvoiceOrSalesReceipt } from './sale
 import { completeAndInvoiceSalesOrder, type CompleteAndInvoiceSalesOrderInput } from './salesOrderService.ts';
 import { resolveAuthoritativeItemCost } from './costingService.ts';
 import { extractBranchNameFromNotes, resolveCustomerBranchId } from './customerService.ts';
+import {
+  estimateTransportReserveContribution,
+  type TransportReserveEstimateResult,
+} from './transportReserveService.ts';
 
 /**
  * Versioned quote documents for commercial work.
@@ -514,7 +518,7 @@ export async function getQuote(
   id: number,
   includeCosts = true,
   includeInternal = true,
-  _includeTransportReserve = false
+  includeTransportReserve = false
 ) {
   const quote = await loadQuote(tx, companyId, toId(id, 'quote id'));
   const versions = await tx.query(
@@ -570,7 +574,36 @@ export async function getQuote(
   };
   const v1 = vs.find((v: any) => Number(v.version_no) === 1) || vs[0] || null;
   q.created_by = v1?.created_by_username || null;
-  return { quote: q, versions: vs };
+
+  if (!includeTransportReserve) {
+    return { quote: q, versions: vs };
+  }
+
+  const versionEstimates: Record<number, TransportReserveEstimateResult> = {};
+  for (const v of vs) {
+    const vNo = Number(v.version_no);
+    versionEstimates[vNo] = await estimateTransportReserveContribution(tx, companyId, {
+      subtotalExclTax: v.subtotal ?? 0,
+      exchangeRate: q.exchange_rate ?? 1,
+    });
+  }
+  const currentVer =
+    vs.find((v: any) => Number(v.version_no) === Number(q.current_version)) || vs[vs.length - 1] || null;
+  const currentEstimate =
+    (currentVer ? versionEstimates[Number(currentVer.version_no)] : null) ||
+    (await estimateTransportReserveContribution(tx, companyId, {
+      subtotalExclTax: 0,
+      exchangeRate: q.exchange_rate ?? 1,
+    }));
+
+  return {
+    quote: q,
+    versions: vs,
+    transportReserveEstimate: {
+      ...currentEstimate,
+      versionEstimates,
+    },
+  };
 }
 
 async function nextQuoteNumber(tx: Transaction, companyId: number): Promise<string> {

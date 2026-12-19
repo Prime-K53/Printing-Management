@@ -1190,11 +1190,7 @@ export async function approveProposedAction(
   }
   // AI-generated proposals have the AI as maker, so the requesting human is the
   // checker and MAY approve. Human-authored proposals still forbid self-approval.
-  if (
-    !action.created_by_ai &&
-    Number(action.created_by) === Number(actor.userId) &&
-    actor.role !== 'Administrator'
-  ) {
+  if (!action.created_by_ai && Number(action.created_by) === Number(actor.userId)) {
     throw new AccountingError(403, 'You cannot approve your own proposed action', 'AI_ACTION_SELF_APPROVAL');
   }
   if (action.action_type === 'post_journal' && !hasPermission(actor.role, 'journals:write')) {
@@ -1275,11 +1271,7 @@ export async function executeProposedAction(
   }
   // Maker-checker: a human creator must never execute their own action. For
   // AI-generated proposals the AI is the maker, so the human checker may execute.
-  if (
-    !action.created_by_ai &&
-    Number(action.created_by) === Number(actor.userId) &&
-    actor.role !== 'Administrator'
-  ) {
+  if (!action.created_by_ai && Number(action.created_by) === Number(actor.userId)) {
     throw new AccountingError(403, 'You cannot execute your own proposed action', 'AI_ACTION_SELF_EXECUTION');
   }
   const params = action.parameters || {};

@@ -395,13 +395,6 @@ export async function evaluateApprovalGate(
     return { requiresApproval: false, request };
   }
 
-  // Administrators are never maker-checker gated inside the company: no
-  // approval request is raised for their actions. (Customer-signature
-  // approval for contracts is a separate, external-party mechanism.)
-  if (actor.role === 'Administrator') {
-    return { requiresApproval: false, request: null };
-  }
-
   await ensureApprovalPolicies(tx, companyId);
   const policyRes = await tx.query<Record<string, unknown>>(
     `SELECT id, action_type, threshold_amount::text AS threshold_amount, is_enabled, require_note
