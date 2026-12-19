@@ -1,11 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, Truck, Users, Trash2, Gauge, IdCard } from 'lucide-react';
 import { deliveryApi, Driver, Vehicle } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import {
   EmptyState,
   FormField,
   InlineAlert,
+  LoadingState,
   Panel,
   StatusBadge,
 } from '../common/ui';
@@ -18,23 +22,36 @@ const statusTone = (status: string) =>
 
 export const VehicleManagement: React.FC = () => {
   const { triggerShortcutNotice } = useAccounting();
-  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+  const { activeCompany } = useAuth();
+  const initialCache = useMemo(
+    () => getViewCache<Vehicle[]>('delivery:vehicles', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const [vehicles, setVehicles] = useState<Vehicle[]>(() => initialCache ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(BLANK_VEHICLE);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!getViewCache('delivery:vehicles', activeCompany?.id)) {
+      setLoading(true);
+    }
     try {
       const res = await deliveryApi.vehicles();
-      setVehicles(res.vehicles || []);
+      const next = res.vehicles || [];
+      setVehicles(next);
+      setViewCache('delivery:vehicles', next, activeCompany?.id);
     } catch (err: any) {
       setError(err?.message || 'Failed to load vehicles');
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [activeCompany?.id]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const submit = async () => {
@@ -135,6 +152,11 @@ export const VehicleManagement: React.FC = () => {
           </div>
         )}
 
+        <ContentReveal
+          loading={loading && vehicles.length === 0}
+          fallback={<LoadingState label="Loading vehicles..." rows={4} />}
+          revealKey="vehicles-list"
+        >
         {vehicles.length === 0 ? (
           <EmptyState
             title="No vehicles"
@@ -174,6 +196,7 @@ export const VehicleManagement: React.FC = () => {
             ))}
           </ul>
         )}
+        </ContentReveal>
       </div>
     </Panel>
   );
@@ -181,23 +204,36 @@ export const VehicleManagement: React.FC = () => {
 
 export const DriverManagement: React.FC = () => {
   const { triggerShortcutNotice } = useAccounting();
-  const [drivers, setDrivers] = useState<Driver[]>([]);
+  const { activeCompany } = useAuth();
+  const initialCache = useMemo(
+    () => getViewCache<Driver[]>('delivery:drivers', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const [drivers, setDrivers] = useState<Driver[]>(() => initialCache ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(BLANK_DRIVER);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!getViewCache('delivery:drivers', activeCompany?.id)) {
+      setLoading(true);
+    }
     try {
       const res = await deliveryApi.drivers();
-      setDrivers(res.drivers || []);
+      const next = res.drivers || [];
+      setDrivers(next);
+      setViewCache('delivery:drivers', next, activeCompany?.id);
     } catch (err: any) {
       setError(err?.message || 'Failed to load drivers');
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [activeCompany?.id]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const submit = async () => {
@@ -295,6 +331,11 @@ export const DriverManagement: React.FC = () => {
           </div>
         )}
 
+        <ContentReveal
+          loading={loading && drivers.length === 0}
+          fallback={<LoadingState label="Loading drivers..." rows={4} />}
+          revealKey="drivers-list"
+        >
         {drivers.length === 0 ? (
           <EmptyState
             title="No drivers"
@@ -341,6 +382,7 @@ export const DriverManagement: React.FC = () => {
             })}
           </ul>
         )}
+        </ContentReveal>
       </div>
     </Panel>
   );

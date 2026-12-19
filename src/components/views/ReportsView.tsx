@@ -39,7 +39,9 @@ import {
 } from 'lucide-react';
 import { appDialog } from '../../design-system';
 import { printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
-import { Button, InlineAlert, PageHeader, PageShell, StatusBadge, Tabs } from '../common/ui';
+import { Button, InlineAlert, LoadingState, PageHeader, PageShell, StatusBadge, Tabs } from '../common/ui';
+import { AnimatedCounter, ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { RecordNumberLink } from '../common/RecordNumberLink';
 import { openJournalRecord, openViewTabTarget } from '../../services/recordNavigation';
 
@@ -151,8 +153,32 @@ export const ReportsView: React.FC = () => {
   const [savedRunResult, setSavedRunResult] = useState<{ name: string; output: any } | null>(null);
   const [exportSnapshots, setExportSnapshots] = useState<any[]>([]);
 
+  const reportCacheKey = `reports:${activeReport}:${accountingBasis}:${startDate}:${endDate}:${asOfDate}:${fiscalYear}:${excludeAdjusting}:${hideZero}`;
+
   const fetchActiveReport = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<any>(reportCacheKey, activeCompany?.id);
+    if (cached) {
+      if (activeReport === 'pnl') setPnlReport(cached);
+      else if (activeReport === 'balanceSheet') setBsReport(cached);
+      else if (activeReport === 'cashFlow') setCfReport(cached);
+      else if (activeReport === 'trialBalance') setTbReport(cached);
+      else if (activeReport === 'generalLedger') setGlReport(cached);
+      else if (activeReport === 'aging') {
+        setArAging(cached.ar);
+        setApAging(cached.ap);
+      } else if (activeReport === 'budgets') {
+        setBudgetRows(cached.rows || []);
+        setBudgetDraft(cached.draft || {});
+        setBvaReport(cached.bva || null);
+      } else if (activeReport === 'fx') setFxRates(cached);
+      else if (activeReport === 'saved') {
+        setSavedReports(cached.list || []);
+        setExportSnapshots(cached.snaps || []);
+      } else if (activeReport === 'audit') setAuditLogs(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setErrorMsg(null);
     try {
       if (activeReport === 'pnl') {
@@ -164,6 +190,7 @@ export const ReportsView: React.FC = () => {
           hideZero,
         });
         setPnlReport(rep);
+        setViewCache(reportCacheKey, rep, activeCompany?.id);
       } else if (activeReport === 'balanceSheet') {
         const rep = await accountingApi.getBalanceSheet({
           asOfDate,
@@ -172,9 +199,11 @@ export const ReportsView: React.FC = () => {
           hideZero,
         });
         setBsReport(rep);
+        setViewCache(reportCacheKey, rep, activeCompany?.id);
       } else if (activeReport === 'cashFlow') {
         const rep = await accountingApi.getCashFlow({ startDate, endDate });
         setCfReport(rep);
+        setViewCache(reportCacheKey, rep, activeCompany?.id);
       } else if (activeReport === 'trialBalance') {
         const rep = await accountingApi.getTrialBalance({
           startDate,
@@ -184,6 +213,7 @@ export const ReportsView: React.FC = () => {
           hideZero,
         });
         setTbReport(rep);
+        setViewCache(reportCacheKey, rep, activeCompany?.id);
       } else if (activeReport === 'generalLedger') {
         const rep = await accountingApi.getGeneralLedger({
           startDate,
@@ -192,6 +222,7 @@ export const ReportsView: React.FC = () => {
           excludeAdjusting,
         });
         setGlReport(rep);
+        setViewCache(reportCacheKey, rep, activeCompany?.id);
       } else if (activeReport === 'aging') {
         const [ar, ap] = await Promise.all([
           commercialApi.getArAging(asOfDate),
@@ -199,6 +230,7 @@ export const ReportsView: React.FC = () => {
         ]);
         setArAging(ar);
         setApAging(ap);
+        setViewCache(reportCacheKey, { ar, ap }, activeCompany?.id);
       } else if (activeReport === 'budgets') {
         const [matrix, bva] = await Promise.all([
           commercialApi.getBudgetMatrix(fiscalYear),
@@ -213,9 +245,11 @@ export const ReportsView: React.FC = () => {
         }
         setBudgetDraft(draft);
         setBvaReport(bva);
+        setViewCache(reportCacheKey, { rows: matrix.rows || [], draft, bva }, activeCompany?.id);
       } else if (activeReport === 'fx') {
         const rates = await commercialApi.listExchangeRates();
         setFxRates(rates);
+        setViewCache(reportCacheKey, rates, activeCompany?.id);
       } else if (activeReport === 'saved') {
         const [list, snaps] = await Promise.all([
           commercialApi.listSavedReports(),
@@ -223,6 +257,7 @@ export const ReportsView: React.FC = () => {
         ]);
         setSavedReports(list);
         setExportSnapshots(snaps);
+        setViewCache(reportCacheKey, { list, snaps }, activeCompany?.id);
       } else if (activeReport === 'audit') {
         if (!canReadAudit) {
           setAuditLogs([]);
@@ -230,6 +265,7 @@ export const ReportsView: React.FC = () => {
         } else {
           const logs = await accountingApi.getAuditLogs(100);
           setAuditLogs(logs);
+          setViewCache(reportCacheKey, logs, activeCompany?.id);
         }
       }
     } catch (err: any) {
@@ -239,6 +275,7 @@ export const ReportsView: React.FC = () => {
     }
   }, [
     activeReport,
+    reportCacheKey,
     startDate,
     endDate,
     asOfDate,
@@ -733,12 +770,12 @@ export const ReportsView: React.FC = () => {
           </div>
         </div>
 
-        {loading && (
-          <div className="py-10 flex items-center justify-center gap-2 text-slate-500">
-            <Loader2 className="w-4 h-4 animate-spin" />
-            <span>Computing ledger statement...</span>
-          </div>
-        )}
+        <ContentReveal
+          loading={loading}
+          revealKey={`${activeReport}-${accountingBasis}-${startDate}-${endDate}-${asOfDate}-${fiscalYear}`}
+          fallback={<LoadingState label="Computing ledger statement..." rows={5} />}
+          className="space-y-6"
+        >
 
         {/* 1. PROFIT & LOSS */}
         {!loading && activeReport === 'pnl' && pnlReport && (
@@ -796,7 +833,11 @@ export const ReportsView: React.FC = () => {
             <div className="p-3 bg-blue-50 border border-blue-200 flex justify-between font-bold text-sm">
               <span className="font-sans">GROSS PROFIT</span>
               <span className="tabular-nums text-blue-900">
-                {formatCurrency(pnlReport.totals.operatingGrossProfitNum, currency)}
+                <AnimatedCounter
+                  value={pnlReport.totals.operatingGrossProfitNum}
+                  durationMs={750}
+                  formatter={v => formatCurrency(v, currency)}
+                />
               </span>
             </div>
 
@@ -829,7 +870,12 @@ export const ReportsView: React.FC = () => {
             <div className="p-3 bg-slate-100 border border-slate-300 flex justify-between font-bold text-sm">
               <span className="font-sans">NET OPERATING INCOME</span>
               <span className="tabular-nums">
-                {formatCurrency(pnlReport.totals.netOperatingIncomeNum, currency)}
+                <AnimatedCounter
+                  value={pnlReport.totals.netOperatingIncomeNum}
+                  durationMs={800}
+                  delayMs={80}
+                  formatter={v => formatCurrency(v, currency)}
+                />
               </span>
             </div>
 
@@ -871,7 +917,14 @@ export const ReportsView: React.FC = () => {
 
             <div className="p-4 bg-emerald-50 border-2 border-emerald-400 rounded-lg flex justify-between font-black text-base text-emerald-950">
               <span className="font-sans">NET INCOME</span>
-              <span className="tabular-nums">{formatCurrency(pnlReport.totals.netIncomeNum, currency)}</span>
+              <span className="tabular-nums">
+                <AnimatedCounter
+                  value={pnlReport.totals.netIncomeNum}
+                  durationMs={850}
+                  delayMs={120}
+                  formatter={v => formatCurrency(v, currency)}
+                />
+              </span>
             </div>
           </div>
         )}
@@ -926,7 +979,11 @@ export const ReportsView: React.FC = () => {
                 <div className="flex justify-between pt-3 font-bold text-sm border-t border-slate-400">
                   <span className="font-sans">TOTAL ASSETS</span>
                   <span className="tabular-nums text-blue-900">
-                    {formatCurrency(bsReport.totals.totalAssetsNum, currency)}
+                    <AnimatedCounter
+                      value={bsReport.totals.totalAssetsNum}
+                      durationMs={800}
+                      formatter={v => formatCurrency(v, currency)}
+                    />
                   </span>
                 </div>
               </div>
@@ -1008,7 +1065,12 @@ export const ReportsView: React.FC = () => {
                 TOTAL LIABILITIES & EQUITY
               </span>
               <span className="tabular-nums">
-                {formatCurrency(bsReport.totals.totalLiabilitiesAndEquityNum, currency)}
+                <AnimatedCounter
+                  value={bsReport.totals.totalLiabilitiesAndEquityNum}
+                  durationMs={850}
+                  delayMs={90}
+                  formatter={v => formatCurrency(v, currency)}
+                />
               </span>
             </div>
           </div>
@@ -1116,7 +1178,13 @@ export const ReportsView: React.FC = () => {
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                   Ending Cash Balance
                 </span>
-                <span className="tabular-nums">{formatCurrency(cfReport.endingCashNum, currency)}</span>
+                <span className="tabular-nums">
+                  <AnimatedCounter
+                    value={cfReport.endingCashNum}
+                    durationMs={800}
+                    formatter={v => formatCurrency(v, currency)}
+                  />
+                </span>
               </div>
             </div>
           </div>
@@ -1773,6 +1841,7 @@ export const ReportsView: React.FC = () => {
             </div>
           </div>
         )}
+        </ContentReveal>
       </div>
     </PageShell>
   );

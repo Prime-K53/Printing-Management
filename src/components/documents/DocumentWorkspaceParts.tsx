@@ -122,7 +122,7 @@ export const WorkspaceLoadingState: React.FC<{
       <ArrowLeft className="h-3.5 w-3.5" />
       Back to {backLabel}
     </button>
-    <div className="flex min-h-[320px] flex-col items-center justify-center rounded-xl border border-slate-200/80 bg-white p-10 text-center dark:border-white/[0.08] dark:bg-slate-900/60">
+    <div className="loading-state-delayed flex min-h-[320px] flex-col items-center justify-center rounded-xl border border-slate-200/80 bg-white p-10 text-center dark:border-white/[0.08] dark:bg-slate-900/60">
       <Loader2 className="h-6 w-6 animate-spin text-blue-600 dark:text-blue-400" />
       <p className="mt-3 text-sm font-medium text-slate-700 dark:text-slate-200">{label}</p>
     </div>

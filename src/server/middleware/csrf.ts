@@ -1,25 +1,52 @@
 import crypto from 'node:crypto';
 import { Request, Response, NextFunction } from 'express';
+import { resolveAuthSessionSecret } from '../config.ts';
 
-// CSRF token store (in-memory for single-process; use Redis for multi-process)
-const csrfTokens = new Map<string, { token: string; expiresAt: number }>();
+const CSRF_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 
-export function generateCsrfToken(sessionId: string): string {
-  const token = crypto.randomBytes(32).toString('hex');
-  csrfTokens.set(sessionId, { token, expiresAt: Date.now() + 3600000 }); // 1 hour
-  return token;
+function hmacFor(sessionId: string, issuedAtHex: string, nonceHex: string, secret: string): string {
+  return crypto
+    .createHmac('sha256', secret)
+    .update(`${sessionId}.${issuedAtHex}.${nonceHex}`)
+    .digest('hex');
 }
 
-export function validateCsrfToken(sessionId: string, token: string): boolean {
-  const stored = csrfTokens.get(sessionId);
-  if (!stored) return false;
-  if (stored.expiresAt < Date.now()) {
-    csrfTokens.delete(sessionId);
+/**
+ * Issues a stateless, session-bound CSRF token (`<tsHex>.<nonceHex>.<hmacHex>`).
+ * Because verification relies only on HMAC + sessionId, tokens remain valid
+ * across horizontally scaled web instances without requiring Redis or sticky sessions.
+ */
+export function generateCsrfToken(sessionId: string, secret = resolveAuthSessionSecret()): string {
+  const issuedAtHex = Date.now().toString(16);
+  const nonceHex = crypto.randomBytes(16).toString('hex');
+  const sig = hmacFor(sessionId, issuedAtHex, nonceHex, secret);
+  return `${issuedAtHex}.${nonceHex}.${sig}`;
+}
+
+export function validateCsrfToken(
+  sessionId: string,
+  token: string,
+  secret = resolveAuthSessionSecret()
+): boolean {
+  if (!sessionId || !token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  const [issuedAtHex, nonceHex, providedSig] = parts;
+  if (!issuedAtHex || !nonceHex || !providedSig) return false;
+
+  const issuedAt = Number.parseInt(issuedAtHex, 16);
+  if (!Number.isFinite(issuedAt) || issuedAt <= 0) return false;
+  const now = Date.now();
+  if (issuedAt > now + 60_000 || now - issuedAt > CSRF_TTL_MS) {
     return false;
   }
-  // Timing-safe comparison
+
+  const expectedSig = hmacFor(sessionId, issuedAtHex, nonceHex, secret);
   try {
-    return crypto.timingSafeEqual(Buffer.from(stored.token), Buffer.from(token));
+    const a = Buffer.from(expectedSig, 'hex');
+    const b = Buffer.from(providedSig, 'hex');
+    if (a.length === 0 || a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
   } catch {
     return false;
   }
@@ -31,9 +58,6 @@ export function validateCsrfToken(sessionId: string, token: string): boolean {
  * - `PMS_CSRF=off`      → never enforce (emergency escape hatch)
  * - `PMS_CSRF=enforce`  → always enforce (used by the CSRF regression test)
  * - otherwise           → enforce in production only
- *
- * Development/test default to off so the existing integration suites (which do
- * not yet attach tokens) keep working; production always enforces.
  */
 export function csrfEnforced(): boolean {
   const mode = (process.env.PMS_CSRF || '').trim().toLowerCase();
@@ -48,7 +72,7 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction) 
     return next();
   }
 
-  // Skip for API key auth (Bearer token)
+  // Skip for bearer token auth (in-memory Bearer / Supabase JWT)
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
     return next();
@@ -66,7 +90,7 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction) 
   const sessionId = String(
     (req as any).auth?.sessionId ?? (req.headers['x-session-id'] as string) ?? ''
   );
-  const csrfToken = req.headers['x-csrf-token'] as string || req.body?._csrf;
+  const csrfToken = (req.headers['x-csrf-token'] as string) || req.body?._csrf;
 
   if (!sessionId || !csrfToken) {
     return res.status(403).json({ error: 'CSRF token missing' });
@@ -78,15 +102,3 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction) 
 
   next();
 }
-
-// Cleanup expired tokens periodically. `unref()` so importing this module (e.g.
-// in tests) does not keep the Node event loop alive after the server closes.
-const csrfCleanupTimer = setInterval(() => {
-  const now = Date.now();
-  for (const [key, value] of csrfTokens.entries()) {
-    if (value.expiresAt < now) {
-      csrfTokens.delete(key);
-    }
-  }
-}, 300000); // 5 minutes
-csrfCleanupTimer.unref?.();

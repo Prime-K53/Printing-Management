@@ -17,6 +17,9 @@ import {
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { fixedAssetApi, ApiFixedAsset, ApiFixedAssetType, ApiRollForward } from '../../services/fixedAssetApi';
 import { appDialog } from '../../design-system';
+import { useAuth } from '../../context/AuthContext';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { Plus, PlayCircle, Archive, CheckCircle2, Layers, TrendingDown } from 'lucide-react';
 
 /**
@@ -27,12 +30,22 @@ export const FixedAssetsView: React.FC = () => {
   const { width } = useResponsiveHeader();
   const isCompactCardLayout = width < 1200;
   const { accounts, companyProfile, triggerShortcutNotice } = useAccounting();
+  const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
 
-  const [types, setTypes] = useState<ApiFixedAssetType[]>([]);
-  const [assets, setAssets] = useState<ApiFixedAsset[]>([]);
-  const [rollForward, setRollForward] = useState<ApiRollForward | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialFaCache = useMemo(
+    () =>
+      getViewCache<{ types: ApiFixedAssetType[]; assets: ApiFixedAsset[]; rollForward: ApiRollForward | null }>(
+        'fixed-assets:list',
+        activeCompany?.id
+      ),
+    [activeCompany?.id]
+  );
+
+  const [types, setTypes] = useState<ApiFixedAssetType[]>(() => initialFaCache?.types ?? []);
+  const [assets, setAssets] = useState<ApiFixedAsset[]>(() => initialFaCache?.assets ?? []);
+  const [rollForward, setRollForward] = useState<ApiRollForward | null>(() => initialFaCache?.rollForward ?? null);
+  const [loading, setLoading] = useState(() => !initialFaCache);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -46,7 +59,7 @@ export const FixedAssetsView: React.FC = () => {
   const [typeExpenseAcc, setTypeExpenseAcc] = useState('');
 
   // Register asset form
-  const [assetTypeId, setAssetTypeId] = useState('');
+  const [assetTypeId, setAssetTypeId] = useState(() => (initialFaCache?.types?.[0] ? String(initialFaCache.types[0].id) : ''));
   const [assetNumber, setAssetNumber] = useState('');
   const [assetName, setAssetName] = useState('');
   const [purchaseDate, setPurchaseDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -58,7 +71,11 @@ export const FixedAssetsView: React.FC = () => {
   const [depPeriod, setDepPeriod] = useState(() => new Date().toISOString().slice(0, 10));
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<{ types: ApiFixedAssetType[]; assets: ApiFixedAsset[]; rollForward: ApiRollForward | null }>(
+      'fixed-assets:list',
+      activeCompany?.id
+    );
+    if (!cached) setLoading(true);
     setError(null);
     try {
       const [t, a, rf] = await Promise.all([
@@ -69,13 +86,14 @@ export const FixedAssetsView: React.FC = () => {
       setTypes(t);
       setAssets(a);
       setRollForward(rf);
+      setViewCache('fixed-assets:list', { types: t, assets: a, rollForward: rf }, activeCompany?.id);
       setAssetTypeId(prev => prev || (t[0] ? String(t[0].id) : ''));
     } catch (err: any) {
       setError(err?.message || 'Failed to load fixed assets');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeCompany?.id]);
 
   useEffect(() => {
     load();
@@ -362,9 +380,12 @@ export const FixedAssetsView: React.FC = () => {
 
       {/* Assets table */}
       <div className="register-shell">
-        {loading ? (
-          <LoadingState label="Loading fixed assets…" />
-        ) : assets.length === 0 ? (
+        <ContentReveal
+          loading={loading && assets.length === 0}
+          fallback={<LoadingState label="Loading fixed assets…" />}
+          revealKey={isCompactCardLayout ? 'mobile' : 'table'}
+        >
+        {assets.length === 0 ? (
           <EmptyState
             title="No fixed assets registered yet"
             description="Create an asset type and register capitalised equipment to track depreciation."
@@ -453,6 +474,7 @@ export const FixedAssetsView: React.FC = () => {
             </table>
           </div>
         )}
+        </ContentReveal>
       </div>
     </PageShell>
   );

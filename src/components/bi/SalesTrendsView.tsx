@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { TrendingUp, BarChart3, RefreshCw, Receipt, Users, Package, Wallet, Target } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
 import { biApi, KpiScorecard, SalesTrend } from '../../services/v2Api';
 import { formatCurrency } from '../../utils/currency';
 import {
@@ -12,6 +13,8 @@ import {
   Panel,
   StatCard,
 } from '../common/ui';
+import { AnimatedCounter, AnimatedHorizontalBar } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 
 interface Trend {
   period: string;
@@ -33,25 +36,39 @@ const PERIODS: Array<{ value: Period; label: string }> = [
 
 export const SalesTrendsView: React.FC = () => {
   const { companyProfile, triggerShortcutNotice } = useAccounting();
+  const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
 
-  const [trends, setTrends] = useState<SalesTrend[]>([]);
   const [period, setPeriod] = useState<Period>('monthly');
-  const [loading, setLoading] = useState(true);
+  const [trends, setTrends] = useState<SalesTrend[]>(
+    () => getViewCache<SalesTrend[]>('sales-trends:monthly', activeCompany?.id) ?? []
+  );
+  const [loading, setLoading] = useState(
+    () => !getViewCache<SalesTrend[]>('sales-trends:monthly', activeCompany?.id)
+  );
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const cacheKey = `sales-trends:${period}`;
+    const cached = getViewCache<SalesTrend[]>(cacheKey, activeCompany?.id);
+    if (cached) {
+      setTrends(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const res = await biApi.salesTrends(period);
-      setTrends(res.trends || []);
+      const next = res.trends || [];
+      setTrends(next);
+      setViewCache(cacheKey, next, activeCompany?.id);
     } catch (err: any) {
       setError(err?.message || 'Failed to load sales trends');
     } finally {
       setLoading(false);
     }
-  }, [period]);
+  }, [period, activeCompany?.id]);
 
   useEffect(() => {
     load();
@@ -79,23 +96,26 @@ export const SalesTrendsView: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
+          animationIndex={0}
           label="Revenue"
-          value={formatCurrency(totals.revenue, currency)}
+          value={<AnimatedCounter value={totals.revenue} formatter={v => formatCurrency(v, currency)} />}
           hint={`${totals.invoices} invoices`}
           icon={<TrendingUp className="h-4 w-4" />}
           tone="emerald"
-          loading={loading}
+          loading={loading && trends.length === 0}
         />
         <StatCard
+          animationIndex={1}
           label="Cost"
-          value={formatCurrency(totals.cost, currency)}
+          value={<AnimatedCounter value={totals.cost} delayMs={70} formatter={v => formatCurrency(v, currency)} />}
           icon={<Receipt className="h-4 w-4" />}
           tone="neutral"
-          loading={loading}
+          loading={loading && trends.length === 0}
         />
         <StatCard
+          animationIndex={2}
           label="Gross margin"
-          value={formatCurrency(totals.margin, currency)}
+          value={<AnimatedCounter value={totals.margin} delayMs={140} formatter={v => formatCurrency(v, currency)} />}
           hint={
             totals.revenue > 0
               ? `${((totals.margin / totals.revenue) * 100).toFixed(2)}%`
@@ -103,15 +123,16 @@ export const SalesTrendsView: React.FC = () => {
           }
           icon={<Wallet className="h-4 w-4" />}
           tone="blue"
-          loading={loading}
+          loading={loading && trends.length === 0}
         />
         <StatCard
+          animationIndex={3}
           label="Periods"
-          value={trends.length}
+          value={<AnimatedCounter value={trends.length} delayMs={210} formatter={v => Math.round(v).toString()} />}
           hint={period}
           icon={<BarChart3 className="h-4 w-4" />}
           tone="amber"
-          loading={loading}
+          loading={loading && trends.length === 0}
         />
       </div>
 
@@ -158,7 +179,7 @@ export const SalesTrendsView: React.FC = () => {
           />
         ) : (
           <div className="space-y-2">
-            {trends.map((t: Trend) => {
+            {trends.map((t: Trend, idx: number) => {
               const revenue = Number(t.revenue) || 0;
               const margin = Number(t.margin) || 0;
               return (
@@ -167,9 +188,10 @@ export const SalesTrendsView: React.FC = () => {
                     {t.period}
                   </span>
                   <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-white/[0.06]">
-                    <div
+                    <AnimatedHorizontalBar
                       className="h-full rounded-full bg-gradient-to-r from-brand-400 to-brand-600"
-                      style={{ width: `${Math.max(2, (revenue / maxRevenue) * 100)}%` }}
+                      percent={Math.max(2, (revenue / maxRevenue) * 100)}
+                      index={idx}
                     />
                   </div>
                   <span className="w-24 shrink-0 text-right font-mono text-caption font-semibold tabular-nums text-slate-800 dark:text-slate-100">
@@ -291,47 +313,53 @@ export const KpiScorecardView: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <StatCard
+          animationIndex={0}
           label="Total invoices"
-          value={k?.totalInvoices ?? 0}
+          value={<AnimatedCounter value={Number(k?.totalInvoices ?? 0)} formatter={v => Math.round(v).toLocaleString()} />}
           icon={<Receipt className="h-4 w-4" />}
           tone="blue"
-          loading={loading}
+          loading={loading && !kpis}
         />
         <StatCard
+          animationIndex={1}
           label="Customers"
-          value={k?.totalCustomers ?? 0}
+          value={<AnimatedCounter value={Number(k?.totalCustomers ?? 0)} delayMs={60} formatter={v => Math.round(v).toLocaleString()} />}
           icon={<Users className="h-4 w-4" />}
           tone="emerald"
-          loading={loading}
+          loading={loading && !kpis}
         />
         <StatCard
+          animationIndex={2}
           label="Inventory items"
-          value={k?.totalInventoryItems ?? 0}
+          value={<AnimatedCounter value={Number(k?.totalInventoryItems ?? 0)} delayMs={120} formatter={v => Math.round(v).toLocaleString()} />}
           icon={<Package className="h-4 w-4" />}
           tone="amber"
-          loading={loading}
+          loading={loading && !kpis}
         />
         <StatCard
+          animationIndex={3}
           label="Total revenue"
-          value={formatCurrency(Number(k?.totalRevenue || 0), currency)}
+          value={<AnimatedCounter value={Number(k?.totalRevenue || 0)} delayMs={180} formatter={v => formatCurrency(v, currency)} />}
           icon={<TrendingUp className="h-4 w-4" />}
           tone="emerald"
-          loading={loading}
+          loading={loading && !kpis}
         />
         <StatCard
+          animationIndex={4}
           label="Gross profit"
-          value={formatCurrency(Number(k?.grossProfit || 0), currency)}
+          value={<AnimatedCounter value={Number(k?.grossProfit || 0)} delayMs={240} formatter={v => formatCurrency(v, currency)} />}
           hint={k?.grossMargin ? `${k.grossMargin}% margin` : undefined}
           icon={<Wallet className="h-4 w-4" />}
           tone="blue"
-          loading={loading}
+          loading={loading && !kpis}
         />
         <StatCard
+          animationIndex={5}
           label="Outstanding receivables"
-          value={formatCurrency(Number(k?.outstandingReceivables || 0), currency)}
+          value={<AnimatedCounter value={Number(k?.outstandingReceivables || 0)} delayMs={300} formatter={v => formatCurrency(v, currency)} />}
           icon={<Receipt className="h-4 w-4" />}
           tone="rose"
-          loading={loading}
+          loading={loading && !kpis}
         />
       </div>
       </Panel>

@@ -35,16 +35,15 @@ export interface DatabaseTransaction {
 /**
  * Driver-neutral database surface.
  *
- * PGlite remains the default and only production implementation. The
- * interface exists so a test-only PostgreSQL driver can satisfy the same
- * contract without changing production behaviour.
+ * Uses cloud PostgreSQL / Supabase (`pg.Pool`) when `DATABASE_URL` is configured
+ * and falls back to embedded PGlite when running locally without `DATABASE_URL`.
  */
 export interface DatabaseDriver {
   query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
   exec(sql: string): Promise<void>;
   transaction<T>(fn: (tx: DatabaseTransaction) => Promise<T>): Promise<T>;
   close(): Promise<void>;
-  /** PGlite-only: raw data-directory dump used by the backup service. */
+  /** PGlite-only: raw data-directory dump used by local PGlite snapshots. */
   dumpDataDir?(): Promise<Blob>;
 }
 
@@ -226,7 +225,7 @@ export async function createCompanyInTx(
   return { companyId, membershipId, slug, accountsByCode };
 }
 
-async function seedDemoWorkspaceIfEmpty(db: ServerDatabase): Promise<void> {
+export async function seedDemoWorkspaceIfEmpty(db: ServerDatabase): Promise<void> {
   const existingUsers = await db.withSystemDb(async tx => {
     const res = await tx.query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM users`);
     return Number(res.rows[0].cnt);
@@ -788,6 +787,16 @@ export async function createServerDatabase(
   config: ServerConfig,
   options: { inMemory?: boolean; seedDemo?: boolean } = {}
 ): Promise<ServerDatabase> {
+  if (!options.inMemory && config.databaseUrl) {
+    const { createPostgresServerDatabase } = await import('./dbPostgres.ts');
+    return createPostgresServerDatabase(config, {
+      connectionString: config.databaseUrl,
+      maxPoolSize: config.databasePoolMax,
+      runMigrations: process.env.SKIP_DB_MIGRATIONS !== '1',
+      seedDemo: options.seedDemo !== false && !config.isProduction,
+    });
+  }
+
   let pg: PGlite;
   if (options.inMemory) {
     pg = new PGlite();

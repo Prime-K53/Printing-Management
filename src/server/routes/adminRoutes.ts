@@ -29,7 +29,10 @@ export function createAdminRoutes(db: ServerDatabase): Router {
 
   router.get('/admin/health', async (req: Request, res: Response) => {
     try {
-      const backup = getBackupStatus(defaultBackupDir());
+      const backup = getBackupStatus(defaultBackupDir(), 24, {
+        isCloudPostgres: Boolean(db.config.databaseUrl),
+        companyId: req.auth?.companyId,
+      });
       const health = await db.withSystemDb((tx: Transaction) =>
         adminService.getSystemHealth(tx, backup)
       );
@@ -41,7 +44,12 @@ export function createAdminRoutes(db: ServerDatabase): Router {
 
   router.get('/admin/backup/status', async (req: Request, res: Response) => {
     try {
-      return res.json(getBackupStatus(defaultBackupDir()));
+      return res.json(
+        getBackupStatus(defaultBackupDir(), 24, {
+          isCloudPostgres: Boolean(db.config.databaseUrl),
+          companyId: req.auth?.companyId,
+        })
+      );
     } catch (err) {
       return handleError(res, err);
     }
@@ -50,7 +58,10 @@ export function createAdminRoutes(db: ServerDatabase): Router {
   // Restore readiness only — restoration is an operator runbook, never an
   // unauthenticated/ordinary HTTP restore endpoint.
   router.get('/admin/restore/readiness', async (req: Request, res: Response) => {
-    const backup = getBackupStatus(defaultBackupDir());
+    const backup = getBackupStatus(defaultBackupDir(), 24, {
+      isCloudPostgres: Boolean(db.config.databaseUrl),
+      companyId: req.auth?.companyId,
+    });
     return res.json({
       canRestore: backup.ok,
       backup,

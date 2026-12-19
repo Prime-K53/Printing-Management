@@ -19,6 +19,16 @@ import {
 } from 'lucide-react';
 import { DESIGN_TOKENS, type IconSizeToken } from '../../design-system/tokens';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import {
+  AnimatedCard,
+  AnimatedHorizontalBar,
+  AnimatedNavIndicator,
+  AnimatedSvgArea,
+  AnimatedSvgPath,
+  ContentReveal,
+  isTestEnvironment,
+  useMotionLayoutId,
+} from '../animation';
 
 /**
  * Prime Printing ERP — Unified Design System Component Primitives (Standards 01–10)
@@ -476,6 +486,7 @@ export function Tabs<T extends string>({
   ariaLabel?: string;
   className?: string;
 }) {
+  const layoutGroupId = useMotionLayoutId('tabs');
   return (
     <div
       role="tablist"
@@ -518,25 +529,33 @@ export function Tabs<T extends string>({
             disabled={tab.disabled}
             onClick={() => onChange(tab.id)}
             onKeyDown={onKeyDown}
-            className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-caption font-semibold transition-colors disabled:pointer-events-none disabled:opacity-50 ${
+            className={`relative inline-flex min-h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-caption font-semibold transition-colors disabled:pointer-events-none disabled:opacity-50 ${
               selected
-                ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                ? 'text-slate-900 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
             }`}
           >
-            {tab.icon}
-            <span>{tab.label}</span>
-            {tab.badge !== undefined && (
-              <span
-                className={`rounded px-1.5 py-0.5 font-mono text-2xs font-bold tabular-nums ${
-                  selected
-                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300'
-                    : 'bg-slate-200/80 text-slate-700 dark:bg-white/10 dark:text-slate-300'
-                }`}
-              >
-                {tab.badge}
-              </span>
+            {selected && (
+              <AnimatedNavIndicator
+                layoutGroupId={layoutGroupId}
+                className="absolute inset-0 rounded-md bg-white shadow-xs dark:bg-slate-800"
+              />
             )}
+            <span className="relative z-10 inline-flex items-center gap-1.5">
+              {tab.icon}
+              <span>{tab.label}</span>
+              {tab.badge !== undefined && (
+                <span
+                  className={`rounded px-1.5 py-0.5 font-mono text-2xs font-bold tabular-nums ${
+                    selected
+                      ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300'
+                      : 'bg-slate-200/80 text-slate-700 dark:bg-white/10 dark:text-slate-300'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+            </span>
           </button>
         );
       })}
@@ -660,8 +679,16 @@ const KpiSparkline: React.FC<{
             <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
           </linearGradient>
         </defs>
-        <path d={areaPath} fill={`url(#${gradId})`} />
-        <path d={linePath} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        <AnimatedSvgArea d={areaPath} fill={`url(#${gradId})`} duration={0.65} delay={0.1} />
+        <AnimatedSvgPath
+          d={linePath}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          duration={0.85}
+        />
       </svg>
     </div>
   );
@@ -725,9 +752,9 @@ export const MetricTile: React.FC<{
 
       {typeof progressPct === 'number' && (
         <div className="kpi-progress-track" style={{ marginTop: 8 }} aria-hidden="true">
-          <div
+          <AnimatedHorizontalBar
             className={`kpi-progress-fill ${TONE_FILL[tone]}`}
-            style={{ width: `${Math.max(0, Math.min(100, progressPct))}%` }}
+            percent={progressPct}
           />
         </div>
       )}
@@ -798,7 +825,9 @@ export const StatCard: React.FC<{
   onClick?: () => void;
   /** 'rounding' = PrimeERPsystem Rounding Analytics horizontal card (default); 'glass' = legacy frosted kpi-card (Dashboard). */
   variant?: 'rounding' | 'glass';
-}> = ({ label, value, hint, icon, tone = 'neutral', loading, trend, sparkData, progressPct, footer, onClick, variant = 'rounding' }) => {
+  /** Optional sequential entrance index for staggered KPI grid reveals. */
+  animationIndex?: number;
+}> = ({ label, value, hint, icon, tone = 'neutral', loading, trend, sparkData, progressPct, footer, onClick, variant = 'rounding', animationIndex = 0 }) => {
   const trendClass =
     trend && trend.direction !== 'neutral'
       ? trend.direction === 'up'
@@ -822,7 +851,8 @@ export const StatCard: React.FC<{
         }
       : {};
     return (
-      <div className={`kpi-card kpi-card--${tone}${onClick ? ' kpi-card--clickable' : ''}`} {...clickableProps}>
+      <AnimatedCard index={animationIndex} interactive={Boolean(onClick)} className="h-full">
+        <div className={`kpi-card h-full kpi-card--${tone}${onClick ? ' kpi-card--clickable' : ''}`} {...clickableProps}>
         <div className="flex items-center justify-between gap-3">
           <span className="kpi-card-label">{label}</span>
           {icon && (
@@ -835,17 +865,19 @@ export const StatCard: React.FC<{
           )}
         </div>
 
-        {loading ? (
-          <div className="skeleton h-7 w-28" aria-label="Loading metric" />
-        ) : (
+        <ContentReveal
+          loading={Boolean(loading)}
+          fallback={<div className="skeleton loading-state-delayed h-7 w-28" aria-label="Loading metric" />}
+          yOffset={4}
+        >
           <div className="kpi-card-value">{value}</div>
-        )}
+        </ContentReveal>
 
         {!loading && typeof progressPct === 'number' && (
           <div className="kpi-progress-track" aria-hidden="true">
-            <div
+            <AnimatedHorizontalBar
               className={`kpi-progress-fill ${TONE_FILL[tone]}`}
-              style={{ width: `${Math.max(0, Math.min(100, progressPct))}%` }}
+              percent={progressPct}
             />
           </div>
         )}
@@ -869,22 +901,25 @@ export const StatCard: React.FC<{
             <div className="space-y-1">{footer}</div>
           </>
         )}
-      </div>
+        </div>
+      </AnimatedCard>
     );
   }
 
   const toneStyle = ROUNDING_TONE_STYLES[tone];
   return (
-    <div
-      style={{
-        background: 'var(--color-surface)',
-        padding: '12px 16px',
-        borderRadius: 12,
-        boxShadow: '0 1px 3px rgb(0 0 0 / 0.04)',
-        border: '1.4px solid var(--color-line)',
-        borderLeft: `4px solid ${toneStyle.borderColor}`,
-      }}
-    >
+    <AnimatedCard index={animationIndex} interactive={Boolean(onClick)} className="h-full">
+      <div
+        className="h-full transition-shadow duration-200 hover:shadow-md"
+        style={{
+          background: 'var(--color-surface)',
+          padding: '12px 16px',
+          borderRadius: 12,
+          boxShadow: '0 1px 3px rgb(0 0 0 / 0.04)',
+          border: '1.4px solid var(--color-line)',
+          borderLeft: `4px solid ${toneStyle.borderColor}`,
+        }}
+      >
       <div className="flex items-center" style={{ gap: 16 }}>
         {icon && (
           <div
@@ -899,11 +934,13 @@ export const StatCard: React.FC<{
           <p style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-fg-subtle)', textTransform: 'uppercase', letterSpacing: -0.01, margin: '0 0 4px' }}>
             {label}
           </p>
-          {loading ? (
-            <div className="skeleton h-7 w-28" aria-label="Loading metric" />
-          ) : (
+          <ContentReveal
+            loading={Boolean(loading)}
+            fallback={<div className="skeleton loading-state-delayed h-7 w-28" aria-label="Loading metric" />}
+            yOffset={4}
+          >
             <p style={{ fontSize: 18, fontWeight: 600, color: 'var(--color-fg)', margin: 0 }}>{value}</p>
-          )}
+          </ContentReveal>
           {(hint || trend) && (
             <div className="flex items-center justify-between gap-2">
               {hint && (
@@ -921,9 +958,9 @@ export const StatCard: React.FC<{
 
       {!loading && typeof progressPct === 'number' && (
         <div className="kpi-progress-track" style={{ marginTop: 8 }} aria-hidden="true">
-          <div
+          <AnimatedHorizontalBar
             className={`kpi-progress-fill ${TONE_FILL[tone]}`}
-            style={{ width: `${Math.max(0, Math.min(100, progressPct))}%` }}
+            percent={progressPct}
           />
         </div>
       )}
@@ -942,7 +979,8 @@ export const StatCard: React.FC<{
           </div>
         </>
       )}
-    </div>
+      </div>
+    </AnimatedCard>
   );
 };
 
@@ -978,19 +1016,24 @@ export const LoadingState: React.FC<{
   message?: string;
   rows?: number;
   className?: string;
-}> = ({ label, message, rows = 4, className = '' }) => (
-  <div role="status" aria-live="polite" className={`space-y-3 p-4 ${className}`}>
-    <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
-      <Loader2 className="h-4 w-4 animate-spin text-brand-600 dark:text-brand-400" strokeWidth={1.75} aria-hidden="true" />
-      <span>{label ?? message ?? 'Loading records…'}</span>
+  /** Bypass the 160ms anti-flash reveal delay (e.g., design-system showcase previews). */
+  immediate?: boolean;
+}> = ({ label, message, rows = 4, className = '', immediate = false }) => {
+  const delayClass = immediate || isTestEnvironment() ? '' : 'loading-state-delayed';
+  return (
+    <div role="status" aria-live="polite" className={`space-y-3 p-4 ${delayClass} ${className}`.trim()}>
+      <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+        <Loader2 className="h-4 w-4 animate-spin text-brand-600 dark:text-brand-400" strokeWidth={1.75} aria-hidden="true" />
+        <span>{label ?? message ?? 'Loading records…'}</span>
+      </div>
+      <div className="space-y-2">
+        {Array.from({ length: rows }).map((_, i) => (
+          <div key={i} className="skeleton h-9 w-full" />
+        ))}
+      </div>
     </div>
-    <div className="space-y-2">
-      {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="skeleton h-9 w-full" />
-      ))}
-    </div>
-  </div>
-);
+  );
+};
 
 export const TableLoadingRows: React.FC<{ colSpan: number; rows?: number }> = ({
   colSpan,
@@ -1599,15 +1642,18 @@ export const DataTable: React.FC<DataTableProps> = ({
   className,
 }) => {
   const { width } = useResponsiveHeader();
-  if (loading) return <LoadingState rows={6} />;
-  if (emptyTitle) return <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />;
-  if (mobileCards && width < 768) {
-    return <div className="record-card-list">{mobileCards}</div>;
-  }
   return (
-    <div className={`overflow-x-auto ${className || ''}`}>
-      <table className="data-table w-full">{children}</table>
-    </div>
+    <ContentReveal loading={Boolean(loading)} fallback={<LoadingState rows={6} />} yOffset={6}>
+      {emptyTitle ? (
+        <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />
+      ) : mobileCards && width < 768 ? (
+        <div className="record-card-list">{mobileCards}</div>
+      ) : (
+        <div className={`overflow-x-auto ${className || ''}`}>
+          <table className="data-table w-full">{children}</table>
+        </div>
+      )}
+    </ContentReveal>
   );
 };
 
@@ -1783,32 +1829,29 @@ export function ResponsiveDataView<T>({
   const { width } = useResponsiveHeader();
   const showMobileCards = isMobile ?? width < 768;
 
-  if (loading) return <LoadingState rows={6} />;
-  if (items.length === 0) {
-    return <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />;
-  }
-
-  if (showMobileCards) {
-    return (
-      <div className={`record-card-list ${mobileClassName}`}>
-        {items.map(item => (
-          <React.Fragment key={getKey(item)}>{renderMobileCard(item)}</React.Fragment>
-        ))}
-      </div>
-    );
-  }
-
   return (
-    <div className={`overflow-x-auto ${tableClassName}`}>
-      <table className="data-table w-full">
-        <thead>{renderTableHeader()}</thead>
-        <tbody>
+    <ContentReveal loading={Boolean(loading)} fallback={<LoadingState rows={6} />} yOffset={6}>
+      {items.length === 0 ? (
+        <EmptyState title={emptyTitle} description={emptyDescription} action={emptyAction} />
+      ) : showMobileCards ? (
+        <div className={`record-card-list ${mobileClassName}`}>
           {items.map(item => (
-            <React.Fragment key={getKey(item)}>{renderTableRow(item)}</React.Fragment>
+            <React.Fragment key={getKey(item)}>{renderMobileCard(item)}</React.Fragment>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </div>
+      ) : (
+        <div className={`overflow-x-auto ${tableClassName}`}>
+          <table className="data-table w-full">
+            <thead>{renderTableHeader()}</thead>
+            <tbody>
+              {items.map(item => (
+                <React.Fragment key={getKey(item)}>{renderTableRow(item)}</React.Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </ContentReveal>
   );
 }
 

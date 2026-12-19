@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { printingApi, ApiPrintingJob } from '../../services/printingApi';
 import { commercialApi } from '../../services/commercialApi';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { formatCurrency } from '../../utils/currency';
 import {
   AlertTriangle,
@@ -105,15 +107,29 @@ export const ProductionScheduleView: React.FC = () => {
   const { width } = useResponsiveHeader();
   const isMobileLayout = width < 768;
   const { companyProfile } = useAccounting();
+  const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
 
   const [activeTab, setActiveTab] = useState<ScheduleTabId>('schedule');
   const [horizonDays, setHorizonDays] = useState<number>(14);
   const [mobileStageFilter, setMobileStageFilter] = useState<string>('all');
 
-  const [jobs, setJobs] = useState<ApiPrintingJob[]>([]);
-  const [overview, setOverview] = useState<ProductionPlanningOverview | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Seed from the tenant-scoped cache for the initial horizon (14 days); a
+  // horizon change re-runs `load`, which reseeds in place when that horizon
+  // was fetched before instead of flashing the per-tab LoadingState.
+  const initialCache = useMemo(
+    () =>
+      getViewCache<{ jobs: ApiPrintingJob[]; overview: ProductionPlanningOverview | null }>(
+        'production-schedule:14',
+        activeCompany?.id
+      ),
+    [activeCompany?.id]
+  );
+  const [jobs, setJobs] = useState<ApiPrintingJob[]>(() => initialCache?.jobs ?? []);
+  const [overview, setOverview] = useState<ProductionPlanningOverview | null>(
+    () => initialCache?.overview ?? null
+  );
+  const [loading, setLoading] = useState(() => !initialCache);
   const [error, setError] = useState<string | null>(null);
   const [planningError, setPlanningError] = useState<string | null>(null);
 
@@ -192,7 +208,17 @@ export const ProductionScheduleView: React.FC = () => {
   };
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const cacheKey = `production-schedule:${horizonDays}`;
+    const cached = getViewCache<{ jobs: ApiPrintingJob[]; overview: ProductionPlanningOverview | null }>(
+      cacheKey,
+      activeCompany?.id
+    );
+    if (cached) {
+      setJobs(cached.jobs);
+      setOverview(cached.overview);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     setPlanningError(null);
     try {
@@ -201,27 +227,38 @@ export const ProductionScheduleView: React.FC = () => {
         commercialApi.getProductionPlanningOverview({ horizonDays }),
       ]);
 
+      let nextJobs: ApiPrintingJob[] | null = null;
+      let nextOverview: ProductionPlanningOverview | null = null;
+      let planningOk = false;
+
       if (jobsResult.status === 'fulfilled') {
+        nextJobs = jobsResult.value;
         setJobs(jobsResult.value);
       } else {
         throw jobsResult.reason;
       }
 
       if (planningResult.status === 'fulfilled') {
-        setOverview(planningResult.value as ProductionPlanningOverview);
+        planningOk = true;
+        nextOverview = planningResult.value as ProductionPlanningOverview;
+        setOverview(nextOverview);
       } else {
         setOverview(null);
         setPlanningError(planningResult.reason?.message || 'Finite-capacity planning overview unavailable');
+      }
+
+      if (nextJobs && planningOk) {
+        setViewCache(cacheKey, { jobs: nextJobs, overview: nextOverview }, activeCompany?.id);
       }
     } catch (err: any) {
       setError(err?.message || 'Failed to load production jobs');
     } finally {
       setLoading(false);
     }
-  }, [horizonDays]);
+  }, [horizonDays, activeCompany?.id]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const handleRunAutoSchedule = async (dryRun: boolean) => {

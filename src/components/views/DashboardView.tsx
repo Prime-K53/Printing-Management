@@ -9,6 +9,8 @@ import type { DashboardAlerts } from '../../services/financeControlsApi';
 import { ExpenseBreakdownDonut } from '../charts/FinancialCharts';
 import { SalesOverviewChart } from '../charts/SalesOverviewChart';
 import { Button, EmptyState, InlineAlert, MetricTile, PageHeader, PageShell, StatCard } from '../common/ui';
+import { AnimatedCounter, AnimatedHorizontalBar } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { formatCurrency, getCurrencySymbol } from '../../utils/currency';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { useNavigationBadges } from '../../hooks/useNavigationBadges';
@@ -44,6 +46,11 @@ function formatCompactMoney(value: number, symbol: string): string {
   return `${sign}${symbol}${Math.round(abs)}`;
 }
 
+function truncateName(value: string, max = 24): string {
+  const s = String(value ?? '');
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
 export const DashboardView: React.FC = () => {
   const {
     companyProfile,
@@ -71,19 +78,6 @@ export const DashboardView: React.FC = () => {
     return () => window.clearInterval(id);
   }, []);
 
-  const [overview, setOverview] = useState<any | null>(null);
-  // Badge counts for the mobile alert banner; refetched whenever the
-  // dashboard reloads (lastUpdated changes on every load).
-  const [lastUpdatedTick, setLastUpdatedTick] = useState<string | undefined>(undefined);
-  const navBadges = useNavigationBadges(lastUpdatedTick);
-  const [overviewError, setOverviewError] = useState<string | null>(null);
-  const [recentBankTxns, setRecentBankTxns] = useState<ApiBankTransaction[]>([]);
-  const [alerts, setAlerts] = useState<DashboardAlerts | null>(null);
-  const [alertsError, setAlertsError] = useState<string | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const { isNarrow } = useResponsiveHeader();
-
   const fyStartDate =
     activeFinancialYearId === 'all'
       ? '2000-01-01'
@@ -92,6 +86,42 @@ export const DashboardView: React.FC = () => {
     activeFinancialYearId === 'all'
       ? '2099-12-31'
       : activeFinancialYear?.endDate;
+  const dashboardCacheKey = `dashboard:${activeFinancialYearId ?? 'default'}:${fyStartDate ?? ''}:${fyEndDate ?? ''}`;
+  const cachedDash = getViewCache<{
+    overview: any;
+    recentBankTxns: ApiBankTransaction[];
+    alerts: DashboardAlerts | null;
+    lastUpdated: string | null;
+  }>(dashboardCacheKey, activeCompany?.id);
+
+  const [overview, setOverview] = useState<any | null>(() => cachedDash?.overview ?? null);
+  // Badge counts for the mobile alert banner; refetched whenever the
+  // dashboard reloads (lastUpdated changes on every load).
+  const [lastUpdatedTick, setLastUpdatedTick] = useState<string | undefined>(undefined);
+  const navBadges = useNavigationBadges(lastUpdatedTick);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [recentBankTxns, setRecentBankTxns] = useState<ApiBankTransaction[]>(() => cachedDash?.recentBankTxns ?? []);
+  const [alerts, setAlerts] = useState<DashboardAlerts | null>(() => cachedDash?.alerts ?? null);
+  const [alertsError, setAlertsError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(() => cachedDash?.lastUpdated ?? null);
+  const [loading, setLoading] = useState(() => !cachedDash?.overview);
+  const { isNarrow } = useResponsiveHeader();
+
+  useEffect(() => {
+    const nextCached = getViewCache<{
+      overview: any;
+      recentBankTxns: ApiBankTransaction[];
+      alerts: DashboardAlerts | null;
+      lastUpdated: string | null;
+    }>(dashboardCacheKey, activeCompany?.id);
+    if (nextCached?.overview) {
+      setOverview(nextCached.overview);
+      setRecentBankTxns(nextCached.recentBankTxns);
+      setAlerts(nextCached.alerts);
+      setLastUpdated(nextCached.lastUpdated);
+      setLoading(false);
+    }
+  }, [dashboardCacheKey, activeCompany?.id]);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -111,22 +141,37 @@ export const DashboardView: React.FC = () => {
             })
           : Promise.resolve(null),
       ]);
-      if (ov) { setOverview(ov); setOverviewError(null); }
-      // One clock format everywhere on this page (matches the status bar).
-      setLastUpdated(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-      setLastUpdatedTick(new Date().toISOString());
+      const updatedStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       const filteredTxns = activeFinancialYear
         ? txns.filter(
             (t: ApiBankTransaction) =>
               t.date >= activeFinancialYear.startDate && t.date <= activeFinancialYear.endDate
           )
         : txns;
-      setRecentBankTxns(filteredTxns.slice(0, 6));
+      const slicedTxns = filteredTxns.slice(0, 6);
+      if (ov) {
+        setOverview(ov);
+        setOverviewError(null);
+        setViewCache(
+          dashboardCacheKey,
+          {
+            overview: ov,
+            recentBankTxns: slicedTxns,
+            alerts: alertFeed,
+            lastUpdated: updatedStr,
+          },
+          activeCompany?.id
+        );
+      }
+      // One clock format everywhere on this page (matches the status bar).
+      setLastUpdated(updatedStr);
+      setLastUpdatedTick(new Date().toISOString());
+      setRecentBankTxns(slicedTxns);
       setAlerts(alertFeed);
     } finally {
       setLoading(false);
     }
-  }, [activeCompany?.id, canReadReports, fyStartDate, fyEndDate, activeFinancialYear]);
+  }, [activeCompany?.id, canReadReports, fyStartDate, fyEndDate, activeFinancialYear, dashboardCacheKey]);
 
   useEffect(() => {
     loadDashboard();
@@ -189,6 +234,10 @@ export const DashboardView: React.FC = () => {
       : overdueAlertAmount !== undefined
         ? Number(overdueAlertAmount)
         : null;
+  // Most recent invoice that still has an open balance, surfaced in the KPI
+  // footer so it shows a concrete customer + amount instead of a total that
+  // can read as zero when the aggregate alone is not meaningful.
+  const latestUnpaidInvoice = overview?.latestUnpaidInvoice ?? null;
   const unpaidInvoicesHint =
     typeof unpaidInvoicesCount === 'number'
       ? unpaidOverdueCount > 0
@@ -318,7 +367,8 @@ export const DashboardView: React.FC = () => {
     hint: string,
     tone: React.ComponentProps<typeof MetricTile>['tone'],
     icon: React.ReactNode,
-    onClick?: () => void
+    onClick?: () => void,
+    index = 0
   ) => (
     <button
       type="button"
@@ -328,7 +378,13 @@ export const DashboardView: React.FC = () => {
     >
       <MetricTile
         label={label}
-        value={formatCompactMoney(value, currency)}
+        value={
+          <AnimatedCounter
+            value={value}
+            delayMs={index * 70}
+            formatter={v => formatCompactMoney(v, currency)}
+          />
+        }
         hint={hint}
         icon={icon}
         tone={tone}
@@ -377,14 +433,16 @@ export const DashboardView: React.FC = () => {
 
       {/* Compact 2x2 KPI cards (Examination MetricTile design) */}
       <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2">
-        {mobileKpiCard('Revenue', totalIncome, 100, 'Posted revenue', 'emerald', <TrendingUp className="h-4 w-4" />)}
+        {mobileKpiCard('Revenue', totalIncome, 100, 'Posted revenue', 'emerald', <TrendingUp className="h-4 w-4" />, undefined, 0)}
         {mobileKpiCard(
           'Gross Profit',
           grossProfit,
           grossMarginPct ?? 0,
           grossMarginPct !== null && Math.abs(grossMarginPct) <= 100 ? `${grossMarginPct.toFixed(1)}% of revenue` : 'of revenue',
           'blue',
-          <Scale className="h-4 w-4" />
+          <Scale className="h-4 w-4" />,
+          undefined,
+          1
         )}
         {mobileKpiCard(
           'Unpaid Invoices',
@@ -393,9 +451,10 @@ export const DashboardView: React.FC = () => {
           unpaidInvoicesHint,
           'amber',
           <FileText className="h-4 w-4" />,
-          canReadInvoices ? () => setCurrentView('invoices') : undefined
+          canReadInvoices ? () => setCurrentView('invoices') : undefined,
+          2
         )}
-        {mobileKpiCard('Operating Exp.', totalExpenses, pctOfRevenue(totalExpenses), pctHint(totalExpenses), 'neutral', <Calculator className="h-4 w-4" />)}
+        {mobileKpiCard('Operating Exp.', totalExpenses, pctOfRevenue(totalExpenses), pctHint(totalExpenses), 'neutral', <Calculator className="h-4 w-4" />, undefined, 3)}
       </div>
 
       {/* Printing Pipeline KPIs — same compact MetricTile design as the
@@ -423,7 +482,13 @@ export const DashboardView: React.FC = () => {
                 >
                   <MetricTile
                     label={stage.label}
-                    value={stage.count}
+                    value={
+                      <AnimatedCounter
+                        value={stage.count}
+                        delayMs={stageIndex * 70}
+                        formatter={v => Math.round(v).toString()}
+                      />
+                    }
                     hint={stage.mobileHint}
                     icon={<stage.icon className="h-4 w-4" />}
                     tone={stage.tone}
@@ -657,13 +722,17 @@ export const DashboardView: React.FC = () => {
         <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3 min-[600px]:gap-4">
           <StatCard
             variant="glass"
+            animationIndex={0}
             label="Total Revenue"
             tone="emerald"
             icon={<TrendingUp className="w-4 h-4" />}
             loading={loading && !overview}
             value={
               <span title={formatCurrency(totalIncome, currency)}>
-                {formatCompactMoney(totalIncome, currency)}
+                <AnimatedCounter
+                  value={totalIncome}
+                  formatter={v => formatCompactMoney(v, currency)}
+                />
               </span>
             }
             onClick={canReadReports ? () => setCurrentView('reports') : undefined}
@@ -681,7 +750,11 @@ export const DashboardView: React.FC = () => {
                   title={formatCurrency(grossProfit, currency)}
                   className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100"
                 >
-                  {formatCompactMoney(grossProfit, currency)}
+                  <AnimatedCounter
+                    value={grossProfit}
+                    delayMs={90}
+                    formatter={v => formatCompactMoney(v, currency)}
+                  />
                 </span>
               </div>
             }
@@ -689,39 +762,75 @@ export const DashboardView: React.FC = () => {
 
           <StatCard
             variant="glass"
+            animationIndex={1}
             label="Unpaid Invoices"
             tone="rose"
             icon={<FileText className="w-4 h-4" />}
             loading={loading && !overview}
             value={
               <span title={formatCurrency(unpaidInvoicesTotal, currency)}>
-                {formatCompactMoney(unpaidInvoicesTotal, currency)}
+                <AnimatedCounter
+                  value={unpaidInvoicesTotal}
+                  delayMs={70}
+                  formatter={v => formatCompactMoney(v, currency)}
+                />
               </span>
             }
             onClick={canReadInvoices ? () => setCurrentView('invoices') : undefined}
             hint={unpaidInvoicesHint}
             footer={
               <div className="kpi-meta-row">
-                <span>{overdueInvoicesTotal !== null ? 'Overdue Balance' : 'Open Receivables (A/R)'}</span>
-                <span
-                  title={formatCurrency(overdueInvoicesTotal ?? totalAr, currency)}
-                  className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100"
-                >
-                  {formatCompactMoney(overdueInvoicesTotal ?? totalAr, currency)}
-                </span>
+                {latestUnpaidInvoice ? (
+                  <>
+                    <span
+                      title={`Last unpaid: ${latestUnpaidInvoice.invoiceNumber} — ${latestUnpaidInvoice.customerName} (due ${latestUnpaidInvoice.dueDate})`}
+                    >
+                      Last unpaid · {truncateName(latestUnpaidInvoice.customerName)}
+                    </span>
+                    <span
+                      title={formatCurrency(latestUnpaidInvoice.balanceDue, currency)}
+                      className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100"
+                    >
+                      <AnimatedCounter
+                        value={latestUnpaidInvoice.balanceDue}
+                        delayMs={150}
+                        formatter={v => formatCompactMoney(v, currency)}
+                      />
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span>{overdueInvoicesTotal !== null ? 'Overdue Balance' : 'Open Receivables (A/R)'}</span>
+                    <span
+                      title={formatCurrency(overdueInvoicesTotal ?? totalAr, currency)}
+                      className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100"
+                    >
+                      <AnimatedCounter
+                        value={overdueInvoicesTotal ?? totalAr}
+                        delayMs={150}
+                        formatter={v => formatCompactMoney(v, currency)}
+                      />
+                    </span>
+                  </>
+                )}
               </div>
             }
           />
 
           <StatCard
             variant="glass"
+            animationIndex={2}
             label="Net Operating Income"
             tone={netIncome >= 0 ? 'blue' : 'rose'}
             icon={<Scale className="w-4 h-4" />}
             loading={loading && !overview}
             value={
               <span title={formatCurrency(netIncome, currency)}>
-                {formatCompactMoney(netIncome, currency)}
+                <AnimatedCounter
+                  value={netIncome}
+                  delayMs={140}
+                  formatter={v => formatCompactMoney(v, currency)}
+                />
               </span>
             }
             onClick={canReadReports ? () => setCurrentView('reports') : undefined}
@@ -741,7 +850,11 @@ export const DashboardView: React.FC = () => {
                   title={formatCurrency(totalCogs + totalExpenses, currency)}
                   className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100"
                 >
-                  {formatCompactMoney(totalCogs + totalExpenses, currency)}
+                  <AnimatedCounter
+                    value={totalCogs + totalExpenses}
+                    delayMs={210}
+                    formatter={v => formatCompactMoney(v, currency)}
+                  />
                 </span>
               </div>
             }
@@ -749,13 +862,18 @@ export const DashboardView: React.FC = () => {
 
           <StatCard
             variant="glass"
+            animationIndex={3}
             label="Liquid Business Funds"
             tone="neutral"
             icon={<Landmark className="w-4 h-4" />}
             loading={loading && !overview}
             value={
               <span title={formatCurrency(totalCash, currency)}>
-                {formatCompactMoney(totalCash, currency)}
+                <AnimatedCounter
+                  value={totalCash}
+                  delayMs={210}
+                  formatter={v => formatCompactMoney(v, currency)}
+                />
               </span>
             }
             onClick={() => setCurrentView('banking')}
@@ -782,7 +900,11 @@ export const DashboardView: React.FC = () => {
                   title={formatCurrency(creditCardDebt, currency)}
                   className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100"
                 >
-                  {formatCompactMoney(creditCardDebt, currency)}
+                  <AnimatedCounter
+                    value={creditCardDebt}
+                    delayMs={270}
+                    formatter={v => formatCompactMoney(v, currency)}
+                  />
                 </span>
               </div>
             }
@@ -839,15 +961,21 @@ export const DashboardView: React.FC = () => {
                     className="block min-w-0 flex-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
                     aria-label={`${stage.label}: ${stage.count}. ${stage.description}`}
                   >
-                    <MetricTile
-                      label={stage.label}
-                      value={stage.count}
-                      hint={stage.description}
-                      icon={<stage.icon className="h-4 w-4" />}
-                      tone={stage.tone}
-                      compact
-                      progressPct={pipelineMaxCount > 0 ? (stage.count / pipelineMaxCount) * 100 : 0}
-                    />
+                  <MetricTile
+                    label={stage.label}
+                    value={
+                      <AnimatedCounter
+                        value={stage.count}
+                        delayMs={stageIndex * 70}
+                        formatter={v => Math.round(v).toString()}
+                      />
+                    }
+                    hint={stage.description}
+                    icon={<stage.icon className="h-4 w-4" />}
+                    tone={stage.tone}
+                    compact
+                    progressPct={pipelineMaxCount > 0 ? (stage.count / pipelineMaxCount) * 100 : 0}
+                  />
                   </button>
                 </React.Fragment>
               ))}
@@ -983,12 +1111,12 @@ export const DashboardView: React.FC = () => {
                   Open Receivables (A/R)
                 </span>
                 <span className="breakdown-tile-value text-brand-700 dark:text-brand-300">
-                  {formatCurrency(totalAr, currency)}
+                  <AnimatedCounter value={totalAr} formatter={v => formatCurrency(v, currency)} />
                 </span>
                 <div className="mt-1 kpi-progress-track" aria-hidden="true">
-                  <div
+                  <AnimatedHorizontalBar
                     className="kpi-progress-fill bg-brand-600 dark:bg-brand-400"
-                    style={{ width: `${Math.min(100, (totalAr / (totalAr + totalAp || 1)) * 100)}%` }}
+                    percent={Math.min(100, (totalAr / (totalAr + totalAp || 1)) * 100)}
                   />
                 </div>
               </div>
@@ -999,12 +1127,13 @@ export const DashboardView: React.FC = () => {
                   Open Payables (A/P)
                 </span>
                 <span className="breakdown-tile-value text-amber-700 dark:text-amber-300">
-                  {formatCurrency(totalAp, currency)}
+                  <AnimatedCounter value={totalAp} delayMs={80} formatter={v => formatCurrency(v, currency)} />
                 </span>
                 <div className="mt-1 kpi-progress-track" aria-hidden="true">
-                  <div
+                  <AnimatedHorizontalBar
                     className="kpi-progress-fill bg-amber-500 dark:bg-amber-400"
-                    style={{ width: `${Math.min(100, (totalAp / (totalAr + totalAp || 1)) * 100)}%` }}
+                    index={1}
+                    percent={Math.min(100, (totalAp / (totalAr + totalAp || 1)) * 100)}
                   />
                 </div>
               </div>
@@ -1016,7 +1145,11 @@ export const DashboardView: React.FC = () => {
                 <span>Net AR − AP Working Capital Delta</span>
               </div>
               <span className="font-mono text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                {formatCurrency(totalAr - totalAp, currency, { showSign: true })}
+                <AnimatedCounter
+                  value={totalAr - totalAp}
+                  delayMs={140}
+                  formatter={v => formatCurrency(v, currency, { showSign: true })}
+                />
               </span>
             </div>
 

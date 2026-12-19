@@ -12,6 +12,7 @@ import {
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { useNavigationBadges } from '../../hooks/useNavigationBadges';
+import { preloadViewModule } from '../../routing/lazyViews';
 import {
   displayLabel,
   isPinnedRef,
@@ -498,6 +499,8 @@ export const SidebarNavigator: React.FC = () => {
         href={buildWorkspaceHash(module.routeViewId, null, module.queryParams)}
         data-nav-id={module.id}
         data-hub-id={hub.id}
+        onMouseEnter={() => preloadViewModule(module.routeViewId)}
+        onFocus={() => preloadViewModule(module.routeViewId)}
         onClick={event => {
           event.preventDefault();
           handleNavigate(module.routeViewId, module.queryParams);
@@ -548,6 +551,8 @@ export const SidebarNavigator: React.FC = () => {
         key={`${scope.type}-${item.id}`}
         href={buildWorkspaceHash(item.routeViewId)}
         data-nav-id={item.id}
+        onMouseEnter={() => preloadViewModule(item.routeViewId)}
+        onFocus={() => preloadViewModule(item.routeViewId)}
         onClick={event => {
           event.preventDefault();
           handleNavigate(item.routeViewId);
@@ -594,6 +599,8 @@ export const SidebarNavigator: React.FC = () => {
                     key={`pinned-collapsed-${module.id}`}
                     href={buildWorkspaceHash(module.routeViewId, null, module.queryParams)}
                     data-nav-id={module.id}
+                    onMouseEnter={() => preloadViewModule(module.routeViewId)}
+                    onFocus={() => preloadViewModule(module.routeViewId)}
                     onClick={event => {
                       event.preventDefault();
                       handleNavigate(module.routeViewId, module.queryParams);

@@ -19,197 +19,74 @@ import { StatusBar } from './StatusBar';
 import { MobileBottomNav } from './MobileBottomNav';
 import { MobileNavigationOverlay } from './MobileNavigationOverlay';
 import { WorkspaceHubView } from '../views/WorkspaceHubView';
+import { PageTransition } from '../animation';
 
-// Route-level code splitting for all feature workspaces.
-const ChartOfAccountsView = lazyWithRetry(() =>
-  import('../views/ChartOfAccountsView').then(m => ({ default: m.ChartOfAccountsView }))
-);
-const ReportsView = lazyWithRetry(() =>
-  import('../views/ReportsView').then(m => ({ default: m.ReportsView }))
-);
-const PrintingContractsView = lazyWithRetry(() =>
-  import('../views/PrintingContractsView').then(m => ({ default: m.PrintingContractsView }))
-);
-const ExaminationView = lazyWithRetry(() =>
-  import('../views/ExaminationView').then(m => ({ default: m.ExaminationView }))
-);
-const AllDocumentsView = lazyWithRetry(() =>
-  import('../views/AllDocumentsView').then(m => ({ default: m.AllDocumentsView }))
-);
-const SmartOperationsView = lazyWithRetry(() =>
-  import('../views/SmartOperationsView').then(m => ({ default: m.SmartOperationsView }))
-);
-const DashboardView = lazyWithRetry(() =>
-  import('../views/DashboardView').then(m => ({ default: m.DashboardView }))
-);
-const InvoicesView = lazyWithRetry(() =>
-  import('../views/InvoicesView').then(m => ({ default: m.InvoicesView }))
-);
-const PaymentsView = lazyWithRetry(() =>
-  import('../views/PaymentsView').then(m => ({ default: m.PaymentsView }))
-);
-const CreditMemosView = lazyWithRetry(() =>
-  import('../views/CreditMemosView').then(m => ({ default: m.CreditMemosView }))
-);
-const RecurringInvoicesView = lazyWithRetry(() =>
-  import('../views/RecurringInvoicesView').then(m => ({ default: m.RecurringInvoicesView }))
-);
-const RemindersLogView = lazyWithRetry(() =>
-  import('../views/RemindersLogView').then(m => ({ default: m.RemindersLogView }))
-);
-const MarketingMessagesView = lazyWithRetry(() =>
-  import('../views/MarketingMessagesView').then(m => ({ default: m.MarketingMessagesView }))
-);
-const PriceCardsView = lazyWithRetry(() =>
-  import('../views/PriceCardsView').then(m => ({ default: m.PriceCardsView }))
-);
-const ReferralsView = lazyWithRetry(() =>
-  import('../views/ReferralsView').then(m => ({ default: m.ReferralsView }))
-);
-const CashierShiftView = lazyWithRetry(() =>
-  import('../views/CashierShiftView').then(m => ({ default: m.CashierShiftView }))
-);
-const PromotionsView = lazyWithRetry(() =>
-  import('../views/PromotionsView').then(m => ({ default: m.PromotionsView }))
-);
-const TranscriptionRedesignView = lazyWithRetry(() =>
-  import('../views/TranscriptionRedesignView').then(m => ({ default: m.TranscriptionRedesignView }))
-);
-const CustomersView = lazyWithRetry(() =>
-  import('../views/CustomersView').then(m => ({ default: m.CustomersView }))
-);
-const BillsView = lazyWithRetry(() =>
-  import('../views/BillsView').then(m => ({ default: m.BillsView }))
-);
-const ExpensesView = lazyWithRetry(() =>
-  import('../views/ExpensesView').then(m => ({ default: m.ExpensesView }))
-);
-const PurchaseOrdersView = lazyWithRetry(() =>
-  import('../views/PurchaseOrdersView').then(m => ({ default: m.PurchaseOrdersView }))
-);
-const AutoReplenishView = lazyWithRetry(() =>
-  import('../views/AutoReplenishView').then(m => ({ default: m.AutoReplenishView }))
-);
-const RequisitionsView = lazyWithRetry(() =>
-  import('../views/RequisitionsView').then(m => ({ default: m.RequisitionsView }))
-);
-const GoodsReceiptsView = lazyWithRetry(() =>
-  import('../views/GoodsReceiptsView').then(m => ({ default: m.GoodsReceiptsView }))
-);
-const BillPaymentsView = lazyWithRetry(() =>
-  import('../views/BillPaymentsView').then(m => ({ default: m.BillPaymentsView }))
-);
-const VendorCreditsView = lazyWithRetry(() =>
-  import('../views/VendorCreditsView').then(m => ({ default: m.VendorCreditsView }))
-);
-const VendorsView = lazyWithRetry(() =>
-  import('../views/VendorsView').then(m => ({ default: m.VendorsView }))
-);
-const BankingRegisterView = lazyWithRetry(() =>
-  import('../views/BankingRegisterView').then(m => ({ default: m.BankingRegisterView }))
-);
-const BankReconciliationView = lazyWithRetry(() =>
-  import('../views/BankReconciliationView').then(m => ({ default: m.BankReconciliationView }))
-);
-const InventoryView = lazyWithRetry(() =>
-  import('../views/InventoryView').then(m => ({ default: m.InventoryView }))
-);
-const QuickPrintView = lazyWithRetry(() =>
-  import('../views/QuickPrintView').then(m => ({ default: m.QuickPrintView }))
-);
-const PayrollView = lazyWithRetry(() =>
-  import('../views/PayrollView').then(m => ({ default: m.PayrollView }))
-);
-const TaxFormsView = lazyWithRetry(() =>
-  import('../views/TaxFormsView').then(m => ({ default: m.TaxFormsView }))
-);
-const SalesTrendsView = lazyWithRetry(() =>
-  import('../bi/SalesTrendsView').then(m => ({ default: m.SalesTrendsView }))
-);
-const KpiScorecardView = lazyWithRetry(() =>
-  import('../bi/SalesTrendsView').then(m => ({ default: m.KpiScorecardView }))
-);
-const BiDashboard = lazyWithRetry(() =>
-  import('../bi/BiDashboard').then(m => ({ default: m.BiDashboard }))
-);
-const HealthDashboard = lazyWithRetry(() =>
-  import('../admin/HealthDashboard').then(m => ({ default: m.HealthDashboard }))
-);
-const SubscriptionManager = lazyWithRetry(() =>
-  import('../admin/SubscriptionManager').then(m => ({ default: m.SubscriptionManager }))
-);
-const VehicleManagement = lazyWithRetry(() =>
-  import('../delivery/VehicleManagement').then(m => ({ default: m.VehicleManagement }))
-);
-const DriverManagement = lazyWithRetry(() =>
-  import('../delivery/VehicleManagement').then(m => ({ default: m.DriverManagement }))
-);
-const DeliveryScheduling = lazyWithRetry(() =>
-  import('../delivery/DeliveryScheduling').then(m => ({ default: m.DeliveryScheduling }))
-);
-const DeliveryNotesView = lazyWithRetry(() =>
-  import('../delivery/DeliveryNotesView').then(m => ({ default: m.DeliveryNotesView }))
-);
-const SalesOrdersView = lazyWithRetry(() =>
-  import('../views/SalesOrdersView').then(m => ({ default: m.SalesOrdersView }))
-);
-const WorkOrdersView = lazyWithRetry(() =>
-  import('../views/WorkOrdersView').then(m => ({ default: m.WorkOrdersView }))
-);
-const LeaveManagementView = lazyWithRetry(() =>
-  import('../payroll/LeaveManagementView').then(m => ({ default: m.LeaveManagementView }))
-);
-const ConsentManagement = lazyWithRetry(() =>
-  import('../communications/ConsentManagement').then(m => ({ default: m.ConsentManagement }))
-);
-const InboxView = lazyWithRetry(() =>
-  import('../communications/InboxView').then(m => ({ default: m.InboxView }))
-);
-const NotificationsView = lazyWithRetry(() =>
-  import('../views/NotificationsView').then(m => ({ default: m.NotificationsView }))
-);
-const DeductionRulesView = lazyWithRetry(() =>
-  import('../payroll/DeductionRulesView').then(m => ({ default: m.DeductionRulesView }))
-);
-const SalaryAdvanceModal = lazyWithRetry(() =>
-  import('../payroll/SalaryAdvanceModal').then(m => ({ default: m.SalaryAdvanceModal }))
-);
-const FinanceControlsView = lazyWithRetry(() =>
-  import('../views/FinanceControlsView').then(m => ({ default: m.FinanceControlsView }))
-);
-const TransportReserveView = lazyWithRetry(() =>
-  import('../views/TransportReserveView').then(m => ({ default: m.TransportReserveView }))
-);
-const AiAgentView = lazyWithRetry(() =>
-  import('../views/AiAgentView').then(m => ({ default: m.AiAgentView }))
-);
-const SettingsView = lazyWithRetry(() =>
-  import('../views/SettingsView').then(m => ({ default: m.SettingsView }))
-);
-const AccessControlView = lazyWithRetry(() =>
-  import('../views/AccessControlView').then(m => ({ default: m.AccessControlView }))
-);
-const FixedAssetsView = lazyWithRetry(() =>
-  import('../views/FixedAssetsView').then(m => ({ default: m.FixedAssetsView }))
-);
-const InventoryOperationsView = lazyWithRetry(() =>
-  import('../views/InventoryOperationsView').then(m => ({ default: m.InventoryOperationsView }))
-);
-const LotsView = lazyWithRetry(() =>
-  import('../views/LotsView').then(m => ({ default: m.LotsView }))
-);
-const ProductionScheduleView = lazyWithRetry(() =>
-  import('../views/ProductionScheduleView').then(m => ({ default: m.ProductionScheduleView }))
-);
-const TaxCodesView = lazyWithRetry(() =>
-  import('../views/TaxCodesView').then(m => ({ default: m.TaxCodesView }))
-);
-const QuotesView = lazyWithRetry(() =>
-  import('../views/QuotesView').then(m => ({ default: m.QuotesView }))
-);
-const ComplianceView = lazyWithRetry(() =>
-  import('../views/ComplianceView').then(m => ({ default: m.ComplianceView }))
-);
+import {
+  AccessControlView,
+  AiAgentView,
+  AllDocumentsView,
+  AutoReplenishView,
+  BankingRegisterView,
+  BankReconciliationView,
+  BiDashboard,
+  BillPaymentsView,
+  BillsView,
+  CashierShiftView,
+  ChartOfAccountsView,
+  ComplianceView,
+  ConsentManagement,
+  CreditMemosView,
+  CustomersView,
+  DashboardView,
+  DeductionRulesView,
+  DeliveryNotesView,
+  DeliveryScheduling,
+  DriverManagement,
+  ExaminationView,
+  ExpensesView,
+  FinanceControlsView,
+  FixedAssetsView,
+  GoodsReceiptsView,
+  HealthDashboard,
+  InboxView,
+  InventoryOperationsView,
+  InventoryView,
+  InvoicesView,
+  KpiScorecardView,
+  LeaveManagementView,
+  LotsView,
+  MarketingMessagesView,
+  NotificationsView,
+  PaymentsView,
+  PayrollView,
+  PriceCardsView,
+  PrintingContractsView,
+  ProductionScheduleView,
+  PromotionsView,
+  PurchaseOrdersView,
+  QuickPrintView,
+  QuotesView,
+  RecurringInvoicesView,
+  ReferralsView,
+  RemindersLogView,
+  ReportsView,
+  RequisitionsView,
+  SalaryAdvanceModal,
+  SalesOrdersView,
+  SalesTrendsView,
+  SettingsView,
+  SmartOperationsView,
+  SubscriptionManager,
+  TaxCodesView,
+  TaxFormsView,
+  TranscriptionRedesignView,
+  TransportReserveView,
+  VehicleManagement,
+  VendorCreditsView,
+  VendorsView,
+  WorkOrdersView,
+  preloadCoreWorkspaceModules,
+} from '../../routing/lazyViews';
 
 // Lazy-loaded global modals and PDF preview renderer so initial bundle stays compact
 // and @react-pdf/renderer is fetched only when a document preview is opened.
@@ -269,7 +146,12 @@ const TransactionSuccessModal = lazyWithRetry(() =>
 );
 
 const ViewLoadingFallback: React.FC = () => (
-  <div className="p-6 sm:p-8" role="status" aria-busy="true" aria-label="Loading workspace module">
+  <div
+    className="loading-state-delayed p-6 sm:p-8"
+    role="status"
+    aria-busy="true"
+    aria-label="Loading workspace module"
+  >
     <div className="flex items-center gap-2.5 text-xs font-medium text-slate-500 dark:text-slate-400">
       <Loader2 className="h-4 w-4 animate-spin text-brand-600 dark:text-brand-400" />
       <span>Loading workspace module…</span>
@@ -654,6 +536,14 @@ const AppContent: React.FC = () => {
     }
   }, [currentView, routeHydrated]);
 
+  const deferredView = React.useDeferredValue(currentView);
+  const isViewPending = deferredView !== currentView;
+
+  useEffect(() => {
+    if (!routeHydrated) return;
+    return preloadCoreWorkspaceModules();
+  }, [routeHydrated]);
+
   // Entry-route splash signal for non-dashboard views: there is no dashboard
   // load to wait for (DashboardView signals WORKSPACE_READY_EVENT itself on
   // dashboard/workflow entries), so release the splash once the shell has
@@ -677,11 +567,11 @@ const AppContent: React.FC = () => {
     [currentView, currentRouteQuery]
   );
 
-  const renderActiveView = () => {
-    if (isHubViewId(currentView)) {
-      return <WorkspaceHubView hubId={currentView} />;
+  const renderActiveView = (viewId: string) => {
+    if (isHubViewId(viewId)) {
+      return <WorkspaceHubView hubId={viewId} />;
     }
-    switch (currentView) {
+    switch (viewId) {
       case 'workflow':
       case 'dashboard':
         return <DashboardView />;
@@ -837,8 +727,11 @@ const AppContent: React.FC = () => {
         <main
           id="main-workspace"
           tabIndex={-1}
-          className="app-canvas flex-1 min-w-0 overflow-y-auto overflow-x-hidden pb-4 min-[1200px]:pb-0 focus:outline-none print:overflow-visible"
+          className="app-canvas relative flex-1 min-w-0 overflow-y-auto overflow-x-hidden pb-4 min-[1200px]:pb-0 focus:outline-none print:overflow-visible"
         >
+          {isViewPending && (
+            <div className="view-transition-progress no-print" aria-hidden="true" />
+          )}
           {!isOnline && (
             <div
               role="status"
@@ -875,14 +768,16 @@ const AppContent: React.FC = () => {
               </span>
             </nav>
           )}
-          <ViewErrorBoundary viewKey={currentView} onHome={() => setCurrentView('dashboard')}>
-            <Suspense fallback={<ViewLoadingFallback />}>
-              {canAccessView(currentView, permissions) ? (
-                renderActiveView()
-              ) : (
-                <AccessDeniedView viewId={currentView} onHome={() => setCurrentView('dashboard')} />
-              )}
-            </Suspense>
+          <ViewErrorBoundary viewKey={deferredView} onHome={() => setCurrentView('dashboard')}>
+            <PageTransition viewKey={deferredView}>
+              <Suspense fallback={<ViewLoadingFallback />}>
+                {canAccessView(deferredView, permissions) ? (
+                  renderActiveView(deferredView)
+                ) : (
+                  <AccessDeniedView viewId={deferredView} onHome={() => setCurrentView('dashboard')} />
+                )}
+              </Suspense>
+            </PageTransition>
           </ViewErrorBoundary>
         </main>
       </div>
@@ -1027,10 +922,13 @@ const AppContent: React.FC = () => {
   );
 };
 
-export const AuthenticatedShell: React.FC = () => (
-  <AccountingProvider>
-    <AppContent />
-  </AccountingProvider>
-);
+export const AuthenticatedShell: React.FC = () => {
+  const { activeCompany } = useAuth();
+  return (
+    <AccountingProvider key={activeCompany?.id ?? 'no-company'}>
+      <AppContent />
+    </AccountingProvider>
+  );
+};
 
 export default AuthenticatedShell;

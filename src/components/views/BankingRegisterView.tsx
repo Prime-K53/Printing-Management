@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { downloadSafeCsv } from '../../utils/csv';
 import { useAuth } from '../../context/AuthContext';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { ACCOUNTING_UPDATED_EVENT, accountingApi, ApiAccount } from '../../services/accountingApi';
 import { ApiBankAccount, ApiBankTransaction, commercialApi } from '../../services/commercialApi';
 import { formatCurrency } from '../../utils/currency';
@@ -703,15 +705,31 @@ export const BankingRegisterView: React.FC = () => {
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('banking:write');
 
-  const [bankAccounts, setBankAccounts] = useState<ApiBankAccount[]>([]);
-  const [summary, setSummary] = useState<ApiFinancialAccountsSummary | null>(null);
+  // Base lists (accounts/summary/rules/chart/vendors) are company-scoped and
+  // seeded from cache; transactions are cached per GL account inside
+  // `loadData`. The date-ranged statement fetch stays uncached.
+  const initialBaseCache = useMemo(
+    () =>
+      getViewCache<{
+        bankAccounts: ApiBankAccount[];
+        summary: ApiFinancialAccountsSummary | null;
+        rules: any[];
+        accounts: ApiAccount[];
+        vendors: any[];
+      }>('banking-register:base', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const [bankAccounts, setBankAccounts] = useState<ApiBankAccount[]>(() => initialBaseCache?.bankAccounts ?? []);
+  const [summary, setSummary] = useState<ApiFinancialAccountsSummary | null>(
+    () => initialBaseCache?.summary ?? null
+  );
   const [categoryTab, setCategoryTab] = useState<'all' | 'cash' | 'bank' | 'mobile_money' | 'credit_card'>('all');
   const [viewMode, setViewMode] = useState<'register' | 'statement'>('register');
   const [selectedGlAccountId, setSelectedGlAccountId] = useState<number>(0);
   const [transactions, setTransactions] = useState<ApiBankTransaction[]>([]);
-  const [rules, setRules] = useState<any[]>([]);
-  const [accounts, setAccounts] = useState<ApiAccount[]>([]);
-  const [vendors, setVendors] = useState<any[]>([]);
+  const [rules, setRules] = useState<any[]>(() => initialBaseCache?.rules ?? []);
+  const [accounts, setAccounts] = useState<ApiAccount[]>(() => initialBaseCache?.accounts ?? []);
+  const [vendors, setVendors] = useState<any[]>(() => initialBaseCache?.vendors ?? []);
 
   // Account Statement state
   const [statement, setStatement] = useState<ApiAccountStatement | null>(null);
@@ -788,7 +806,9 @@ export const BankingRegisterView: React.FC = () => {
   const [ruleTargetAcctId, setRuleTargetAcctId] = useState<number>(0);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    if (!getViewCache('banking-register:base', activeCompany?.id)) {
+      setLoading(true);
+    }
     setErrorMsg(null);
     try {
       const [baList, sumRes, ruleList, acctList, vList] = await Promise.all([
@@ -803,6 +823,11 @@ export const BankingRegisterView: React.FC = () => {
       setRules(ruleList);
       setAccounts(acctList);
       setVendors(vList);
+      setViewCache(
+        'banking-register:base',
+        { bankAccounts: baList, summary: sumRes, rules: ruleList, accounts: acctList, vendors: vList },
+        activeCompany?.id
+      );
 
       const activeGl = selectedGlAccountId && baList.some(b => b.glAccountId === selectedGlAccountId)
         ? selectedGlAccountId
@@ -811,8 +836,17 @@ export const BankingRegisterView: React.FC = () => {
         setSelectedGlAccountId(activeGl);
       }
       if (activeGl) {
+        const txnsKey = `banking-register:txns:${activeGl}`;
+        const txnsCached = getViewCache<ApiBankTransaction[]>(txnsKey, activeCompany?.id);
+        if (txnsCached) {
+          setTransactions(txnsCached);
+          setLoading(false);
+        } else {
+          setLoading(true);
+        }
         const txns = await commercialApi.listBankTransactions({ accountId: activeGl });
         setTransactions(txns);
+        setViewCache(txnsKey, txns, activeCompany?.id);
       } else {
         setTransactions([]);
       }
@@ -1721,12 +1755,16 @@ export const BankingRegisterView: React.FC = () => {
           </div>
 
           {/* Register Table */}
-          {loading ? (
-            <div className="surface px-4 py-10 text-center font-sans text-slate-500 dark:text-slate-400">
-              <Loader2 className="w-4 h-4 animate-spin inline mr-2" />
-              Loading register...
-            </div>
-          ) : (
+          <ContentReveal
+            loading={loading && transactions.length === 0}
+            fallback={
+              <div className="surface px-4 py-10 text-center font-sans text-slate-500 dark:text-slate-400">
+                <Loader2 className="w-4 h-4 animate-spin inline mr-2" />
+                Loading register...
+              </div>
+            }
+            revealKey="bank-register-table"
+          >
             <BankRegisterTable
               transactions={visibleTxs}
               allTransactions={transactions}
@@ -1742,7 +1780,7 @@ export const BankingRegisterView: React.FC = () => {
               reload={loadData}
               notify={(m, t) => triggerShortcutNotice(m, t)}
             />
-          )}
+          </ContentReveal>
         </>
       )}
 

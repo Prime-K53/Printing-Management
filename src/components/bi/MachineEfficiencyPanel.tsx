@@ -4,6 +4,7 @@ import { biApi, MachineUtilisationSummary } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { EmptyState, InlineAlert, Panel, StatCard, StatusBadge } from '../common/ui';
+import { AnimatedCounter, AnimatedHorizontalBar } from '../animation';
 
 export const MachineEfficiencyPanel: React.FC = () => {
   const { companyProfile } = useAccounting();
@@ -43,24 +44,27 @@ export const MachineEfficiencyPanel: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
+          animationIndex={0}
           label="Avg Utilisation"
-          value={`${data?.summary.avgUtilisationPct ?? '0.0'}%`}
+          value={<AnimatedCounter value={Number(data?.summary.avgUtilisationPct ?? 0)} formatter={v => `${v.toFixed(1)}%`} />}
           hint={`${data?.summary.activeMachines ?? 0}/${data?.summary.totalMachines ?? 0} active machines`}
           icon={<Gauge className="h-4 w-4" />}
           tone="blue"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={1}
           label="Shop OEE"
-          value={`${data?.summary.avgOeePct ?? '0.0'}%`}
+          value={<AnimatedCounter value={Number(data?.summary.avgOeePct ?? 0)} delayMs={70} formatter={v => `${v.toFixed(1)}%`} />}
           hint="Availability × Utilisation × Quality"
           icon={<Activity className="h-4 w-4" />}
           tone="emerald"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={2}
           label="Material Yield"
-          value={`${data?.summary.overallMaterialYieldPct ?? '100.0'}%`}
+          value={<AnimatedCounter value={Number(data?.summary.overallMaterialYieldPct ?? 100)} delayMs={140} formatter={v => `${v.toFixed(1)}%`} />}
           hint={
             data?.summary.overallQcPassRatePct !== null &&
             data?.summary.overallQcPassRatePct !== undefined
@@ -69,15 +73,16 @@ export const MachineEfficiencyPanel: React.FC = () => {
           }
           icon={<ShieldCheck className="h-4 w-4" />}
           tone="emerald"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={3}
           label="Recorded Downtime"
-          value={`${data?.summary.totalDowntimeHours ?? '0.0'}h`}
+          value={<AnimatedCounter value={Number(data?.summary.totalDowntimeHours ?? 0)} delayMs={210} formatter={v => `${v.toFixed(1)}h`} />}
           hint={`Basis: ${data?.availableHoursPerMachine ?? '176.0'}h shift capacity/press`}
           icon={<Clock className="h-4 w-4" />}
           tone={Number(data?.summary.totalDowntimeHours || 0) > 0 ? 'amber' : 'neutral'}
-          loading={loading}
+          loading={loading && !data}
         />
       </div>
 
@@ -160,7 +165,7 @@ export const MachineEfficiencyPanel: React.FC = () => {
                           <span className="font-mono font-semibold tabular-nums">{m.utilisationPct}%</span>
                         </div>
                         <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-white/[0.06]">
-                          <div className="h-full rounded-full bg-brand-600" style={{ width: `${util}%` }} />
+                          <AnimatedHorizontalBar className="h-full rounded-full bg-brand-600" percent={util} />
                         </div>
                       </div>
 
@@ -172,7 +177,7 @@ export const MachineEfficiencyPanel: React.FC = () => {
                           </span>
                         </div>
                         <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-white/[0.06]">
-                          <div className="h-full rounded-full bg-emerald-500" style={{ width: `${oee}%` }} />
+                          <AnimatedHorizontalBar className="h-full rounded-full bg-emerald-500" index={1} percent={oee} />
                         </div>
                       </div>
                     </div>

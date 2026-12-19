@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -23,6 +23,9 @@ import {
   smartOpsApi,
 } from '../../../services/smartOpsApi';
 import { useAccounting } from '../../../context/AccountingContext';
+import { useAuth } from '../../../context/AuthContext';
+import { ContentReveal } from '../../animation';
+import { getViewCache, setViewCache } from '../../../services/viewDataCache';
 import { formatCurrency } from '../../../utils/currency';
 import {
   CompactStatusPill,
@@ -31,6 +34,7 @@ import {
   EmptyState,
   FormField,
   InlineAlert,
+  LoadingState,
   Panel,
   StatCard,
   formatCompactTxnDate,
@@ -77,14 +81,23 @@ const emptyCampaignForm: CampaignFormState = {
 
 export const ReferralsTab: React.FC<ReferralsTabProps> = ({ onDataChanged }) => {
   const { accounts, customers, companyProfile, triggerShortcutNotice, openSettingsDestination } = useAccounting();
+  const { activeCompany } = useAuth();
   const { width } = useResponsiveHeader();
   const isCompactCardLayout = width < 1200;
   const currency = companyProfile.currency || 'K';
 
-  const [workspace, setWorkspace] = useState<ApiReferralWorkspace | null>(null);
-  const [attributions, setAttributions] = useState<ApiReferralAttribution[]>([]);
-  const [cases, setCases] = useState<ApiReferralCase[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCache = useMemo(
+    () =>
+      getViewCache<{ workspace: ApiReferralWorkspace; attributions: ApiReferralAttribution[]; cases: ApiReferralCase[] }>(
+        'referrals:workspace',
+        activeCompany?.id
+      ),
+    [activeCompany?.id]
+  );
+  const [workspace, setWorkspace] = useState<ApiReferralWorkspace | null>(() => initialCache?.workspace ?? null);
+  const [attributions, setAttributions] = useState<ApiReferralAttribution[]>(() => initialCache?.attributions ?? []);
+  const [cases, setCases] = useState<ApiReferralCase[]>(() => initialCache?.cases ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [error, setError] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<SubTab>('rewards');
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -136,8 +149,10 @@ export const ReferralsTab: React.FC<ReferralsTabProps> = ({ onDataChanged }) => 
 
   const bankCashAccounts = accounts.filter(a => a.type === 'Bank' || a.type === 'OtherCurrentAsset');
 
-  const loadWorkspace = async () => {
-    setLoading(true);
+  const loadWorkspace = useCallback(async () => {
+    if (!getViewCache('referrals:workspace', activeCompany?.id)) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const [data, attr, caseData] = await Promise.all([
@@ -148,6 +163,11 @@ export const ReferralsTab: React.FC<ReferralsTabProps> = ({ onDataChanged }) => 
       setWorkspace(data);
       setAttributions(attr.attributions);
       setCases(caseData.cases);
+      setViewCache(
+        'referrals:workspace',
+        { workspace: data, attributions: attr.attributions, cases: caseData.cases },
+        activeCompany?.id
+      );
       if (data.programs.length > 0) {
         if (!campProgId) setCampProgId(String(data.programs[0].id));
         if (!codeProgId) setCodeProgId(String(data.programs[0].id));
@@ -158,11 +178,11 @@ export const ReferralsTab: React.FC<ReferralsTabProps> = ({ onDataChanged }) => 
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeCompany?.id, campProgId, codeProgId, manualCodeId]);
 
   useEffect(() => {
-    loadWorkspace();
-  }, []);
+    void loadWorkspace();
+  }, [loadWorkspace]);
 
   useEffect(() => {
     if (!payoutAccountId && bankCashAccounts.length > 0) {
@@ -667,6 +687,11 @@ export const ReferralsTab: React.FC<ReferralsTabProps> = ({ onDataChanged }) => 
   };
 
   return (
+    <ContentReveal
+      loading={loading && !workspace}
+      fallback={<LoadingState label="Loading referrals workspace..." rows={6} />}
+      revealKey="referrals-workspace"
+    >
     <div className="space-y-6">
       {error && (
         <InlineAlert tone="error" onDismiss={() => setError(null)}>
@@ -1580,5 +1605,6 @@ export const ReferralsTab: React.FC<ReferralsTabProps> = ({ onDataChanged }) => 
         </div>
       )}
     </div>
+    </ContentReveal>
   );
 };

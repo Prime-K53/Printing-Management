@@ -8,6 +8,7 @@ import {
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { Button, InlineAlert, Panel, StatCard, StatusBadge } from '../common/ui';
+import { AnimatedCounter } from '../animation';
 
 const DEFAULT_INPUTS: Required<PricingScenarioInput> = {
   lookbackDays: 365,
@@ -283,30 +284,34 @@ export const PricingScenarioPanel: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
+          animationIndex={0}
           label="Projected Revenue"
-          value={formatCurrency(Number(result?.projected.revenue || 0), currency)}
+          value={<AnimatedCounter value={Number(result?.projected.revenue || 0)} formatter={v => formatCurrency(v, currency)} />}
           hint={`Baseline ${formatCurrency(Number(result?.baseline.revenue || 0), currency)} (${deltaFmt(result?.deltas.revenueDelta || '0')})`}
           icon={<TrendingUp className="h-4 w-4" />}
           tone="blue"
-          loading={loading}
+          loading={loading && !result}
         />
         <StatCard
+          animationIndex={1}
           label="Projected Gross Profit"
-          value={formatCurrency(Number(result?.projected.grossProfit || 0), currency)}
+          value={<AnimatedCounter value={Number(result?.projected.grossProfit || 0)} delayMs={70} formatter={v => formatCurrency(v, currency)} />}
           hint={`${result?.projected.grossMarginPct ?? '0.0'}% margin (${Number(result?.deltas.grossMarginPtsDelta || 0) >= 0 ? '+' : ''}${result?.deltas.grossMarginPtsDelta ?? '0.0'} pts)`}
           icon={<Calculator className="h-4 w-4" />}
           tone={Number(result?.deltas.grossProfitDelta || 0) >= 0 ? 'emerald' : 'amber'}
-          loading={loading}
+          loading={loading && !result}
         />
         <StatCard
+          animationIndex={2}
           label="Projected Net Operating Profit"
-          value={formatCurrency(Number(result?.projected.netOperatingProfit || 0), currency)}
+          value={<AnimatedCounter value={Number(result?.projected.netOperatingProfit || 0)} delayMs={140} formatter={v => formatCurrency(v, currency)} />}
           hint={`Net delta ${deltaFmt(result?.deltas.netProfitDelta || '0')}`}
           icon={<TrendingUp className="h-4 w-4" />}
           tone={Number(result?.projected.netOperatingProfit || 0) >= 0 ? 'emerald' : 'rose'}
-          loading={loading}
+          loading={loading && !result}
         />
         <StatCard
+          animationIndex={3}
           label={`Price Uplift for ${inputs.targetGrossMarginPct}% GM`}
           value={
             result?.requiredPriceChangeForTargetMarginPct !== null &&
@@ -317,7 +322,7 @@ export const PricingScenarioPanel: React.FC = () => {
           hint={`Break-even rev ${formatCurrency(Number(result?.projected.breakEvenRevenue || 0), currency)}`}
           icon={<RefreshCw className="h-4 w-4" />}
           tone="neutral"
-          loading={loading}
+          loading={loading && !result}
         />
       </div>
 

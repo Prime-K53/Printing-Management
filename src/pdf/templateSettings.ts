@@ -2,6 +2,7 @@ import { Font } from '@react-pdf/renderer';
 import { logger } from './stubs/services/logger';
 import type { CompanyConfig, InvoiceTemplatesConfig } from './stubs/types.ts';
 import { isPdfDebugLoggingEnabled } from './stubs/utils/debugFlags';
+import { scopedTenantStorageKey } from '../services/http';
 
 export const PRIME_PDF_FONT_OPTIONS = [
   { value: 'Helvetica', label: 'Helvetica' },
@@ -129,7 +130,9 @@ const normalizeFontFamily = (value?: string): PrimePdfFontFamily => {
 export const getStoredCompanyConfig = (): CompanyConfig | null => {
   if (typeof window === 'undefined' || typeof localStorage === 'undefined') return null;
 
-  const saved = localStorage.getItem('nexus_company_config');
+  const saved =
+    localStorage.getItem(scopedTenantStorageKey('nexus_company_config')) ??
+    localStorage.getItem('nexus_company_config');
   if (!saved) return null;
 
   try {

@@ -254,10 +254,10 @@ export const SETTINGS_CATEGORIES: SettingsCategoryMeta[] = [
       {
         id: 'transport_cost_allocation',
         number: 18,
-        title: 'Transport & Cost Allocation',
+        title: 'Transport Reserve Settings',
         categoryId: '05_pricing_profitability',
-        summary: 'Delivery/transport cost rates, scheduled future effective dates, zones, and job-level cost allocation.',
-        keywords: ['transport', 'delivery fee', 'fleet', 'zone', 'effective date', 'cost allocation'],
+        summary: 'Transport reserve percentage, expense categories, and rate-change history applied to new sales invoices.',
+        keywords: ['transport', 'reserve', 'reserve percentage', 'fleet', 'fuel', 'categories', 'rate history'],
       },
     ],
   },

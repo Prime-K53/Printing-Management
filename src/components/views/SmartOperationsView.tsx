@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,6 +18,9 @@ import {
 } from 'lucide-react';
 import { SmartOpsOverview, smartOpsApi } from '../../services/smartOpsApi';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { formatCurrency } from '../../utils/currency';
 import {
   OPEN_VIEW_TAB_EVENT,
@@ -25,7 +28,7 @@ import {
   type ViewTabTarget,
 } from '../../services/recordNavigation';
 import { parseWorkspaceLocation } from '../../routing/workspaceRoutes';
-import { InlineAlert, PageHeader, PageShell, Panel, Tabs } from '../common/ui';
+import { InlineAlert, LoadingState, PageHeader, PageShell, Panel, Tabs } from '../common/ui';
 import { MarketingMessagesTab } from './smart-ops/MarketingMessagesTab';
 import { PriceCardsTab } from './smart-ops/PriceCardsTab';
 import { ReferralsTab } from './smart-ops/ReferralsTab';
@@ -54,6 +57,7 @@ export const SmartOperationsView: React.FC = () => {
     companyProfile,
     triggerShortcutNotice,
   } = useAccounting();
+  const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
 
   const [activeTab, setActiveTab] = useState<SmartOpsTab>(() => {
@@ -73,27 +77,34 @@ export const SmartOperationsView: React.FC = () => {
     }
     return 'hub';
   });
-  const [overview, setOverview] = useState<SmartOpsOverview | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialCache = useMemo(
+    () => getViewCache<SmartOpsOverview>('smart-operations:overview', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const [overview, setOverview] = useState<SmartOpsOverview | null>(() => initialCache ?? null);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [initializing, setInitializing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadOverview = async () => {
-    setLoading(true);
+  const loadOverview = useCallback(async () => {
+    if (!getViewCache('smart-operations:overview', activeCompany?.id)) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const data = await smartOpsApi.getOverview();
       setOverview(data);
+      setViewCache('smart-operations:overview', data, activeCompany?.id);
     } catch (err: any) {
       setError(err?.message || 'Failed to load Smart Operations metrics');
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeCompany?.id]);
 
   useEffect(() => {
-    loadOverview();
-  }, []);
+    void loadOverview();
+  }, [loadOverview]);
 
   // Operations Hub / sidebar module clicks retarget the tab without remounting.
   useEffect(() => {
@@ -284,6 +295,11 @@ export const SmartOperationsView: React.FC = () => {
 
       {/* HUB OVERVIEW */}
       {activeTab === 'hub' && (
+        <ContentReveal
+          loading={loading && !overview}
+          fallback={<LoadingState label="Loading Smart Operations overview..." rows={5} />}
+          revealKey="smartops-hub"
+        >
         <div className="space-y-6">
           {/* 4 Hub Action Buttons */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -393,6 +409,7 @@ export const SmartOperationsView: React.FC = () => {
             )}
           </Panel>
         </div>
+        </ContentReveal>
       )}
 
       {activeTab === 'marketing' && <MarketingMessagesTab onDataChanged={loadOverview} />}

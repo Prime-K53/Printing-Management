@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { getCurrencySymbol } from '../../utils/currency';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import { AnimatedCounter, AnimatedSvgBar, EASE_OUT_EXPO, isTestEnvironment, MOTION_DURATIONS } from '../animation';
 
 interface MonthlyPoint {
   month: string;
@@ -23,6 +25,8 @@ export const MonthlyCashflowChart: React.FC<MonthlyCashflowChartProps> = ({
   const sym = getCurrencySymbol(currency);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const { isPhone } = useResponsiveHeader();
+  const prefersReducedMotion = useReducedMotion();
+  const skipAnimation = Boolean(prefersReducedMotion) || isTestEnvironment();
 
   // Distribute YTD actuals with realistic fabrication seasonality (peaks Q2/Q4)
   const weights = [0.068, 0.074, 0.088, 0.095, 0.092, 0.104, 0.089, 0.091, 0.098, 0.106, 0.095];
@@ -157,24 +161,26 @@ export const MonthlyCashflowChart: React.FC<MonthlyCashflowChartProps> = ({
                 />
 
                 {/* Revenue Bar */}
-                <rect
+                <AnimatedSvgBar
+                  index={i}
                   x={cx - barWidth - 1.5}
                   y={revY}
                   width={barWidth}
                   height={Math.max(2, baseY - revY)}
-                  rx="2"
+                  rx={2}
                   className={`transition-opacity duration-150 ${
                     isHovered ? 'fill-blue-500' : 'fill-blue-600 dark:fill-blue-500/90'
                   }`}
                 />
 
                 {/* Expense Bar */}
-                <rect
+                <AnimatedSvgBar
+                  index={i + 1}
                   x={cx + 1.5}
                   y={expY}
                   width={barWidth}
                   height={Math.max(2, baseY - expY)}
-                  rx="2"
+                  rx={2}
                   className={`transition-opacity duration-150 ${
                     isHovered ? 'fill-slate-500 dark:fill-slate-400' : 'fill-slate-300 dark:fill-slate-600'
                   }`}
@@ -200,15 +206,30 @@ export const MonthlyCashflowChart: React.FC<MonthlyCashflowChartProps> = ({
           })}
 
           {/* Net Income Trend Polyline */}
-          <polyline
-            fill="none"
-            stroke="#10b981"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            points={netPoints.join(' ')}
-            className="pointer-events-none"
-          />
+          {skipAnimation ? (
+            <polyline
+              fill="none"
+              stroke="#10b981"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={netPoints.join(' ')}
+              className="pointer-events-none"
+            />
+          ) : (
+            <motion.polyline
+              fill="none"
+              stroke="#10b981"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={netPoints.join(' ')}
+              className="pointer-events-none"
+              initial={{ pathLength: 0, opacity: 0.35 }}
+              animate={{ pathLength: 1, opacity: 1 }}
+              transition={{ duration: MOTION_DURATIONS.lineDraw, delay: 0.2, ease: EASE_OUT_EXPO }}
+            />
+          )}
 
           {/* Trend nodes */}
           {data.map((d, i) => {
@@ -251,6 +272,8 @@ export const ExpenseBreakdownDonut: React.FC<ExpenseBreakdownDonutProps> = ({
 }) => {
   const sym = getCurrencySymbol(currency);
   const [activeSlice, setActiveSlice] = useState<number | null>(null);
+  const prefersReducedMotion = useReducedMotion();
+  const skipAnimation = Boolean(prefersReducedMotion) || isTestEnvironment();
   const total = slices.reduce((sum, s) => sum + s.amount, 0) || 1;
 
   const size = 160;
@@ -279,7 +302,7 @@ export const ExpenseBreakdownDonut: React.FC<ExpenseBreakdownDonutProps> = ({
             cumulativePercent += pct;
             const isHovered = activeSlice === idx;
 
-            return (
+            return skipAnimation ? (
               <circle
                 key={slice.label}
                 cx={center}
@@ -294,6 +317,27 @@ export const ExpenseBreakdownDonut: React.FC<ExpenseBreakdownDonutProps> = ({
                 onMouseLeave={() => setActiveSlice(null)}
                 className="cursor-pointer transition-all duration-150"
               />
+            ) : (
+              <motion.circle
+                key={slice.label}
+                cx={center}
+                cy={center}
+                r={radius}
+                fill="none"
+                stroke={slice.color}
+                strokeWidth={isHovered ? 22 : 18}
+                initial={{ strokeDasharray: `0 ${circumference}`, opacity: 0.4 }}
+                animate={{ strokeDasharray: `${dashLength} ${circumference}`, opacity: 1 }}
+                transition={{
+                  duration: MOTION_DURATIONS.donutDraw,
+                  delay: idx * 0.08,
+                  ease: EASE_OUT_EXPO,
+                }}
+                strokeDashoffset={dashOffset}
+                onMouseEnter={() => setActiveSlice(idx)}
+                onMouseLeave={() => setActiveSlice(null)}
+                className="cursor-pointer"
+              />
             );
           })}
         </svg>
@@ -304,9 +348,16 @@ export const ExpenseBreakdownDonut: React.FC<ExpenseBreakdownDonutProps> = ({
             {activeSlice !== null ? slices[activeSlice].label.split(' ')[0] : 'Total Outflow'}
           </span>
           <span className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
-            {sym}{(activeSlice !== null ? slices[activeSlice].amount : total).toLocaleString('en-US', {
-              maximumFractionDigits: 0,
-            })}
+            <AnimatedCounter
+              value={activeSlice !== null ? slices[activeSlice].amount : total}
+              durationMs={450}
+              animateOnMount={activeSlice === null}
+              formatter={val =>
+                `${sym}${Math.round(val).toLocaleString('en-US', {
+                  maximumFractionDigits: 0,
+                })}`
+              }
+            />
           </span>
           {activeSlice !== null && (
             <span className="font-mono text-2xs text-blue-600 dark:text-blue-400 font-semibold">

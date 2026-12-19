@@ -1,6 +1,7 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
+import { motion, MotionConfig, useReducedMotion } from 'motion/react';
+import { SpotlightProvider } from './components/animation';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AuthPortal } from './components/auth/AuthPortal';
 import { AppDialogHost } from './design-system';
@@ -251,12 +252,16 @@ const AuthenticatedWorkspace: React.FC = () => {
 
 export default function App() {
   return (
-    <AppErrorBoundary>
-      <AuthProvider>
-        <AuthenticatedWorkspace />
-      </AuthProvider>
-      <InstallAppPrompt />
-      <AppDialogHost />
-    </AppErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <SpotlightProvider>
+        <AppErrorBoundary>
+          <AuthProvider>
+            <AuthenticatedWorkspace />
+          </AuthProvider>
+          <InstallAppPrompt />
+          <AppDialogHost />
+        </AppErrorBoundary>
+      </SpotlightProvider>
+    </MotionConfig>
   );
 }

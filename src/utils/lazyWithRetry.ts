@@ -74,21 +74,50 @@ export interface LazyWithRetryOptions {
   reloadOnFailure?: boolean;
 }
 
+export type PreloadableComponent<T extends React.ComponentType<any>> = React.FC<
+  React.ComponentProps<T>
+> & {
+  preload: () => Promise<void>;
+  isPreloaded: () => boolean;
+};
+
 /**
  * Drop-in replacement for React.lazy that retries transient dynamic-import
- * failures (e.g., server restarts, proxy hiccups, or updated asset hashes)
- * and swaps out a rejected lazy wrapper so UI retry buttons re-fetch cleanly.
+ * failures (e.g., server restarts, proxy hiccups, or updated asset hashes),
+ * supports `.preload()` for hover/idle route prefetching, and renders
+ * synchronously once resolved so preloaded views never flash a Suspense fallback.
  */
 export function lazyWithRetry<T extends React.ComponentType<any>>(
   importer: () => Promise<{ default: T }>,
   options: LazyWithRetryOptions = {}
-): React.FC<React.ComponentProps<T>> {
+): PreloadableComponent<T> {
   const { reloadOnFailure = true } = options;
+
+  let resolvedModule: { default: T } | null = null;
+  let inflightPromise: Promise<{ default: T }> | null = null;
+
+  const loadModule = (): Promise<{ default: T }> => {
+    if (resolvedModule) {
+      return Promise.resolve(resolvedModule);
+    }
+    if (!inflightPromise) {
+      inflightPromise = importWithRetry(importer)
+        .then(mod => {
+          resolvedModule = mod;
+          return mod;
+        })
+        .catch(err => {
+          inflightPromise = null;
+          throw err;
+        });
+    }
+    return inflightPromise;
+  };
 
   const makeLazy = (): React.LazyExoticComponent<T> =>
     React.lazy(async () => {
       try {
-        return await importWithRetry(importer);
+        return await loadModule();
       } catch (err) {
         currentLazy = makeLazy();
         if (
@@ -108,9 +137,24 @@ export function lazyWithRetry<T extends React.ComponentType<any>>(
   let currentLazy = makeLazy();
 
   const LazyComponent: React.FC<React.ComponentProps<T>> = props => {
+    if (resolvedModule) {
+      const Resolved = resolvedModule.default as React.ComponentType<React.ComponentProps<T>>;
+      return React.createElement(Resolved, props);
+    }
     const Comp = currentLazy as unknown as React.ComponentType<React.ComponentProps<T>>;
     return React.createElement(Comp, props);
   };
 
-  return LazyComponent;
+  const preloadable = LazyComponent as PreloadableComponent<T>;
+  preloadable.preload = async () => {
+    if (resolvedModule) return;
+    try {
+      await loadModule();
+    } catch {
+      // Preload failures are non-fatal; interactive navigation will surface/retry via ErrorBoundary.
+    }
+  };
+  preloadable.isPreloaded = () => resolvedModule !== null;
+
+  return preloadable;
 }

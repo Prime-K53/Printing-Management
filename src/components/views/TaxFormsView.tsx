@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { ACCOUNTING_UPDATED_EVENT, accountingApi, ApiAccount } from '../../services/accountingApi';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { commercialApi } from '../../services/commercialApi';
 import { formatCurrency } from '../../utils/currency';
 import {
@@ -59,8 +60,17 @@ export const TaxFormsView: React.FC = () => {
     return `${now.getFullYear()}-01-01`;
   });
   const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [taxSummary, setTaxSummary] = useState<any | null>(null);
-  const [accounts, setAccounts] = useState<ApiAccount[]>([]);
+  // Seed the sales-tax composite from the tenant-scoped cache for the initial
+  // period; period changes re-run `loadSalesTax`, which reseeds from its own
+  // date-keyed entry when available.
+  const initialSalesCache = getViewCache<{
+    summary: any;
+    accounts: ApiAccount[];
+    periods: any[];
+    mappings: any[];
+  }>(`tax:sales:${startDate}:${endDate}`, activeCompany?.id);
+  const [taxSummary, setTaxSummary] = useState<any | null>(() => initialSalesCache?.summary ?? null);
+  const [accounts, setAccounts] = useState<ApiAccount[]>(() => initialSalesCache?.accounts ?? []);
   const [taxLoading, setTaxLoading] = useState(false);
   const [taxError, setTaxError] = useState<string | null>(null);
   const [taxNotice, setTaxNotice] = useState<string | null>(null);
@@ -68,11 +78,26 @@ export const TaxFormsView: React.FC = () => {
   const [mapAccountId, setMapAccountId] = useState<number>(0);
   const [mapTaxLine, setMapTaxLine] = useState<string>('output_vat_standard');
   const [savingMap, setSavingMap] = useState(false);
-  const [filingPeriods, setFilingPeriods] = useState<any[]>([]);
-  const [taxMappings, setTaxMappings] = useState<any[]>([]);
+  const [filingPeriods, setFilingPeriods] = useState<any[]>(() => initialSalesCache?.periods ?? []);
+  const [taxMappings, setTaxMappings] = useState<any[]>(() => initialSalesCache?.mappings ?? []);
 
   const loadSalesTax = useCallback(async () => {
-    setTaxLoading(true);
+    const cacheKey = `tax:sales:${startDate}:${endDate}`;
+    const cached = getViewCache<{
+      summary: any;
+      accounts: ApiAccount[];
+      periods: any[];
+      mappings: any[];
+    }>(cacheKey, activeCompany?.id);
+    if (cached) {
+      setTaxSummary(cached.summary);
+      setAccounts(cached.accounts);
+      setFilingPeriods(cached.periods);
+      setTaxMappings(cached.mappings);
+      setMapAccountId(prev => prev || cached.accounts[0]?.id || 0);
+    } else {
+      setTaxLoading(true);
+    }
     setTaxError(null);
     try {
       const [summary, accts, periods, mappings] = await Promise.all([
@@ -85,6 +110,7 @@ export const TaxFormsView: React.FC = () => {
       setAccounts(accts);
       setFilingPeriods(periods);
       setTaxMappings(mappings);
+      setViewCache(cacheKey, { summary, accounts: accts, periods, mappings }, activeCompany?.id);
       setMapAccountId(prev => prev || accts[0]?.id || 0);
     } catch (err: any) {
       setTaxError(err?.message || 'Unable to load sales & use tax summary');
@@ -96,16 +122,28 @@ export const TaxFormsView: React.FC = () => {
   const [vendor1099Year, setVendor1099Year] = useState(() => new Date().getFullYear());
   const [vendor1099Loading, setVendor1099Loading] = useState(false);
   const [vendor1099Error, setVendor1099Error] = useState<string | null>(null);
-  const [vendor1099, setVendor1099] = useState<ComplianceVendor1099Row[] | null>(null);
+  const [vendor1099, setVendor1099] = useState<ComplianceVendor1099Row[] | null>(() =>
+    getViewCache<ComplianceVendor1099Row[]>(
+      `tax:1099:${new Date().getFullYear()}`,
+      activeCompany?.id
+    ) ?? null
+  );
   const [vendor1099Search, setVendor1099Search] = useState('');
   const [vendor1099Sort, setVendor1099Sort] = useState<'total_desc' | 'total_asc' | 'name_asc' | 'payments_desc'>('total_desc');
 
   const loadVendor1099 = useCallback(async () => {
-    setVendor1099Loading(true);
+    const cacheKey = `tax:1099:${vendor1099Year}`;
+    const cached = getViewCache<ComplianceVendor1099Row[]>(cacheKey, activeCompany?.id);
+    if (cached) {
+      setVendor1099(cached);
+    } else {
+      setVendor1099Loading(true);
+    }
     setVendor1099Error(null);
     try {
       const summary = await complianceApi.vendor1099Summary(Number(vendor1099Year));
       setVendor1099(summary.vendors);
+      setViewCache(cacheKey, summary.vendors, activeCompany?.id);
     } catch (err: any) {
       setVendor1099Error(err?.message || 'Failed to load vendor 1099 summary');
     } finally {

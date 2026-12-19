@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Transaction } from '@electric-sql/pglite';
+import type { ServerConfig } from '../config.ts';
+import { loadCompanyFileBuffer } from './fileVault.ts';
 import { AccountingError } from './accountingEngine.ts';
 import { decryptSecret } from './secretCrypto.ts';
 import {
@@ -114,10 +116,11 @@ async function loadStoredFile(
   tx: Transaction,
   companyId: number,
   uploadId: number,
-  attachmentsDir: string
-): Promise<{ row: StoredFileRow; buffer: Buffer }> {
-  const res = await tx.query<StoredFileRow>(
-    `SELECT id, original_name, content_type, storage_key, sha256_hex
+  attachmentsDir: string,
+  storageConfig?: ServerConfig
+): Promise<{ row: StoredFileRow & { storage_kind?: string }; buffer: Buffer }> {
+  const res = await tx.query<StoredFileRow & { storage_kind?: string }>(
+    `SELECT id, original_name, content_type, storage_key, storage_kind, sha256_hex
        FROM stored_files
       WHERE company_id = $1 AND id = $2
       LIMIT 1`,
@@ -128,15 +131,16 @@ async function loadStoredFile(
     throw new AccountingError(404, 'Upload not found', 'UPLOAD_NOT_FOUND');
   }
   const row = res.rows[0];
-  const filePath = path.join(
-    attachmentsDir,
-    `company_${companyId}`,
-    path.basename(row.storage_key)
-  );
-  if (!fs.existsSync(filePath)) {
+  const buffer = await loadCompanyFileBuffer({
+    config: storageConfig || ({ attachmentsDir } as ServerConfig),
+    companyId,
+    storageKey: row.storage_key,
+    storageKind: row.storage_kind,
+  });
+  if (!buffer) {
     throw new AccountingError(404, 'Upload payload is missing from the vault', 'UPLOAD_FILE_MISSING');
   }
-  return { row, buffer: fs.readFileSync(filePath) };
+  return { row, buffer };
 }
 
 /**
@@ -147,13 +151,14 @@ export async function prepareTranscription(
   companyId: number,
   _actor: { userId: number; username: string },
   uploadId: number,
-  attachmentsDir: string
+  attachmentsDir: string,
+  storageConfig?: ServerConfig
 ): Promise<PreparedTranscription> {
   if (!Number.isInteger(uploadId) || uploadId <= 0) {
     throw new AccountingError(400, 'Invalid upload id', 'UPLOAD_ID_INVALID');
   }
 
-  const { row, buffer } = await loadStoredFile(tx, companyId, uploadId, attachmentsDir);
+  const { row, buffer } = await loadStoredFile(tx, companyId, uploadId, attachmentsDir, storageConfig);
 
   const detected = detectFormat(buffer);
   if (!detected) {

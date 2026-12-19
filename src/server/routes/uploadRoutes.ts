@@ -10,6 +10,7 @@ import { writeAuditLog } from '../audit.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import * as aiService from '../services/aiService.ts';
 import * as transcriptionService from '../services/transcriptionService.ts';
+import { storeCompanyFile } from '../services/fileVault.ts';
 import {
   UPLOAD_MAX_BYTES,
   UploadFormat,
@@ -79,17 +80,30 @@ export function createUploadRouter(db: ServerDatabase): Router {
         const storageKey = `company_${auth.companyId}_${Date.now()}_${crypto
           .randomBytes(6)
           .toString('hex')}`;
-        const companyDir = path.join(db.config.attachmentsDir, `company_${auth.companyId}`);
-        fs.mkdirSync(companyDir, { recursive: true });
-        fs.writeFileSync(path.join(companyDir, path.basename(storageKey)), buffer);
+        const stored = await storeCompanyFile({
+          config: db.config,
+          companyId: auth.companyId,
+          storageKey,
+          buffer,
+          contentType: contentType || 'application/octet-stream',
+        });
 
         const record = await db.withCompanyDb(auth.companyId, async tx => {
           const fRes = await tx.query<{ id: number }>(
             `INSERT INTO stored_files (
                company_id, storage_kind, original_name, content_type, size_bytes, sha256_hex, storage_key, created_by
-             ) VALUES ($1, 'local', $2, $3, $4, $5, $6, $7)
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              RETURNING id`,
-            [auth.companyId, fileName, contentType || 'application/octet-stream', buffer.length, sha, storageKey, auth.userId]
+            [
+              auth.companyId,
+              stored.storageKind,
+              fileName,
+              contentType || 'application/octet-stream',
+              buffer.length,
+              sha,
+              storageKey,
+              auth.userId,
+            ]
           );
           const fileId = Number(fRes.rows[0].id);
 
@@ -191,7 +205,8 @@ export function createUploadRouter(db: ServerDatabase): Router {
               auth.companyId,
               actor,
               uploadId,
-              db.config.attachmentsDir
+              db.config.attachmentsDir,
+              db.config
             ),
           auth.userId
         );

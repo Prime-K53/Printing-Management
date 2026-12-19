@@ -80,6 +80,7 @@ export interface ApiQuote {
   id: number;
   quote_number: string;
   customer_id: number;
+  branch_id?: number | null;
   customer_name?: string;
   title: string;
   status: 'draft' | 'sent' | 'accepted' | 'declined' | 'expired' | 'converted' | 'converted_to_sales_order';
@@ -111,9 +112,21 @@ export interface ApiQuote {
   has_deposit?: boolean;
 }
 
+export interface ApiTransportReserveEstimate {
+  reservePercentage: number;
+  baseCurrency?: string;
+  currency?: string;
+  subtotalExclTax?: number;
+  subtotalExclTaxBase?: number;
+  exchangeRate?: number;
+  estimatedContribution: number;
+  versionEstimates?: Record<number, ApiTransportReserveEstimate>;
+}
+
 export interface ApiQuoteDetail {
   quote: ApiQuote;
   versions: ApiQuoteVersion[];
+  transportReserveEstimate?: ApiTransportReserveEstimate | null;
 }
 
 export const quoteApi = {

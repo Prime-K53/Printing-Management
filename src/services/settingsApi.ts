@@ -1,5 +1,5 @@
 import { emitAccountingUpdated } from './accountingApi';
-import { downloadBlob, requestBlob, requestJson } from './http';
+import { downloadBlob, requestBlob, requestJson, scopedTenantStorageKey } from './http';
 import {
   MasterSettingsBundle,
   MasterSettingsSectionKey,
@@ -131,7 +131,10 @@ export interface MasterSettingsPayload {
   };
 }
 
-export function syncMasterSettingsToBrowserCaches(settings: MasterSettingsBundle): void {
+export function syncMasterSettingsToBrowserCaches(
+  settings: MasterSettingsBundle,
+  companyId?: number | null
+): void {
   if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
   try {
     const termsDays = parsePaymentTermsDays(settings.paymentDetails.defaultPaymentTerms, 30);
@@ -172,8 +175,17 @@ export function syncMasterSettingsToBrowserCaches(settings: MasterSettingsBundle
         },
       },
     };
-    localStorage.setItem('nexus_company_config', JSON.stringify(pdfCfg));
-    localStorage.setItem('company_config', JSON.stringify({ companyName: pdfCfg.companyName }));
+    const cfgKey = scopedTenantStorageKey('nexus_company_config', companyId);
+    const nameKey = scopedTenantStorageKey('company_config', companyId);
+    const masterKey = scopedTenantStorageKey('prime_master_settings', companyId);
+    localStorage.setItem(cfgKey, JSON.stringify(pdfCfg));
+    localStorage.setItem(nameKey, JSON.stringify({ companyName: pdfCfg.companyName }));
+    localStorage.setItem(masterKey, JSON.stringify(settings));
+    if (cfgKey !== 'nexus_company_config') {
+      localStorage.removeItem('nexus_company_config');
+      localStorage.removeItem('company_config');
+      localStorage.removeItem('prime_master_settings');
+    }
   } catch {
     // ignore storage quota/privacy failures
   }
@@ -182,7 +194,7 @@ export function syncMasterSettingsToBrowserCaches(settings: MasterSettingsBundle
 export const settingsApi = {
   async getAll(): Promise<MasterSettingsPayload> {
     const payload = await requestJson<MasterSettingsPayload>('/api/settings');
-    syncMasterSettingsToBrowserCaches(payload.settings);
+    syncMasterSettingsToBrowserCaches(payload.settings, payload.companyId);
     return payload;
   },
 
@@ -197,7 +209,7 @@ export const settingsApi = {
         body: JSON.stringify(patch),
       }
     );
-    syncMasterSettingsToBrowserCaches(res.settings);
+    syncMasterSettingsToBrowserCaches(res.settings, res.companyId);
     emitAccountingUpdated();
     return res;
   },

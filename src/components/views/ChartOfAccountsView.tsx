@@ -12,6 +12,7 @@ import {
   ApiJournalEntry,
 } from '../../services/accountingApi';
 import { formatCurrency } from '../../utils/currency';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { commercialApi } from '../../services/commercialApi';
 import { JournalEntryDetailsWorkspace } from '../documents/JournalEntryDetailsWorkspace';
 import {
@@ -819,9 +820,21 @@ export const ChartOfAccountsView: React.FC = () => {
   const canReopenPeriods = hasPermission('periods:reopen');
 
   const [activeTab, setActiveTab] = useState<CoaTab>('accounts');
-  const [accounts, setAccounts] = useState<ApiAccount[]>([]);
-  const [journals, setJournals] = useState<ApiJournalEntry[]>([]);
-  const [periods, setPeriods] = useState<ApiFiscalPeriod[]>([]);
+  // Seed from the tenant-scoped cache (initial variant: active accounts only,
+  // matching the `showInactive=false` initial state below). Toggling
+  // "show inactive" re-runs `loadWorkspaceData`, which reseeds from its own
+  // keyed entry instead of flashing the inline loading rows.
+  const initialCache = useMemo(
+    () =>
+      getViewCache<{ accounts: ApiAccount[]; journals: ApiJournalEntry[]; periods: ApiFiscalPeriod[] }>(
+        `accounts:workspace:active:${canReadJournals ? 'j' : 'noj'}`,
+        activeCompany?.id
+      ),
+    [activeCompany?.id, canReadJournals]
+  );
+  const [accounts, setAccounts] = useState<ApiAccount[]>(() => initialCache?.accounts ?? []);
+  const [journals, setJournals] = useState<ApiJournalEntry[]>(() => initialCache?.journals ?? []);
+  const [periods, setPeriods] = useState<ApiFiscalPeriod[]>(() => initialCache?.periods ?? []);
   const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
   const [highlightedJournalId, setHighlightedJournalId] = useState<number | null>(null);
   const pendingJournalTargetRef = React.useRef<GenericRecordOpenTarget | null>(null);
@@ -856,7 +869,7 @@ export const ChartOfAccountsView: React.FC = () => {
     }
   }, []);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<string>('all');
@@ -920,7 +933,19 @@ export const ChartOfAccountsView: React.FC = () => {
   }, [activeTab, triggerShortcutNotice]);
 
   const loadWorkspaceData = useCallback(async () => {
-    setLoading(true);
+    const cacheKey = `accounts:workspace:${showInactive ? 'all' : 'active'}:${canReadJournals ? 'j' : 'noj'}`;
+    const cached = getViewCache<{
+      accounts: ApiAccount[];
+      journals: ApiJournalEntry[];
+      periods: ApiFiscalPeriod[];
+    }>(cacheKey, activeCompany?.id);
+    if (cached) {
+      setAccounts(cached.accounts);
+      setJournals(cached.journals);
+      setPeriods(cached.periods);
+    } else {
+      setLoading(true);
+    }
     setErrorBanner(null);
     try {
       const [acctList, periodList, journalList] = await Promise.all([
@@ -931,6 +956,11 @@ export const ChartOfAccountsView: React.FC = () => {
       setAccounts(acctList);
       setPeriods(periodList);
       setJournals(journalList);
+      setViewCache(
+        cacheKey,
+        { accounts: acctList, journals: journalList, periods: periodList },
+        activeCompany?.id
+      );
       setSelectedAccountId(prev => {
         if (prev && acctList.some(a => a.id === prev)) return prev;
         return acctList[0]?.id ?? null;

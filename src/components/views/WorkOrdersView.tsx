@@ -8,6 +8,8 @@ import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { StatusBadge } from '../../design-system';
 import { WorkOrderDetailsWorkspace } from '../documents/WorkOrderDetailsWorkspace';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 
 const NEXT_STATUSES: Record<string, string[]> = {
   pending: ['scheduled', 'in_production', 'cancelled'],
@@ -24,10 +26,14 @@ export const WorkOrdersView: React.FC = () => {
   const { width } = useResponsiveHeader();
   const isCompactCardLayout = width < 1200;
   const { triggerShortcutNotice } = useAccounting();
-  const { hasPermission } = useAuth();
+  const { activeCompany, hasPermission } = useAuth();
   const canWrite = hasPermission('work_orders:write');
-  const [rows, setRows] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialWoCache = useMemo(
+    () => getViewCache<any[]>('work-orders:list', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const [rows, setRows] = useState<any[]>(() => initialWoCache ?? []);
+  const [loading, setLoading] = useState(() => !initialWoCache);
   const [soFilter, setSoFilter] = useState('');
 
   const [openWoId, setOpenWoId] = useState<number | null>(null);
@@ -37,13 +43,16 @@ export const WorkOrdersView: React.FC = () => {
   const lastRowClickRef = useRef<{ id: number; at: number } | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<any[]>('work-orders:list', activeCompany?.id);
+    if (!cached) setLoading(true);
     try {
       const res = await requestJson<{ workOrders: any[] }>('/api/work-orders');
-      setRows(res.workOrders || []);
+      const next = res.workOrders || [];
+      setRows(next);
+      setViewCache('work-orders:list', next, activeCompany?.id);
     } catch (err: any) { triggerShortcutNotice(err?.message || 'Failed to load work orders', 'error'); }
     finally { setLoading(false); }
-  }, [triggerShortcutNotice]);
+  }, [activeCompany?.id, triggerShortcutNotice]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -139,9 +148,12 @@ export const WorkOrdersView: React.FC = () => {
           </span>
         </div>
 
-        {loading && rows.length === 0 ? (
-          <LoadingState label="Loading work orders…" />
-        ) : filtered.length === 0 ? (
+        <ContentReveal
+          loading={loading && rows.length === 0}
+          fallback={<LoadingState label="Loading work orders…" />}
+          revealKey={isCompactCardLayout ? 'mobile' : 'table'}
+        >
+        {filtered.length === 0 ? (
           <EmptyState
             title="No work orders found"
             description={soFilter ? 'No work orders match the Sales Order filter.' : 'Custom-print lines on confirmed sales orders will create work orders here.'}
@@ -257,6 +269,7 @@ export const WorkOrdersView: React.FC = () => {
             </table>
           </div>
         )}
+        </ContentReveal>
       </div>
     </PageShell>
   );

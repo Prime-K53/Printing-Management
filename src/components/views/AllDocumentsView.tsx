@@ -64,6 +64,8 @@ import { appDialog } from '../../design-system';
 import { SecureUploadModal } from '../modals/SecureUploadModal';
 import { RecordNumberLink } from '../common/RecordNumberLink';
 import { navigateByRecordReference } from '../../services/recordNavigation';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 
 const KIND_LABELS: Record<DocumentPreviewKind, string> = {
   invoice: 'Invoice',
@@ -197,8 +199,13 @@ export const AllDocumentsView: React.FC = () => {
   const canWriteQuotes = hasPermission('estimates:write');
   const canWriteAttachments = hasPermission('attachments:write');
 
-  const [pgDocuments, setPgDocuments] = useState<UnifiedDocumentRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialDocsCache = useMemo(
+    () => getViewCache<UnifiedDocumentRecord[]>('documents:list', activeCompany?.id),
+    [activeCompany?.id]
+  );
+
+  const [pgDocuments, setPgDocuments] = useState<UnifiedDocumentRecord[]>(() => initialDocsCache ?? []);
+  const [loading, setLoading] = useState(() => !initialDocsCache);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -221,11 +228,16 @@ export const AllDocumentsView: React.FC = () => {
   const [isSecureUploadOpen, setIsSecureUploadOpen] = useState(false);
 
   const loadDocuments = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<UnifiedDocumentRecord[]>('documents:list', activeCompany?.id);
+    if (!cached) {
+      setLoading(true);
+    }
     setErrorMsg(null);
     try {
       const resp = await documentsApi.listDocuments();
-      setPgDocuments(resp.documents || []);
+      const docs = resp.documents || [];
+      setPgDocuments(docs);
+      setViewCache('documents:list', docs, activeCompany?.id);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to load company documents');
     } finally {
@@ -1090,9 +1102,12 @@ export const AllDocumentsView: React.FC = () => {
           </div>
         </div>
 
-        {loading ? (
-          <LoadingState label="Loading unified document index…" />
-        ) : filteredDocuments.length === 0 ? (
+        <ContentReveal
+          loading={loading && pgDocuments.length === 0}
+          fallback={<LoadingState label="Loading unified document index…" />}
+          revealKey={`${categoryFilter}-${isCompactCardLayout ? 'mobile' : 'table'}`}
+        >
+        {filteredDocuments.length === 0 ? (
           <EmptyState
             title="No documents match the current filter"
             description="Adjust the category tab, document type filter, or search text."
@@ -1262,6 +1277,7 @@ export const AllDocumentsView: React.FC = () => {
             </table>
           </div>
         )}
+        </ContentReveal>
       </div>
 
       {/* Upload & Attach Document Modal */}

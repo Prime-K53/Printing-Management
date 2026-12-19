@@ -11,6 +11,8 @@ import { biApi, CashFlowForecast } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { EmptyState, InlineAlert, Panel, StatCard, StatusBadge } from '../common/ui';
+import { motion, useReducedMotion } from 'motion/react';
+import { AnimatedCounter, AnimatedSvgBar, EASE_OUT_EXPO, isTestEnvironment, MOTION_DURATIONS } from '../animation';
 
 export const CashFlowForecastPanel: React.FC = () => {
   const { companyProfile } = useAccounting();
@@ -22,6 +24,8 @@ export const CashFlowForecastPanel: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [directionFilter, setDirectionFilter] = useState<'all' | 'inflow' | 'outflow'>('all');
   const [hoveredWeek, setHoveredWeek] = useState<number | null>(null);
+  const prefersReducedMotion = useReducedMotion();
+  const skipAnimation = Boolean(prefersReducedMotion) || isTestEnvironment();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -89,36 +93,40 @@ export const CashFlowForecastPanel: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
+          animationIndex={0}
           label="Opening Bank Cash"
-          value={formatCurrency(Number(data?.openingCash || 0), currency)}
+          value={<AnimatedCounter value={Number(data?.openingCash || 0)} formatter={v => formatCurrency(v, currency)} />}
           hint={`${data?.bankAccounts.length ?? 0} active bank accounts`}
           icon={<Landmark className="h-4 w-4" />}
           tone="blue"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={1}
           label={`Expected Receipts (${horizonDays}d)`}
-          value={formatCurrency(Number(data?.totalExpectedInflowsWeighted || 0), currency)}
+          value={<AnimatedCounter value={Number(data?.totalExpectedInflowsWeighted || 0)} delayMs={55} formatter={v => formatCurrency(v, currency)} />}
           hint={`Gross ${formatCurrency(Number(data?.totalExpectedInflowsGross || 0), currency)} (collection-weighted)`}
           icon={<ArrowDownLeft className="h-4 w-4" />}
           tone="emerald"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={2}
           label={`Expected Payments (${horizonDays}d)`}
-          value={formatCurrency(Number(data?.totalExpectedOutflows || 0), currency)}
+          value={<AnimatedCounter value={Number(data?.totalExpectedOutflows || 0)} delayMs={110} formatter={v => formatCurrency(v, currency)} />}
           hint={`Payroll est. ${formatCurrency(Number(data?.estimatedMonthlyPayroll || 0), currency)}/mo`}
           icon={<ArrowUpRight className="h-4 w-4" />}
           tone="amber"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={3}
           label={`Projected Ending Cash (${horizonDays}d)`}
-          value={formatCurrency(Number(data?.projectedEndingCash || 0), currency)}
+          value={<AnimatedCounter value={Number(data?.projectedEndingCash || 0)} delayMs={165} formatter={v => formatCurrency(v, currency)} />}
           hint={`Net flow ${formatCurrency(Number(data?.projectedNetCashFlow || 0), currency)}`}
           icon={data?.cashShortfallRisk ? <AlertTriangle className="h-4 w-4" /> : <Wallet className="h-4 w-4" />}
           tone={data?.cashShortfallRisk ? 'rose' : 'emerald'}
-          loading={loading}
+          loading={loading && !data}
         />
       </div>
 
@@ -201,7 +209,8 @@ export const CashFlowForecastPanel: React.FC = () => {
                       onMouseLeave={() => setHoveredWeek(null)}
                       className="cursor-pointer"
                     >
-                      <rect
+                      <AnimatedSvgBar
+                        index={idx}
                         x={cx - barW - 1}
                         y={baseY - inH}
                         width={barW}
@@ -209,7 +218,8 @@ export const CashFlowForecastPanel: React.FC = () => {
                         rx={2}
                         className="fill-emerald-500/80"
                       />
-                      <rect
+                      <AnimatedSvgBar
+                        index={idx + 1}
                         x={cx + 1}
                         y={baseY - outH}
                         width={barW}
@@ -230,15 +240,28 @@ export const CashFlowForecastPanel: React.FC = () => {
                     </g>
                   );
                 })}
-                {weekly.length > 1 && (
-                  <polyline
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    points={linePoints}
-                    className="text-brand-600 dark:text-brand-400"
-                  />
-                )}
+                {weekly.length > 1 &&
+                  (skipAnimation ? (
+                    <polyline
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      points={linePoints}
+                      className="text-brand-600 dark:text-brand-400"
+                    />
+                  ) : (
+                    <motion.polyline
+                      key={`cf-line-${horizonDays}-${weekly.length}`}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      points={linePoints}
+                      className="text-brand-600 dark:text-brand-400"
+                      initial={{ pathLength: 0, opacity: 0.3 }}
+                      animate={{ pathLength: 1, opacity: 1 }}
+                      transition={{ duration: MOTION_DURATIONS.lineDraw, delay: 0.15, ease: EASE_OUT_EXPO }}
+                    />
+                  ))}
               </svg>
             </div>
           </div>

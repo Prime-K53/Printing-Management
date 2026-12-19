@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { downloadSafeCsv } from '../../utils/csv';
 import { useAuth } from '../../context/AuthContext';
@@ -58,6 +58,8 @@ import { QuoteDetailsWorkspace } from './QuoteDetailsWorkspace';
 import { openQuotationPreview, downloadQuotationPdf } from './quotationDocument';
 import { STATUS_TONE, statusLabel } from './quoteEditorParts';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 /**
  * Quotations list view. A single click on a row opens the dedicated
  * Quotation Details Workspace (in place of the list, so filters, search and
@@ -126,16 +128,21 @@ const quoteCompactAmountTone = (status: string): CompactAmountTone => {
 
 export const QuotesView: React.FC = () => {
   const { companyProfile, triggerShortcutNotice, openPrimePreview, setCurrentView } = useAccounting();
-  const { hasPermission } = useAuth();
+  const { activeCompany, hasPermission } = useAuth();
   const { width: viewportWidth } = useResponsiveHeader();
   const isCompactCardLayout = viewportWidth < 1200;
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('estimates:write');
   const canConvertInvoice = hasPermission('invoices:write');
 
+  const initialQuoteCache = useMemo(
+    () => getViewCache<ApiQuote[]>('quotes:list', activeCompany?.id),
+    [activeCompany?.id]
+  );
+
   const [catalogItems, setCatalogItems] = useState<any[]>([]);
-  const [quotes, setQuotes] = useState<ApiQuote[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [quotes, setQuotes] = useState<ApiQuote[]>(() => initialQuoteCache ?? []);
+  const [loading, setLoading] = useState(() => !initialQuoteCache);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   // Duplicate flow: the source quotation's snapshot the creation modal opens
@@ -162,10 +169,13 @@ export const QuotesView: React.FC = () => {
   const openingRef = useRef(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<ApiQuote[]>('quotes:list', activeCompany?.id);
+    if (!cached) setLoading(true);
     setError(null);
     try {
-      setQuotes(await quoteApi.list());
+      const next = await quoteApi.list();
+      setQuotes(next);
+      setViewCache('quotes:list', next, activeCompany?.id);
     } catch (err: any) {
       const msg = err?.message || 'Failed to load quotes';
       setError(msg);
@@ -173,7 +183,7 @@ export const QuotesView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [triggerShortcutNotice]);
+  }, [activeCompany?.id, triggerShortcutNotice]);
 
   useEffect(() => {
     void load();
@@ -672,11 +682,16 @@ export const QuotesView: React.FC = () => {
         }
       />
 
-      {detailLoading ? (
-          <LoadingState label="Opening quotation..." rows={3} />
-      ) : loading ? (
-          <LoadingState label="Loading quotes..." />
-      ) : quotes.length === 0 ? (
+      <ContentReveal
+        loading={detailLoading || (loading && quotes.length === 0)}
+        fallback={
+          detailLoading
+            ? <LoadingState label="Opening quotation..." rows={3} />
+            : <LoadingState label="Loading quotes..." />
+        }
+        revealKey={`${statusFilter}-${mixFilter}-${isCompactCardLayout ? 'mobile' : 'table'}`}
+      >
+      {quotes.length === 0 ? (
           <EmptyState
             title="No quotes yet"
             description="Create a commercial quotation, send it to the customer, then convert it to a sales order or invoice."
@@ -828,6 +843,7 @@ export const QuotesView: React.FC = () => {
           </table>
           </div>
       )}
+      </ContentReveal>
       </div>
         </>
       )}

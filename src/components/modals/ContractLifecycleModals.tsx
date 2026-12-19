@@ -5,6 +5,7 @@ import { Account, PrintingContract, ContractAssessmentMilestone } from '../../ty
 import { formatCurrency } from '../../utils/currency';
 import { appDialog } from '../../design-system';
 import { printingApi } from '../../services/printingApi';
+import { scopedTenantStorageKey } from '../../services/http';
 import {
   DollarSign,
   Wallet,
@@ -939,7 +940,9 @@ export const SignContractModal: React.FC<{
     if (typeof fromMaster === 'string') return fromMaster.trim();
     if (masterSettings === null && typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
       try {
-        const raw = localStorage.getItem('nexus_company_config');
+        const raw =
+          localStorage.getItem(scopedTenantStorageKey('nexus_company_config')) ??
+          localStorage.getItem('nexus_company_config');
         if (raw) {
           const parsed = JSON.parse(raw);
           return String(parsed?.signatureBase64 || parsed?.signature || '').trim();

@@ -513,7 +513,8 @@ export async function getQuote(
   companyId: number,
   id: number,
   includeCosts = true,
-  includeInternal = true
+  includeInternal = true,
+  _includeTransportReserve = false
 ) {
   const quote = await loadQuote(tx, companyId, toId(id, 'quote id'));
   const versions = await tx.query(

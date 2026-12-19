@@ -3,6 +3,8 @@ import { Check, ChevronDown, Loader2, Pin, RefreshCw, WifiOff } from 'lucide-rea
 import { biApi, type SalesTrend } from '../../services/v2Api';
 import { formatCurrency } from '../../utils/currency';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
+import { AnimatedCounter, AnimatedSvgArea, AnimatedSvgPath } from '../animation';
 
 type Period = 'daily' | 'weekly' | 'monthly' | 'quarterly';
 
@@ -333,21 +335,31 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
   const [showIncome, setShowIncome] = useState(true);
   const [showExpenses, setShowExpenses] = useState(true);
 
-  const [trends, setTrends] = useState<SalesTrend[]>([]);
-  const [loading, setLoading] = useState(true);
+  const trendCacheKey = `sales-overview:${period}:${startDate ?? ''}:${endDate ?? ''}`;
+  const initialCachedTrends = !isFixedSeries ? getViewCache<SalesTrend[]>(trendCacheKey) : undefined;
+  const [trends, setTrends] = useState<SalesTrend[]>(() => initialCachedTrends ?? []);
+  const [loading, setLoading] = useState(() => !isFixedSeries && !initialCachedTrends);
   const [error, setError] = useState<string | null>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<SalesTrend[]>(trendCacheKey);
+    if (cached) {
+      setTrends(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const res =
         startDate || endDate
           ? await biApi.salesTrends(period, { startDate, endDate })
           : await biApi.salesTrends(period);
-      setTrends(res.trends || []);
+      const next = res.trends || [];
+      setTrends(next);
+      setViewCache(trendCacheKey, next);
       setHoveredIdx(null);
       setPinnedIdx(null);
     } catch (err: unknown) {
@@ -357,7 +369,7 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [period, startDate, endDate]);
+  }, [period, startDate, endDate, trendCacheKey]);
 
   useEffect(() => {
     if (isFixedSeries) return;
@@ -631,8 +643,8 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
       </div>
 
       <div className="dashboard-panel-body">
-        {effectiveLoading && (
-          <div className="chart-empty-card flex-row gap-2">
+        {effectiveLoading && data.length === 0 && (
+          <div className="chart-empty-card loading-state-delayed flex-row gap-2">
             <Loader2 className="h-4 w-4 animate-spin text-brand-600 dark:text-brand-400" aria-hidden="true" />
             <span>Loading sales data…</span>
           </div>
@@ -662,19 +674,31 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
           </div>
         )}
 
-        {!effectiveLoading && !effectiveError && data.length > 0 && (
+        {!effectiveError && data.length > 0 && (
           <>
           {!compact && (
           <div className="chart-totals" aria-label="Chart totals for the plotted period">
             <span>
-              Total income <span className="is-revenue">{formatCurrency(totals.revenue, currency)}</span>
+              Total income{' '}
+              <span className="is-revenue">
+                <AnimatedCounter value={totals.revenue} formatter={v => formatCurrency(v, currency)} />
+              </span>
             </span>
             <span>
-              Total expenses <span className="is-cost">{formatCurrency(totals.expenses, currency)}</span>
+              Total expenses{' '}
+              <span className="is-cost">
+                <AnimatedCounter value={totals.expenses} formatter={v => formatCurrency(v, currency)} />
+              </span>
             </span>
+            {effectiveLoading && (
+              <span className="inline-flex items-center gap-1 text-slate-400">
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                Updating…
+              </span>
+            )}
           </div>
           )}
-          <div className="chart-canvas">
+          <div className={`chart-canvas transition-opacity duration-200 ${effectiveLoading ? 'opacity-65' : 'opacity-100'}`}>
             {activeDatum && activePoint && (
               <div
                 className={`chart-tooltip ${tooltipAlignRight ? 'left-3' : 'right-3'}`}
@@ -798,15 +822,25 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
 
               {/* Smooth area fills */}
               {showIncome && revArea && (
-                <path d={revArea} fill={`url(#income-area-${chartId})`} />
+                <AnimatedSvgArea
+                  animationKey={`rev-area-${period}-${data.length}-${Math.round(totals.revenue)}`}
+                  d={revArea}
+                  fill={`url(#income-area-${chartId})`}
+                />
               )}
               {showExpenses && costArea && (
-                <path d={costArea} fill={`url(#expenses-area-${chartId})`} />
+                <AnimatedSvgArea
+                  animationKey={`cost-area-${period}-${data.length}-${Math.round(totals.expenses)}`}
+                  d={costArea}
+                  fill={`url(#expenses-area-${chartId})`}
+                  delay={0.24}
+                />
               )}
 
               {/* Smooth monotone lines (Income green + Expenses red) */}
               {showIncome && revLine && (
-                <path
+                <AnimatedSvgPath
+                  animationKey={`rev-line-${period}-${data.length}-${Math.round(totals.revenue)}`}
                   d={revLine}
                   fill="none"
                   stroke="var(--color-success)"
@@ -817,13 +851,15 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
                 />
               )}
               {showExpenses && costLine && (
-                <path
+                <AnimatedSvgPath
+                  animationKey={`cost-line-${period}-${data.length}-${Math.round(totals.expenses)}`}
                   d={costLine}
                   fill="none"
                   stroke="var(--color-danger)"
                   strokeWidth="2.25"
                   strokeLinejoin="round"
                   strokeLinecap="round"
+                  delay={0.12}
                   data-series="expenses"
                 />
               )}

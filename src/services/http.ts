@@ -85,6 +85,52 @@ function notifySessionExpired(): void {
 
 let sessionToken: string | null = null;
 let csrfToken: string | null = null;
+let activeCompanyHeaderId: number | null = null;
+
+const TAB_COMPANY_STORAGE_KEY = 'pms:tab:companyId';
+
+function parsePositiveCompanyId(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+export function setActiveCompanyHeaderId(companyId: number | null): void {
+  const valid = parsePositiveCompanyId(companyId);
+  activeCompanyHeaderId = valid;
+  if (typeof window !== 'undefined' && typeof sessionStorage !== 'undefined') {
+    try {
+      if (valid) {
+        sessionStorage.setItem(TAB_COMPANY_STORAGE_KEY, String(valid));
+      } else {
+        sessionStorage.removeItem(TAB_COMPANY_STORAGE_KEY);
+      }
+    } catch {
+      // ignore privacy-mode storage errors
+    }
+  }
+}
+
+export function getActiveCompanyHeaderId(): number | null {
+  if (activeCompanyHeaderId) return activeCompanyHeaderId;
+  if (typeof window !== 'undefined' && typeof sessionStorage !== 'undefined') {
+    try {
+      const stored = parsePositiveCompanyId(sessionStorage.getItem(TAB_COMPANY_STORAGE_KEY));
+      if (stored) {
+        activeCompanyHeaderId = stored;
+        return stored;
+      }
+    } catch {
+      // ignore storage read errors
+    }
+  }
+  return null;
+}
+
+export function scopedTenantStorageKey(baseKey: string, companyId?: number | null): string {
+  const cid = parsePositiveCompanyId(companyId) ?? getActiveCompanyHeaderId();
+  return cid ? `${baseKey}:c${cid}` : baseKey;
+}
 
 export function setSessionToken(token: string | null): void {
   sessionToken = token || null;
@@ -109,8 +155,10 @@ function csrfHeaderFor(method?: string): Record<string, string> {
 }
 
 export function getAuthHeaders(method?: string): Record<string, string> {
+  const cid = getActiveCompanyHeaderId();
   return {
     ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+    ...(cid ? { 'X-Company-Id': String(cid) } : {}),
     ...csrfHeaderFor(method),
   };
 }
@@ -139,6 +187,10 @@ function buildHeaders(init: RequestInit, jsonContentType: boolean): Headers {
   }
   if (sessionToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${sessionToken}`);
+  }
+  const cid = getActiveCompanyHeaderId();
+  if (cid && !headers.has('X-Company-Id')) {
+    headers.set('X-Company-Id', String(cid));
   }
   const csrf = csrfHeaderFor(init.method);
   if (csrf['X-CSRF-Token'] && !headers.has('X-CSRF-Token')) {

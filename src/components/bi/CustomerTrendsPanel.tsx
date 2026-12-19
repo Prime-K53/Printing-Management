@@ -4,6 +4,7 @@ import { biApi, CustomerPurchasingTrendRow, CustomerPurchasingTrends } from '../
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { EmptyState, InlineAlert, Panel, StatCard, StatusBadge } from '../common/ui';
+import { AnimatedCounter, AnimatedHorizontalBar } from '../animation';
 
 const TREND_TONE: Record<CustomerPurchasingTrendRow['trend'], 'success' | 'info' | 'warning' | 'danger' | 'neutral'> = {
   growing: 'success',
@@ -54,36 +55,40 @@ export const CustomerTrendsPanel: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
+          animationIndex={0}
           label="Active Buyers"
-          value={data?.summary.buyersInWindow ?? 0}
+          value={<AnimatedCounter value={Number(data?.summary.buyersInWindow ?? 0)} formatter={v => Math.round(v).toLocaleString()} />}
           hint={`of ${data?.summary.totalActiveCustomers ?? 0} active accounts (${months}m)`}
           icon={<Users className="h-4 w-4" />}
           tone="blue"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={1}
           label="Repeat Buyer Rate"
-          value={`${data?.summary.repeatBuyerRatePct ?? '0.0'}%`}
+          value={<AnimatedCounter value={Number(data?.summary.repeatBuyerRatePct ?? 0)} delayMs={70} formatter={v => `${v.toFixed(1)}%`} />}
           hint={`Avg order ${formatCurrency(Number(data?.summary.averageOrderValue || 0), currency)}`}
           icon={<Repeat className="h-4 w-4" />}
           tone="emerald"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={2}
           label="Growing / New"
-          value={data?.summary.growingCount ?? 0}
+          value={<AnimatedCounter value={Number(data?.summary.growingCount ?? 0)} delayMs={140} formatter={v => Math.round(v).toLocaleString()} />}
           hint={`Top customer share ${data?.summary.topCustomerConcentrationPct ?? '0.0'}%`}
           icon={<TrendingUp className="h-4 w-4" />}
           tone="emerald"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={3}
           label="Declining / Dormant"
-          value={data?.summary.decliningOrDormantCount ?? 0}
+          value={<AnimatedCounter value={Number(data?.summary.decliningOrDormantCount ?? 0)} delayMs={210} formatter={v => Math.round(v).toLocaleString()} />}
           hint="No recent orders or ≥15% spend drop"
           icon={<TrendingDown className="h-4 w-4" />}
           tone="amber"
-          loading={loading}
+          loading={loading && !data}
         />
       </div>
 
@@ -116,7 +121,7 @@ export const CustomerTrendsPanel: React.FC = () => {
           }
         >
           <div className="space-y-3">
-            {(data?.bySegment || []).map(seg => (
+            {(data?.bySegment || []).map((seg, idx) => (
               <div key={seg.segment} className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium capitalize">
@@ -131,9 +136,10 @@ export const CustomerTrendsPanel: React.FC = () => {
                   </span>
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-white/[0.06]">
-                  <div
+                  <AnimatedHorizontalBar
                     className="h-full rounded-full bg-brand-600"
-                    style={{ width: `${Math.max(3, Number(seg.revenueSharePct))}%` }}
+                    percent={Math.max(3, Number(seg.revenueSharePct))}
+                    index={idx}
                   />
                 </div>
               </div>

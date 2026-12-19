@@ -205,6 +205,27 @@ describe('DashboardView (desktop)', () => {
     expect(setCurrentViewMock).toHaveBeenCalledWith('invoices');
   });
 
+  it('shows the last unpaid invoice customer and amount in the KPI footer when available', async () => {
+    getAnalyticsOverviewMock.mockResolvedValue({
+      ...anomalyOverview,
+      latestUnpaidInvoice: {
+        invoiceNumber: 'INV-1042',
+        customerName: 'Sable Textiles',
+        balanceDue: 2500,
+        invoiceDate: '2026-11-20',
+        dueDate: '2026-12-20',
+        status: 'sent',
+      },
+    });
+    const { container } = render(<DashboardView />);
+
+    expect(await screen.findByText(/Last unpaid/)).toBeInTheDocument();
+    expect(screen.getByText(/Sable Textiles/)).toBeInTheDocument();
+    expect(container.textContent).toContain('K2.5k');
+    // The aggregate overdue label/value is replaced by the concrete invoice.
+    expect(screen.queryByText('Overdue Balance')).not.toBeInTheDocument();
+  });
+
   it('renders the compact mobile design below 600px', async () => {
     setViewportWidth(390);
     dashboardAlertsMock.mockResolvedValue({

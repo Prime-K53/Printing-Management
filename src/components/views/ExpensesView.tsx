@@ -8,7 +8,6 @@ import {
   ExternalLink,
   FileText,
   Landmark,
-  Loader2,
   Plus,
   Receipt,
   RefreshCw,
@@ -19,6 +18,8 @@ import {
 } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { ACCOUNTING_UPDATED_EVENT, accountingApi, ApiAccount } from '../../services/accountingApi';
 import {
   ApiBankAccount,
@@ -43,6 +44,7 @@ import {
   EmptyState,
   FormField,
   InlineAlert,
+  LoadingState,
   MetricTile,
   ModalBody,
   ModalFooter,
@@ -141,7 +143,7 @@ export const ExpensesView: React.FC = () => {
     showTransactionSuccess,
     triggerShortcutNotice,
   } = useAccounting();
-  const { hasPermission } = useAuth();
+  const { activeCompany, hasPermission } = useAuth();
   const { width } = useResponsiveHeader();
   const isCompactCardLayout = width < 1200;
   const currency = companyProfile.currency || 'MWK';
@@ -151,13 +153,28 @@ export const ExpensesView: React.FC = () => {
   const canReadBills = hasPermission('bills:read');
   const canReadBanking = hasPermission('banking:read');
 
-  const [loading, setLoading] = useState(true);
+  const initialCache = useMemo(
+    () =>
+      getViewCache<{
+        bankTransactions: ApiBankTransaction[];
+        bankAccounts: ApiBankAccount[];
+        expenseAccounts: ApiAccount[];
+        bills: ApiBill[];
+        claims: any[];
+      }>('expenses:list', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const [loading, setLoading] = useState(() => !initialCache);
   const [error, setError] = useState<string | null>(null);
-  const [bankTransactions, setBankTransactions] = useState<ApiBankTransaction[]>([]);
-  const [bankAccounts, setBankAccounts] = useState<ApiBankAccount[]>([]);
-  const [expenseAccounts, setExpenseAccounts] = useState<ApiAccount[]>([]);
-  const [bills, setBills] = useState<ApiBill[]>([]);
-  const [claims, setClaims] = useState<any[]>([]);
+  const [bankTransactions, setBankTransactions] = useState<ApiBankTransaction[]>(
+    () => initialCache?.bankTransactions ?? []
+  );
+  const [bankAccounts, setBankAccounts] = useState<ApiBankAccount[]>(() => initialCache?.bankAccounts ?? []);
+  const [expenseAccounts, setExpenseAccounts] = useState<ApiAccount[]>(
+    () => initialCache?.expenseAccounts ?? []
+  );
+  const [bills, setBills] = useState<ApiBill[]>(() => initialCache?.bills ?? []);
+  const [claims, setClaims] = useState<any[]>(() => initialCache?.claims ?? []);
 
   const [sourceTab, setSourceTab] = useState<ExpenseSourceTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -182,7 +199,9 @@ export const ExpensesView: React.FC = () => {
   const [lines, setLines] = useState<SplitLine[]>(() => [makeSplitLine()]);
 
   const loadExpensesData = useCallback(async () => {
-    setLoading(true);
+    if (!getViewCache('expenses:list', activeCompany?.id)) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const [txList, bankList, acctList, billList, claimList] = await Promise.all([
@@ -200,6 +219,17 @@ export const ExpensesView: React.FC = () => {
       setExpenseAccounts(expOnly);
       setBills(billList);
       setClaims(claimList);
+      setViewCache(
+        'expenses:list',
+        {
+          bankTransactions: txList,
+          bankAccounts: bankList,
+          expenseAccounts: expOnly,
+          bills: billList,
+          claims: claimList,
+        },
+        activeCompany?.id
+      );
       if (expOnly.length > 0) {
         setLines(prev =>
           prev.map((l, idx) => (idx === 0 && !l.accountId ? { ...l, accountId: String(expOnly[0].id) } : l))
@@ -210,7 +240,7 @@ export const ExpensesView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [canReadBanking, canReadBills]);
+  }, [canReadBanking, canReadBills, activeCompany?.id]);
 
   useEffect(() => {
     void loadExpensesData();
@@ -812,12 +842,12 @@ export const ExpensesView: React.FC = () => {
 
         {/* Table / Mobile Cards */}
         <div className="p-3 min-[600px]:p-5">
-        {loading && unifiedRows.length === 0 ? (
-          <div className="flex items-center justify-center py-12 text-xs text-slate-500">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            Loading expenses ledger…
-          </div>
-        ) : filteredRows.length === 0 ? (
+        <ContentReveal
+          loading={loading && unifiedRows.length === 0}
+          fallback={<LoadingState label="Loading expenses ledger..." rows={6} />}
+          revealKey="expenses-register"
+        >
+        {filteredRows.length === 0 ? (
           <EmptyState
             icon={<Receipt className="h-6 w-6" />}
             title={unifiedRows.length === 0 ? 'No expenses recorded yet' : 'No expenses match your filters'}
@@ -1019,6 +1049,7 @@ export const ExpensesView: React.FC = () => {
             </table>
           </div>
         )}
+        </ContentReveal>
         </div>
       </Panel>
 

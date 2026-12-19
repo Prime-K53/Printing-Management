@@ -1,6 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useState, ReactNode } from 'react';
-import { requestJsonRaw, SESSION_EXPIRED_EVENT, setCsrfToken, setSessionToken, refreshCsrfToken } from '../services/http';
+import {
+  getActiveCompanyHeaderId,
+  refreshCsrfToken,
+  requestJsonRaw,
+  scopedTenantStorageKey,
+  SESSION_EXPIRED_EVENT,
+  setActiveCompanyHeaderId,
+  setCsrfToken,
+  setSessionToken,
+} from '../services/http';
 import { settingsApi } from '../services/settingsApi';
+import { clearViewCache } from '../services/viewDataCache';
 
 export type ServerCompanyRole =
   | 'Administrator'
@@ -96,27 +106,41 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // cached in localStorage for the PDF generators. It must never survive a
   // company switch or sign-out, or documents would carry the previous
   // company's branding.
-  const clearCompanyConfigCache = useCallback(() => {
+  const clearCompanyConfigCache = useCallback((companyId?: number | null) => {
+    clearViewCache();
     try {
+      const targetId = companyId ?? getActiveCompanyHeaderId();
+      if (targetId) {
+        localStorage.removeItem(scopedTenantStorageKey('nexus_company_config', targetId));
+        localStorage.removeItem(scopedTenantStorageKey('company_config', targetId));
+        localStorage.removeItem(scopedTenantStorageKey('prime_master_settings', targetId));
+      }
       localStorage.removeItem('nexus_company_config');
       localStorage.removeItem('company_config');
+      localStorage.removeItem('prime_master_settings');
     } catch {
       // Storage unavailable (privacy mode / SSR) — nothing cached to clear.
     }
   }, []);
 
-  const resyncCompanyConfigCache = useCallback(() => {
-    clearCompanyConfigCache();
+  const resyncCompanyConfigCache = useCallback((companyId?: number | null) => {
+    clearCompanyConfigCache(companyId);
     void settingsApi.getAll().catch(() => undefined);
   }, [clearCompanyConfigCache]);
 
   const applySessionPayload = useCallback((data: any) => {
     if (data?.authenticated) {
-      // Populate in-memory auth & CSRF tokens synchronously before React
-      // renders <AccountingProvider> so initial data requests carry them.
+      const prevCompanyId = getActiveCompanyHeaderId();
+      // Populate in-memory auth & CSRF tokens and tab-scoped company ID
+      // synchronously before React renders <AccountingProvider>.
       if (data?.sessionToken) {
         setSessionToken(String(data.sessionToken));
       }
+      const nextCompanyId = Number(data?.activeCompany?.id || 0);
+      if (prevCompanyId && nextCompanyId && prevCompanyId !== nextCompanyId) {
+        clearViewCache();
+      }
+      setActiveCompanyHeaderId(nextCompanyId > 0 ? nextCompanyId : null);
       setCsrfToken(data?.csrfToken ?? null);
       setAuthenticated(true);
       setUser(data.user || null);
@@ -126,6 +150,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setAuthError(null);
       if (!data?.csrfToken) void refreshCsrfToken();
     } else {
+      const prevCompanyId = getActiveCompanyHeaderId();
+      setActiveCompanyHeaderId(null);
       setSessionToken(null);
       setCsrfToken(null);
       setAuthenticated(false);
@@ -133,13 +159,19 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setActiveCompany(null);
       setPermissions([]);
       setCompanies([]);
-      clearCompanyConfigCache();
+      clearCompanyConfigCache(prevCompanyId);
     }
   }, [clearCompanyConfigCache]);
 
   const refreshStatus = useCallback(async () => {
     try {
-      const { ok, data } = await apiJson<any>('/api/auth/status', { method: 'GET' });
+      let { ok, status, data } = await apiJson<any>('/api/auth/status', { method: 'GET' });
+      // If this tab held an X-Company-Id that was revoked or belongs to another
+      // user's session, drop the stale tab header and re-query the session default.
+      if (!ok && status === 403 && getActiveCompanyHeaderId()) {
+        setActiveCompanyHeaderId(null);
+        ({ ok, status, data } = await apiJson<any>('/api/auth/status', { method: 'GET' }));
+      }
       if (ok && data?.authenticated) {
         applySessionPayload(data);
       } else {
@@ -175,6 +207,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   ) => {
     setAuthError(null);
     setTwoFactorRequired(false);
+    setActiveCompanyHeaderId(null);
     const { ok, data } = await apiJson<any>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({
@@ -205,6 +238,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     companyName: string;
   }) => {
     setAuthError(null);
+    setActiveCompanyHeaderId(null);
     const { ok, data } = await apiJson<any>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -264,7 +298,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setAuthError(null);
     const { ok, status, data } = await apiJson<any>('/api/auth/switch-company', {
       method: 'POST',
-      body: JSON.stringify({ companyId }),
+      body: JSON.stringify({ companyId, tabOnly: true }),
     });
     if (!ok) {
       if (status === 401 || status === 403) {
@@ -273,10 +307,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setAuthError(data?.error || 'Company switch failed');
       return false;
     }
+    const targetId = Number(data?.activeCompany?.id || companyId);
+    setActiveCompanyHeaderId(targetId);
     setActiveCompany(data.activeCompany);
     setPermissions(data.permissions || []);
     setCompanies(data.companies || []);
-    resyncCompanyConfigCache();
+    resyncCompanyConfigCache(targetId);
     return true;
   };
 
@@ -290,14 +326,18 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setAuthError(null);
     const { ok, data } = await apiJson<any>('/api/companies', {
       method: 'POST',
-      body: JSON.stringify({ ...payload, switchImmediately: true }),
+      body: JSON.stringify({ ...payload, switchImmediately: true, tabOnly: true }),
     });
     if (!ok) {
       setAuthError(data?.error || 'Failed to create company');
       return false;
     }
+    const createdId = Number(data?.company?.id || 0);
+    if (createdId > 0) {
+      setActiveCompanyHeaderId(createdId);
+    }
     await refreshStatus();
-    resyncCompanyConfigCache();
+    resyncCompanyConfigCache(createdId || null);
     return true;
   };
 

@@ -20,8 +20,19 @@ import {
   Suppression,
 } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { formatCurrency } from '../../utils/currency';
-import { Button, InlineAlert, PageHeader, PageShell, Panel, StatCard, StatusBadge, Tabs } from '../common/ui';
+import { Button, InlineAlert, LoadingState, PageHeader, PageShell, Panel, StatCard, StatusBadge, Tabs } from '../common/ui';
+
+interface InboxCache {
+  messages: CommunicationMessage[];
+  templates: CommunicationTemplate[];
+  suppressions: Suppression[];
+  consents: Consent[];
+  costs: any;
+}
 import { normalizePhoneToInternational } from '../../shared/whatsapp';
 import {
   deliverViaWhatsApp,
@@ -40,15 +51,20 @@ type Tab = 'inbox' | 'templates' | 'suppressions';
  */
 export const InboxView: React.FC = () => {
   const { companyProfile, triggerShortcutNotice } = useAccounting();
+  const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
 
   const [tab, setTab] = useState<Tab>('inbox');
-  const [messages, setMessages] = useState<CommunicationMessage[]>([]);
-  const [templates, setTemplates] = useState<CommunicationTemplate[]>([]);
-  const [suppressions, setSuppressions] = useState<Suppression[]>([]);
-  const [consents, setConsents] = useState<Consent[]>([]);
-  const [costs, setCosts] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const initialCache = useMemo(
+    () => getViewCache<InboxCache>('communications-inbox:list', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const [messages, setMessages] = useState<CommunicationMessage[]>(() => initialCache?.messages ?? []);
+  const [templates, setTemplates] = useState<CommunicationTemplate[]>(() => initialCache?.templates ?? []);
+  const [suppressions, setSuppressions] = useState<Suppression[]>(() => initialCache?.suppressions ?? []);
+  const [consents, setConsents] = useState<Consent[]>(() => initialCache?.consents ?? []);
+  const [costs, setCosts] = useState<any>(() => initialCache?.costs ?? null);
+  const [loading, setLoading] = useState(() => !initialCache);
 
   const [sendForm, setSendForm] = useState({ channel: 'whatsapp', recipient: '', body: '' });
   const [templateForm, setTemplateForm] = useState({ name: '', channel: 'whatsapp', body: '' });
@@ -71,7 +87,9 @@ export const InboxView: React.FC = () => {
   }, [sendForm.channel, sendForm.recipient, countryContext]);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!getViewCache('communications-inbox:list', activeCompany?.id)) {
+      setLoading(true);
+    }
     try {
       const [m, t, s, c, cost] = await Promise.all([
         commsApi.messages(100),
@@ -80,20 +98,28 @@ export const InboxView: React.FC = () => {
         commsApi.consents(),
         commsApi.costs().catch(() => null),
       ]);
-      setMessages(m.messages || []);
-      setTemplates(t.templates || []);
-      setSuppressions(s.suppressions || []);
-      setConsents(c.consents || []);
-      setCosts(cost);
+      const next: InboxCache = {
+        messages: m.messages || [],
+        templates: t.templates || [],
+        suppressions: s.suppressions || [],
+        consents: c.consents || [],
+        costs: cost,
+      };
+      setMessages(next.messages);
+      setTemplates(next.templates);
+      setSuppressions(next.suppressions);
+      setConsents(next.consents);
+      setCosts(next.costs);
+      setViewCache('communications-inbox:list', next, activeCompany?.id);
     } catch (err: any) {
       triggerShortcutNotice(err?.message || 'Failed to load communications', 'error');
     } finally {
       setLoading(false);
     }
-  }, [triggerShortcutNotice]);
+  }, [triggerShortcutNotice, activeCompany?.id]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const send = async () => {
@@ -259,6 +285,12 @@ export const InboxView: React.FC = () => {
         ]}
       />
 
+      <ContentReveal
+        loading={loading && messages.length === 0 && templates.length === 0 && suppressions.length === 0}
+        fallback={<LoadingState label="Loading communications..." rows={5} />}
+        revealKey={tab}
+      >
+      <>
       {tab === 'inbox' && (
         <Panel
           title="Send a message"
@@ -583,8 +615,8 @@ export const InboxView: React.FC = () => {
           )}
         </div>
       )}
-
-      {loading && <InlineAlert tone="info">Loading…</InlineAlert>}
+      </>
+      </ContentReveal>
     </PageShell>
   );
 };

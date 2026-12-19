@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
@@ -17,8 +17,11 @@ import {
   smartOpsApi,
 } from '../../../services/smartOpsApi';
 import { useAccounting } from '../../../context/AccountingContext';
+import { useAuth } from '../../../context/AuthContext';
+import { ContentReveal } from '../../animation';
+import { getViewCache, setViewCache } from '../../../services/viewDataCache';
 import { formatCurrency } from '../../../utils/currency';
-import { EmptyState, FormField, InlineAlert, Panel, StatCard } from '../../common/ui';
+import { EmptyState, FormField, InlineAlert, LoadingState, Panel, StatCard } from '../../common/ui';
 import { FinancialAccountSelector } from '../../common/FinancialAccountSelector';
 import { normalizePhoneToInternational } from '../../../shared/whatsapp';
 import { openWhatsAppConversation, resolveCountryContextFromProfile } from '../../../services/whatsappDelivery';
@@ -46,11 +49,20 @@ const TRIGGERS = [
 
 export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDataChanged }) => {
   const { accounts, customers, companyProfile, triggerShortcutNotice } = useAccounting();
+  const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
 
-  const [workspace, setWorkspace] = useState<ApiMarketingWorkspace | null>(null);
-  const [promotions, setPromotions] = useState<ApiPromotion[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCache = useMemo(
+    () =>
+      getViewCache<{ workspace: ApiMarketingWorkspace; promotions: ApiPromotion[] }>(
+        'marketing:workspace',
+        activeCompany?.id
+      ),
+    [activeCompany?.id]
+  );
+  const [workspace, setWorkspace] = useState<ApiMarketingWorkspace | null>(() => initialCache?.workspace ?? null);
+  const [promotions, setPromotions] = useState<ApiPromotion[]>(() => initialCache?.promotions ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [error, setError] = useState<string | null>(null);
   const [subTab, setSubTab] = useState<'automation' | 'campaigns' | 'direct' | 'templates'>('automation');
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -92,8 +104,10 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
 
   const expenseAccounts = accounts.filter(a => a.type === 'Expense');
 
-  const loadWorkspace = async () => {
-    setLoading(true);
+  const loadWorkspace = useCallback(async () => {
+    if (!getViewCache('marketing:workspace', activeCompany?.id)) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const [mkt, promoData] = await Promise.all([
@@ -102,6 +116,11 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
       ]);
       setWorkspace(mkt);
       setPromotions(promoData.promotions);
+      setViewCache(
+        'marketing:workspace',
+        { workspace: mkt, promotions: promoData.promotions },
+        activeCompany?.id
+      );
       if (mkt.templates.length > 0 && !ruleTemplateId) {
         setRuleTemplateId(String(mkt.templates[0].id));
       }
@@ -110,11 +129,11 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeCompany?.id, ruleTemplateId]);
 
   useEffect(() => {
-    loadWorkspace();
-  }, []);
+    void loadWorkspace();
+  }, [loadWorkspace]);
 
   useEffect(() => {
     if (!campExpenseAccountId && expenseAccounts.length > 0) {
@@ -325,6 +344,12 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
         </InlineAlert>
       )}
 
+      <ContentReveal
+        loading={loading && !workspace}
+        fallback={<LoadingState label="Loading marketing workspace..." rows={5} />}
+        revealKey="marketing-workspace"
+      >
+      <>
       {/* KPI Strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
@@ -1043,6 +1068,8 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
           )}
         </Panel>
       )}
+      </>
+      </ContentReveal>
     </div>
   );
 };

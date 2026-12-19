@@ -1,12 +1,16 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Shield, Plus, CheckCircle2, XCircle, Mail, MessageSquare, Smartphone, UserCheck } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
 import { requestJson } from '../../services/http';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import {
   Button,
   EmptyState,
   FormField,
   InlineAlert,
+  LoadingState,
   PageHeader,
   PageShell,
   Panel,
@@ -37,8 +41,18 @@ const CHANNEL_ICON: Record<string, React.ElementType> = {
 
 export const ConsentManagement: React.FC = () => {
   const { triggerShortcutNotice } = useAccounting();
-  const [consents, setConsents] = useState<Consent[]>([]);
-  const [customers, setCustomers] = useState<CustomerLite[]>([]);
+  const { activeCompany } = useAuth();
+  const initialCache = useMemo(
+    () =>
+      getViewCache<{ consents: Consent[]; customers: CustomerLite[] }>(
+        'consents:list',
+        activeCompany?.id
+      ),
+    [activeCompany?.id]
+  );
+  const [consents, setConsents] = useState<Consent[]>(() => initialCache?.consents ?? []);
+  const [customers, setCustomers] = useState<CustomerLite[]>(() => initialCache?.customers ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({
     customerId: '',
@@ -50,20 +64,28 @@ export const ConsentManagement: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!getViewCache('consents:list', activeCompany?.id)) {
+      setLoading(true);
+    }
     try {
       const [c, cust] = await Promise.all([
         requestJson<{ consents: Consent[] }>('/api/communications/consents'),
         requestJson<{ customers?: CustomerLite[] } | CustomerLite[]>('/api/customers'),
       ]);
-      setConsents(c.consents || []);
-      setCustomers(Array.isArray(cust) ? cust : cust.customers || []);
+      const nextConsents = c.consents || [];
+      const nextCustomers = Array.isArray(cust) ? cust : cust.customers || [];
+      setConsents(nextConsents);
+      setCustomers(nextCustomers);
+      setViewCache('consents:list', { consents: nextConsents, customers: nextCustomers }, activeCompany?.id);
     } catch (err: any) {
       setError(err?.message || 'Failed to load consents');
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [activeCompany?.id]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const custName = (id: number) => {
@@ -180,6 +202,11 @@ export const ConsentManagement: React.FC = () => {
           </div>
         )}
 
+        <ContentReveal
+          loading={loading && consents.length === 0}
+          fallback={<LoadingState label="Loading consents..." rows={4} />}
+          revealKey="consents-list"
+        >
         {consents.length === 0 ? (
           <EmptyState
             title="No consents recorded"
@@ -231,6 +258,7 @@ export const ConsentManagement: React.FC = () => {
             })}
           </ul>
         )}
+        </ContentReveal>
       </div>
       </Panel>
     </PageShell>

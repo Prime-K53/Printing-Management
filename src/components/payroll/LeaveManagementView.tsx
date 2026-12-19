@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   CheckCircle2,
@@ -23,8 +23,11 @@ import {
   ModalFooter,
   ModalHeader,
   ModalShell,
+  LoadingState,
   PageHeader,
 } from '../common/ui';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { leaveApi } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
@@ -73,14 +76,22 @@ interface LeaveBalance {
 
 export const LeaveManagementView: React.FC = () => {
   const { employees, triggerShortcutNotice } = useAccounting();
-  const { hasPermission } = useAuth();
+  const { activeCompany, hasPermission } = useAuth();
   const canWrite = hasPermission('payroll:write');
   const { width } = useResponsiveHeader();
   const isMobileLayout = width < 1200;
 
-  const [types, setTypes] = useState<LeaveType[]>([]);
-  const [requests, setRequests] = useState<LeaveRequest[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCache = useMemo(
+    () =>
+      getViewCache<{ types: LeaveType[]; requests: LeaveRequest[] }>(
+        'leave-management:list',
+        activeCompany?.id
+      ),
+    [activeCompany?.id]
+  );
+  const [types, setTypes] = useState<LeaveType[]>(() => initialCache?.types ?? []);
+  const [requests, setRequests] = useState<LeaveRequest[]>(() => initialCache?.requests ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [statusFilter, setStatusFilter] = useState<string>('all');
 
   // Modals
@@ -110,15 +121,23 @@ export const LeaveManagementView: React.FC = () => {
   });
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    if (!getViewCache('leave-management:list', activeCompany?.id)) {
+      setLoading(true);
+    }
     try {
       const [tRes, rRes] = await Promise.all([
         leaveApi.types(),
         leaveApi.requests(),
       ]);
       const fetchedTypes = tRes.leaveTypes || [];
+      const fetchedRequests = rRes.requests || [];
       setTypes(fetchedTypes);
-      setRequests(rRes.requests || []);
+      setRequests(fetchedRequests);
+      setViewCache(
+        'leave-management:list',
+        { types: fetchedTypes, requests: fetchedRequests },
+        activeCompany?.id
+      );
       if (!newRequest.leaveTypeId && fetchedTypes.length > 0) {
         setNewRequest(prev => ({ ...prev, leaveTypeId: String(fetchedTypes[0].id) }));
       }
@@ -127,10 +146,10 @@ export const LeaveManagementView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [triggerShortcutNotice, newRequest.leaveTypeId]);
+  }, [triggerShortcutNotice, newRequest.leaveTypeId, activeCompany?.id]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, [loadData]);
 
   const handleCreateRequest = async (e: React.FormEvent) => {
@@ -395,6 +414,11 @@ export const LeaveManagementView: React.FC = () => {
       </div>
 
       {/* Requests Table / Mobile Cards */}
+      <ContentReveal
+        loading={loading && requests.length === 0}
+        fallback={<LoadingState label="Loading leave requests..." rows={5} />}
+        revealKey="leave-requests-list"
+      >
       {isMobileLayout ? (
         <div className="compact-txn-list">
           {filteredRequests.length === 0 ? (
@@ -552,6 +576,7 @@ export const LeaveManagementView: React.FC = () => {
           </div>
         </div>
       )}
+      </ContentReveal>
 
       {/* New Request Modal */}
       <ModalShell

@@ -210,6 +210,7 @@ export function createCompanyRouter(db: ServerDatabase): Router {
       const currencySymbol = String(req.body?.currencySymbol || 'K').trim();
       const baseCurrency = String(req.body?.baseCurrency || 'MWK').trim().toUpperCase().slice(0, 3);
       const switchImmediately = req.body?.switchImmediately !== false;
+      const tabOnly = req.body?.tabOnly === true;
 
       if (!name || name.length < 2) {
         return res.status(400).json({ error: 'Company name must be at least 2 characters' });
@@ -227,7 +228,7 @@ export function createCompanyRouter(db: ServerDatabase): Router {
           makeDefault: false,
         });
 
-        if (switchImmediately && auth.sessionId) {
+        if (switchImmediately && auth.sessionId && !tabOnly) {
           await tx.query(
             `UPDATE auth_sessions
                 SET active_company_id = $1,

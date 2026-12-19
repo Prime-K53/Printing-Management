@@ -1,7 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Wallet, BadgeDollarSign, X } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
 import { requestJson } from '../../services/http';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { formatCurrency } from '../../utils/currency';
 import {
   Button,
@@ -9,6 +12,7 @@ import {
   FormField,
   IconButton,
   InlineAlert,
+  LoadingState,
   MobileRecordCard,
   PageHeader,
   PageShell,
@@ -37,32 +41,54 @@ export const SalaryAdvanceModal: React.FC<{ onClose?: () => void; embedded?: boo
   embedded = false,
 }) => {
   const { triggerShortcutNotice, companyProfile } = useAccounting();
+  const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
   const { width } = useResponsiveHeader();
   const isMobileLayout = width < 768;
 
-  const [advances, setAdvances] = useState<SalaryAdvance[]>([]);
-  const [employees, setEmployees] = useState<EmployeeLite[]>([]);
+  const initialCache = useMemo(
+    () =>
+      getViewCache<{ advances: SalaryAdvance[]; employees: EmployeeLite[] }>(
+        'salary-advances:list',
+        activeCompany?.id
+      ),
+    [activeCompany?.id]
+  );
+  const [advances, setAdvances] = useState<SalaryAdvance[]>(() => initialCache?.advances ?? []);
+  const [employees, setEmployees] = useState<EmployeeLite[]>(() => initialCache?.employees ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [form, setForm] = useState({ employeeId: '', amount: '', repaymentMonths: '6' });
   const [showForm, setShowForm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!getViewCache('salary-advances:list', activeCompany?.id)) {
+      setLoading(true);
+    }
     try {
       const [adv, emp] = await Promise.all([
         requestJson<{ advances: SalaryAdvance[] }>('/api/payroll/advances'),
         requestJson<{ employees: EmployeeLite[] }>('/api/employees'),
       ]);
-      setAdvances(adv.advances || []);
-      setEmployees(emp.employees || []);
+      const nextAdvances = adv.advances || [];
+      const nextEmployees = emp.employees || [];
+      setAdvances(nextAdvances);
+      setEmployees(nextEmployees);
+      setViewCache(
+        'salary-advances:list',
+        { advances: nextAdvances, employees: nextEmployees },
+        activeCompany?.id
+      );
     } catch (err: any) {
       setError(err?.message || 'Failed to load salary advances');
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [activeCompany?.id]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const empName = (id: number) => {
@@ -210,6 +236,11 @@ export const SalaryAdvanceModal: React.FC<{ onClose?: () => void; embedded?: boo
           </div>
         )}
 
+        <ContentReveal
+          loading={loading && advances.length === 0}
+          fallback={<LoadingState label="Loading salary advances..." rows={4} />}
+          revealKey="salary-advances-list"
+        >
         {advances.length === 0 ? (
           <EmptyState
             title="No salary advances"
@@ -293,6 +324,7 @@ export const SalaryAdvanceModal: React.FC<{ onClose?: () => void; embedded?: boo
             </table>
           </div>
         )}
+        </ContentReveal>
       </div>
   );
 

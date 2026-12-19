@@ -56,7 +56,7 @@ export interface SystemHealth {
 
 export async function getSystemHealth(
   tx: Transaction,
-  backup?: { configured: boolean; ok: boolean; count: number; latest: { name: string; ageHours: number } | null }
+  backup?: { configured: boolean; ok: boolean; count: number; latest: { name: string; ageHours: number } | null; mode?: 'pglite-local' | 'cloud-postgres' }
 ): Promise<SystemHealth> {
   const checks: HealthCheck[] = [];
 
@@ -83,12 +83,18 @@ export async function getSystemHealth(
 
   checks.push({ name: 'realtime', status: 'not_configured', detail: 'SSE/realtime not enabled' });
   if (backup && backup.configured) {
+    const cloudDetail =
+      backup.mode === 'cloud-postgres'
+        ? backup.latest
+          ? `cloud managed backups active; latest snapshot=${backup.latest.name} (${backup.latest.ageHours}h ago)`
+          : 'cloud managed backups active'
+        : backup.latest
+          ? `latest=${backup.latest.name} (${backup.latest.ageHours}h ago), count=${backup.count}`
+          : 'no backups found';
     checks.push({
       name: 'backups',
       status: backup.ok ? 'ok' : 'error',
-      detail: backup.latest
-        ? `latest=${backup.latest.name} (${backup.latest.ageHours}h ago), count=${backup.count}`
-        : 'no backups found',
+      detail: cloudDetail,
     });
   } else {
     checks.push({ name: 'backups', status: 'not_configured', detail: 'no backup provider configured' });

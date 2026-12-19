@@ -36,6 +36,7 @@ import type { WorkspaceRouteQuery } from '../../routing/workspaceRoutes';
 import { FinancialYearSwitcher } from './header/FinancialYearSwitcher';
 import { settingsApi } from '../../services/settingsApi';
 import { requestInstall, useInstaller } from '../../pwa/installer';
+import { preloadViewModule } from '../../routing/lazyViews';
 
 interface MobileNavigationOverlayProps {
   open: boolean;
@@ -306,6 +307,8 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
                     <button
                       key={`${res.kind}-${res.id}`}
                       type="button"
+                      onMouseEnter={() => preloadViewModule(res.routeViewId)}
+                      onFocus={() => preloadViewModule(res.routeViewId)}
                       onClick={() => navigate(res.routeViewId, res.queryParams)}
                       className={`mobile-nav-module-card${isActive ? ' is-active' : ''}`}
                     >
@@ -362,6 +365,8 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
                       <button
                         key={`pin-${item.viewId}-${item.label}`}
                         type="button"
+                        onMouseEnter={() => preloadViewModule(item.viewId)}
+                        onFocus={() => preloadViewModule(item.viewId)}
                         onClick={() => navigate(item.viewId, item.queryParams)}
                         className={`mobile-nav-pill-btn${isActive ? ' is-active' : ''}`}
                       >
@@ -385,6 +390,8 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
                       <button
                         key={item.id}
                         type="button"
+                        onMouseEnter={() => preloadViewModule(item.routeViewId)}
+                        onFocus={() => preloadViewModule(item.routeViewId)}
                         onClick={() => navigate(item.routeViewId)}
                         className={`mobile-nav-pill-btn${isActive ? ' is-active' : ''}`}
                       >
@@ -464,6 +471,8 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
                               <button
                                 key={mod.id}
                                 type="button"
+                                onMouseEnter={() => preloadViewModule(mod.routeViewId)}
+                                onFocus={() => preloadViewModule(mod.routeViewId)}
                                 onClick={() => navigate(mod.routeViewId, mod.queryParams)}
                                 className={`mobile-nav-subitem${isActive ? ' is-active' : ''}`}
                               >

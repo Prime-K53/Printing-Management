@@ -19,6 +19,7 @@ import { DropdownPanel } from './DropdownPanel';
 import { HeaderHelpContent } from './HeaderMenuItems';
 import { settingsApi } from '../../../services/settingsApi';
 import { requestInstall, useInstaller } from '../../../pwa/installer';
+import { useSpotlight } from '../../animation';
 
 interface UserProfileMenuProps {
   open: boolean;
@@ -42,6 +43,7 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
   const { companyProfile, updateCompanyProfile, setCurrentView, setIsCommandPaletteOpen } =
     useAccounting();
   const { installed: appInstalled } = useInstaller();
+  const { triggerSpotlight } = useSpotlight();
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const userDisplayName = user?.displayName || user?.username || 'User';
@@ -160,9 +162,14 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
                   title={THEME_LABELS[theme]}
                   data-menu-item
                   className={`hdr-theme-option${isActive ? ' is-active' : ''}`}
-                  onClick={() => {
-                    updateCompanyProfile({ theme });
-                    void settingsApi.updateSection('appearance', { theme }).catch(() => {});
+                  onClick={event => {
+                    triggerSpotlight({
+                      origin: event,
+                      onReveal: () => {
+                        updateCompanyProfile({ theme });
+                        void settingsApi.updateSection('appearance', { theme }).catch(() => {});
+                      },
+                    });
                   }}
                 >
                   <span className="hdr-theme-dot" data-theme-dot={theme} aria-hidden="true" />

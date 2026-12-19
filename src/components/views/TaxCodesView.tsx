@@ -1,9 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../utils/currency';
 import { Button, InlineAlert, LoadingState, MobileRecordCard, PageHeader, PageShell, Panel, StatusBadge } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { taxApi, ApiTaxCode } from '../../services/taxApi';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { Percent, Settings } from 'lucide-react';
 
 /**
@@ -14,13 +17,8 @@ export const TaxCodesView: React.FC = () => {
   const { width } = useResponsiveHeader();
   const isMobileLayout = width < 1200;
   const { companyProfile, triggerShortcutNotice, openSettingsDestination } = useAccounting();
+  const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
-
-  const [codes, setCodes] = useState<ApiTaxCode[]>([]);
-  const [summary, setSummary] = useState<any | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
@@ -30,19 +28,38 @@ export const TaxCodesView: React.FC = () => {
   const [startDate, setStartDate] = useState(() => `${new Date().getFullYear()}-01-01`);
   const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
 
+  const cacheKey = `tax-codes:${startDate}:${endDate}`;
+  const initialTaxCache = useMemo(
+    () => getViewCache<{ codes: ApiTaxCode[]; summary: any }>(cacheKey, activeCompany?.id),
+    [cacheKey, activeCompany?.id]
+  );
+
+  const [codes, setCodes] = useState<ApiTaxCode[]>(() => initialTaxCache?.codes ?? []);
+  const [summary, setSummary] = useState<any | null>(() => initialTaxCache?.summary ?? null);
+  const [loading, setLoading] = useState(() => !initialTaxCache);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
   const load = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<{ codes: ApiTaxCode[]; summary: any }>(cacheKey, activeCompany?.id);
+    if (!cached) {
+      setLoading(true);
+    } else {
+      setCodes(cached.codes);
+      setSummary(cached.summary);
+    }
     setError(null);
     try {
       const [c, s] = await Promise.all([taxApi.listCodes(), taxApi.summary(startDate, endDate)]);
       setCodes(c);
       setSummary(s);
+      setViewCache(cacheKey, { codes: c, summary: s }, activeCompany?.id);
     } catch (err: any) {
       setError(err?.message || 'Failed to load tax codes');
     } finally {
       setLoading(false);
     }
-  }, [startDate, endDate]);
+  }, [activeCompany?.id, cacheKey, startDate, endDate]);
 
   useEffect(() => {
     load();
@@ -115,9 +132,12 @@ export const TaxCodesView: React.FC = () => {
 
       {/* Codes table */}
       <div className="register-shell">
-        {loading ? (
-          <LoadingState label="Loading tax codes…" />
-        ) : isMobileLayout ? (
+        <ContentReveal
+          loading={loading && codes.length === 0}
+          fallback={<LoadingState label="Loading tax codes…" />}
+          revealKey={isMobileLayout ? 'mobile' : 'table'}
+        >
+        {isMobileLayout ? (
           <div className="p-3 space-y-2.5">
             {codes.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-400">No tax codes defined.</div>
@@ -176,6 +196,7 @@ export const TaxCodesView: React.FC = () => {
             </table>
           </div>
         )}
+        </ContentReveal>
       </div>
 
       {/* Tax summary by jurisdiction */}

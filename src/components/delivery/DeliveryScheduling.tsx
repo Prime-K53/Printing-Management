@@ -2,8 +2,17 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CalendarClock, Plus, RefreshCw, Truck, User } from 'lucide-react';
 import { deliveryApi, DeliverySchedule, Driver, Vehicle } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
-import { InlineAlert, MobileRecordCard, Panel, StatusBadge } from '../common/ui';
+import { useAuth } from '../../context/AuthContext';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
+import { InlineAlert, LoadingState, MobileRecordCard, Panel, StatusBadge } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+
+interface DeliverySchedulingCache {
+  schedules: DeliverySchedule[];
+  vehicles: Vehicle[];
+  drivers: Driver[];
+}
 
 /**
  * WS-5 D1 / D3 — scheduling with conflict detection.
@@ -15,10 +24,15 @@ export const DeliveryScheduling: React.FC = () => {
   const { width } = useResponsiveHeader();
   const isMobileLayout = width < 1200; // card breakpoint matches invoice lists
   const { triggerShortcutNotice } = useAccounting();
-  const [schedules, setSchedules] = useState<DeliverySchedule[]>([]);
-  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
-  const [drivers, setDrivers] = useState<Driver[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { activeCompany } = useAuth();
+  const initialCache = useMemo(
+    () => getViewCache<DeliverySchedulingCache>('delivery-scheduling:list', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const [schedules, setSchedules] = useState<DeliverySchedule[]>(() => initialCache?.schedules ?? []);
+  const [vehicles, setVehicles] = useState<Vehicle[]>(() => initialCache?.vehicles ?? []);
+  const [drivers, setDrivers] = useState<Driver[]>(() => initialCache?.drivers ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
 
   const today = new Date().toISOString().slice(0, 10);
   const [form, setForm] = useState({
@@ -30,25 +44,33 @@ export const DeliveryScheduling: React.FC = () => {
   });
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!getViewCache('delivery-scheduling:list', activeCompany?.id)) {
+      setLoading(true);
+    }
     try {
       const [s, v, d] = await Promise.all([
         deliveryApi.schedules(),
         deliveryApi.vehicles(),
         deliveryApi.drivers(),
       ]);
-      setSchedules(s.schedules || []);
-      setVehicles(v.vehicles || []);
-      setDrivers(d.drivers || []);
+      const next: DeliverySchedulingCache = {
+        schedules: s.schedules || [],
+        vehicles: v.vehicles || [],
+        drivers: d.drivers || [],
+      };
+      setSchedules(next.schedules);
+      setVehicles(next.vehicles);
+      setDrivers(next.drivers);
+      setViewCache('delivery-scheduling:list', next, activeCompany?.id);
     } catch (err: any) {
       triggerShortcutNotice(err?.message || 'Failed to load delivery schedule', 'error');
     } finally {
       setLoading(false);
     }
-  }, [triggerShortcutNotice]);
+  }, [triggerShortcutNotice, activeCompany?.id]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const vehicleLabel = useMemo(() => {
@@ -168,6 +190,11 @@ export const DeliveryScheduling: React.FC = () => {
       </div>
 
       <div className="mt-4">
+        <ContentReveal
+          loading={loading && schedules.length === 0}
+          fallback={<LoadingState label="Loading delivery schedule..." rows={4} />}
+          revealKey="delivery-scheduling-list"
+        >
         {schedules.length === 0 ? (
           <InlineAlert tone="info">No deliveries scheduled yet.</InlineAlert>
         ) : isMobileLayout ? (
@@ -225,6 +252,7 @@ export const DeliveryScheduling: React.FC = () => {
             </table>
           </div>
         )}
+        </ContentReveal>
       </div>
     </Panel>
   );

@@ -1,54 +1,33 @@
-import pgModule from 'pg';
+import pg from 'pg';
 import type { Transaction } from '@electric-sql/pglite';
-import type { ServerConfig } from './config.ts';
+import { migrateUp, type SqlExecutor } from '../../db/migrator.ts';
+import { resolveDatabaseSsl, type ServerConfig } from './config.ts';
 import type { DatabaseDriver, DatabaseTransaction, ServerDatabase } from './db.ts';
-import { createCompanyInTx } from './db.ts';
+import { createCompanyInTx, seedDemoWorkspaceIfEmpty } from './db.ts';
 
-/**
- * Minimal structural view of the `pg` package.
- *
- * `@types/pg` is not a dependency of this project, so the driver boundary is
- * typed here rather than adding a package or using `any` in the adapter body.
- */
-interface PgQueryResult {
-  rows: any[];
+interface PgQueryResult<R = any> {
+  rows: R[];
 }
-interface PgClientLike {
-  query(sql: string, params?: unknown[]): Promise<PgQueryResult>;
-  release(): void;
+
+interface PgPoolClient {
+  query<R = any>(sql: string, params?: unknown[]): Promise<PgQueryResult<R>>;
+  release(err?: Error | boolean): void;
 }
-interface PgPoolLike {
-  query(sql: string, params?: unknown[]): Promise<PgQueryResult>;
-  connect(): Promise<PgClientLike>;
+
+interface PgPoolInstance {
+  connect(): Promise<PgPoolClient>;
+  query<R = any>(sql: string, params?: unknown[]): Promise<PgQueryResult<R>>;
   end(): Promise<void>;
+  on(event: 'error', listener: (err: Error) => void): unknown;
 }
-const pg = pgModule as unknown as {
-  Pool: new (config: {
-    connectionString: string;
-    max?: number;
-    connectionTimeoutMillis?: number;
-  }) => PgPoolLike;
-};
 
-/**
- * TEST-ONLY PostgreSQL driver.
- *
- * This factory is never referenced by `createServerDatabase`, so no production
- * or development startup path can select it. It exists so the real HTTP routes
- * and services can be exercised against PostgreSQL in an isolated test
- * environment.
- *
- * Transaction semantics mirror the PGlite implementation exactly:
- * - system scope: `app.bypass_rls = 'on'`
- * - company scope: `SET LOCAL ROLE pms_app_role`, `app.bypass_rls = 'off'`,
- *   `app.current_company_id` (and `app.user_id` when supplied)
- */
+const PgPool = (pg as unknown as { Pool: new (config: Record<string, unknown>) => PgPoolInstance }).Pool;
 
 class PgTransaction implements DatabaseTransaction {
-  constructor(private readonly client: PgClientLike) {}
+  constructor(private readonly client: PgPoolClient) {}
 
   async query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[] }> {
-    const res = await this.client.query(sql, params);
+    const res = await this.client.query(sql, params as any[]);
     return { rows: res.rows as T[] };
   }
 
@@ -59,10 +38,16 @@ class PgTransaction implements DatabaseTransaction {
 
 export interface PostgresDriverOptions {
   connectionString: string;
-  /** Maximum pool size. Defaults to 4 to keep concurrent tests bounded. */
+  /** Maximum pool size. Defaults to config.databasePoolMax (or 4 for isolated tests). */
   maxPoolSize?: number;
+  /** Override SSL mode for custom test harnesses. */
+  ssl?: false | { rejectUnauthorized: boolean };
   /** Fail closed unless the connection string targets an explicit test setup. */
   requireTestFlag?: boolean;
+  /** Run SQL migrations on startup using a single pinned pool connection. */
+  runMigrations?: boolean;
+  /** Seed initial demo workspace when empty (only intended for non-production). */
+  seedDemo?: boolean;
   /**
    * TEST-ONLY. When set, every transaction sets `search_path` to this schema
    * (then `public`) so an isolated harness can run against a disposable schema
@@ -71,6 +56,63 @@ export interface PostgresDriverOptions {
   schema?: string;
 }
 
+async function probeCanSetAppRole(client: PgPoolClient): Promise<boolean> {
+  try {
+    await client.query('BEGIN');
+    await client.query('SET LOCAL ROLE pms_app_role');
+    await client.query('ROLLBACK');
+    return true;
+  } catch {
+    await client.query('ROLLBACK').catch(() => undefined);
+    return false;
+  }
+}
+
+async function ensurePostgresRuntimeRoles(client: PgPoolClient): Promise<boolean> {
+  if (await probeCanSetAppRole(client)) {
+    return true;
+  }
+
+  // Managed PostgreSQL / Supabase connections (e.g. postgres.<ref>) can create
+  // or own pms_app_role, yet still need explicit role membership granted to
+  // CURRENT_USER before `SET LOCAL ROLE pms_app_role` succeeds.
+  await client
+    .query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pms_app_role') THEN
+          BEGIN
+            CREATE ROLE pms_app_role NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+          EXCEPTION WHEN insufficient_privilege OR duplicate_object THEN NULL;
+          END;
+        END IF;
+        BEGIN
+          EXECUTE format('GRANT pms_app_role TO %I', current_user);
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+        BEGIN
+          GRANT USAGE ON SCHEMA public TO pms_app_role;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO pms_app_role;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO pms_app_role;
+          GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO pms_app_role;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+      END $$;
+    `)
+    .catch(() => undefined);
+
+  return probeCanSetAppRole(client);
+}
+
+/**
+ * Cloud / Production / Test PostgreSQL driver (`pg.Pool`).
+ *
+ * Compatible with Supabase direct and pooled PostgreSQL connections:
+ * - Resolves TLS automatically for remote/Supabase hosts.
+ * - Uses transaction-local `set_config(..., true)` and `SET LOCAL ROLE` so
+ *   pooled connections (including PgBouncer transaction mode) never leak tenant
+ *   context across requests.
+ */
 export async function createPostgresServerDatabase(
   config: ServerConfig,
   options: PostgresDriverOptions
@@ -79,14 +121,56 @@ export async function createPostgresServerDatabase(
     throw new Error('PostgreSQL test driver requires PMS_PG_TEST=1.');
   }
   if (!options.connectionString) {
-    throw new Error('PostgreSQL test driver requires a connection string.');
+    throw new Error('PostgreSQL driver requires a DATABASE_URL connection string.');
   }
 
-  const pool = new pg.Pool({
+  const ssl =
+    options.ssl !== undefined
+      ? options.ssl
+      : resolveDatabaseSsl(options.connectionString, config.databaseSsl);
+
+  const pool = new PgPool({
     connectionString: options.connectionString,
-    max: options.maxPoolSize ?? 4,
+    max: options.maxPoolSize ?? (options.requireTestFlag ? 4 : config.databasePoolMax),
+    idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
+    ...(ssl === false ? {} : { ssl }),
   });
+
+  // Ensure idle client errors do not crash the Node process asynchronously.
+  pool.on('error', (err: Error) => {
+    console.error('[dbPostgres] Unexpected idle pool client error:', err?.message || err);
+  });
+
+  let canSetAppRole = true;
+  {
+    const bootClient = await pool.connect();
+    try {
+      if (options.schema) {
+        await bootClient.query(`SELECT set_config('search_path', $1, false)`, [`${options.schema}, public`]);
+      }
+      if (options.runMigrations) {
+        const pinnedExecutor: SqlExecutor = {
+          async exec(sql: string) {
+            await bootClient.query(sql);
+          },
+          async query<T = Record<string, unknown>>(sql: string, params?: unknown[]) {
+            const res = await bootClient.query(sql, params as any[]);
+            return { rows: res.rows as T[] };
+          },
+        };
+        await migrateUp(pinnedExecutor);
+      }
+      canSetAppRole = await ensurePostgresRuntimeRoles(bootClient);
+      if (!canSetAppRole) {
+        console.warn(
+          '[dbPostgres] Connected role cannot assume pms_app_role; relying on FORCE ROW LEVEL SECURITY and transaction GUC scoping.'
+        );
+      }
+    } finally {
+      bootClient.release();
+    }
+  }
 
   const withTransaction = async <T>(
     configure: (tx: DatabaseTransaction) => Promise<void>,
@@ -120,7 +204,7 @@ export async function createPostgresServerDatabase(
 
   const driver: DatabaseDriver = {
     async query<T = any>(sql: string, params?: unknown[]) {
-      const res = await pool.query(sql, params);
+      const res = await pool.query(sql, params as any[]);
       return { rows: res.rows as T[] };
     },
     async exec(sql: string) {
@@ -139,7 +223,7 @@ export async function createPostgresServerDatabase(
     config,
     withSystemDb<T>(fn: (tx: Transaction) => Promise<T>): Promise<T> {
       return withTransaction(async tx => {
-        await tx.exec(`SET LOCAL app.bypass_rls = 'on';`);
+        await tx.exec(`SELECT set_config('app.bypass_rls', 'on', true);`);
       }, tx => fn(tx as unknown as Parameters<typeof fn>[0]));
     },
     withCompanyDb<T>(
@@ -151,7 +235,9 @@ export async function createPostgresServerDatabase(
         throw new Error('Invalid companyId for scoped transaction');
       }
       return withTransaction(async tx => {
-        await tx.exec(`SET LOCAL ROLE pms_app_role;`);
+        if (canSetAppRole) {
+          await tx.exec(`SET LOCAL ROLE pms_app_role;`);
+        }
         await tx.exec(`SELECT set_config('app.bypass_rls', 'off', true);`);
         await tx.query(`SELECT set_config('app.current_company_id', $1, true)`, [String(companyId)]);
         if (userId && Number.isInteger(userId) && userId > 0) {
@@ -170,6 +256,10 @@ export async function createPostgresServerDatabase(
       await driver.close();
     },
   };
+
+  if (options.seedDemo && !config.isProduction) {
+    await seedDemoWorkspaceIfEmpty(db);
+  }
 
   return db;
 }

@@ -18,8 +18,18 @@ export function createBackupRouter(db: ServerDatabase): Router {
 
   router.post('/backup', requirePermission('admin:write'), async (req: Request, res: Response) => {
     try {
-      const result = await createDatabaseBackup(db, backupDir, Number(req.body?.retention || 10));
-      logger.info('backup_created', { fileName: result.fileName, sizeBytes: result.sizeBytes });
+      const auth = req.auth!;
+      const result = await createDatabaseBackup(
+        db,
+        backupDir,
+        Number(req.body?.retention || 10),
+        auth.companyId
+      );
+      logger.info('backup_created', {
+        fileName: result.fileName,
+        sizeBytes: result.sizeBytes,
+        companyId: auth.companyId,
+      });
       return res.status(201).json(result);
     } catch (err: any) {
       logger.error('backup_failed', { error: err?.message || String(err) });
@@ -27,13 +37,20 @@ export function createBackupRouter(db: ServerDatabase): Router {
     }
   });
 
-  router.get('/backups', requirePermission('admin:write'), async (_req: Request, res: Response) => {
-    return res.json({ backups: listBackups(backupDir) });
+  router.get('/backups', requirePermission('admin:write'), async (req: Request, res: Response) => {
+    const auth = req.auth!;
+    return res.json({ backups: listBackups(backupDir, auth.companyId) });
   });
 
   router.get('/backups/:fileName/download', requirePermission('admin:write'), async (req: Request, res: Response) => {
+    const auth = req.auth!;
     const rawName = path.basename(String(req.params.fileName || ''));
-    if (!/^pms-backup-[A-Za-z0-9._-]+\.tar$/.test(rawName)) {
+    const isPgliteTar = /^pms-backup-[A-Za-z0-9._-]+\.tar$/.test(rawName);
+    const tenantJsonPattern = new RegExp(
+      `^pms-backup-company-${auth.companyId}-[A-Za-z0-9._-]+\\.json$`
+    );
+    const isOwnTenantJson = tenantJsonPattern.test(rawName);
+    if (!isPgliteTar && !isOwnTenantJson) {
       return res.status(400).json({ error: 'Invalid backup filename' });
     }
     const targetPath = path.resolve(backupDir, rawName);

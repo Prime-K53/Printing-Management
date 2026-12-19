@@ -4,6 +4,7 @@ import { biApi, SupplierPerformanceRow, SupplierPerformanceSummary } from '../..
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { EmptyState, InlineAlert, Panel, StatCard, StatusBadge } from '../common/ui';
+import { AnimatedCounter } from '../animation';
 
 const TIER_TONE: Record<SupplierPerformanceRow['tier'], 'success' | 'info' | 'warning' | 'danger' | 'neutral'> = {
   A: 'success',
@@ -59,36 +60,50 @@ export const SupplierPerformancePanel: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
+          animationIndex={0}
           label="Active Suppliers"
-          value={data?.summary.totalActiveSuppliers ?? 0}
+          value={<AnimatedCounter value={Number(data?.summary.totalActiveSuppliers ?? 0)} formatter={v => Math.round(v).toLocaleString()} />}
           hint={`${data?.summary.ratedSuppliers ?? 0} with PO/bill history`}
           icon={<Truck className="h-4 w-4" />}
           tone="blue"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={1}
           label="Average Score"
-          value={data?.summary.averageScore !== null && data?.summary.averageScore !== undefined ? `${data.summary.averageScore} / 100` : '—'}
+          value={
+            data?.summary.averageScore !== null && data?.summary.averageScore !== undefined ? (
+              <AnimatedCounter
+                value={Number(data.summary.averageScore)}
+                delayMs={70}
+                formatter={v => `${Math.round(v)} / 100`}
+              />
+            ) : (
+              '—'
+            )
+          }
           hint="40% on-time · 35% fill · 25% billing"
           icon={<Award className="h-4 w-4" />}
           tone="emerald"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={2}
           label="Preferred Suppliers"
-          value={data?.summary.preferredCount ?? 0}
+          value={<AnimatedCounter value={Number(data?.summary.preferredCount ?? 0)} delayMs={140} formatter={v => Math.round(v).toLocaleString()} />}
           hint="Designated priority vendors"
           icon={<ShieldCheck className="h-4 w-4" />}
           tone="emerald"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={3}
           label="At-Risk / Overdue"
-          value={data?.summary.atRiskCount ?? 0}
+          value={<AnimatedCounter value={Number(data?.summary.atRiskCount ?? 0)} delayMs={210} formatter={v => Math.round(v).toLocaleString()} />}
           hint={`${data?.summary.overduePoCount ?? 0} overdue PO(s)`}
           icon={<AlertTriangle className="h-4 w-4" />}
           tone={(data?.summary.atRiskCount ?? 0) > 0 ? 'rose' : 'neutral'}
-          loading={loading}
+          loading={loading && !data}
         />
       </div>
 

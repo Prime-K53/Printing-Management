@@ -19,6 +19,7 @@ import {
 } from '../shared/whatsapp';
 import { whatsappApi, ShareLinkAccessPolicy, WhatsAppDeliveryDto } from './whatsappApi';
 import { documentsApi } from './documentsApi';
+import { scopedTenantStorageKey } from './http';
 import { mapApiPreviewToModel, type DocumentPreviewModel } from '../types/documents';
 import type { CompanyProfile, Customer, Vendor } from '../types/accounting';
 import type { DocType } from '../pdf/stubs/stores/documentStore';
@@ -44,7 +45,9 @@ export function resolveCountryContextFromProfile(
 
   if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
     try {
-      const raw = localStorage.getItem('prime_master_settings');
+      const raw =
+        localStorage.getItem(scopedTenantStorageKey('prime_master_settings')) ??
+        localStorage.getItem('prime_master_settings');
       if (raw) {
         const parsed = JSON.parse(raw);
         storedLocale = parsed?.organization?.locale || null;

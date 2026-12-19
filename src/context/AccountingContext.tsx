@@ -63,6 +63,7 @@ import { commercialApi, type ApiInvoice, type ApiVendor, type ApiBill, type ApiB
 import { printingApi } from '../services/printingApi';
 import { payrollApi, type ApiEmployee } from '../services/payrollApi';
 import { settingsApi, type MasterSettingsPayload } from '../services/settingsApi';
+import { scopedTenantStorageKey } from '../services/http';
 import type { MasterSettingsBundle, SettingsDestinationId } from '../shared/settingsSchema';
 
 /** Payslip row nested inside a `GET /api/payroll/runs` entry. */
@@ -923,7 +924,9 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       // storage unavailable (private mode / quota)
     }
     try {
-      const saved = localStorage.getItem(PREFS_STORAGE_KEY);
+      const saved =
+        localStorage.getItem(scopedTenantStorageKey(PREFS_STORAGE_KEY)) ??
+        localStorage.getItem(PREFS_STORAGE_KEY);
       if (saved) {
         return { prefs: JSON.parse(saved) as WorkspacePrefs };
       }
@@ -1984,7 +1987,11 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
       defaultBankAccountId: companyProfile.defaultBankAccountId,
     };
     try {
-      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+      const prefsKey = scopedTenantStorageKey(PREFS_STORAGE_KEY);
+      localStorage.setItem(prefsKey, JSON.stringify(prefs));
+      if (prefsKey !== PREFS_STORAGE_KEY) {
+        localStorage.removeItem(PREFS_STORAGE_KEY);
+      }
     } catch {
       // quota or private mode
     }
@@ -5012,6 +5019,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
   const resetToDemoData = () => {
     try {
+      localStorage.removeItem(scopedTenantStorageKey(PREFS_STORAGE_KEY));
       localStorage.removeItem(PREFS_STORAGE_KEY);
       localStorage.removeItem(LEGACY_FINANCIAL_CACHE_KEY);
     } catch {
@@ -5025,6 +5033,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
 
   const clearAllData = () => {
     try {
+      localStorage.removeItem(scopedTenantStorageKey(PREFS_STORAGE_KEY));
       localStorage.removeItem(PREFS_STORAGE_KEY);
       localStorage.removeItem(LEGACY_FINANCIAL_CACHE_KEY);
     } catch {

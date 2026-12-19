@@ -20,6 +20,9 @@ import {
   Panel,
 } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import { useAuth } from '../../context/AuthContext';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { Layers, Pencil, Plus, Search, X } from 'lucide-react';
 
 function getLotStatus(lot: any): { label: string; tone: 'danger' | 'warning' | 'success' | 'neutral' } {
@@ -41,13 +44,19 @@ function getLotStatus(lot: any): { label: string; tone: 'danger' | 'warning' | '
 
 export const LotsView: React.FC = () => {
   const { triggerShortcutNotice, companyProfile } = useAccounting();
+  const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'ZMW';
   const { width } = useResponsiveHeader();
   const isMobileLayout = width < 1200;
 
-  const [lots, setLots] = useState<any[]>([]);
-  const [items, setItems] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialLotsCache = useMemo(
+    () => getViewCache<{ lots: any[]; items: any[] }>('lots:list', activeCompany?.id),
+    [activeCompany?.id]
+  );
+
+  const [lots, setLots] = useState<any[]>(() => initialLotsCache?.lots ?? []);
+  const [items, setItems] = useState<any[]>(() => initialLotsCache?.items ?? []);
+  const [loading, setLoading] = useState(() => !initialLotsCache);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -60,21 +69,25 @@ export const LotsView: React.FC = () => {
   const [editSaving, setEditSaving] = useState(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<{ lots: any[]; items: any[] }>('lots:list', activeCompany?.id);
+    if (!cached) setLoading(true);
     setError(null);
     try {
       const [ls, its] = await Promise.all([
         commercialApi.listInventoryLots().catch(() => [] as any[]),
         commercialApi.listInventory().catch(() => [] as any[]),
       ]);
-      setLots(ls || []);
-      setItems(Array.isArray(its) ? its : (its as any)?.items || []);
+      const nextLots = ls || [];
+      const nextItems = Array.isArray(its) ? its : (its as any)?.items || [];
+      setLots(nextLots);
+      setItems(nextItems);
+      setViewCache('lots:list', { lots: nextLots, items: nextItems }, activeCompany?.id);
     } catch (e: any) {
       setError(e?.message || 'Failed to load lots');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeCompany?.id]);
 
   useEffect(() => {
     void load();
@@ -249,9 +262,12 @@ export const LotsView: React.FC = () => {
           </div>
         </div>
 
-        {loading ? (
-          <div className="p-5"><LoadingState rows={5} /></div>
-        ) : filteredLots.length === 0 ? (
+        <ContentReveal
+          loading={loading && lots.length === 0}
+          fallback={<div className="p-5"><LoadingState rows={5} /></div>}
+          revealKey={isMobileLayout ? 'mobile' : 'table'}
+        >
+        {filteredLots.length === 0 ? (
           <div className="p-10 text-center text-body text-slate-500 dark:text-slate-400">
             {lots.length === 0 ? 'No lots yet. Create one above.' : 'No lots match your search.'}
           </div>
@@ -389,6 +405,7 @@ export const LotsView: React.FC = () => {
             </table>
           </div>
         )}
+        </ContentReveal>
       </Panel>
 
       <ModalShell open={Boolean(editingLot)} onClose={() => !editSaving && setEditingLot(null)} size="sm">

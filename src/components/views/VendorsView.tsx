@@ -45,6 +45,8 @@ import {
   PageHeader,
   type Tone,
 } from '../common/ui';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { SecureUploadModal } from '../modals/SecureUploadModal';
 import { SendDocumentModal, type SendDocumentPayload } from '../modals/SendDocumentModal';
 import { ExcelImportModal } from '../modals/ExcelImportModal';
@@ -167,9 +169,16 @@ export const VendorsView: React.FC = () => {
   const canSendStatements = hasPermission('statements:send');
   const canUpload = hasPermission('attachments:write');
 
-  const [vendors, setVendors] = useState<ApiVendor[]>([]);
-  const [bills, setBills] = useState<ApiBill[]>([]);
-  const [selectedVendorId, setSelectedVendorId] = useState<number | null>(null);
+  const initialVendorCache = useMemo(
+    () => getViewCache<{ vendors: ApiVendor[]; bills: ApiBill[] }>('vendors:list', activeCompany?.id),
+    [activeCompany?.id]
+  );
+
+  const [vendors, setVendors] = useState<ApiVendor[]>(() => initialVendorCache?.vendors ?? []);
+  const [bills, setBills] = useState<ApiBill[]>(() => initialVendorCache?.bills ?? []);
+  const [selectedVendorId, setSelectedVendorId] = useState<number | null>(
+    () => initialVendorCache?.vendors?.[0]?.id ?? null
+  );
   const [viewMode, setViewMode] = useState<'list' | 'detail'>('list');
 
   // Directory filters, pagination, and hover card
@@ -185,7 +194,7 @@ export const VendorsView: React.FC = () => {
   const hoverCursorRef = useRef<{ x: number; y: number } | null>(null);
   const hoverCardRef = useRef<HTMLDivElement | null>(null);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialVendorCache);
   const [profileLoading, setProfileLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -231,12 +240,16 @@ export const VendorsView: React.FC = () => {
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<{ vendors: ApiVendor[]; bills: ApiBill[] }>('vendors:list', activeCompany?.id);
+    if (!cached) {
+      setLoading(true);
+    }
     setErrorMsg(null);
     try {
       const [vs, bs] = await Promise.all([commercialApi.listVendors(), commercialApi.listBills()]);
       setVendors(vs);
       setBills(bs);
+      setViewCache('vendors:list', { vendors: vs, bills: bs }, activeCompany?.id);
       setSelectedVendorId(prev => (prev && vs.some(v => v.id === prev) ? prev : vs[0]?.id ?? null));
     } catch (err: any) {
       const msg = err?.message || 'Unable to load suppliers';
@@ -949,9 +962,12 @@ export const VendorsView: React.FC = () => {
             </div>
           </div>
 
-          {loading && vendors.length === 0 ? (
-            <LoadingState label="Loading supplier directory…" />
-          ) : filteredVendors.length === 0 ? (
+          <ContentReveal
+            loading={loading && vendors.length === 0}
+            fallback={<LoadingState label="Loading supplier directory…" />}
+            revealKey={`${listFilter}-${isMobileLayout ? 'mobile' : 'table'}`}
+          >
+          {filteredVendors.length === 0 ? (
             <EmptyState
               title="No matching suppliers"
               description={
@@ -1160,6 +1176,7 @@ export const VendorsView: React.FC = () => {
               )}
             </>
           )}
+          </ContentReveal>
         </div>
 
         {/* Hover Quick-Detail Card (portaled to body so position: fixed always anchors to viewport cursor) */}

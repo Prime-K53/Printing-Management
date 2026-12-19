@@ -500,7 +500,7 @@ export const OrgAndAccountPanels: React.FC<SettingsPanelProps> = ({
           </div>
           <div className="grid gap-3 md:grid-cols-3">
             <div className="rounded-md border border-slate-200 dark:border-white/10">
-              <LoadingState label="Standard loading state" rows={2} />
+              <LoadingState label="Standard loading state" rows={2} immediate />
             </div>
             <div className="rounded-md border border-slate-200 dark:border-white/10">
               <EmptyState title="Empty state" description="Shown cleanly when no rows match." />

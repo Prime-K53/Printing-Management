@@ -115,9 +115,26 @@ interface SessionLookupRow {
   session_revoked_at: string | null;
 }
 
+function parseRequestedCompanyHeader(
+  rawHeader: string | string[] | undefined
+): { provided: false } | { provided: true; valid: true; companyId: number; raw: string } | { provided: true; valid: false; raw: string } {
+  if (rawHeader === undefined || rawHeader === null) return { provided: false };
+  const raw = Array.isArray(rawHeader) ? String(rawHeader[0] ?? '') : String(rawHeader);
+  const trimmed = raw.trim();
+  if (!trimmed) return { provided: false };
+  if (!/^\d+$/.test(trimmed)) return { provided: true, valid: false, raw: trimmed };
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    return { provided: true, valid: false, raw: trimmed };
+  }
+  return { provided: true, valid: true, companyId: parsed, raw: trimmed };
+}
+
 export function createAuthMiddleware(db: ServerDatabase) {
-  const validateServerSession = async (rawToken: string) => {
+  const validateServerSession = async (rawToken: string, req: Request) => {
     const tokenHash = sha256Hex(rawToken);
+    const requestedHeader = parseRequestedCompanyHeader(req.headers['x-company-id']);
+
     return db.withSystemDb(async tx => {
       const r = await tx.query<SessionLookupRow>(
         `SELECT
@@ -155,20 +172,20 @@ export function createAuthMiddleware(db: ServerDatabase) {
       );
 
       if (r.rows.length === 0) {
-        return { ok: false as const, status: 401, error: 'Session not found' };
+        return { ok: false as const, status: 401, clearCookie: true, error: 'Session not found' };
       }
       const row = r.rows[0];
       const nowMs = Date.now();
 
       if (row.session_revoked_at) {
-        return { ok: false as const, status: 401, error: 'Session has been revoked' };
+        return { ok: false as const, status: 401, clearCookie: true, error: 'Session has been revoked' };
       }
       if (new Date(row.session_expires_at).getTime() <= nowMs) {
         await tx.query(
           `UPDATE auth_sessions SET revoked_at = NOW(), revoke_reason = 'expired' WHERE id = $1`,
           [row.session_id]
         );
-        return { ok: false as const, status: 401, error: 'Session expired' };
+        return { ok: false as const, status: 401, clearCookie: true, error: 'Session expired' };
       }
       const idleMs = nowMs - new Date(row.last_seen_at).getTime();
       if (idleMs > db.config.idleTimeoutSeconds * 1000) {
@@ -176,30 +193,184 @@ export function createAuthMiddleware(db: ServerDatabase) {
           `UPDATE auth_sessions SET revoked_at = NOW(), revoke_reason = 'idle_timeout' WHERE id = $1`,
           [row.session_id]
         );
-        return { ok: false as const, status: 401, error: 'Session timed out due to inactivity' };
-      }
-      if (!row.user_active || isPastDate(row.user_expires_on)) {
-        return { ok: false as const, status: 403, error: 'User account is deactivated or expired' };
-      }
-      if (Number(row.current_user_session_version) !== Number(row.session_recorded_user_version)) {
-        return { ok: false as const, status: 401, error: 'Session invalidated by account security change' };
-      }
-      if (!row.company_active) {
-        return { ok: false as const, status: 403, error: 'Active company is disabled' };
-      }
-      if (
-        !row.membership_active ||
-        row.membership_revoked_at ||
-        isPastDate(row.membership_expires_on)
-      ) {
-        return { ok: false as const, status: 403, error: 'Company membership revoked or inactive' };
-      }
-      if (Number(row.current_membership_version) !== Number(row.session_recorded_membership_version)) {
         return {
           ok: false as const,
           status: 401,
-          error: 'Session invalidated by company membership role/status change',
+          clearCookie: true,
+          error: 'Session timed out due to inactivity',
         };
+      }
+      if (!row.user_active || isPastDate(row.user_expires_on)) {
+        return {
+          ok: false as const,
+          status: 403,
+          clearCookie: true,
+          error: 'User account is deactivated or expired',
+        };
+      }
+      if (Number(row.current_user_session_version) !== Number(row.session_recorded_user_version)) {
+        return {
+          ok: false as const,
+          status: 401,
+          clearCookie: true,
+          error: 'Session invalidated by account security change',
+        };
+      }
+
+      // Per-tab tenant scoping: if X-Company-Id is supplied, resolve and verify
+      // live membership for that specific company WITHOUT mutating other tabs'
+      // auth_sessions.active_company_id. Unauthorized headers are rejected with
+      // 403 and logged under the caller's session company.
+      let resolvedCompanyId = Number(row.company_id);
+      let resolvedCompanySlug = row.company_slug;
+      let resolvedCompanyName = row.company_name;
+      let resolvedMembershipId = Number(row.membership_id);
+      let resolvedRole = row.role;
+      let resolvedMembershipVersion = Number(row.current_membership_version);
+
+      if (requestedHeader.provided) {
+        if (!requestedHeader.valid) {
+          await writeAuditLog(tx, {
+            companyId: Number(row.company_id),
+            actorUserId: Number(row.user_id),
+            actorUsername: row.username,
+            action: 'CROSS_COMPANY_ATTEMPT',
+            tableName: 'security_guard',
+            recordId: 0,
+            newValues: {
+              source: 'header.x-company-id',
+              attemptedCompanyId: requestedHeader.raw,
+              authorizedCompanyId: Number(row.company_id),
+              path: req.originalUrl,
+              method: req.method,
+            },
+          });
+          return {
+            ok: false as const,
+            status: 403,
+            clearCookie: false,
+            error: 'Cross-company access denied. Invalid tenant header.',
+          };
+        }
+
+        if (requestedHeader.companyId !== Number(row.company_id)) {
+          const tabMemRes = await tx.query<{
+            membership_id: number;
+            company_id: number;
+            company_slug: string;
+            company_name: string;
+            company_active: boolean;
+            role: CompanyRole;
+            is_active: boolean;
+            expires_on: string | null;
+            revoked_at: string | null;
+            membership_version: number;
+          }>(
+            `SELECT
+               m.id AS membership_id,
+               c.id AS company_id,
+               c.slug AS company_slug,
+               c.name AS company_name,
+               c.is_active AS company_active,
+               m.role,
+               m.is_active,
+               m.expires_on::text AS expires_on,
+               m.revoked_at::text AS revoked_at,
+               m.membership_version
+             FROM company_memberships m
+             JOIN companies c ON c.id = m.company_id
+             WHERE m.user_id = $1 AND m.company_id = $2
+             LIMIT 1`,
+            [row.user_id, requestedHeader.companyId]
+          );
+
+          const tm = tabMemRes.rows[0];
+          const tabMemValid =
+            Boolean(tm) &&
+            Boolean(tm.company_active) &&
+            Boolean(tm.is_active) &&
+            !tm.revoked_at &&
+            !isPastDate(tm.expires_on);
+
+          if (!tabMemValid) {
+            await writeAuditLog(tx, {
+              companyId: Number(row.company_id),
+              actorUserId: Number(row.user_id),
+              actorUsername: row.username,
+              action: 'CROSS_COMPANY_ATTEMPT',
+              tableName: 'security_guard',
+              recordId: requestedHeader.companyId,
+              newValues: {
+                source: 'header.x-company-id',
+                attemptedCompanyId: requestedHeader.raw,
+                authorizedCompanyId: Number(row.company_id),
+                path: req.originalUrl,
+                method: req.method,
+              },
+            });
+            return {
+              ok: false as const,
+              status: 403,
+              clearCookie: false,
+              error: 'Cross-company access denied. Use authenticated company switching to change tenant context.',
+            };
+          }
+
+          resolvedCompanyId = Number(tm.company_id);
+          resolvedCompanySlug = tm.company_slug;
+          resolvedCompanyName = tm.company_name;
+          resolvedMembershipId = Number(tm.membership_id);
+          resolvedRole = tm.role;
+          resolvedMembershipVersion = Number(tm.membership_version);
+        } else {
+          if (!row.company_active) {
+            return { ok: false as const, status: 403, clearCookie: false, error: 'Active company is disabled' };
+          }
+          if (
+            !row.membership_active ||
+            row.membership_revoked_at ||
+            isPastDate(row.membership_expires_on)
+          ) {
+            return {
+              ok: false as const,
+              status: 403,
+              clearCookie: false,
+              error: 'Company membership revoked or inactive',
+            };
+          }
+          if (Number(row.current_membership_version) !== Number(row.session_recorded_membership_version)) {
+            return {
+              ok: false as const,
+              status: 401,
+              clearCookie: true,
+              error: 'Session invalidated by company membership role/status change',
+            };
+          }
+        }
+      } else {
+        if (!row.company_active) {
+          return { ok: false as const, status: 403, clearCookie: false, error: 'Active company is disabled' };
+        }
+        if (
+          !row.membership_active ||
+          row.membership_revoked_at ||
+          isPastDate(row.membership_expires_on)
+        ) {
+          return {
+            ok: false as const,
+            status: 403,
+            clearCookie: false,
+            error: 'Company membership revoked or inactive',
+          };
+        }
+        if (Number(row.current_membership_version) !== Number(row.session_recorded_membership_version)) {
+          return {
+            ok: false as const,
+            status: 401,
+            clearCookie: true,
+            error: 'Session invalidated by company membership role/status change',
+          };
+        }
       }
 
       await tx.query(`UPDATE auth_sessions SET last_seen_at = NOW() WHERE id = $1`, [row.session_id]);
@@ -214,13 +385,13 @@ export function createAuthMiddleware(db: ServerDatabase) {
           email: row.email,
           displayName: row.display_name,
           mustChangePassword: Boolean(row.must_change_password),
-          companyId: Number(row.company_id),
-          companySlug: row.company_slug,
-          companyName: row.company_name,
-          membershipId: Number(row.membership_id),
-          role: row.role,
+          companyId: resolvedCompanyId,
+          companySlug: resolvedCompanySlug,
+          companyName: resolvedCompanyName,
+          membershipId: resolvedMembershipId,
+          role: resolvedRole,
           userSessionVersion: Number(row.current_user_session_version),
-          membershipVersion: Number(row.current_membership_version),
+          membershipVersion: resolvedMembershipVersion,
         },
       };
     });
@@ -244,9 +415,11 @@ export function createAuthMiddleware(db: ServerDatabase) {
           return res.status(401).json({ error: 'Invalid session signature' });
         }
 
-        const validation = await validateServerSession(rawToken);
+        const validation = await validateServerSession(rawToken, req);
         if (!validation.ok) {
-          clearSessionCookie(res, db.config.cookieName, req);
+          if (validation.clearCookie) {
+            clearSessionCookie(res, db.config.cookieName, req);
+          }
           return res.status(validation.status).json({ error: validation.error });
         }
 
@@ -258,7 +431,7 @@ export function createAuthMiddleware(db: ServerDatabase) {
       if (bearerToken) {
         const rawServerToken = verifySignedSessionCookieValue(bearerToken, db.config.authSessionSecret);
         if (rawServerToken) {
-          const validation = await validateServerSession(rawServerToken);
+          const validation = await validateServerSession(rawServerToken, req);
           if (!validation.ok) {
             return res.status(validation.status).json({ error: validation.error });
           }
@@ -276,11 +449,7 @@ export function createAuthMiddleware(db: ServerDatabase) {
           return res.status(401).json({ error: 'Invalid or expired Supabase bearer token' });
         }
 
-        const requestedCompanyHeader = req.headers['x-company-id'];
-        const requestedCompanyId =
-          typeof requestedCompanyHeader === 'string' && /^\d+$/.test(requestedCompanyHeader)
-            ? Number(requestedCompanyHeader)
-            : null;
+        const requestedHeader = parseRequestedCompanyHeader(req.headers['x-company-id']);
 
         const jwtLookup = await db.withSystemDb(async tx => {
           const userRes = await tx.query<{
@@ -308,6 +477,12 @@ export function createAuthMiddleware(db: ServerDatabase) {
           if (!u.is_active || isPastDate(u.expires_on)) {
             return { ok: false as const, status: 403, error: 'User account is deactivated or expired' };
           }
+
+          if (requestedHeader.provided && !requestedHeader.valid) {
+            return { ok: false as const, status: 403, error: 'Cross-company access denied. Invalid tenant header.' };
+          }
+
+          const requestedCompanyId = requestedHeader.provided && requestedHeader.valid ? requestedHeader.companyId : null;
 
           const memRes = await tx.query<{
             membership_id: number;
@@ -343,6 +518,31 @@ export function createAuthMiddleware(db: ServerDatabase) {
           );
 
           if (memRes.rows.length === 0) {
+            if (requestedCompanyId) {
+              const fallbackRes = await tx.query<{ company_id: number }>(
+                `SELECT m.company_id FROM company_memberships m JOIN companies c ON c.id = m.company_id
+                  WHERE m.user_id = $1 AND c.is_active = TRUE AND m.is_active = TRUE AND m.revoked_at IS NULL
+                  ORDER BY m.is_default DESC, m.id ASC LIMIT 1`,
+                [u.id]
+              );
+              if (fallbackRes.rows.length > 0) {
+                await writeAuditLog(tx, {
+                  companyId: Number(fallbackRes.rows[0].company_id),
+                  actorUserId: Number(u.id),
+                  actorUsername: u.username,
+                  action: 'CROSS_COMPANY_ATTEMPT',
+                  tableName: 'security_guard',
+                  recordId: requestedCompanyId,
+                  newValues: {
+                    source: 'header.x-company-id',
+                    attemptedCompanyId: String(requestedCompanyId),
+                    authorizedCompanyId: Number(fallbackRes.rows[0].company_id),
+                    path: req.originalUrl,
+                    method: req.method,
+                  },
+                });
+              }
+            }
             return { ok: false as const, status: 403, error: 'No active company membership authorized' };
           }
           const m = memRes.rows[0];

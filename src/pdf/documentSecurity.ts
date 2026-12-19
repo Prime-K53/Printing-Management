@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
 import { documentQrApi } from '../services/v2Api';
+import { scopedTenantStorageKey } from '../services/http';
 import { resolveDocumentRegistryEntry } from '../shared/documentRegistry';
 
 export type QrSecurityStatus = 'VERIFIED_ONLINE' | 'UNVERIFIABLE_OFFLINE_DRAFT';
@@ -7,7 +8,13 @@ export type QrSecurityStatus = 'VERIFIED_ONLINE' | 'UNVERIFIABLE_OFFLINE_DRAFT';
 const getCompanyNameFromStorage = (): string => {
   if (typeof window === 'undefined' || typeof localStorage === 'undefined') return '';
 
-  for (const key of ['nexus_company_config', 'company_config']) {
+  const keys = [
+    scopedTenantStorageKey('nexus_company_config'),
+    scopedTenantStorageKey('company_config'),
+    'nexus_company_config',
+    'company_config',
+  ];
+  for (const key of keys) {
     const saved = localStorage.getItem(key);
     if (!saved) continue;
     try {

@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
 import { ApiBankAccount, commercialApi } from '../../services/commercialApi';
 import { formatCurrency } from '../../utils/currency';
@@ -45,7 +47,18 @@ export const BankReconciliationView: React.FC = () => {
   const currency = companyProfile.currency || 'K';
   const canReconcile = hasPermission('banking:reconcile');
 
-  const [bankAccounts, setBankAccounts] = useState<ApiBankAccount[]>([]);
+  // Accounts/rules/history are cached; the computed preview is deliberately
+  // NOT cached — it depends on live cleared-item selection and statement
+  // inputs, and seeding it could resurrect a stale selection.
+  const initialAccountsCache = useMemo(
+    () => getViewCache<ApiBankAccount[]>('bank-recon:accounts', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const initialRulesCache = useMemo(
+    () => getViewCache<any[]>('bank-recon:rules', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const [bankAccounts, setBankAccounts] = useState<ApiBankAccount[]>(() => initialAccountsCache ?? []);
   const [selectedAccountId, setSelectedAccountId] = useState<number>(0);
   const [statementDate, setStatementDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [statementEndingBalance, setStatementEndingBalance] = useState<string>('0');
@@ -59,13 +72,14 @@ export const BankReconciliationView: React.FC = () => {
 
   const [reverseTarget, setReverseTarget] = useState<any | null>(null);
   const [reverseReason, setReverseReason] = useState('');
-  const [reconRules, setReconRules] = useState<any[]>([]);
+  const [reconRules, setReconRules] = useState<any[]>(() => initialRulesCache ?? []);
   const [rulesBusy, setRulesBusy] = useState(false);
 
   const loadAccounts = useCallback(async () => {
     try {
       const baList = await commercialApi.listBankAccounts();
       setBankAccounts(baList);
+      setViewCache('bank-recon:accounts', baList, activeCompany?.id);
       if (baList.length > 0 && (!selectedAccountId || !baList.some(b => b.glAccountId === selectedAccountId))) {
         setSelectedAccountId(baList[0].glAccountId);
         setStatementEndingBalance(String(baList[0].glBalance));
@@ -82,6 +96,11 @@ export const BankReconciliationView: React.FC = () => {
     }
     setLoading(true);
     setErrorMsg(null);
+    const historyKey = `bank-recon:history:${selectedAccountId}`;
+    const cachedHistory = getViewCache<any[]>(historyKey, activeCompany?.id);
+    if (cachedHistory) {
+      setHistory(cachedHistory);
+    }
     try {
       const [prev, hist] = await Promise.all([
         commercialApi.previewReconciliation({
@@ -94,6 +113,7 @@ export const BankReconciliationView: React.FC = () => {
       ]);
       setPreview(prev);
       setHistory(hist);
+      setViewCache(historyKey, hist, activeCompany?.id);
       if (clearedIds === undefined) {
         setClearedIds(prev.items.filter((i: any) => i.selected).map((i: any) => i.id));
       }
@@ -102,7 +122,7 @@ export const BankReconciliationView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [selectedAccountId, statementDate, statementEndingBalance, clearedIds]);
+  }, [selectedAccountId, statementDate, statementEndingBalance, clearedIds, activeCompany?.id]);
 
   useEffect(() => {
     loadAccounts();
@@ -113,8 +133,12 @@ export const BankReconciliationView: React.FC = () => {
   }, [loadPreviewAndHistory]);
 
   const loadRules = useCallback(async () => {
-    try { setReconRules(await commercialApi.listBankReconRules()); } catch { /* non-blocking */ }
-  }, []);
+    try {
+      const rules = await commercialApi.listBankReconRules();
+      setReconRules(rules);
+      setViewCache('bank-recon:rules', rules, activeCompany?.id);
+    } catch { /* non-blocking */ }
+  }, [activeCompany?.id]);
 
   useEffect(() => { void loadRules(); }, [loadRules]);
 
@@ -258,11 +282,15 @@ export const BankReconciliationView: React.FC = () => {
       </div>
 
       {/* Checklist Columns */}
-      {loading && !preview ? (
-        <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
-          <Loader2 className="w-4 h-4 animate-spin" /> Loading unreconciled register items...
-        </div>
-      ) : (
+      <ContentReveal
+        loading={loading && !preview}
+        fallback={
+          <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
+            <Loader2 className="w-4 h-4 animate-spin" /> Loading unreconciled register items...
+          </div>
+        }
+        revealKey="recon-checklist"
+      >
         <div className="grid grid-cols-1 min-[900px]:grid-cols-2 gap-6 items-start">
           {/* Payments */}
           <div className="surface overflow-hidden">
@@ -332,7 +360,7 @@ export const BankReconciliationView: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+      </ContentReveal>
 
       {/* Difference Settlement Bar */}
       <div

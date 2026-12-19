@@ -33,6 +33,7 @@ import {
   CompactTxnMeta,
   FormField,
   InlineAlert,
+  LoadingState,
   MetricTile,
   MobileRecordCard,
   ModalBody,
@@ -77,6 +78,8 @@ import {
   VendorCreditDetailsWorkspace,
 } from '../documents/ProcurementSubWorkspaces';
 import { AutoProcurementPanel } from '../procurement/AutoProcurementPanel';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import {
   Receipt,
   Plus,
@@ -566,7 +569,26 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
   const [bpSort, setBpSort] = useState<'date_desc' | 'date_asc' | 'amount_desc' | 'amount_asc' | 'number_asc'>('date_desc');
   const [vcSearch, setVcSearch] = useState('');
   const [vcSort, setVcSort] = useState<'date_desc' | 'date_asc' | 'total_desc' | 'total_asc'>('date_desc');
-  const [loading, setLoading] = useState(true);
+  interface BillsViewCache {
+    bills: ApiBill[];
+    purchaseOrders: ApiPurchaseOrder[];
+    billPayments: any[];
+    vendorCredits: any[];
+    requisitions: any[];
+    goodsReceipts: any[];
+    printingJobs: ApiPrintingJob[];
+    vendors: ApiVendor[];
+    inventoryItems: any[];
+    accounts: ApiAccount[];
+    replenishmentBadge: number;
+  }
+
+  const initialBillsCache = useMemo(
+    () => getViewCache<BillsViewCache>('bills:ledger', activeCompany?.id),
+    [activeCompany?.id]
+  );
+
+  const [loading, setLoading] = useState(() => !initialBillsCache);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [page, setPage] = useState(1);
@@ -577,18 +599,22 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
   const [bpPage, setBpPage] = useState(1);
   const [vcPage, setVcPage] = useState(1);
 
-  const [bills, setBills] = useState<ApiBill[]>([]);
-  const [purchaseOrders, setPurchaseOrders] = useState<ApiPurchaseOrder[]>([]);
-  const [billPayments, setBillPayments] = useState<any[]>([]);
-  const [vendorCredits, setVendorCredits] = useState<any[]>([]);
-  const [requisitions, setRequisitions] = useState<any[]>([]);
-  const [goodsReceipts, setGoodsReceipts] = useState<any[]>([]);
-  const [printingJobs, setPrintingJobs] = useState<ApiPrintingJob[]>([]);
+  const [bills, setBills] = useState<ApiBill[]>(() => initialBillsCache?.bills ?? []);
+  const [purchaseOrders, setPurchaseOrders] = useState<ApiPurchaseOrder[]>(
+    () => initialBillsCache?.purchaseOrders ?? []
+  );
+  const [billPayments, setBillPayments] = useState<any[]>(() => initialBillsCache?.billPayments ?? []);
+  const [vendorCredits, setVendorCredits] = useState<any[]>(() => initialBillsCache?.vendorCredits ?? []);
+  const [requisitions, setRequisitions] = useState<any[]>(() => initialBillsCache?.requisitions ?? []);
+  const [goodsReceipts, setGoodsReceipts] = useState<any[]>(() => initialBillsCache?.goodsReceipts ?? []);
+  const [printingJobs, setPrintingJobs] = useState<ApiPrintingJob[]>(() => initialBillsCache?.printingJobs ?? []);
   const [shortfallJobId, setShortfallJobId] = useState<number | ''>('');
-  const [vendors, setVendors] = useState<ApiVendor[]>([]);
-  const [inventoryItems, setInventoryItems] = useState<any[]>([]);
-  const [accounts, setAccounts] = useState<ApiAccount[]>([]);
-  const [replenishmentBadge, setReplenishmentBadge] = useState<number>(0);
+  const [vendors, setVendors] = useState<ApiVendor[]>(() => initialBillsCache?.vendors ?? []);
+  const [inventoryItems, setInventoryItems] = useState<any[]>(() => initialBillsCache?.inventoryItems ?? []);
+  const [accounts, setAccounts] = useState<ApiAccount[]>(() => initialBillsCache?.accounts ?? []);
+  const [replenishmentBadge, setReplenishmentBadge] = useState<number>(
+    () => initialBillsCache?.replenishmentBadge ?? 0
+  );
 
   // Enter Bill Modal
   const [isBillModalOpen, setIsBillModalOpen] = useState(false);
@@ -655,7 +681,10 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
   }, [triggerShortcutNotice]);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<BillsViewCache>('bills:ledger', activeCompany?.id);
+    if (!cached) {
+      setLoading(true);
+    }
     setErrorMsg(null);
     try {
       const [bList, poList, bpList, vcList, vList, invList, acctList, reqList, grList, jobList, replPlan] = await Promise.all([
@@ -673,6 +702,9 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
           ? commercialApi.getReplenishmentPlan().catch(() => null)
           : Promise.resolve(null),
       ]);
+      const badge = replPlan?.summary
+        ? replPlan.summary.uncoveredActionableCount + replPlan.summary.pendingApprovalRunsCount
+        : 0;
       setBills(bList);
       setPurchaseOrders(poList);
       setBillPayments(bpList);
@@ -684,10 +716,25 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
       setInventoryItems(invList);
       setAccounts(acctList);
       if (replPlan?.summary) {
-        setReplenishmentBadge(
-          replPlan.summary.uncoveredActionableCount + replPlan.summary.pendingApprovalRunsCount
-        );
+        setReplenishmentBadge(badge);
       }
+      setViewCache(
+        'bills:ledger',
+        {
+          bills: bList,
+          purchaseOrders: poList,
+          billPayments: bpList,
+          vendorCredits: vcList,
+          requisitions: reqList,
+          goodsReceipts: grList,
+          printingJobs: jobList,
+          vendors: vList,
+          inventoryItems: invList,
+          accounts: acctList,
+          replenishmentBadge: badge,
+        },
+        activeCompany?.id
+      );
 
       if (vList.length > 0 && !billVendorId) {
         setBillVendorId(vList[0].id);
@@ -2025,11 +2072,11 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
         </div>
       )}
 
-      {loading && effectiveTab !== 'replenishment' ? (
-        <div className="surface py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
-          <Loader2 className="w-4 h-4 animate-spin text-brand-600" /> Loading accounts payable ledger...
-        </div>
-      ) : (
+      <ContentReveal
+        loading={loading && effectiveTab !== 'replenishment' && bills.length === 0 && purchaseOrders.length === 0 && vendors.length === 0}
+        fallback={<LoadingState label="Loading accounts payable ledger..." rows={6} />}
+        revealKey={effectiveTab}
+      >
         <>
           {/* BILLS */}
           {effectiveTab === 'bills' && (
@@ -3483,7 +3530,7 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
             />
           )}
         </>
-      )}
+      </ContentReveal>
 
       {/* ENTER BILL MODAL */}
       <ModalShell open={isBillModalOpen} onClose={() => setIsBillModalOpen(false)} size="5xl">

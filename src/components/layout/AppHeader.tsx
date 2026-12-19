@@ -7,6 +7,7 @@ import {
   Gauge,
   HelpCircle,
   Landmark,
+  Moon,
   Package,
   Percent,
   Printer,
@@ -15,6 +16,7 @@ import {
   Settings,
   Shield,
   Sparkles,
+  Sun,
 } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
@@ -29,6 +31,8 @@ import { DropdownPanel } from './header/DropdownPanel';
 import { HeaderHelpContent, HeaderMenuItems } from './header/HeaderMenuItems';
 import { appDialog } from '../../design-system';
 import { printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
+import { settingsApi } from '../../services/settingsApi';
+import { useSpotlight } from '../animation';
 
 /**
  * Application top bar.
@@ -54,6 +58,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     currentView,
     setCurrentView,
     companyProfile,
+    updateCompanyProfile,
     setIsNewInvoiceOpen,
     setNewInvoiceMode,
     setIsEnterBillOpen,
@@ -75,6 +80,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     setIsMobileDrawerOpen,
   } = useAccounting();
 
+  const { triggerSpotlight } = useSpotlight();
   const { tier, band, width, isNarrow } = useResponsiveHeader();
   const effectiveSearchTier = isNarrow ? 'mobile' : tier === 'mobile' ? 'compact' : tier;
 
@@ -711,6 +717,32 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             </DropdownPanel>
           </div>
           )}
+
+          {/* Quick Spotlight Theme Switcher (desktop header bar) */}
+          <button
+            id="hdr-theme-button"
+            type="button"
+            className="hdr-icon-btn"
+            aria-label={companyProfile.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={companyProfile.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            onClick={event => {
+              const nextTheme = companyProfile.theme === 'dark' ? 'light' : 'dark';
+              setOpenMenuId(null);
+              triggerSpotlight({
+                origin: event,
+                onReveal: () => {
+                  updateCompanyProfile({ theme: nextTheme });
+                  void settingsApi.updateSection('appearance', { theme: nextTheme }).catch(() => {});
+                },
+              });
+            }}
+          >
+            {companyProfile.theme === 'dark' ? (
+              <Sun aria-hidden="true" className="h-[18px] w-[18px]" strokeWidth={1.75} />
+            ) : (
+              <Moon aria-hidden="true" className="h-[18px] w-[18px]" strokeWidth={1.75} />
+            )}
+          </button>
 
           {/* Blue User Initial Circle */}
           <UserProfileMenu

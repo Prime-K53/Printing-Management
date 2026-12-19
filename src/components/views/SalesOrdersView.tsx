@@ -38,6 +38,8 @@ import {
 } from '../../services/recordNavigation';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { formatCurrency } from '../../utils/currency';
 import { appDialog, StatusBadge } from '../../design-system';
 import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
@@ -76,7 +78,7 @@ function salesOrderCompactAmountTone(status: string): CompactAmountTone {
 export const SalesOrdersView: React.FC = () => {
   const { companyProfile, customers, triggerShortcutNotice } = useAccounting();
 const openDocumentPreviewFor = useBackendDocumentPreview();
-  const { hasPermission } = useAuth();
+  const { activeCompany, hasPermission } = useAuth();
   const { width: viewportWidth } = useResponsiveHeader();
   const isCompactCardLayout = viewportWidth < 1200;
   const currency = companyProfile.currency || 'K';
@@ -85,8 +87,13 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
   const canWrite = hasPermission('sales_orders:write') || hasPermission('estimates:write');
   const canInvoice = hasPermission('invoices:write');
 
-  const [rows, setRows] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialSoCache = useMemo(
+    () => getViewCache<any[]>('sales-orders:list', activeCompany?.id),
+    [activeCompany?.id]
+  );
+
+  const [rows, setRows] = useState<any[]>(() => initialSoCache ?? []);
+  const [loading, setLoading] = useState(() => !initialSoCache);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'total_desc' | 'total_asc' | 'number_asc'>('date_desc');
@@ -106,16 +113,19 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
   const pendingSoTargetRef = useRef<GenericRecordOpenTarget | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<any[]>('sales-orders:list', activeCompany?.id);
+    if (!cached) setLoading(true);
     try {
       const res = await requestJson<{ salesOrders: any[] }>('/api/sales-orders');
-      setRows(res.salesOrders || []);
+      const next = res.salesOrders || [];
+      setRows(next);
+      setViewCache('sales-orders:list', next, activeCompany?.id);
     } catch (err: any) {
       triggerShortcutNotice(err?.message || 'Failed to load sales orders', 'error');
     } finally {
       setLoading(false);
     }
-  }, [triggerShortcutNotice]);
+  }, [activeCompany?.id, triggerShortcutNotice]);
 
   useEffect(() => {
     load();
@@ -598,9 +608,12 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
               )}
             </div>
             </div>
-            {loading && rows.length === 0 ? (
-              <LoadingState label="Loading sales orders…" />
-            ) : rows.length === 0 ? (
+            <ContentReveal
+              loading={loading && rows.length === 0}
+              fallback={<LoadingState label="Loading sales orders…" />}
+              revealKey={`${statusFilter}-${isCompactCardLayout ? 'mobile' : 'table'}`}
+            >
+            {rows.length === 0 ? (
               <EmptyState
                 title="No sales orders found"
                 description="Accepted quotations converted to sales orders will appear here for stock reservation and fulfillment."
@@ -855,6 +868,7 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
                 </table>
               </div>
             )}
+            </ContentReveal>
           </div>
         </>
       )}

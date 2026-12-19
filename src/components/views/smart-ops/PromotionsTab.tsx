@@ -1,14 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Percent, Plus, Receipt, Tag, TrendingUp } from 'lucide-react';
 import { ApiPromotion, ApiPromotionRedemption, smartOpsApi } from '../../../services/smartOpsApi';
 import { useAccounting } from '../../../context/AccountingContext';
+import { useAuth } from '../../../context/AuthContext';
 import { formatCurrency } from '../../../utils/currency';
+import { ContentReveal } from '../../animation';
+import { getViewCache, setViewCache } from '../../../services/viewDataCache';
 import {
   CompactTransactionCard,
   CompactTxnMeta,
   EmptyState,
   FormField,
   InlineAlert,
+  LoadingState,
   Panel,
   StatCard,
   formatCompactTxnDate,
@@ -21,13 +25,24 @@ interface PromotionsTabProps {
 
 export const PromotionsTab: React.FC<PromotionsTabProps> = ({ onDataChanged }) => {
   const { accounts, companyProfile, triggerShortcutNotice } = useAccounting();
+  const { activeCompany } = useAuth();
   const { width } = useResponsiveHeader();
   const isCompactCardLayout = width < 1200;
   const currency = companyProfile.currency || 'K';
 
-  const [promotions, setPromotions] = useState<ApiPromotion[]>([]);
-  const [redemptions, setRedemptions] = useState<ApiPromotionRedemption[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCache = useMemo(
+    () =>
+      getViewCache<{ promotions: ApiPromotion[]; redemptions: ApiPromotionRedemption[] }>(
+        'promotions:list',
+        activeCompany?.id
+      ),
+    [activeCompany?.id]
+  );
+  const [promotions, setPromotions] = useState<ApiPromotion[]>(() => initialCache?.promotions ?? []);
+  const [redemptions, setRedemptions] = useState<ApiPromotionRedemption[]>(
+    () => initialCache?.redemptions ?? []
+  );
+  const [loading, setLoading] = useState(() => !initialCache);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -50,23 +65,30 @@ export const PromotionsTab: React.FC<PromotionsTabProps> = ({ onDataChanged }) =
     a => a.type === 'Income' || a.type === 'Expense'
   );
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = useCallback(async () => {
+    if (!getViewCache('promotions:list', activeCompany?.id)) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const res = await smartOpsApi.listPromotions();
       setPromotions(res.promotions);
       setRedemptions(res.redemptions);
+      setViewCache(
+        'promotions:list',
+        { promotions: res.promotions, redemptions: res.redemptions },
+        activeCompany?.id
+      );
     } catch (err: any) {
       setError(err?.message || 'Failed to load promotions');
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeCompany?.id]);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    void loadData();
+  }, [loadData]);
 
   useEffect(() => {
     if (!discountAccountId && discountAccounts.length > 0) {
@@ -136,6 +158,12 @@ export const PromotionsTab: React.FC<PromotionsTabProps> = ({ onDataChanged }) =
         </InlineAlert>
       )}
 
+      <ContentReveal
+        loading={loading && promotions.length === 0}
+        fallback={<LoadingState label="Loading promotions..." rows={5} />}
+        revealKey="promotions-list"
+      >
+      <>
       {/* Analytics Strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
@@ -473,6 +501,8 @@ export const PromotionsTab: React.FC<PromotionsTabProps> = ({ onDataChanged }) =
           )}
         </Panel>
       )}
+      </>
+      </ContentReveal>
     </div>
   );
 };

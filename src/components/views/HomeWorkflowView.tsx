@@ -5,6 +5,7 @@ import { STOCKED_ITEM_TYPES } from '../../types/accounting';
 import type { HeaderActionId } from '../../config/navigation';
 import { formatCurrency } from '../../utils/currency';
 import { Button, MetricTile, PageShell, Panel } from '../common/ui';
+import { AnimatedCounter } from '../animation';
 import { WelcomeBand } from '../dashboard/WelcomeBand';
 import { AlertsPanel } from '../dashboard/AlertsPanel';
 import { QuickActionsPanel } from '../dashboard/QuickActionsPanel';
@@ -362,7 +363,7 @@ export const HomeWorkflowView: React.FC = () => {
         <button type="button" onClick={() => setCurrentView('banking')} className="block w-full rounded-[20px] text-left">
           <MetricTile
             label="Operating Cash"
-            value={formatCurrency(cashOnHand, currency)}
+            value={<AnimatedCounter value={cashOnHand} formatter={v => formatCurrency(v, currency)} />}
             hint={operatingAccount ? `${operatingAccount.code} · ${operatingAccount.name}` : 'Set default bank in Settings'}
             icon={<Landmark className="h-4 w-4" />}
             tone="emerald"
@@ -375,7 +376,7 @@ export const HomeWorkflowView: React.FC = () => {
               <div className="kpi-meta-row">
                 <span>All Bank Accounts</span>
                 <span className="font-mono font-bold tabular-nums text-slate-800 dark:text-slate-100">
-                  {formatCurrency(totalBankBalances, currency)}
+                  <AnimatedCounter value={totalBankBalances} delayMs={90} formatter={v => formatCurrency(v, currency)} />
                 </span>
               </div>
             }
@@ -384,7 +385,7 @@ export const HomeWorkflowView: React.FC = () => {
         <button type="button" onClick={() => setCurrentView('invoices')} className="block w-full rounded-[20px] text-left">
           <MetricTile
             label="Open Receivables (A/R)"
-            value={formatCurrency(totalAr, currency)}
+            value={<AnimatedCounter value={totalAr} delayMs={70} formatter={v => formatCurrency(v, currency)} />}
             hint={`${unpaidInvoices.length} unpaid invoice${unpaidInvoices.length === 1 ? '' : 's'}`}
             icon={<FileText className="h-4 w-4" />}
             tone="blue"
@@ -409,7 +410,7 @@ export const HomeWorkflowView: React.FC = () => {
         <button type="button" onClick={() => setCurrentView('bills')} className="block w-full rounded-[20px] text-left">
           <MetricTile
             label="Open Payables (A/P)"
-            value={formatCurrency(totalAp, currency)}
+            value={<AnimatedCounter value={totalAp} delayMs={140} formatter={v => formatCurrency(v, currency)} />}
             hint={`${unpaidBills.length} pending supplier bill${unpaidBills.length === 1 ? '' : 's'}`}
             icon={<Receipt className="h-4 w-4" />}
             tone="rose"
@@ -425,7 +426,7 @@ export const HomeWorkflowView: React.FC = () => {
               <div className="kpi-meta-row">
                 <span>Net AR − AP Position</span>
                 <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-100">
-                  {formatCurrency(totalAr - totalAp, currency, { showSign: true })}
+                  <AnimatedCounter value={totalAr - totalAp} delayMs={180} formatter={v => formatCurrency(v, currency, { showSign: true })} />
                 </span>
               </div>
             }
@@ -434,7 +435,7 @@ export const HomeWorkflowView: React.FC = () => {
         <button type="button" onClick={() => setCurrentView('examinations')} className="block w-full rounded-[20px] text-left">
           <MetricTile
             label="Ready to Bill"
-            value={readyExamsCount}
+            value={<AnimatedCounter value={readyExamsCount} delayMs={210} formatter={v => Math.round(v).toString()} />}
             hint="Completed exam papers awaiting invoice"
             icon={<FileCheck2 className="h-4 w-4" />}
             tone="amber"

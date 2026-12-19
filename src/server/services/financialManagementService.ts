@@ -602,6 +602,7 @@ export async function getFinancialAnalyticsDashboard(
     ledgerCheckRes,
     pipelineRes,
     unpaidInvoicesRes,
+    latestUnpaidInvoiceRes,
   ] = await Promise.all([
     getProfitAndLoss(tx, companyId, { startDate: yearStart, endDate: rangeEnd }),
     getArAgingReport(tx, companyId, agingAsOf),
@@ -678,6 +679,28 @@ export async function getFinancialAnalyticsDashboard(
          AND status NOT IN ('paid', 'voided', 'cancelled', 'written_off')
          AND balance_due > 0`,
       [companyId, today]
+    ),
+    tx.query<{
+      invoice_number: string;
+      customer_name: string;
+      balance_due: string;
+      invoice_date: string;
+      due_date: string;
+      status: string;
+    }>(
+      `SELECT i.invoice_number, c.company_name AS customer_name,
+              i.balance_due::text AS balance_due,
+              i.invoice_date::text AS invoice_date,
+              i.due_date::text AS due_date, i.status
+         FROM invoices i
+         JOIN customers c ON c.company_id = i.company_id AND c.id = i.customer_id
+        WHERE i.company_id = $1
+          AND i.is_sales_receipt = FALSE
+          AND i.status NOT IN ('paid', 'voided', 'cancelled', 'written_off')
+          AND i.balance_due > 0
+        ORDER BY i.invoice_date DESC, i.id DESC
+        LIMIT 1`,
+      [companyId]
     ),
   ]);
 
@@ -782,5 +805,17 @@ export async function getFinancialAnalyticsDashboard(
       name: v.company_name,
       balance: toMoneyNumber(parseDecimal4(v.balance)),
     })),
+    latestUnpaidInvoice: (() => {
+      const r = latestUnpaidInvoiceRes.rows[0];
+      if (!r) return null;
+      return {
+        invoiceNumber: r.invoice_number,
+        customerName: r.customer_name,
+        balanceDue: toMoneyNumber(parseDecimal4(r.balance_due)),
+        invoiceDate: r.invoice_date,
+        dueDate: r.due_date,
+        status: r.status,
+      };
+    })(),
   };
 }

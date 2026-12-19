@@ -28,6 +28,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useAccounting } from '../../context/AccountingContext';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import {
   Button,
   DataTableShell,
@@ -273,7 +275,7 @@ const MonthlyReserveTrendChart: React.FC<{
    --------------------------------------------------------------------------- */
 
 export const TransportReserveView: React.FC = () => {
-  const { user, hasPermission } = useAuth();
+  const { user, activeCompany, hasPermission } = useAuth();
   const { companyProfile, triggerShortcutNotice } = useAccounting();
 
   const canWrite = hasPermission('transport_reserve:write');
@@ -282,13 +284,30 @@ export const TransportReserveView: React.FC = () => {
   const canUpload = hasPermission('attachments:write');
 
   const [activeTab, setActiveTab] = useState<MainTab>('dashboard');
-  const [loading, setLoading] = useState(true);
+  // Only the core triple (dashboard/categories/linkOptions) is cached; the
+  // paginated/filtered sub-tab lists below refetch per tab as before.
+  const initialCache = useMemo(
+    () =>
+      getViewCache<{
+        dashboard: TransportReserveDashboardResponse;
+        categories: TransportExpenseCategoryRecord[];
+        linkOptions: TransportExpenseLinkOptions;
+      }>('transport-reserve:core', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const [loading, setLoading] = useState(() => !initialCache);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Core state
-  const [dashboard, setDashboard] = useState<TransportReserveDashboardResponse | null>(null);
-  const [categories, setCategories] = useState<TransportExpenseCategoryRecord[]>([]);
-  const [linkOptions, setLinkOptions] = useState<TransportExpenseLinkOptions | null>(null);
+  const [dashboard, setDashboard] = useState<TransportReserveDashboardResponse | null>(
+    () => initialCache?.dashboard ?? null
+  );
+  const [categories, setCategories] = useState<TransportExpenseCategoryRecord[]>(
+    () => initialCache?.categories ?? []
+  );
+  const [linkOptions, setLinkOptions] = useState<TransportExpenseLinkOptions | null>(
+    () => initialCache?.linkOptions ?? null
+  );
 
   // Ledger state
   const [ledgerRows, setLedgerRows] = useState<TransportReserveLedgerRecord[]>([]);
@@ -402,7 +421,9 @@ export const TransportReserveView: React.FC = () => {
   const currency = dashboard?.currency || companyProfile.currency || 'MWK';
 
   const loadCore = useCallback(async () => {
-    setLoading(true);
+    if (!getViewCache('transport-reserve:core', activeCompany?.id)) {
+      setLoading(true);
+    }
     setErrorMsg(null);
     try {
       const [dash, cats, links] = await Promise.all([
@@ -413,12 +434,17 @@ export const TransportReserveView: React.FC = () => {
       setDashboard(dash);
       setCategories(cats.categories);
       setLinkOptions(links);
+      setViewCache(
+        'transport-reserve:core',
+        { dashboard: dash, categories: cats.categories, linkOptions: links },
+        activeCompany?.id
+      );
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to load Transport Reserve workspace');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeCompany?.id]);
 
   const loadLedger = useCallback(async (offset = ledgerOffset) => {
     setLoadingLedger(true);
@@ -813,14 +839,6 @@ export const TransportReserveView: React.FC = () => {
   const canEditExpense = (exp: TransportExpenseRecord) =>
     exp.status === 'pending' && canWrite && (canManage || (user?.id != null && exp.createdBy === user.id));
 
-  if (loading && !dashboard) {
-    return (
-      <PageShell>
-        <LoadingState message="Loading Transport Reserve & Allocation..." />
-      </PageShell>
-    );
-  }
-
   if (errorMsg && !dashboard) {
     return (
       <PageShell>
@@ -834,6 +852,12 @@ export const TransportReserveView: React.FC = () => {
 
   return (
     <PageShell>
+      <ContentReveal
+        loading={loading && !dashboard}
+        fallback={<LoadingState message="Loading Transport Reserve & Allocation..." />}
+        revealKey="transport-reserve-core"
+      >
+      <>
       <PageHeader
         title="Transport Reserve & Allocation"
         subtitle="Reserve a configured percentage of sales excluding tax to fund approved internal and third-party transport expenses."
@@ -2644,6 +2668,8 @@ export const TransportReserveView: React.FC = () => {
           />
         </form>
       </ModalShell>
+      </>
+      </ContentReveal>
     </PageShell>
   );
 };

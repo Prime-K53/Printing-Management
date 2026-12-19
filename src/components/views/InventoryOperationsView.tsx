@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { formatCurrency } from '../../utils/currency';
 import { commercialApi } from '../../services/commercialApi';
 import { Loader2, Package, Settings } from 'lucide-react';
@@ -25,6 +28,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
  */
 export const InventoryOperationsView: React.FC = () => {
   const { inventoryItems, companyProfile, triggerShortcutNotice, openSettingsDestination } = useAccounting();
+  const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
   const { width } = useResponsiveHeader();
   const isMobileLayout = width < 1200;
@@ -36,7 +40,9 @@ export const InventoryOperationsView: React.FC = () => {
   const [data, setData] = useState<any>(null);
 
   // Reorder levels (company-wide)
-  const [reorder, setReorder] = useState<any>(null);
+  const [reorder, setReorder] = useState<any>(() =>
+    getViewCache<any>('inv-ops:reorder', activeCompany?.id) ?? null
+  );
 
   // Damage form
   const [dmgQty, setDmgQty] = useState('');
@@ -54,7 +60,17 @@ export const InventoryOperationsView: React.FC = () => {
       setData(null);
       return;
     }
-    setLoading(true);
+    // Per-item/per-tab cache: revisiting an item+tab paints instantly and
+    // revalidates in the background; a cache miss clears stale data so the
+    // reveal fallback (not the previous item's rows) shows while loading.
+    const cacheKey = tab === 'actions' ? null : `inv-ops:${backendId}:${tab}`;
+    const cached = cacheKey ? getViewCache<any>(cacheKey, activeCompany?.id) : undefined;
+    if (cached !== undefined) {
+      setData(cached);
+    } else {
+      setData(null);
+      setLoading(true);
+    }
     setError(null);
     try {
       let result: any = null;
@@ -78,23 +94,29 @@ export const InventoryOperationsView: React.FC = () => {
           result = null;
       }
       setData(result);
+      if (cacheKey && result != null) {
+        setViewCache(cacheKey, result, activeCompany?.id);
+      }
     } catch (err: any) {
       setError(err?.message || 'Failed to load inventory data');
     } finally {
       setLoading(false);
     }
-  }, [backendId, tab]);
+  }, [backendId, tab, activeCompany?.id]);
 
   useEffect(() => {
-    loadTab();
+    void loadTab();
   }, [loadTab]);
 
   useEffect(() => {
     commercialApi
       .getReorderLevels()
-      .then(setReorder)
+      .then(next => {
+        setReorder(next);
+        setViewCache('inv-ops:reorder', next, activeCompany?.id);
+      })
       .catch(() => setReorder(null));
-  }, []);
+  }, [activeCompany?.id]);
 
   const handleDamage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -228,11 +250,16 @@ export const InventoryOperationsView: React.FC = () => {
         />
       </div>
 
-      {loading ? (
-        <div className="surface p-10 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-          <Loader2 className="w-4 h-4 animate-spin" /> Loading…
-        </div>
-      ) : tab === 'actions' ? (
+      <ContentReveal
+        loading={loading && data == null}
+        fallback={
+          <div className="surface p-10 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <Loader2 className="w-4 h-4 animate-spin" /> Loading…
+          </div>
+        }
+        revealKey={`${backendId}:${tab}`}
+      >
+      {tab === 'actions' ? (
         <div className="grid grid-cols-1 min-[900px]:grid-cols-2 gap-4">
           <form onSubmit={handleDamage} className="surface p-5 space-y-3 text-xs">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Record Damage / Spoilage</h3>
@@ -501,6 +528,7 @@ export const InventoryOperationsView: React.FC = () => {
           )}
         </div>
       )}
+      </ContentReveal>
     </PageShell>
   );
 };

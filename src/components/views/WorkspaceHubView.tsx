@@ -10,6 +10,7 @@ import {
   type ResolvedModuleBadge,
 } from '../../config/navigationConfig';
 import { useNavigationBadges } from '../../hooks/useNavigationBadges';
+import { preloadViewModule } from '../../routing/lazyViews';
 
 export interface WorkspaceHubViewProps {
   hubId: string;
@@ -206,6 +207,8 @@ export const WorkspaceHubView: React.FC<WorkspaceHubViewProps> = ({ hubId }) => 
                   type="button"
                   data-hub-tile={mod.id}
                   aria-label={tileAriaLabel}
+                  onMouseEnter={() => preloadViewModule(mod.routeViewId)}
+                  onFocus={() => preloadViewModule(mod.routeViewId)}
                   onClick={() => openModule(mod)}
                   className="hub-tile"
                 >

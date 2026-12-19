@@ -36,6 +36,7 @@ import {
   CompactTransactionCard,
   FormField,
   InlineAlert,
+  LoadingState,
   MetricTile,
   ModalBody,
   ModalFooter,
@@ -104,6 +105,8 @@ import { InvoiceDetailsWorkspace } from './InvoiceDetailsWorkspace';
 import { ReceiptDetailsWorkspace } from '../documents/ReceiptDetailsWorkspace';
 import { CreditNoteDetailsWorkspace } from '../documents/CreditNoteDetailsWorkspace';
 import { SendDocumentModal, type SendDocumentPayload } from '../modals/SendDocumentModal';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 
 type SalesTab = 'invoices' | 'payments' | 'creditMemos' | 'estimates' | 'recurring' | 'collections';
 
@@ -1180,7 +1183,24 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   const [sortField, setSortField] = useState<'invoiceNumber' | 'date' | 'total' | 'balanceDue'>('date');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
-  const [loading, setLoading] = useState(true);
+  interface InvoicesViewCache {
+    invoices: ApiInvoice[];
+    payments: any[];
+    creditMemos: any[];
+    recurringList: any[];
+    comms: { remindersSent: any[]; emailLog: any[]; reminderRules: any[] };
+    customers: ApiCustomer[];
+    inventoryItems: any[];
+    accounts: ApiAccount[];
+    aging: any;
+  }
+
+  const initialInvoicesCache = useMemo(
+    () => getViewCache<InvoicesViewCache>('invoices:ledger', activeCompany?.id),
+    [activeCompany?.id]
+  );
+
+  const [loading, setLoading] = useState(() => !initialInvoicesCache);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(1);
@@ -1198,23 +1218,26 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   const [selectedEstimateId, setSelectedEstimateId] = useState<number | null>(null);
   const [rowContextMenu, setRowContextMenu] = useState<{ x: number; y: number; type: 'invoice' | 'estimate'; record: any } | null>(null);
 
-  const [invoices, setInvoices] = useState<ApiInvoice[]>([]);
-  const [payments, setPayments] = useState<any[]>([]);
-  const [creditMemos, setCreditMemos] = useState<any[]>([]);
+  const [invoices, setInvoices] = useState<ApiInvoice[]>(() => initialInvoicesCache?.invoices ?? []);
+  const [payments, setPayments] = useState<any[]>(() => initialInvoicesCache?.payments ?? []);
+  const [creditMemos, setCreditMemos] = useState<any[]>(() => initialInvoicesCache?.creditMemos ?? []);
   const [estimates, setEstimates] = useState<any[]>([]);
   const [costDetailsIncluded, setCostDetailsIncluded] = useState(true);
-  const [recurringList, setRecurringList] = useState<any[]>([]);
-  const [comms, setComms] = useState<{ remindersSent: any[]; emailLog: any[]; reminderRules: any[] }>({
-    remindersSent: [],
-    emailLog: [],
-    reminderRules: [],
-  });
+  const [recurringList, setRecurringList] = useState<any[]>(() => initialInvoicesCache?.recurringList ?? []);
+  const [comms, setComms] = useState<{ remindersSent: any[]; emailLog: any[]; reminderRules: any[] }>(
+    () =>
+      initialInvoicesCache?.comms ?? {
+        remindersSent: [],
+        emailLog: [],
+        reminderRules: [],
+      }
+  );
   const [logFilter, setLogFilter] = useState<'all' | 'queued' | 'sent' | 'failed'>('all');
   const [ruleForm, setRuleForm] = useState({ daysFromDue: '7', subject: 'Payment Reminder', body: 'Dear customer, this is a reminder that your invoice is outstanding. Thank you.', channel: 'whatsapp' });
-  const [customers, setCustomers] = useState<ApiCustomer[]>([]);
-  const [inventoryItems, setInventoryItems] = useState<any[]>([]);
-  const [accounts, setAccounts] = useState<ApiAccount[]>([]);
-  const [aging, setAging] = useState<any>(null);
+  const [customers, setCustomers] = useState<ApiCustomer[]>(() => initialInvoicesCache?.customers ?? []);
+  const [inventoryItems, setInventoryItems] = useState<any[]>(() => initialInvoicesCache?.inventoryItems ?? []);
+  const [accounts, setAccounts] = useState<ApiAccount[]>(() => initialInvoicesCache?.accounts ?? []);
+  const [aging, setAging] = useState<any>(() => initialInvoicesCache?.aging ?? null);
 
   /**
    * The A/R aging strip is derived from the sales-ledger load. It is only
@@ -1443,7 +1466,10 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   }, []);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<InvoicesViewCache>('invoices:ledger', activeCompany?.id);
+    if (!cached) {
+      setLoading(true);
+    }
     setErrorMsg(null);
     try {
       const [invList, pmtList, cmList, recList, commResp, custList, invItems, acctList, arAging] = await Promise.all([
@@ -1457,19 +1483,35 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
         accountingApi.listAccounts(),
         commercialApi.getArAging(),
       ]);
+      const nextComms = {
+        remindersSent: commResp.remindersSent || [],
+        emailLog: commResp.emailLog || [],
+        reminderRules: commResp.reminderRules || [],
+      };
       setInvoices(invList);
       setPayments(pmtList);
       setCreditMemos(cmList);
       setRecurringList(recList);
       setAging(arAging);
-      setComms({
-        remindersSent: commResp.remindersSent || [],
-        emailLog: commResp.emailLog || [],
-        reminderRules: commResp.reminderRules || [],
-      });
+      setComms(nextComms);
       setCustomers(custList);
       setInventoryItems(invItems);
       setAccounts(acctList);
+      setViewCache(
+        'invoices:ledger',
+        {
+          invoices: invList,
+          payments: pmtList,
+          creditMemos: cmList,
+          recurringList: recList,
+          comms: nextComms,
+          customers: custList,
+          inventoryItems: invItems,
+          accounts: acctList,
+          aging: arAging,
+        },
+        activeCompany?.id
+      );
 
       if (custList.length > 0 && !docCustomerId) {
         setDocCustomerId(custList[0].id);
@@ -3116,11 +3158,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
       </div>
       )}
 
-      {loading ? (
-        <div className="surface py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
-          <Loader2 className="w-4 h-4 animate-spin text-brand-600" /> Loading commercial sales ledger...
-        </div>
-      ) : (
+      <ContentReveal
+        loading={loading && invoices.length === 0 && payments.length === 0 && customers.length === 0}
+        fallback={<LoadingState label="Loading commercial sales ledger..." rows={6} />}
+        revealKey={activeTab}
+      >
         <>
           {activeTab === 'invoices' && (
             <div>
@@ -4105,7 +4147,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
             </>
           )}
         </>
-      )}
+      </ContentReveal>
         </>
       )}
 

@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CreditCard, Loader2, Plus } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CreditCard, Plus } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { commercialApi } from '../../services/commercialApi';
@@ -13,7 +13,9 @@ import {
 } from '../../services/recordNavigation';
 import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
 import { confirmActionModal } from '../../design-system';
-import { Button, InlineAlert, PageHeader, PageShell } from '../common/ui';
+import { Button, InlineAlert, LoadingState, PageHeader, PageShell } from '../common/ui';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { CustomerPaymentsTable } from './InvoicesView';
 import { ReceiptDetailsWorkspace } from '../documents/ReceiptDetailsWorkspace';
 
@@ -29,22 +31,32 @@ export const PaymentsView: React.FC = () => {
   const currency = companyProfile.currency || 'K';
   const canWrite = hasPermission('invoices:write');
 
-  const [payments, setPayments] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialPaymentsCache = useMemo(
+    () => getViewCache<any[]>('payments:list', activeCompany?.id),
+    [activeCompany?.id]
+  );
+
+  const [payments, setPayments] = useState<any[]>(() => initialPaymentsCache ?? []);
+  const [loading, setLoading] = useState(() => !initialPaymentsCache);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [highlightedId, setHighlightedId] = useState<number | null>(null);
 
   const loadPayments = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<any[]>('payments:list', activeCompany?.id);
+    if (!cached) {
+      setLoading(true);
+    }
     setErrorMsg(null);
     try {
-      setPayments(await commercialApi.listPayments());
+      const next = await commercialApi.listPayments();
+      setPayments(next);
+      setViewCache('payments:list', next, activeCompany?.id);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to load customer payments');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeCompany?.id]);
 
   useEffect(() => {
     void loadPayments();
@@ -197,45 +209,43 @@ export const PaymentsView: React.FC = () => {
         </InlineAlert>
       )}
 
-      {loading ? (
-        <div className="surface flex items-center justify-center gap-2 py-12 text-xs text-slate-500">
-          <Loader2 className="h-4 w-4 animate-spin text-brand-600" /> Loading customer payments...
-        </div>
-      ) : (
-        <>
-          <CustomerPaymentsTable
-            payments={payments}
-            currency={currency}
-            authenticated={authenticated}
-            permissions={permissions}
-            role={activeCompany?.role || null}
-            companyId={activeCompany?.id ?? null}
-            canWrite={canWrite}
-            highlightedId={highlightedId}
-            headerAction={
-              canWrite ? (
-                <Button
-                  variant="emerald"
-                  size="sm"
-                  onClick={() => setIsReceivePaymentOpen(true)}
-                  icon={<Plus className="w-3.5 h-3.5" />}
-                >
-                  Record Payment
-                </Button>
-              ) : undefined
-            }
-            onPreview={id => void handleOpenPreview('payment_receipt', id)}
-            onOpenWorkspace={id => void openReceiptWorkspace(id)}
-            onOpenCustomer={() => setCurrentView('customers')}
-            onOpenInvoiceNumber={({ invoiceId, invoiceNumber }) => {
-              openInvoiceRecord({ invoiceId, invoiceNumber, tab: 'invoices', mode: 'highlight' });
-              setCurrentView('invoices');
-            }}
-            reload={loadPayments}
-            notify={(m, t) => triggerShortcutNotice(m, t)}
-          />
-        </>
-      )}
+      <ContentReveal
+        loading={loading && payments.length === 0}
+        fallback={<LoadingState label="Loading customer payments..." rows={5} />}
+        revealKey="payments-register"
+      >
+        <CustomerPaymentsTable
+          payments={payments}
+          currency={currency}
+          authenticated={authenticated}
+          permissions={permissions}
+          role={activeCompany?.role || null}
+          companyId={activeCompany?.id ?? null}
+          canWrite={canWrite}
+          highlightedId={highlightedId}
+          headerAction={
+            canWrite ? (
+              <Button
+                variant="emerald"
+                size="sm"
+                onClick={() => setIsReceivePaymentOpen(true)}
+                icon={<Plus className="w-3.5 h-3.5" />}
+              >
+                Record Payment
+              </Button>
+            ) : undefined
+          }
+          onPreview={id => void handleOpenPreview('payment_receipt', id)}
+          onOpenWorkspace={id => void openReceiptWorkspace(id)}
+          onOpenCustomer={() => setCurrentView('customers')}
+          onOpenInvoiceNumber={({ invoiceId, invoiceNumber }) => {
+            openInvoiceRecord({ invoiceId, invoiceNumber, tab: 'invoices', mode: 'highlight' });
+            setCurrentView('invoices');
+          }}
+          reload={loadPayments}
+          notify={(m, t) => triggerShortcutNotice(m, t)}
+        />
+      </ContentReveal>
     </PageShell>
   );
 };

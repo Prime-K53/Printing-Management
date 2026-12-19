@@ -568,18 +568,76 @@ export function createAuthRouter(db: ServerDatabase): Router {
           LIMIT 1`,
         [claims.sub, claims.email ?? null]
       );
-      if (userRes.rows.length === 0) {
-        return { ok: false as const, status: 403, error: 'Supabase account has no local user profile' };
-      }
-      const u = userRes.rows[0];
-      if (!u.is_active || (u.expires_on && u.expires_on.slice(0, 10) < today)) {
-        return { ok: false as const, status: 403, error: 'User account is deactivated or expired' };
-      }
+      let u: {
+        id: number;
+        username: string;
+        email: string;
+        display_name: string;
+        is_active: boolean;
+        expires_on: string | null;
+        session_version: number;
+        must_change_password: boolean;
+      };
 
-      await tx.query(`UPDATE users SET supabase_uid = COALESCE(supabase_uid, $1::uuid) WHERE id = $2`, [
-        claims.sub,
-        u.id,
-      ]);
+      if (userRes.rows.length === 0) {
+        if (!claims.email) {
+          return { ok: false as const, status: 403, error: 'Supabase account has no local user profile' };
+        }
+        const email = String(claims.email).trim().toLowerCase();
+        const baseUsername = (email.split('@')[0] || 'user').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 60) || 'user';
+        let username = baseUsername;
+        const dupCheck = await tx.query<{ id: number }>(
+          `SELECT id FROM users WHERE LOWER(username) = LOWER($1) LIMIT 1`,
+          [username]
+        );
+        if (dupCheck.rows.length > 0) {
+          username = `${baseUsername.slice(0, 50)}_${claims.sub.slice(0, 8)}`;
+        }
+        const displayName = username;
+        const prov = await tx.query<{ id: number; session_version: number }>(
+          `INSERT INTO users (username, email, display_name, password_hash, supabase_uid, is_active)
+           VALUES ($1, $2, $3, '!supabase-external-auth', $4::uuid, TRUE)
+           RETURNING id, session_version`,
+          [username, email, displayName, claims.sub]
+        );
+        const newUserId = Number(prov.rows[0].id);
+        const companyName = `${displayName}'s Company`;
+        const comp = await createCompanyInTx(tx, {
+          name: companyName,
+          legalName: companyName,
+          ownerUserId: newUserId,
+          ownerUsername: username,
+          makeDefault: true,
+        });
+        await writeAuditLog(tx, {
+          companyId: comp.companyId,
+          actorUserId: newUserId,
+          actorUsername: username,
+          action: 'SUPABASE_USER_PROVISIONED',
+          tableName: 'users',
+          recordId: newUserId,
+          newValues: { email, supabaseUid: claims.sub, companyId: comp.companyId },
+        });
+        u = {
+          id: newUserId,
+          username,
+          email,
+          display_name: displayName,
+          is_active: true,
+          expires_on: null,
+          session_version: Number(prov.rows[0].session_version),
+          must_change_password: false,
+        };
+      } else {
+        u = userRes.rows[0];
+        if (!u.is_active || (u.expires_on && u.expires_on.slice(0, 10) < today)) {
+          return { ok: false as const, status: 403, error: 'User account is deactivated or expired' };
+        }
+        await tx.query(`UPDATE users SET supabase_uid = COALESCE(supabase_uid, $1::uuid) WHERE id = $2`, [
+          claims.sub,
+          u.id,
+        ]);
+      }
 
       const memRes = await tx.query<{
         membership_id: number;
@@ -724,7 +782,8 @@ export function createAuthRouter(db: ServerDatabase): Router {
       }
 
       const target = memRes.rows[0];
-      if (auth.sessionId) {
+      const tabOnly = req.body?.tabOnly === true;
+      if (auth.sessionId && !tabOnly) {
         await tx.query(
           `UPDATE auth_sessions
               SET active_company_id = $1,

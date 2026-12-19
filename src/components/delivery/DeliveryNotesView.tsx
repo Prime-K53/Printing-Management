@@ -20,7 +20,9 @@ import {
   Printer,
   ShieldAlert,
 } from 'lucide-react';
-import { MobileRecordCard, ModalBody, ModalHeader, ModalShell, PageHeader, PageShell } from '../common/ui';
+import { LoadingState, MobileRecordCard, ModalBody, ModalHeader, ModalShell, PageHeader, PageShell } from '../common/ui';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { deliveryApi, Driver, GpsReadingPayload, Vehicle } from '../../services/v2Api';
 import { commercialApi } from '../../services/commercialApi';
@@ -110,16 +112,26 @@ export const DeliveryNotesView: React.FC = () => {
   const canCancelInTransit = hasPermission('delivery:cancel_in_transit');
   const canOverrideGps = hasPermission('delivery:override_gps');
 
-  const [notes, setNotes] = useState<DeliveryNote[]>([]);
-  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
-  const [drivers, setDrivers] = useState<Driver[]>([]);
+  // Cache holds the raw server lists; offline outbox overlays are applied at
+  // render time (`mergedNotes`), so a seeded paint never goes stale offline.
+  const initialCache = useMemo(
+    () =>
+      getViewCache<{ notes: DeliveryNote[]; vehicles: Vehicle[]; drivers: Driver[] }>(
+        'delivery-notes:list',
+        activeCompany?.id
+      ),
+    [activeCompany?.id]
+  );
+  const [notes, setNotes] = useState<DeliveryNote[]>(() => initialCache?.notes ?? []);
+  const [vehicles, setVehicles] = useState<Vehicle[]>(() => initialCache?.vehicles ?? []);
+  const [drivers, setDrivers] = useState<Driver[]>(() => initialCache?.drivers ?? []);
   const [outboxOps, setOutboxOps] = useState<QueuedDeliveryOp[]>([]);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine !== false : true
   );
   const [syncingQueue, setSyncingQueue] = useState(false);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'number_asc' | 'customer_asc'>('date_desc');
@@ -201,16 +213,26 @@ export const DeliveryNotesView: React.FC = () => {
   }, [companyId]);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    if (!getViewCache('delivery-notes:list', activeCompany?.id)) {
+      setLoading(true);
+    }
     try {
       const [nRes, vRes, dRes] = await Promise.all([
         deliveryApi.notes(),
         deliveryApi.vehicles(),
         deliveryApi.drivers(),
       ]);
-      setNotes(nRes.deliveryNotes || []);
-      setVehicles(vRes.vehicles || []);
-      setDrivers(dRes.drivers || []);
+      const nextNotes = nRes.deliveryNotes || [];
+      const nextVehicles = vRes.vehicles || [];
+      const nextDrivers = dRes.drivers || [];
+      setNotes(nextNotes);
+      setVehicles(nextVehicles);
+      setDrivers(nextDrivers);
+      setViewCache(
+        'delivery-notes:list',
+        { notes: nextNotes, vehicles: nextVehicles, drivers: nextDrivers },
+        activeCompany?.id
+      );
     } catch (err: any) {
       if (isOnline) {
         triggerShortcutNotice(err?.message || 'Failed to load delivery data', 'error');
@@ -219,7 +241,7 @@ export const DeliveryNotesView: React.FC = () => {
       setLoading(false);
     }
     await refreshOutbox();
-  }, [triggerShortcutNotice, refreshOutbox, isOnline]);
+  }, [triggerShortcutNotice, refreshOutbox, isOnline, activeCompany?.id]);
 
   const handleSyncPending = useCallback(
     async (retryFailed = false) => {
@@ -1238,6 +1260,11 @@ export const DeliveryNotesView: React.FC = () => {
           </div>
         </div>
 
+        <ContentReveal
+          loading={loading && notes.length === 0}
+          fallback={<LoadingState label="Loading delivery notes..." rows={5} />}
+          revealKey="delivery-notes-list"
+        >
         {isMobileLayout ? (
           <div className="record-card-list">
             {filteredNotes.length === 0 ? (
@@ -1553,6 +1580,7 @@ export const DeliveryNotesView: React.FC = () => {
           </table>
         </div>
         )}
+        </ContentReveal>
       </div>
 
       {/* Create Delivery Note Modal */}

@@ -131,7 +131,7 @@ export const ReleaseManager: React.FC = () => {
         description="Actions recorded in the last 24 hours, with critical actions called out."
         icon={<ShieldAlert className="h-4 w-4 text-rose-600" />}
       >
-        {audit && audit.byAction.length > 0 ? (
+        {(audit?.byAction?.length ?? 0) > 0 ? (
           <div className="overflow-x-auto">
             <table className="data-table">
               <thead>
@@ -141,7 +141,7 @@ export const ReleaseManager: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {audit.byAction.map(a => (
+                {(audit?.byAction ?? []).map(a => (
                   <tr key={a.action}>
                     <td className="font-mono text-xs">{a.action}</td>
                     <td className="text-right font-mono tabular-nums">{a.count}</td>

@@ -30,6 +30,7 @@ import {
 } from '../../shared/settingsSchema';
 import { getOwnershipMeta } from '../../shared/settingsOwnership';
 import { MasterSettingsPayload, settingsApi } from '../../services/settingsApi';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import { Button, ErrorState, LoadingState, PageHeader, PageShell, StatusBadge } from '../common/ui';
 
@@ -89,8 +90,15 @@ export const SettingsView: React.FC = () => {
   const { activeCompany, hasPermission, refreshStatus } = useAuth();
   const canEdit = hasPermission('companies:settings:write');
 
-  const [payload, setPayload] = useState<MasterSettingsPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  // Seed from the tenant-scoped cache so repeat visits paint instantly; the
+  // background refetch in `loadSettings` still runs but never overwrites
+  // unsaved edits (dirty guard below).
+  const initialCache = useMemo(
+    () => getViewCache<MasterSettingsPayload>('settings:payload', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const [payload, setPayload] = useState<MasterSettingsPayload | null>(() => initialCache ?? null);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [savingSection, setSavingSection] = useState<string | null>(null);
 
@@ -154,18 +162,28 @@ export const SettingsView: React.FC = () => {
     [activeDestId, confirmNavigationIfDirty]
   );
 
-  const loadSettings = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const data = await settingsApi.getAll();
-      setPayload(data);
-    } catch (err: any) {
-      setLoadError(err?.message || 'Unable to load Master Settings Centre configuration');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadSettings = useCallback(
+    async (opts?: { force?: boolean }) => {
+      if (opts?.force || !getViewCache('settings:payload', activeCompany?.id)) {
+        setLoading(true);
+      }
+      setLoadError(null);
+      try {
+        const data = await settingsApi.getAll();
+        setViewCache('settings:payload', data, activeCompany?.id);
+        // Background refetches must not clobber unsaved form edits; an explicit
+        // Reload (force) discards them as before.
+        if (opts?.force || dirtyKeysRef.current.size === 0) {
+          setPayload(data);
+        }
+      } catch (err: any) {
+        setLoadError(err?.message || 'Unable to load Master Settings Centre configuration');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [activeCompany?.id]
+  );
 
   useEffect(() => {
     void loadSettings();
@@ -197,7 +215,11 @@ export const SettingsView: React.FC = () => {
       setSavingSection(String(section));
       try {
         const updated = await settingsApi.updateSection(section, patch);
-        setPayload(prev => (prev ? { ...prev, settings: updated.settings } : prev));
+        setPayload(prev => {
+          const next = prev ? { ...prev, settings: updated.settings } : prev;
+          if (next) setViewCache('settings:payload', next, activeCompany?.id);
+          return next;
+        });
         await Promise.all([refreshMasterSettings(), refreshStatus()]);
         triggerShortcutNotice('Settings saved to server configuration ledger', 'success');
       } catch (err: any) {
@@ -206,7 +228,7 @@ export const SettingsView: React.FC = () => {
         setSavingSection(null);
       }
     },
-    [canEdit, refreshMasterSettings, refreshStatus, triggerShortcutNotice]
+    [canEdit, refreshMasterSettings, refreshStatus, triggerShortcutNotice, activeCompany?.id]
   );
 
   const filteredCategories = useMemo(() => {
@@ -308,7 +330,7 @@ export const SettingsView: React.FC = () => {
               variant="secondary"
               size="sm"
               loading={loading}
-              onClick={() => void loadSettings()}
+              onClick={() => void loadSettings({ force: true })}
               icon={<RefreshCw className="h-3.5 w-3.5" />}
             >
               Reload
@@ -320,7 +342,7 @@ export const SettingsView: React.FC = () => {
       {loading && !payload ? (
         <LoadingState label="Loading Master Settings Centre..." />
       ) : loadError && !payload ? (
-        <ErrorState title="Failed to load settings" message={loadError} onRetry={() => void loadSettings()} />
+        <ErrorState title="Failed to load settings" message={loadError} onRetry={() => void loadSettings({ force: true })} />
       ) : payload ? (
         <SettingsDirtyProvider value={reportDirtyKey}>
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-[296px_minmax(0,1fr)]">

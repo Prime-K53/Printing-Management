@@ -7,6 +7,7 @@ import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { hasPermission } from '../permissions.ts';
 import { writeAuditLog } from '../audit.ts';
+import { loadCompanyFileBuffer, storeCompanyFile } from '../services/fileVault.ts';
 import { AccountingError, type ActorContext } from '../services/accountingEngine.ts';
 import { logger } from '../logger.ts';
 import { parsePositiveIntParam } from '../lib/params.ts';
@@ -1538,17 +1539,21 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
 
     const sha = crypto.createHash('sha256').update(buffer).digest('hex');
     const storageKey = `company_${auth.companyId}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
-    const companyDir = path.join(db.config.attachmentsDir, `company_${auth.companyId}`);
-    fs.mkdirSync(companyDir, { recursive: true });
-    fs.writeFileSync(path.join(companyDir, path.basename(storageKey)), buffer);
+    const stored = await storeCompanyFile({
+      config: db.config,
+      companyId: auth.companyId,
+      storageKey,
+      buffer,
+      contentType,
+    });
 
     const record = await db.withCompanyDb(auth.companyId, async tx => {
       const fRes = await tx.query<{ id: number }>(
         `INSERT INTO stored_files (
            company_id, storage_kind, original_name, content_type, size_bytes, sha256_hex, storage_key, created_by
-         ) VALUES ($1, 'local', $2, $3, $4, $5, $6, $7)
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING id`,
-        [auth.companyId, originalName, contentType, buffer.length, sha, storageKey, auth.userId]
+        [auth.companyId, stored.storageKind, originalName, contentType, buffer.length, sha, storageKey, auth.userId]
       );
       const fileId = Number(fRes.rows[0].id);
 
@@ -1611,8 +1616,9 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
           original_name: string;
           content_type: string;
           storage_key: string;
+          storage_kind: string;
         }>(
-          `SELECT a.id, a.company_id, f.original_name, f.content_type, f.storage_key
+          `SELECT a.id, a.company_id, f.original_name, f.content_type, f.storage_key, f.storage_kind
              FROM attachments a
              JOIN stored_files f ON f.company_id = a.company_id AND f.id = a.stored_file_id
             WHERE a.id = $1
@@ -1626,18 +1632,19 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
         return res.status(404).json({ error: 'Attachment not found in active company' });
       }
 
-      const filePath = path.join(
-        db.config.attachmentsDir,
-        `company_${auth.companyId}`,
-        path.basename(fileRow.storage_key)
-      );
-      if (!fs.existsSync(filePath)) {
+      const fileBuffer = await loadCompanyFileBuffer({
+        config: db.config,
+        companyId: auth.companyId,
+        storageKey: fileRow.storage_key,
+        storageKind: fileRow.storage_kind,
+      });
+      if (!fileBuffer) {
         return res.status(404).json({ error: 'Attachment payload missing from company vault' });
       }
 
       res.setHeader('Content-Type', fileRow.content_type);
       res.setHeader('Content-Disposition', `attachment; filename="${path.basename(fileRow.original_name)}"`);
-      return res.send(fs.readFileSync(filePath));
+      return res.send(fileBuffer);
     }
   );
 

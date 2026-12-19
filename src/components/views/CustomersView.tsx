@@ -58,6 +58,8 @@ import {
   type Tone,
 } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 
 import {
   ArrowLeft,
@@ -141,10 +143,21 @@ export const CustomersView: React.FC = () => {
   const canUpload = hasPermission('attachments:write');
   const canReadTransportReserve = hasPermission('transport_reserve:read');
 
-  const [customers, setCustomers] = useState<ApiCustomer[]>([]);
-  const [invoices, setInvoices] = useState<ApiInvoice[]>([]);
-  const [permits, setPermits] = useState<any[]>([]);
-  const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
+  const initialCustCache = useMemo(
+    () =>
+      getViewCache<{ customers: ApiCustomer[]; invoices: ApiInvoice[]; permits: any[] }>(
+        'customers:list',
+        activeCompany?.id
+      ),
+    [activeCompany?.id]
+  );
+
+  const [customers, setCustomers] = useState<ApiCustomer[]>(() => initialCustCache?.customers ?? []);
+  const [invoices, setInvoices] = useState<ApiInvoice[]>(() => initialCustCache?.invoices ?? []);
+  const [permits, setPermits] = useState<any[]>(() => initialCustCache?.permits ?? []);
+  const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(
+    () => initialCustCache?.customers?.[0]?.id ?? null
+  );
   const [viewMode, setViewMode] = useState<'list' | 'detail'>('list');
 
   // Directory filters, pagination, and hover preview card
@@ -161,7 +174,7 @@ export const CustomersView: React.FC = () => {
   const hoverCursorRef = useRef<{ x: number; y: number } | null>(null);
   const hoverCardRef = useRef<HTMLDivElement | null>(null);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialCustCache);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [importExcelOpen, setImportExcelOpen] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
@@ -230,7 +243,13 @@ export const CustomersView: React.FC = () => {
   const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const cached = getViewCache<{ customers: ApiCustomer[]; invoices: ApiInvoice[]; permits: any[] }>(
+      'customers:list',
+      activeCompany?.id
+    );
+    if (!cached) {
+      setLoading(true);
+    }
     setErrorMsg(null);
     try {
       const [custs, invs, perms] = await Promise.all([
@@ -241,6 +260,7 @@ export const CustomersView: React.FC = () => {
       setCustomers(custs);
       setInvoices(invs);
       setPermits(perms);
+      setViewCache('customers:list', { customers: custs, invoices: invs, permits: perms }, activeCompany?.id);
       setSelectedCustomerId(prev =>
         prev && custs.some(c => c.id === prev) ? prev : custs[0]?.id ?? null
       );
@@ -1226,9 +1246,12 @@ export const CustomersView: React.FC = () => {
             </div>
           </div>
 
-          {loading && customers.length === 0 ? (
-            <LoadingState label="Loading customer directory…" />
-          ) : filteredCustomers.length === 0 ? (
+          <ContentReveal
+            loading={loading && customers.length === 0}
+            fallback={<LoadingState label="Loading customer directory…" />}
+            revealKey={`${listFilter}-${isMobileView ? 'mobile' : 'table'}`}
+          >
+          {filteredCustomers.length === 0 ? (
             <EmptyState
               title="No matching customers"
               description={
@@ -1422,6 +1445,7 @@ export const CustomersView: React.FC = () => {
               )}
             </>
           )}
+          </ContentReveal>
         </div>
 
         {/* Hover Quick-Detail Card (portaled to body so position: fixed always anchors to viewport cursor) */}

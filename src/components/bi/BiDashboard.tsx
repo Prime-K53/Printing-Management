@@ -27,6 +27,7 @@ import {
   StockValuationItem,
 } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../utils/currency';
 import {
   InlineAlert,
@@ -38,6 +39,8 @@ import {
   Tabs,
   TabOption,
 } from '../common/ui';
+import { AnimatedCounter, AnimatedHorizontalBar, PageTransition } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { CashFlowForecastPanel } from './CashFlowForecastPanel';
 import { ProductionDemandPanel } from './ProductionDemandPanel';
 import { CustomerTrendsPanel } from './CustomerTrendsPanel';
@@ -75,24 +78,37 @@ const BI_TABS: ReadonlyArray<TabOption<BiTab>> = [
  */
 export const BiDashboard: React.FC = () => {
   const { companyProfile, triggerShortcutNotice } = useAccounting();
+  const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
 
   const [activeTab, setActiveTab] = useState<BiTab>('overview');
   const [period, setPeriod] = useState<TrendPeriod>('monthly');
   const [groupBy, setGroupBy] = useState<GroupBy | ''>('');
 
-  const [kpis, setKpis] = useState<KpiScorecard | null>(null);
-  const [trends, setTrends] = useState<SalesTrend[]>([]);
-  const [grouped, setGrouped] = useState<GroupedSalesTrend[]>([]);
-  const [ageing, setAgeing] = useState<ArAgeingBucket[]>([]);
-  const [split, setSplit] = useState<SalesSplit | null>(null);
-  const [stock, setStock] = useState<StockValuationItem[]>([]);
-  const [jobs, setJobs] = useState<PrintingJobEfficiency[]>([]);
-  const [payrollCost, setPayrollCost] = useState<PayrollCostSummary | null>(null);
-  const [targets, setTargets] = useState<KpiTarget[]>([]);
+  const cachedOverview = getViewCache<{
+    kpis: KpiScorecard;
+    ageing: ArAgeingBucket[];
+    split: SalesSplit | null;
+    stock: StockValuationItem[];
+    jobs: PrintingJobEfficiency[];
+    payrollCost: PayrollCostSummary | null;
+    targets: KpiTarget[];
+  }>('bi:overview', activeCompany?.id);
+  const trendCacheKey = `bi:trends:${groupBy || 'all'}:${period}`;
+  const cachedTrend = getViewCache<{ trends: SalesTrend[]; grouped: GroupedSalesTrend[] }>(trendCacheKey, activeCompany?.id);
+
+  const [kpis, setKpis] = useState<KpiScorecard | null>(() => cachedOverview?.kpis ?? null);
+  const [trends, setTrends] = useState<SalesTrend[]>(() => cachedTrend?.trends ?? []);
+  const [grouped, setGrouped] = useState<GroupedSalesTrend[]>(() => cachedTrend?.grouped ?? []);
+  const [ageing, setAgeing] = useState<ArAgeingBucket[]>(() => cachedOverview?.ageing ?? []);
+  const [split, setSplit] = useState<SalesSplit | null>(() => cachedOverview?.split ?? null);
+  const [stock, setStock] = useState<StockValuationItem[]>(() => cachedOverview?.stock ?? []);
+  const [jobs, setJobs] = useState<PrintingJobEfficiency[]>(() => cachedOverview?.jobs ?? []);
+  const [payrollCost, setPayrollCost] = useState<PayrollCostSummary | null>(() => cachedOverview?.payrollCost ?? null);
+  const [targets, setTargets] = useState<KpiTarget[]>(() => cachedOverview?.targets ?? []);
   const [drilldown, setDrilldown] = useState<RevenueDrilldownRow[] | null>(null);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !cachedOverview);
   const [error, setError] = useState<string | null>(null);
 
   const [newTargetKey, setNewTargetKey] = useState('revenue');
@@ -111,35 +127,54 @@ export const BiDashboard: React.FC = () => {
         biApi.payrollCost(),
         biApi.kpiTargets(),
       ]);
-      setKpis(k.kpis);
-      setAgeing(a.buckets || []);
-      setSplit(s);
-      setStock(st.items || []);
-      setJobs(j.jobs || []);
-      setPayrollCost(p);
-      setTargets(t.targets || []);
+      const payload = {
+        kpis: k.kpis,
+        ageing: a.buckets || [],
+        split: s,
+        stock: st.items || [],
+        jobs: j.jobs || [],
+        payrollCost: p,
+        targets: t.targets || [],
+      };
+      setKpis(payload.kpis);
+      setAgeing(payload.ageing);
+      setSplit(payload.split);
+      setStock(payload.stock);
+      setJobs(payload.jobs);
+      setPayrollCost(payload.payrollCost);
+      setTargets(payload.targets);
+      setViewCache('bi:overview', payload, activeCompany?.id);
     } catch (err: any) {
       setError(err?.message || 'Failed to load BI data');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeCompany?.id]);
 
   const loadTrends = useCallback(async () => {
+    const cached = getViewCache<{ trends: SalesTrend[]; grouped: GroupedSalesTrend[] }>(trendCacheKey);
+    if (cached) {
+      setTrends(cached.trends);
+      setGrouped(cached.grouped);
+    }
     try {
       if (groupBy) {
         const res = await biApi.salesTrendsGrouped(groupBy, period);
-        setGrouped(res.trends || []);
+        const rows = res.trends || [];
+        setGrouped(rows);
         setTrends([]);
+        setViewCache(trendCacheKey, { trends: [], grouped: rows });
       } else {
         const res = await biApi.salesTrends(period);
-        setTrends(res.trends || []);
+        const rows = res.trends || [];
+        setTrends(rows);
         setGrouped([]);
+        setViewCache(trendCacheKey, { trends: rows, grouped: [] });
       }
     } catch (err: any) {
       setError(err?.message || 'Failed to load sales trends');
     }
-  }, [period, groupBy]);
+  }, [period, groupBy, trendCacheKey]);
 
   useEffect(() => {
     loadAll();
@@ -211,6 +246,7 @@ export const BiDashboard: React.FC = () => {
         ariaLabel="Business Intelligence Modules"
       />
 
+      <PageTransition viewKey={activeTab} yOffset={6} className="space-y-5">
       {activeTab === 'cashflow' && <CashFlowForecastPanel />}
       {activeTab === 'demand' && <ProductionDemandPanel />}
       {activeTab === 'customers' && <CustomerTrendsPanel />}
@@ -228,36 +264,40 @@ export const BiDashboard: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
+          animationIndex={0}
           label="Revenue"
-          value={formatCurrency(Number(kpis?.totalRevenue || 0), currency)}
+          value={<AnimatedCounter value={Number(kpis?.totalRevenue || 0)} formatter={v => formatCurrency(v, currency)} />}
           hint={`${kpis?.totalInvoices ?? 0} invoices`}
           icon={<TrendingUp className="h-4 w-4" />}
           tone="emerald"
-          loading={loading}
+          loading={loading && !kpis}
         />
         <StatCard
+          animationIndex={1}
           label="Gross profit"
-          value={formatCurrency(Number(kpis?.grossProfit || 0), currency)}
+          value={<AnimatedCounter value={Number(kpis?.grossProfit || 0)} delayMs={70} formatter={v => formatCurrency(v, currency)} />}
           hint={`${kpis?.grossMargin || '0.00'}% margin`}
           icon={<Wallet className="h-4 w-4" />}
           tone="blue"
-          loading={loading}
+          loading={loading && !kpis}
         />
         <StatCard
+          animationIndex={2}
           label="Outstanding receivables"
-          value={formatCurrency(Number(kpis?.outstandingReceivables || split?.outstanding || 0), currency)}
+          value={<AnimatedCounter value={Number(kpis?.outstandingReceivables || split?.outstanding || 0)} delayMs={140} formatter={v => formatCurrency(v, currency)} />}
           hint={`${kpis?.totalCustomers ?? 0} customers`}
           icon={<Users className="h-4 w-4" />}
           tone="amber"
-          loading={loading}
+          loading={loading && !kpis}
         />
         <StatCard
+          animationIndex={3}
           label="Stock on hand"
-          value={formatCurrency(stockValue, currency)}
+          value={<AnimatedCounter value={stockValue} delayMs={210} formatter={v => formatCurrency(v, currency)} />}
           hint={`${kpis?.totalInventoryItems ?? stock.length} items · ${stockUnits.toLocaleString()} units`}
           icon={<Package className="h-4 w-4" />}
           tone="neutral"
-          loading={loading}
+          loading={loading && !kpis && stock.length === 0}
         />
       </div>
 
@@ -386,7 +426,7 @@ export const BiDashboard: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-2">
-            {trends.map(t => {
+            {trends.map((t, idx) => {
               const revenue = Number(t.revenue);
               return (
                 <div key={t.period} className="flex items-center gap-3">
@@ -394,9 +434,10 @@ export const BiDashboard: React.FC = () => {
                     {t.period}
                   </span>
                   <div className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-white/[0.06]">
-                    <div
+                    <AnimatedHorizontalBar
                       className="h-full rounded-full bg-brand-500"
-                      style={{ width: `${Math.max(2, (revenue / maxTrendValue) * 100)}%` }}
+                      percent={Math.max(2, (revenue / maxTrendValue) * 100)}
+                      index={idx}
                     />
                   </div>
                   <span className="w-24 shrink-0 text-right font-mono text-xs tabular-nums">
@@ -628,6 +669,7 @@ export const BiDashboard: React.FC = () => {
       </Panel>
         </>
       )}
+      </PageTransition>
     </PageShell>
   );
 };

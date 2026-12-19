@@ -1,12 +1,16 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Settings, Percent, Coins, SlidersHorizontal } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
 import { requestJson } from '../../services/http';
+import { ContentReveal } from '../animation';
+import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import {
   Button,
   EmptyState,
   FormField,
   InlineAlert,
+  LoadingState,
   PageHeader,
   PageShell,
   Panel,
@@ -40,25 +44,38 @@ const METHOD_ICON: Record<string, React.ElementType> = {
 
 export const DeductionRulesView: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { triggerShortcutNotice } = useAccounting();
-  const [rules, setRules] = useState<DeductionRule[]>([]);
+  const { activeCompany } = useAuth();
+  const initialCache = useMemo(
+    () => getViewCache<DeductionRule[]>('deduction-rules:list', activeCompany?.id),
+    [activeCompany?.id]
+  );
+  const [rules, setRules] = useState<DeductionRule[]>(() => initialCache ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(BLANK);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!getViewCache('deduction-rules:list', activeCompany?.id)) {
+      setLoading(true);
+    }
     try {
       const res = await requestJson<{ rules: DeductionRule[] }>(
         '/api/payroll/deduction-rules'
       );
-      setRules(res.rules || []);
+      const next = res.rules || [];
+      setRules(next);
+      setViewCache('deduction-rules:list', next, activeCompany?.id);
     } catch (err: any) {
       setError(err?.message || 'Failed to load deduction rules');
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [activeCompany?.id]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const submit = async () => {
@@ -191,6 +208,11 @@ export const DeductionRulesView: React.FC<{ embedded?: boolean }> = ({ embedded 
           </div>
         )}
 
+        <ContentReveal
+          loading={loading && rules.length === 0}
+          fallback={<LoadingState label="Loading deduction rules..." rows={4} />}
+          revealKey="deduction-rules-list"
+        >
         {rules.length === 0 ? (
           <EmptyState
             title="No deduction rules"
@@ -237,6 +259,7 @@ export const DeductionRulesView: React.FC<{ embedded?: boolean }> = ({ embedded 
             })}
           </ul>
         )}
+        </ContentReveal>
       </div>
   );
 

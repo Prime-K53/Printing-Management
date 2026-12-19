@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { CalendarClock, Layers, Package, Printer, RefreshCw } from 'lucide-react';
 import { biApi, ProductionDemandForecast } from '../../services/v2Api';
 import { EmptyState, InlineAlert, Panel, StatCard, StatusBadge } from '../common/ui';
+import { AnimatedCounter, AnimatedHorizontalBar } from '../animation';
 
 export const ProductionDemandPanel: React.FC = () => {
   const [horizonDays, setHorizonDays] = useState<number>(60);
@@ -47,36 +48,40 @@ export const ProductionDemandPanel: React.FC = () => {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
+          animationIndex={0}
           label="Projected Jobs"
-          value={data?.summary.projectedJobsNextHorizon ?? 0}
+          value={<AnimatedCounter value={Number(data?.summary.projectedJobsNextHorizon ?? 0)} formatter={v => Math.round(v).toLocaleString()} />}
           hint={`Next ${horizonDays}d (${data?.summary.historicalWeeklyJobs ?? '0'}/wk run-rate)`}
           icon={<Printer className="h-4 w-4" />}
           tone="blue"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={1}
           label="Projected Impressions"
-          value={Number(data?.summary.projectedImpressionsNextHorizon || 0).toLocaleString()}
+          value={<AnimatedCounter value={Number(data?.summary.projectedImpressionsNextHorizon || 0)} delayMs={70} formatter={v => Math.round(v).toLocaleString()} />}
           hint={`${Number(data?.summary.projectedSheetsNextHorizon || 0).toLocaleString()} sheets`}
           icon={<Layers className="h-4 w-4" />}
           tone="emerald"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={2}
           label="Committed Backlog"
-          value={data?.summary.committedBacklogJobs ?? 0}
+          value={<AnimatedCounter value={Number(data?.summary.committedBacklogJobs ?? 0)} delayMs={140} formatter={v => Math.round(v).toLocaleString()} />}
           hint={`${data?.summary.scheduledMilestonesCount ?? 0} contract milestone(s) due`}
           icon={<CalendarClock className="h-4 w-4" />}
           tone="amber"
-          loading={loading}
+          loading={loading && !data}
         />
         <StatCard
+          animationIndex={3}
           label="Quote Pipeline Yield"
-          value={data?.summary.pipelineExpectedJobs ?? '0.0'}
+          value={<AnimatedCounter value={Number(data?.summary.pipelineExpectedJobs ?? 0)} delayMs={210} formatter={v => v.toFixed(1)} />}
           hint={`${data?.summary.pipelineQuotesCount ?? 0} open quotes @ ${data?.quoteConversionRatePct ?? '35.0'}% conv.`}
           icon={<Package className="h-4 w-4" />}
           tone="neutral"
-          loading={loading}
+          loading={loading && !data}
         />
       </div>
 
@@ -125,7 +130,7 @@ export const ProductionDemandPanel: React.FC = () => {
                 <span className="h-2.5 w-2.5 rounded-sm bg-brand-600" /> Forecasted Demand
               </span>
             </div>
-            {timeline.map(pt => (
+            {timeline.map((pt, idx) => (
               <div key={`${pt.kind}-${pt.weekStart}`} className="flex items-center gap-3">
                 <span className="w-24 shrink-0 font-mono text-2xs text-slate-500">{pt.weekStart}</span>
                 <span className="w-16 shrink-0">
@@ -134,11 +139,12 @@ export const ProductionDemandPanel: React.FC = () => {
                   </StatusBadge>
                 </span>
                 <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100 dark:bg-white/[0.06]">
-                  <div
+                  <AnimatedHorizontalBar
                     className={`h-full rounded-full ${
                       pt.kind === 'forecast' ? 'bg-brand-600' : 'bg-slate-500 dark:bg-slate-400'
                     }`}
-                    style={{ width: `${Math.max(2, (pt.impressions / maxImpressions) * 100)}%` }}
+                    percent={Math.max(2, (pt.impressions / maxImpressions) * 100)}
+                    index={idx}
                   />
                 </div>
                 <span className="w-24 shrink-0 text-right font-mono text-xs tabular-nums">
