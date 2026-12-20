@@ -459,6 +459,25 @@ export async function ensureDefaultPaymentAgreementTemplateAndPolicies(
         [companyId, templateId]
       );
     }
+  } else {
+    // Ensure existing v2.0 template rows are synced to authorised state & latest wording
+    await tx.query(
+      `UPDATE customer_agreement_template_versions
+          SET sections_json = $3::jsonb,
+              late_payment_fee_pct = 0.00,
+              late_payment_legal_review_flag = FALSE,
+              late_payment_legal_review_note = NULL,
+              interest_rate_annual_pct = CASE
+                WHEN interest_rate_annual_pct IS NULL OR interest_rate_annual_pct = 10.00 THEN $4
+                ELSE interest_rate_annual_pct
+              END,
+              interest_method = 'simple_annual_365',
+              legal_approval_status = 'lawyer_approved',
+              is_default_template = TRUE,
+              is_published = TRUE
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, Number(v2Res.rows[0].id), JSON.stringify(PAYMENT_AGREEMENT_V2_SECTIONS), defaultInterestPct]
+    );
   }
   const templateVersionId = Number(v2Res.rows[0].id);
 
@@ -1033,19 +1052,23 @@ export async function createAgreementFromCustomer(
   const customer = custRes.rows[0];
 
   let branchName: string | null = null;
+  let branchAddress: string | null = null;
+  let branchPhone: string | null = null;
   if (input.branchId) {
-    const bRes = await tx.query<{ branch_name: string }>(
-      `SELECT branch_name FROM customer_branches WHERE company_id = $1 AND customer_id = $2 AND id = $3 LIMIT 1`,
+    const bRes = await tx.query<{ branch_name: string; address: string | null; phone: string | null }>(
+      `SELECT branch_name, address, phone FROM customer_branches WHERE company_id = $1 AND customer_id = $2 AND id = $3 LIMIT 1`,
       [companyId, input.customerId, input.branchId]
     );
     if (bRes.rows.length === 0) {
       throw new AccountingError(404, 'Customer branch not found', 'BRANCH_NOT_FOUND');
     }
     branchName = bRes.rows[0].branch_name;
+    branchAddress = bRes.rows[0].address || null;
+    branchPhone = bRes.rows[0].phone || null;
   }
 
   const companyRes = await tx.query<any>(
-    `SELECT name, legal_name, address, city_state_zip, phone, email FROM companies WHERE id = $1 LIMIT 1`,
+    `SELECT name, legal_name, address, city_state_zip, postal_address, phone, email FROM companies WHERE id = $1 LIMIT 1`,
     [companyId]
   );
   const company = companyRes.rows[0] || {};
@@ -1095,7 +1118,7 @@ export async function createAgreementFromCustomer(
 
   const supplierName = company.legal_name || company.name || 'Prime Printing Service';
   const supplierAddress =
-    [company.address, company.city_state_zip].filter(Boolean).join(', ') ||
+    [company.address, company.city_state_zip, company.postal_address].filter(Boolean).join(', ') ||
     verRow.supplier_default_address ||
     PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_ADDRESS;
   const supplierContact =
@@ -1104,9 +1127,10 @@ export async function createAgreementFromCustomer(
     PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_CONTACT;
   const customerDisplayName = customer.company_name || customer.name;
   const customerAddress =
-    customer.billing_address || customer.shipping_address || 'Address to be confirmed';
+    branchAddress || customer.billing_address || customer.shipping_address || 'Address to be confirmed';
+  const customerPhone = branchPhone || customer.phone;
   const customerContact =
-    [customer.phone ? `Tel: ${customer.phone}` : null, customer.email].filter(Boolean).join(' | ') ||
+    [customerPhone ? `Tel: ${customerPhone}` : null, customer.email].filter(Boolean).join(' | ') ||
     'Contact to be confirmed';
 
   const issueDateIso = input.effectiveDate || new Date().toISOString().slice(0, 10);
@@ -1477,6 +1501,143 @@ async function resolvePublicSigningLink(tx: Transaction, rawToken: string, forUp
   return row;
 }
 
+/**
+ * Re-renders an unlocked, unsigned draft/pending agreement from live Company Settings
+ * (supplier address/contact, SIG interest rate %) and live Customer/Branch details so
+ * Secure Digital Signing and contract documents never show stale or hardcoded values.
+ */
+async function refreshUnlockedAgreementDocument(
+  tx: Transaction,
+  companyId: number,
+  agreementId: number
+): Promise<{
+  renderedPreamble: string;
+  renderedSections: ContractTemplateSection[];
+  contentSha256: string;
+  legalReviewFlagged: boolean;
+  latePaymentFeePct: number;
+} | null> {
+  const res = await tx.query<any>(
+    `SELECT a.id, a.status, a.effective_date, a.current_version_id, a.template_version_id,
+            v.is_locked, v.late_payment_fee_pct, v.payment_due_days,
+            tv.sections_json, tv.delivery_working_days, tv.payment_due_days AS tpl_payment_due_days,
+            tv.defect_replacement_days, tv.termination_notice_days,
+            tv.supplier_default_address, tv.supplier_default_contact,
+            comp.name AS comp_name, comp.legal_name AS comp_legal_name,
+            comp.address AS comp_address, comp.city_state_zip AS comp_city_state_zip,
+            comp.postal_address AS comp_postal_address, comp.phone AS comp_phone, comp.email AS comp_email,
+            c.company_name AS cust_company_name, c.name AS cust_name,
+            c.billing_address, c.shipping_address, c.phone AS cust_phone, c.email AS cust_email,
+            cb.branch_name, cb.address AS branch_address, cb.phone AS branch_phone
+       FROM customer_agreements a
+       JOIN customer_agreement_versions v ON v.company_id = a.company_id AND v.id = a.current_version_id
+       JOIN customer_agreement_template_versions tv ON tv.company_id = a.company_id AND tv.id = a.template_version_id
+       JOIN companies comp ON comp.id = a.company_id
+       JOIN customers c ON c.company_id = a.company_id AND c.id = a.customer_id
+       LEFT JOIN customer_branches cb ON cb.company_id = a.company_id AND cb.id = a.branch_id
+      WHERE a.company_id = $1 AND a.id = $2
+      LIMIT 1`,
+    [companyId, agreementId]
+  );
+  if (res.rows.length === 0) return null;
+  const r = res.rows[0];
+  if (r.is_locked || !['draft', 'pending_signature'].includes(r.status)) return null;
+
+  const sigCountRes = await tx.query<{ cnt: string }>(
+    `SELECT COUNT(*)::text AS cnt FROM customer_agreement_signatories
+      WHERE company_id = $1 AND agreement_id = $2 AND version_id = $3`,
+    [companyId, agreementId, Number(r.current_version_id)]
+  );
+  if (Number(sigCountRes.rows[0]?.cnt || 0) > 0) return null;
+
+  const supplierName = r.comp_legal_name || r.comp_name || 'Prime Printing Service';
+  const supplierAddress =
+    [r.comp_address, r.comp_city_state_zip, r.comp_postal_address].filter(Boolean).join(', ') ||
+    r.supplier_default_address ||
+    PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_ADDRESS;
+  const supplierContact =
+    [r.comp_phone ? `Tel: ${r.comp_phone}` : null, r.comp_email].filter(Boolean).join('\n') ||
+    r.supplier_default_contact ||
+    PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_CONTACT;
+  const customerDisplayName = r.cust_company_name || r.cust_name;
+  const customerAddress =
+    r.branch_address || r.billing_address || r.shipping_address || 'Address to be confirmed';
+  const customerPhone = r.branch_phone || r.cust_phone;
+  const customerContact =
+    [customerPhone ? `Tel: ${customerPhone}` : null, r.cust_email].filter(Boolean).join(' | ') ||
+    'Contact to be confirmed';
+
+  const annualInterestRatePct = await getCompanySigInterestRatePct(tx, companyId);
+  const sections: ContractTemplateSection[] = Array.isArray(r.sections_json)
+    ? r.sections_json
+    : PAYMENT_AGREEMENT_V2_SECTIONS;
+  const issueDateIso = r.effective_date
+    ? String(r.effective_date).slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+  const lateFeePct = Number(r.late_payment_fee_pct ?? 0);
+
+  const rendered = renderAgreementDocument(sections, {
+    issueDateIso,
+    supplierName,
+    supplierAddress,
+    supplierContact,
+    customerName: r.branch_name ? `${customerDisplayName} — ${r.branch_name}` : customerDisplayName,
+    customerAddress,
+    customerContact,
+    latePaymentFeePct: lateFeePct,
+    annualInterestRatePct,
+    deliveryWorkingDays: Number(r.delivery_working_days ?? 14),
+    paymentDueDays: Number(r.payment_due_days ?? r.tpl_payment_due_days ?? 14),
+    defectReplacementDays: Number(r.defect_replacement_days ?? 7),
+    terminationNoticeDays: Number(r.termination_notice_days ?? 30),
+  });
+
+  const titleRes = await tx.query<{ rendered_title: string }>(
+    `SELECT rendered_title FROM customer_agreement_versions WHERE company_id = $1 AND id = $2 LIMIT 1`,
+    [companyId, Number(r.current_version_id)]
+  );
+  const renderedTitle = titleRes.rows[0]?.rendered_title || PAYMENT_AGREEMENT_DEFAULT_TITLE;
+  const contentSha256 = computeAgreementContentSha256({
+    title: renderedTitle,
+    preamble: rendered.preamble,
+    sections: rendered.renderedSections,
+    populatedFields: rendered.populatedFields,
+  });
+
+  await tx.query(
+    `UPDATE customer_agreement_versions
+        SET rendered_preamble = $3,
+            rendered_sections = $4::jsonb,
+            populated_fields = $5::jsonb,
+            interest_rate_annual_pct = $6,
+            interest_method = 'simple_annual_365',
+            legal_review_flagged = FALSE,
+            content_sha256 = $7
+      WHERE company_id = $1 AND id = $2`,
+    [
+      companyId,
+      Number(r.current_version_id),
+      rendered.preamble,
+      JSON.stringify(rendered.renderedSections),
+      JSON.stringify(rendered.populatedFields),
+      annualInterestRatePct,
+      contentSha256,
+    ]
+  );
+  await tx.query(
+    `UPDATE customer_agreements SET current_content_sha256 = $3 WHERE company_id = $1 AND id = $2`,
+    [companyId, agreementId, contentSha256]
+  );
+
+  return {
+    renderedPreamble: rendered.preamble,
+    renderedSections: rendered.renderedSections,
+    contentSha256,
+    legalReviewFlagged: false,
+    latePaymentFeePct: lateFeePct,
+  };
+}
+
 export async function getPublicSigningSession(
   tx: Transaction,
   rawToken: string,
@@ -1486,6 +1647,7 @@ export async function getPublicSigningSession(
   const row = await resolvePublicSigningLink(tx, rawToken, false);
   const companyId = Number(row.company_id);
   const agreementId = Number(row.agreement_id);
+  const refreshed = await refreshUnlockedAgreementDocument(tx, companyId, agreementId);
 
   if (!row.opened_at) {
     await tx.query(
@@ -1527,11 +1689,11 @@ export async function getPublicSigningSession(
     status: row.agreement_status,
     versionLabel: row.version_label,
     title: row.rendered_title,
-    preamble: row.rendered_preamble,
-    sections: row.rendered_sections,
-    latePaymentFeePct: Number(row.late_payment_fee_pct),
-    legalReviewFlagged: Boolean(row.legal_review_flagged),
-    contentSha256: row.content_sha256,
+    preamble: refreshed?.renderedPreamble ?? row.rendered_preamble,
+    sections: refreshed?.renderedSections ?? row.rendered_sections,
+    latePaymentFeePct: refreshed?.latePaymentFeePct ?? Number(row.late_payment_fee_pct),
+    legalReviewFlagged: refreshed?.legalReviewFlagged ?? Boolean(row.legal_review_flagged),
+    contentSha256: refreshed?.contentSha256 ?? row.content_sha256,
     effectiveDate: row.effective_date || null,
     expiryDate: row.expiry_date || null,
     requireOtpVerification: Boolean(row.require_otp_verification),
@@ -2545,6 +2707,7 @@ export async function getAgreementDetail(
   companyId: number,
   agreementId: number
 ) {
+  await refreshUnlockedAgreementDocument(tx, companyId, agreementId);
   const res = await tx.query<any>(
     `SELECT a.*, c.company_name AS customer_name, c.customer_type, c.phone AS customer_phone,
             c.email AS customer_email, c.billing_address AS customer_billing_address,
@@ -2694,12 +2857,14 @@ export async function buildAgreementPdfRenderData(
   agreementId: number,
   baseUrl?: string | null
 ): Promise<AgreementPdfRenderData> {
+  await refreshUnlockedAgreementDocument(tx, companyId, agreementId);
   const res = await tx.query<any>(
     `SELECT a.*, c.company_name AS customer_name, c.billing_address, c.shipping_address,
             c.phone AS customer_phone, c.email AS customer_email,
-            cb.branch_name, comp.name AS supplier_name, comp.legal_name AS supplier_legal_name,
-            comp.address AS supplier_address, comp.city_state_zip, comp.phone AS supplier_phone,
-            comp.email AS supplier_email,
+            cb.branch_name, cb.address AS branch_address, cb.phone AS branch_phone,
+            comp.name AS supplier_name, comp.legal_name AS supplier_legal_name,
+            comp.address AS supplier_address, comp.city_state_zip, comp.postal_address AS supplier_postal_address,
+            comp.phone AS supplier_phone, comp.email AS supplier_email,
             tv.subtitle, tv.header_tagline, tv.footer_contact_line, tv.supplier_default_address, tv.supplier_default_contact,
             v.version_label, v.rendered_title, v.rendered_preamble, v.rendered_sections,
             v.late_payment_fee_pct::float8 AS late_payment_fee_pct, v.legal_review_flagged, v.content_sha256
@@ -2757,7 +2922,7 @@ export async function buildAgreementPdfRenderData(
     footerContactLine: r.footer_contact_line || PAYMENT_AGREEMENT_FOOTER_CONTACT,
     supplierName: r.supplier_legal_name || r.supplier_name || 'Prime Printing Service',
     supplierAddress:
-      [r.supplier_address, r.city_state_zip].filter(Boolean).join(', ') ||
+      [r.supplier_address, r.city_state_zip, r.supplier_postal_address].filter(Boolean).join(', ') ||
       r.supplier_default_address ||
       PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_ADDRESS,
     supplierContact:
@@ -2766,8 +2931,8 @@ export async function buildAgreementPdfRenderData(
       PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_CONTACT,
     customerName: r.customer_name,
     branchName: r.branch_name || null,
-    customerAddress: r.billing_address || r.shipping_address || '',
-    customerContact: [r.customer_phone, r.customer_email].filter(Boolean).join(' | '),
+    customerAddress: r.branch_address || r.billing_address || r.shipping_address || '',
+    customerContact: [r.branch_phone || r.customer_phone, r.customer_email].filter(Boolean).join(' | '),
     preamble: r.rendered_preamble,
     sections: Array.isArray(r.rendered_sections) ? r.rendered_sections : [],
     effectiveDate: r.effective_date ? String(r.effective_date).slice(0, 10) : null,

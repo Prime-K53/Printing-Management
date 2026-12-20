@@ -222,7 +222,7 @@ export const PublicContractSigningPage: React.FC<PublicContractSigningPageProps>
           </div>
           <p className="mt-2 text-sm text-slate-600">{loadError || 'This link cannot be opened.'}</p>
           <p className="mt-3 text-xs text-slate-500">
-            Contact Prime Printing Service (+265 992 528 222) if you need a fresh signing link.
+            Please contact the supplier if you need a fresh signing link.
           </p>
         </div>
       </div>
@@ -235,7 +235,7 @@ export const PublicContractSigningPage: React.FC<PublicContractSigningPageProps>
         <div className="mx-auto max-w-lg overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-sm">
           <div className="bg-[#0f4c81] px-6 py-5 text-white">
             <p className="text-xs font-semibold uppercase tracking-wider opacity-85">
-              Prime Printing Service
+              {session.supplierName}
             </p>
             <h1 className="mt-1 text-xl font-bold">Signature Recorded</h1>
           </div>

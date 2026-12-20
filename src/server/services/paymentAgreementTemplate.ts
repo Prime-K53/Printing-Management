@@ -268,7 +268,7 @@ export function renderAgreementDocument(
     school_address: params.customerAddress,
     school_contact: params.customerContact,
     late_payment_fee_pct: Number(params.latePaymentFeePct).toFixed(2).replace(/\.00$/, ''),
-    annual_interest_rate_pct: Number(params.annualInterestRatePct ?? 10).toFixed(2).replace(/\.00$/, ''),
+    annual_interest_rate_pct: Number(params.annualInterestRatePct ?? PAYMENT_AGREEMENT_V2_DEFAULT_ANNUAL_INTEREST_PCT).toFixed(2).replace(/\.00$/, ''),
     delivery_working_days: String(params.deliveryWorkingDays),
     payment_due_days: String(params.paymentDueDays),
     defect_replacement_days: String(params.defectReplacementDays),
