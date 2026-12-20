@@ -63,8 +63,6 @@ export const MultiZoneSigReceiptPanel: React.FC<MultiZoneSigReceiptPanelProps> =
   const [sigReference, setSigReference] = useState('');
   const [ministryIssueDate, setMinistryIssueDate] = useState('');
   const [actualZoneReceiptDate, setActualZoneReceiptDate] = useState('');
-  const [authorisedAmount, setAuthorisedAmount] = useState('');
-  const [evidenceNote, setEvidenceNote] = useState('');
   const [saving, setSaving] = useState(false);
 
   // Batch detail & actions
@@ -129,7 +127,7 @@ export const MultiZoneSigReceiptPanel: React.FC<MultiZoneSigReceiptPanelProps> =
         if (!s.eligibleForSig) {
           nextExcl[s.customerId] = {
             excluded: true,
-            reason: s.ineligibilityReason || 'No contract agreement on file',
+            reason: s.ineligibilityReason || 'No outstanding head-office balance (branches excluded)',
           };
         }
       }
@@ -148,8 +146,6 @@ export const MultiZoneSigReceiptPanel: React.FC<MultiZoneSigReceiptPanelProps> =
     setSigReference('');
     setMinistryIssueDate('');
     setActualZoneReceiptDate('');
-    setAuthorisedAmount('');
-    setEvidenceNote('');
     setShowComposer(false);
   };
 
@@ -183,8 +179,6 @@ export const MultiZoneSigReceiptPanel: React.FC<MultiZoneSigReceiptPanelProps> =
         sigReference: sigReference.trim() || undefined,
         ministryIssueDate: ministryIssueDate || undefined,
         actualZoneReceiptDate: actualZoneReceiptDate || undefined,
-        authorisedAmount: authorisedAmount ? Number(authorisedAmount) : undefined,
-        evidenceNote: evidenceNote.trim() || undefined,
         exclusions: exclusionPayload,
       });
 
@@ -193,7 +187,6 @@ export const MultiZoneSigReceiptPanel: React.FC<MultiZoneSigReceiptPanelProps> =
           actualZoneReceiptDate,
           sigReference: sigReference.trim() || undefined,
           ministryIssueDate: ministryIssueDate || undefined,
-          evidenceNote: evidenceNote.trim() || undefined,
         });
         onFeedback({
           kind: 'ok',
@@ -333,7 +326,7 @@ export const MultiZoneSigReceiptPanel: React.FC<MultiZoneSigReceiptPanelProps> =
       {/* Revised Multi-Zone Record SIG Receipt Composer */}
       {showComposer && (
         <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                 SIG Reference
@@ -344,20 +337,6 @@ export const MultiZoneSigReceiptPanel: React.FC<MultiZoneSigReceiptPanelProps> =
                 placeholder="e.g. SIG-2026-Q1-NORTH"
                 value={sigReference}
                 onChange={e => setSigReference(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Authorised Amount (optional)
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                className="app-input font-mono text-xs"
-                placeholder="0.00"
-                value={authorisedAmount}
-                onChange={e => setAuthorisedAmount(e.target.value)}
               />
             </div>
             <div>
@@ -382,19 +361,6 @@ export const MultiZoneSigReceiptPanel: React.FC<MultiZoneSigReceiptPanelProps> =
                 onChange={e => setActualZoneReceiptDate(e.target.value)}
               />
             </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Evidence Note
-            </label>
-            <input
-              type="text"
-              className="app-input text-xs"
-              placeholder="Receipt voucher, hand-delivery confirmation, or official notice details"
-              value={evidenceNote}
-              onChange={e => setEvidenceNote(e.target.value)}
-            />
           </div>
 
           {/* Multi-Zone Selector grouped by District */}

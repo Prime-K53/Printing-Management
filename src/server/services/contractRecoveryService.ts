@@ -470,7 +470,7 @@ async function loadSigRowWithContext(tx: Transaction, companyId: number, sigId: 
        FROM contract_sig_authorisations s
        JOIN customers c ON c.company_id = s.company_id AND c.id = s.customer_id
        LEFT JOIN customer_branches cb ON cb.company_id = s.company_id AND cb.id = s.branch_id
-       JOIN customer_agreements a ON a.company_id = s.company_id AND a.id = s.agreement_id
+       LEFT JOIN customer_agreements a ON a.company_id = s.company_id AND a.id = s.agreement_id
        LEFT JOIN customer_agreement_versions v ON v.company_id = a.company_id AND v.id = a.current_version_id
        LEFT JOIN invoices i ON i.company_id = s.company_id AND i.id = s.invoice_id
       WHERE s.company_id = $1 AND s.id = $2
@@ -847,7 +847,7 @@ export async function listSigAuthorisations(
        FROM contract_sig_authorisations s
        JOIN customers c ON c.company_id = s.company_id AND c.id = s.customer_id
        LEFT JOIN customer_branches cb ON cb.company_id = s.company_id AND cb.id = s.branch_id
-       JOIN customer_agreements a ON a.company_id = s.company_id AND a.id = s.agreement_id
+       LEFT JOIN customer_agreements a ON a.company_id = s.company_id AND a.id = s.agreement_id
        LEFT JOIN customer_agreement_versions v ON v.company_id = a.company_id AND v.id = a.current_version_id
        LEFT JOIN invoices i ON i.company_id = s.company_id AND i.id = s.invoice_id
       WHERE ${conds.join(' AND ')}
@@ -881,10 +881,10 @@ export async function listSigAuthorisations(
       customerStatus: r.customer_status,
       branchId: r.branch_id ? Number(r.branch_id) : null,
       branchName: r.branch_name || null,
-      agreementId: Number(r.agreement_id),
-      contractReference: r.contract_reference,
+      agreementId: r.agreement_id !== null ? Number(r.agreement_id) : null,
+      contractReference: r.contract_reference || null,
       agreementVersionLabel: r.version_label || 'v1.0',
-      agreementStatus: r.agreement_status,
+      agreementStatus: r.agreement_status || null,
       interestMethod: r.interest_method,
       invoiceId: r.invoice_id ? Number(r.invoice_id) : null,
       invoiceNumber: r.invoice_number || null,
@@ -985,10 +985,10 @@ export async function getSigDetail(
     customerStatus: r.customer_status,
     branchId: r.branch_id ? Number(r.branch_id) : null,
     branchName: r.branch_name || null,
-    agreementId: Number(r.agreement_id),
-    contractReference: r.contract_reference,
+    agreementId: r.agreement_id !== null ? Number(r.agreement_id) : null,
+    contractReference: r.contract_reference || null,
     agreementVersionLabel: r.version_label || 'v1.0',
-    agreementStatus: r.agreement_status,
+    agreementStatus: r.agreement_status || null,
     creditSuspensionPermitted: contractPermitsCreditSuspension(r),
     invoiceId: r.invoice_id ? Number(r.invoice_id) : null,
     invoiceNumber: r.invoice_number || null,
@@ -1678,7 +1678,7 @@ async function upsertRecoveryEventIdempotent(
   params: {
     companyId: number;
     sigId: number;
-    agreementId: number;
+    agreementId: number | null;
     customerId: number;
     branchId: number | null;
     invoiceId: number | null;
@@ -2120,7 +2120,7 @@ export async function listRecoveryEvents(
        FROM contract_debt_recovery_events e
        JOIN customers c ON c.company_id = e.company_id AND c.id = e.customer_id
        LEFT JOIN customer_branches cb ON cb.company_id = e.company_id AND cb.id = e.branch_id
-       JOIN customer_agreements a ON a.company_id = e.company_id AND a.id = e.agreement_id
+       LEFT JOIN customer_agreements a ON a.company_id = e.company_id AND a.id = e.agreement_id
       WHERE ${conds.join(' AND ')}
       ORDER BY e.created_at DESC, e.id DESC
       LIMIT 200`,

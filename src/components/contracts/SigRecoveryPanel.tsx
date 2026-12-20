@@ -1,24 +1,32 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Banknote,
   Calculator,
   CalendarClock,
   CheckCircle2,
+  FileText,
   Loader2,
+  Percent,
   Play,
   Plus,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
+import { MetricTile } from '../common/ui';
 import {
   customerAgreementsApi,
   type AutomationRunItem,
   type CustomerAgreementSummary,
+  type GatheredZoneSchoolItem,
   type RecoveryEventItem,
   type SigAuthorisationItem,
 } from '../../services/customerAgreementsApi';
-import { commercialApi, type ApiInvoice } from '../../services/commercialApi';
+import {
+  schoolLocationsApi,
+  type SchoolZoneItem,
+} from '../../services/schoolLocationsApi';
 
 interface SigRecoveryPanelProps {
   agreements: CustomerAgreementSummary[];
@@ -44,28 +52,26 @@ function fmtMwk(val: string | number | null | undefined): string {
 }
 
 export const SigRecoveryPanel: React.FC<SigRecoveryPanelProps> = ({
-  agreements,
+  agreements: _agreements,
   onFeedback,
   onRefreshAll,
 }) => {
   const [items, setItems] = useState<SigAuthorisationItem[]>([]);
   const [events, setEvents] = useState<RecoveryEventItem[]>([]);
   const [runs, setRuns] = useState<AutomationRunItem[]>([]);
+  const [zones, setZones] = useState<SchoolZoneItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [runningTick, setRunningTick] = useState(false);
 
-  // Record SIG form
+  // Record SIG form (zone-scoped: each zone can receive authorisation on different days)
   const [showRecord, setShowRecord] = useState(false);
-  const [agreementId, setAgreementId] = useState<string>('');
-  const [customerInvoices, setCustomerInvoices] = useState<ApiInvoice[]>([]);
-  const [invoiceId, setInvoiceId] = useState<string>('');
+  const [selectedZoneId, setSelectedZoneId] = useState<string>('');
+  const [zoneSchools, setZoneSchools] = useState<GatheredZoneSchoolItem[]>([]);
+  const [loadingZoneSchools, setLoadingZoneSchools] = useState(false);
   const [sigReference, setSigReference] = useState('');
-  const [authorisedAmount, setAuthorisedAmount] = useState('');
   const [issueDate, setIssueDate] = useState('');
   const [actualReceiptDate, setActualReceiptDate] = useState('');
   const [availableNotReceived, setAvailableNotReceived] = useState(false);
-  const [evidenceNote, setEvidenceNote] = useState('');
-  const [promiseToPayDate, setPromiseToPayDate] = useState('');
   const [savingSig, setSavingSig] = useState(false);
 
   // Interactive calculator (calls backend BigInt engine — never client float math)
@@ -98,12 +104,14 @@ export const SigRecoveryPanel: React.FC<SigRecoveryPanelProps> = ({
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [sigRes, evRes] = await Promise.all([
+      const [sigRes, evRes, zList] = await Promise.all([
         customerAgreementsApi.listSig(),
         customerAgreementsApi.listRecoveryEvents(),
+        schoolLocationsApi.listZones({ includeInactive: false }).catch(() => []),
       ]);
       setItems(sigRes.items || []);
       setEvents(evRes.events || []);
+      setZones(zList || []);
       customerAgreementsApi
         .listAutomationRuns()
         .then(r => setRuns(r.runs || []))
@@ -119,48 +127,72 @@ export const SigRecoveryPanel: React.FC<SigRecoveryPanelProps> = ({
     void loadData();
   }, [loadData]);
 
-  // Load invoices scoped strictly to the selected agreement's customer
+  // Preview schools in the selected zone so ineligible schools are excluded automatically
   useEffect(() => {
-    const agr = agreements.find(a => a.id === Number(agreementId));
-    if (!agr) {
-      setCustomerInvoices([]);
-      setInvoiceId('');
+    const zId = Number(selectedZoneId);
+    if (!zId) {
+      setZoneSchools([]);
       return;
     }
-    commercialApi
-      .listInvoices({ customerId: agr.customerId })
-      .then(list => setCustomerInvoices(list || []))
-      .catch(() => setCustomerInvoices([]));
-  }, [agreementId, agreements]);
+    setLoadingZoneSchools(true);
+    customerAgreementsApi
+      .gatherSchoolsForZones([zId])
+      .then(res => setZoneSchools(res.schools || []))
+      .catch(() => setZoneSchools([]))
+      .finally(() => setLoadingZoneSchools(false));
+  }, [selectedZoneId]);
 
   const handleRecordSig = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!agreementId) return;
+    const zId = Number(selectedZoneId);
+    if (!zId) return;
+    if (!availableNotReceived && !actualReceiptDate) {
+      onFeedback({
+        kind: 'err',
+        msg: 'Enter the Actual Zone Receipt Date or mark SIG as not yet received by this zone.',
+      });
+      return;
+    }
     setSavingSig(true);
     try {
-      await customerAgreementsApi.recordSig({
-        agreementId: Number(agreementId),
-        invoiceId: invoiceId ? Number(invoiceId) : null,
-        sigReference: sigReference.trim() || null,
-        authorisedAmount: authorisedAmount || null,
-        issueDate: issueDate || null,
-        actualReceiptDate: availableNotReceived ? null : actualReceiptDate || null,
-        availableNotReceived,
-        evidenceNote: evidenceNote.trim() || null,
-        promiseToPayDate: promiseToPayDate || null,
+      const exclusions = zoneSchools
+        .filter(s => !s.eligibleForSig)
+        .map(s => ({
+          customerId: s.customerId,
+          reason: s.ineligibilityReason || 'No contract agreement on file',
+        }));
+      const draftRes = await customerAgreementsApi.createDraftSigBatch({
+        zoneIds: [zId],
+        sigReference: sigReference.trim() || undefined,
+        ministryIssueDate: issueDate || undefined,
+        actualZoneReceiptDate: availableNotReceived ? undefined : actualReceiptDate || undefined,
+        exclusions,
       });
+      if (!availableNotReceived && actualReceiptDate) {
+        await customerAgreementsApi.confirmSigBatch(draftRes.batch.id, {
+          actualZoneReceiptDate: actualReceiptDate,
+          sigReference: sigReference.trim() || undefined,
+          ministryIssueDate: issueDate || undefined,
+        });
+        onFeedback({
+          kind: 'ok',
+          msg: `SIG receipt confirmed for zone (${draftRes.batch.batchReference}). 14-day clock started from ${actualReceiptDate}.`,
+        });
+      } else {
+        onFeedback({
+          kind: 'ok',
+          msg: `Draft SIG receipt (${draftRes.batch.batchReference}) saved for zone. 14-day clock has NOT started yet.`,
+        });
+      }
       setShowRecord(false);
-      setAgreementId('');
-      setInvoiceId('');
+      setSelectedZoneId('');
+      setZoneSchools([]);
       setSigReference('');
-      setAuthorisedAmount('');
       setIssueDate('');
       setActualReceiptDate('');
       setAvailableNotReceived(false);
-      setEvidenceNote('');
-      setPromiseToPayDate('');
-      onFeedback({ kind: 'ok', msg: 'SIG authorisation record saved.' });
       await loadData();
+      onRefreshAll?.();
     } catch (err: any) {
       onFeedback({ kind: 'err', msg: err?.message || 'Could not record SIG authorisation.' });
     } finally {
@@ -303,44 +335,40 @@ export const SigRecoveryPanel: React.FC<SigRecoveryPanelProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* KPI strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-white/10 dark:bg-slate-900">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Tracked SIG Records
-          </div>
-          <div className="mt-1 text-xl font-bold text-slate-900 dark:text-white">{items.length}</div>
-          <div className="text-[11px] text-slate-500">{awaitingReceipt} awaiting receipt</div>
-        </div>
-        <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-3.5 dark:border-rose-500/20 dark:bg-rose-500/5">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-300">
-            Overdue Past 14 Days
-          </div>
-          <div className="mt-1 text-xl font-bold text-rose-800 dark:text-rose-200">
-            {overdueCount}
-          </div>
-          <div className="text-[11px] text-rose-600/80 dark:text-rose-300/80">
-            Approval required before posting
-          </div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-white/10 dark:bg-slate-900">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Eligible Principal
-          </div>
-          <div className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
-            {fmtMwk(totalOutstanding)}
-          </div>
-          <div className="text-[11px] text-slate-500">Excludes posted interest &amp; fees</div>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-white/10 dark:bg-slate-900">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Calculated Interest (10% p.a.)
-          </div>
-          <div className="mt-1 text-xl font-bold text-[#0f4c81] dark:text-sky-300">
-            {fmtMwk(totalAccrued)}
-          </div>
-          <div className="text-[11px] text-slate-500">Simple daily (P × 0.10 × D / 365)</div>
-        </div>
+      {/* KPI strip (matches mobile dashboard MetricTile design) */}
+      <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4">
+        <MetricTile
+          loading={loading}
+          label="Tracked SIG Records"
+          value={items.length}
+          hint={`${awaitingReceipt} awaiting receipt`}
+          tone="blue"
+          icon={<FileText className="h-4 w-4" />}
+        />
+        <MetricTile
+          loading={loading}
+          label="Overdue Past 14 Days"
+          value={overdueCount}
+          hint="Approval required before posting"
+          tone={overdueCount > 0 ? 'rose' : 'neutral'}
+          icon={<AlertTriangle className="h-4 w-4" />}
+        />
+        <MetricTile
+          loading={loading}
+          label="Eligible Principal"
+          value={fmtMwk(totalOutstanding)}
+          hint="Excludes posted interest & fees"
+          tone="emerald"
+          icon={<Banknote className="h-4 w-4" />}
+        />
+        <MetricTile
+          loading={loading}
+          label="Calculated Interest (10% p.a.)"
+          value={fmtMwk(totalAccrued)}
+          hint="Simple daily (P × 0.10 × D / 365)"
+          tone={totalAccrued > 0 ? 'amber' : 'neutral'}
+          icon={<Percent className="h-4 w-4" />}
+        />
       </div>
 
       {/* Controls */}
@@ -384,42 +412,32 @@ export const SigRecoveryPanel: React.FC<SigRecoveryPanelProps> = ({
             <CalendarClock className="h-4 w-4 text-[#0f4c81]" />
             Record School Improvement Grant (SIG) Authorisation
           </h4>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                Contract Agreement *
+                Zone *
               </label>
               <select
                 required
-                value={agreementId}
-                onChange={e => setAgreementId(e.target.value)}
+                value={selectedZoneId}
+                onChange={e => setSelectedZoneId(e.target.value)}
                 className="app-input mt-1 text-xs"
               >
-                <option value="">Select agreement...</option>
-                {agreements.map(a => (
-                  <option key={a.id} value={a.id}>
-                    {a.contractReference} — {a.customerName} ({a.status})
+                <option value="">Select zone...</option>
+                {zones.map(z => (
+                  <option key={z.id} value={z.id}>
+                    {z.districtName ? `${z.districtName} — ` : ''}
+                    {z.name}
                   </option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                Linked Invoice (same customer only)
-              </label>
-              <select
-                value={invoiceId}
-                onChange={e => setInvoiceId(e.target.value)}
-                className="app-input mt-1 text-xs"
-                disabled={!agreementId}
-              >
-                <option value="">None / standalone</option>
-                {customerInvoices.map(inv => (
-                  <option key={inv.id} value={inv.id}>
-                    {inv.invoiceNumber} — {fmtMwk(inv.balanceDue)} due
-                  </option>
-                ))}
-              </select>
+              {selectedZoneId && (
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  {loadingZoneSchools
+                    ? 'Checking schools in zone...'
+                    : `${zoneSchools.filter(s => s.eligibleForSig).length} eligible school(s) in this zone`}
+                </p>
+              )}
             </div>
             <div>
               <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
@@ -429,20 +447,6 @@ export const SigRecoveryPanel: React.FC<SigRecoveryPanelProps> = ({
                 value={sigReference}
                 onChange={e => setSigReference(e.target.value)}
                 placeholder="e.g. SIG-2026-0042"
-                className="app-input mt-1 text-xs"
-              />
-            </div>
-            <div>
-              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                Authorised Principal (MWK)
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={authorisedAmount}
-                onChange={e => setAuthorisedAmount(e.target.value)}
-                placeholder="Defaults to linked invoice"
                 className="app-input mt-1 text-xs"
               />
             </div>
@@ -459,7 +463,7 @@ export const SigRecoveryPanel: React.FC<SigRecoveryPanelProps> = ({
             </div>
             <div>
               <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                Actual School Receipt Date (starts 14d clock)
+                Actual Zone Receipt Date (starts 14d clock)
               </label>
               <input
                 type="date"
@@ -469,28 +473,6 @@ export const SigRecoveryPanel: React.FC<SigRecoveryPanelProps> = ({
                 className="app-input mt-1 text-xs disabled:opacity-50"
               />
             </div>
-            <div>
-              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                Promise-to-Pay Date (optional)
-              </label>
-              <input
-                type="date"
-                value={promiseToPayDate}
-                onChange={e => setPromiseToPayDate(e.target.value)}
-                className="app-input mt-1 text-xs"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                Receipt Evidence / Verification Note
-              </label>
-              <input
-                value={evidenceNote}
-                onChange={e => setEvidenceNote(e.target.value)}
-                placeholder="e.g. Stamped voucher received from headteacher"
-                className="app-input mt-1 text-xs"
-              />
-            </div>
           </div>
           <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
             <input
@@ -498,7 +480,7 @@ export const SigRecoveryPanel: React.FC<SigRecoveryPanelProps> = ({
               checked={availableNotReceived}
               onChange={e => setAvailableNotReceived(e.target.checked)}
             />
-            SIG available nationally but <strong>not yet actually received</strong> by this school (14-day clock does NOT start)
+            SIG available nationally but <strong>not yet actually received</strong> by this zone (14-day clock does NOT start)
           </label>
           <div className="flex justify-end gap-2">
             <button

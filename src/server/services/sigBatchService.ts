@@ -184,6 +184,7 @@ export async function gatherSchoolsForZones(
             (
               SELECT COUNT(*)::int FROM invoices i2
                WHERE i2.company_id = c.company_id AND i2.customer_id = c.id
+                 AND i2.branch_id IS NULL
                  AND i2.status NOT IN ('void', 'paid', 'cancelled')
                  AND i2.balance_due > 0
             ) AS open_invoice_count
@@ -195,6 +196,7 @@ export async function gatherSchoolsForZones(
            FROM customer_agreements a
           WHERE a.company_id = c.company_id
             AND a.customer_id = c.id
+            AND a.branch_id IS NULL
             AND a.status IN ('executed', 'partially_signed', 'pending_signature', 'draft')
           ORDER BY
             CASE a.status WHEN 'executed' THEN 1 WHEN 'partially_signed' THEN 2 WHEN 'pending_signature' THEN 3 ELSE 4 END,
@@ -207,6 +209,7 @@ export async function gatherSchoolsForZones(
            FROM invoices i
           WHERE i.company_id = c.company_id
             AND i.customer_id = c.id
+            AND i.branch_id IS NULL
             AND i.status NOT IN ('void', 'paid', 'cancelled')
             AND i.balance_due > 0
           ORDER BY i.due_date ASC NULLS LAST, i.id ASC
@@ -230,6 +233,9 @@ export async function gatherSchoolsForZones(
     if (seenCustomerIds.has(cid)) continue;
     seenCustomerIds.add(cid);
     const agreementId = r.agreement_id !== null ? Number(r.agreement_id) : null;
+    const openInvoiceBalance = Number(r.open_invoice_balance ?? 0);
+    const openInvoiceCount = Number(r.open_invoice_count ?? 0);
+    const hasHeadOfficeBalance = openInvoiceCount > 0 && openInvoiceBalance > 0;
     schools.push({
       customerId: cid,
       customerCode: r.customer_code || '',
@@ -245,10 +251,12 @@ export async function gatherSchoolsForZones(
       agreementVersionLabel: r.agreement_version_label ?? null,
       openInvoiceId: r.open_invoice_id !== null ? Number(r.open_invoice_id) : null,
       openInvoiceNumber: r.open_invoice_number ?? null,
-      openInvoiceBalance: Number(r.open_invoice_balance ?? 0),
-      openInvoiceCount: Number(r.open_invoice_count ?? 0),
-      eligibleForSig: agreementId !== null,
-      ineligibilityReason: agreementId === null ? 'No contract agreement on file for this school account.' : null,
+      openInvoiceBalance,
+      openInvoiceCount,
+      eligibleForSig: hasHeadOfficeBalance,
+      ineligibilityReason: hasHeadOfficeBalance
+        ? null
+        : 'No outstanding head-office balance (branch balances are excluded).',
     });
   }
 
@@ -667,12 +675,12 @@ export async function confirmSigBatch(
 
   let createdAuthorisations = 0;
   for (const r of includedRows) {
-    // Schools without an agreement stay documented in the batch snapshot but cannot create a contract_sig_authorisations row
-    if (!r.agreement_id) {
+    // 14-day clock applies to all schools in selected zones with a head-office balance (with or without contracts), never branches
+    if (!r.invoice_id) {
       throw new AccountingError(
         409,
-        `School "${r.school_name_snapshot}" has no contract agreement on file. Exclude it with a reason before confirming the batch.`,
-        'SCHOOL_MISSING_AGREEMENT'
+        `School "${r.school_name_snapshot}" has no outstanding head-office balance (branch balances are excluded). Exclude it with a reason before confirming the batch.`,
+        'SCHOOL_NO_HEAD_OFFICE_BALANCE'
       );
     }
 
@@ -715,8 +723,8 @@ export async function confirmSigBatch(
       [
         companyId,
         Number(r.customer_id),
-        r.branch_id !== null ? Number(r.branch_id) : null,
-        Number(r.agreement_id),
+        null, // Head office only — never applies to branches
+        r.agreement_id !== null ? Number(r.agreement_id) : null,
         r.invoice_id !== null ? Number(r.invoice_id) : null,
         batchId,
         nextSigRef || batch.batch_reference,

@@ -84,6 +84,7 @@ import {
   TaxFormsView,
   TranscriptionRedesignView,
   TransportReserveView,
+  SigRecoveryView,
   VehicleManagement,
   VendorCreditsView,
   VendorsView,
@@ -666,6 +667,8 @@ const AppContent: React.FC = () => {
         return <FinanceControlsView />;
       case 'transport-reserve':
         return <TransportReserveView />;
+      case 'sig-recovery':
+        return <SigRecoveryView />;
       case 'ai-agent':
         return <AiAgentView />;
       case 'settings':
