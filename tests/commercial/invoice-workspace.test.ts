@@ -42,8 +42,13 @@ async function main() {
   assert.equal(login.status, 200);
   const cookie = login.cookie;
 
-  const custs = await req('GET', '/api/customers', undefined, cookie);
-  const custId = custs.json.customers?.[0]?.id;
+  const custRes = await req('POST', '/api/customers', {
+    name: 'Workspace Test Corporate Client',
+    companyName: 'Workspace Test Corporate Client',
+    customerType: 'corporate',
+  }, cookie);
+  assert.equal(custRes.status, 201, JSON.stringify(custRes.json));
+  const custId = custRes.json.customer.id;
   assert.ok(custId);
 
   const inv = await req('POST', '/api/invoices', { customerId: custId, taxRate: 0, lines: [{ description: 'Line', quantity: 2, rate: 50, taxable: false }] }, cookie);

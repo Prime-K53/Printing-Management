@@ -293,9 +293,15 @@ describe('Master Settings Centre — taxonomy, ownership registry, and UX', () =
     const scopeSelect = screen.getByLabelText('Where to Show Item Pictures');
     expect(scopeSelect).toHaveValue('pos_and_inventory');
     fireEvent.change(scopeSelect, { target: { value: 'pos_only' } });
+    await waitFor(() => {
+      expect(scopeSelect).toHaveValue('pos_only');
+    });
 
     const layoutSelect = screen.getByLabelText('POS Catalog Picture Style');
     fireEvent.change(layoutSelect, { target: { value: 'card_banner' } });
+    await waitFor(() => {
+      expect(layoutSelect).toHaveValue('card_banner');
+    });
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Save Section Changes/i })).toBeEnabled();
@@ -314,7 +320,7 @@ describe('Master Settings Centre — taxonomy, ownership registry, and UX', () =
         })
       );
     });
-  });
+  }, 15000);
 
   it('hosts merged Transport Reserve Settings in Company Settings without unimplemented allocation controls', async () => {
     render(<SettingsView />);

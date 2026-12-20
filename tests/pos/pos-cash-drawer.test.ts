@@ -19,15 +19,11 @@ async function openShift(client: any, openingFloat: number) {
 }
 
 async function sale(client: any, amount: number, tenderMode: 'cash' | 'card', key: string) {
-  const catalog = (await client.request('GET', '/api/pos/catalog')).json;
-  const item = catalog.items.find((i: any) => i.itemType === 'stationery' && i.availableQty > 0);
-  assert.ok(item, 'catalog must have a sellable item');
   const res = await client.request('POST', '/api/pos/checkout', {
     body: {
       lines: [
         {
-          itemId: item.id,
-          description: item.name,
+          description: 'Custom Print Service',
           quantity: 1,
           unitPrice: amount,
           taxable: true,

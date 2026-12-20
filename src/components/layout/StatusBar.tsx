@@ -7,10 +7,14 @@ import {
 } from '../../services/accountingApi';
 import type { ApiTrialBalanceReport } from '../../services/accountingApi';
 import { formatCurrency } from '../../utils/currency';
+import { useOfflineSync } from '../../hooks/useOfflineSync';
+import { OfflineSyncModal } from '../modals/OfflineSyncModal';
 import {
   AlertTriangle,
   CheckCircle2,
+  CloudOff,
   Loader2,
+  RefreshCw,
   Rows3,
   ShieldCheck,
   WifiOff,
@@ -29,29 +33,19 @@ export const StatusBar: React.FC = () => {
     activeFinancialYear,
     activeFinancialYearId,
   } = useAccounting();
-  const { activeCompany, hasPermission } = useAuth();
+  const { activeCompany, hasPermission, user, isOfflineSession } = useAuth();
   const currency = companyProfile.currency || 'K';
   const canVerify = hasPermission('reports:read');
 
   const [state, setState] = useState<VerifyState>(canVerify ? 'loading' : 'restricted');
   const [trialBalance, setTrialBalance] = useState<ApiTrialBalanceReport | null>(null);
-  // Financial-year context lives in the topbar company control (single source);
-  // the status bar only carries verification, freshness and connection state.
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
 
-  // Connection state for the status bar (same pattern as the POS banner).
-  const [isOnline, setIsOnline] = useState(() =>
-    typeof navigator === 'undefined' ? true : navigator.onLine
+  const syncStatus = useOfflineSync(
+    activeCompany?.id ?? null,
+    user?.id ?? null,
+    Boolean(activeCompany?.id)
   );
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
 
   const loadVerification = useCallback(async () => {
     if (!canVerify) {
@@ -297,32 +291,73 @@ export const StatusBar: React.FC = () => {
           className="hidden h-3.5 w-px bg-slate-200 md:inline dark:bg-white/10"
         />
 
-        <div
-          className="hidden items-center gap-1.5 whitespace-nowrap md:flex"
-          title={
-            isOnline
-              ? 'Connected to the server'
-              : 'Offline — financial and operational actions are online-only (no background queue). Reconnect and retry.'
-          }
+        <button
+          type="button"
+          onClick={() => setSyncModalOpen(true)}
+          className="flex items-center gap-1.5 whitespace-nowrap rounded px-1 py-0.5 hover:bg-slate-100 dark:hover:bg-white/10"
+          title={syncStatus.message}
         >
-          <span
-            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-              isOnline ? 'bg-emerald-500' : 'bg-rose-500'
-            }`}
-            aria-hidden="true"
-          />
-          <span
-            className={
-              isOnline
-                ? 'text-emerald-700 dark:text-emerald-400'
-                : 'font-semibold text-rose-600 dark:text-rose-400'
-            }
-          >
-            {isOnline ? 'Online' : 'Offline · Online-only'}
-          </span>
-        </div>
+          {syncStatus.state === 'syncing' && (
+            <>
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-brand-700 dark:text-brand-300" />
+              <span className="font-semibold text-brand-700 dark:text-brand-300">Syncing…</span>
+            </>
+          )}
+          {syncStatus.state === 'offline' && (
+            <>
+              <CloudOff className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="font-semibold text-amber-700 dark:text-amber-300">
+                Offline{syncStatus.pendingCount > 0 ? ` · ${syncStatus.pendingCount} pending` : ''}
+              </span>
+            </>
+          )}
+          {syncStatus.state === 'conflict' && (
+            <>
+              <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="font-semibold text-amber-700 dark:text-amber-300">
+                {syncStatus.conflictCount} conflict{syncStatus.conflictCount === 1 ? '' : 's'}
+              </span>
+            </>
+          )}
+          {syncStatus.state === 'error' && (
+            <>
+              <AlertTriangle className="h-3 w-3 shrink-0 text-rose-500" />
+              <span className="font-semibold text-rose-600 dark:text-rose-400">
+                Sync error ({syncStatus.failedCount + syncStatus.deadLetterCount})
+              </span>
+            </>
+          )}
+          {syncStatus.state === 'pending' && (
+            <>
+              <RefreshCw className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="font-semibold text-amber-700 dark:text-amber-300">
+                Pending ({syncStatus.pendingCount})
+              </span>
+            </>
+          )}
+          {(syncStatus.state === 'online' || syncStatus.state === 'synced') && (
+            <>
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+              <span className="text-emerald-700 dark:text-emerald-400">
+                {syncStatus.state === 'synced' ? 'Synced' : 'Online'}
+              </span>
+            </>
+          )}
+        </button>
 
       </div>
+
+      {activeCompany && (
+        <OfflineSyncModal
+          open={syncModalOpen}
+          onClose={() => setSyncModalOpen(false)}
+          companyId={activeCompany.id}
+          companyName={activeCompany.name}
+          userId={user?.id ?? null}
+          isOfflineSession={Boolean(isOfflineSession)}
+          syncStatus={syncStatus}
+        />
+      )}
     </footer>
   );
 };

@@ -842,7 +842,17 @@ export async function getAccountStatement(
 export async function listBankTransactions(
   tx: Transaction,
   companyId: number,
-  filters?: { accountId?: number; status?: string; isCleared?: boolean }
+  filters?: {
+    accountId?: number;
+    status?: string;
+    isCleared?: boolean;
+    /** Inclusive txn_date lower bound (YYYY-MM-DD). Running balances are computed over the filtered set. */
+    fromDate?: string;
+    /** Inclusive txn_date upper bound (YYYY-MM-DD). */
+    toDate?: string;
+    /** Max rows returned, applied newest-first AFTER running balances are computed (balances stay correct). */
+    limit?: number;
+  }
 ) {
   const conds: string[] = ['bt.company_id = $1'];
   const params: any[] = [companyId];
@@ -859,6 +869,14 @@ export async function listBankTransactions(
   if (filters?.isCleared !== undefined) {
     conds.push(`bt.is_cleared = $${idx++}`);
     params.push(filters.isCleared);
+  }
+  if (filters?.fromDate) {
+    conds.push(`bt.txn_date >= $${idx++}::date`);
+    params.push(filters.fromDate);
+  }
+  if (filters?.toDate) {
+    conds.push(`bt.txn_date <= $${idx++}::date`);
+    params.push(filters.toDate);
   }
 
   const res = await tx.query<any>(
@@ -927,8 +945,11 @@ export async function listBankTransactions(
     };
   });
 
-  // Return newest first while keeping chronological runningBalance attached
-  return rows.reverse();
+  // Return newest first while keeping chronological runningBalance attached.
+  // The optional limit slices the newest-first result, so returned rows keep
+  // balances computed over the full filtered set (not a partial window).
+  const newestFirst = rows.reverse();
+  return filters?.limit ? newestFirst.slice(0, filters.limit) : newestFirst;
 }
 
 // ============================================================================

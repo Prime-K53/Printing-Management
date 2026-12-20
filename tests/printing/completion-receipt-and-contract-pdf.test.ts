@@ -99,19 +99,32 @@ test('Contract & Assessment Completion Receipt: end-to-end financial reconciliat
       );
       bankAccountId = Number(bankRes.rows[0].id);
 
-      const c1 = await tx.query<{ id: number }>(
-        `INSERT INTO customers (company_id, customer_code, customer_type, name, company_name, billing_address, phone)
-         VALUES ($1, 'SCH-CR-01', 'school', 'Acme Airspace Cooperation', 'Acme Airspace Cooperation', 'Plot 14, Lilongwe', '+265999111222')
-         RETURNING id`,
+      const distRes = await tx.query<{ id: number }>(
+        `INSERT INTO school_districts (company_id, code, name, region)
+         VALUES ($1, 'LLW-CR', 'Lilongwe CR', 'Central') RETURNING id`,
         [companyId]
+      );
+      const districtId = Number(distRes.rows[0].id);
+      const zoneRes = await tx.query<{ id: number }>(
+        `INSERT INTO school_zones (company_id, district_id, code, name)
+         VALUES ($1, $2, 'LLW-CR-Z1', 'Lilongwe CR Zone') RETURNING id`,
+        [companyId, districtId]
+      );
+      const zoneId = Number(zoneRes.rows[0].id);
+
+      const c1 = await tx.query<{ id: number }>(
+        `INSERT INTO customers (company_id, customer_code, customer_type, name, company_name, billing_address, phone, district_id, zone_id)
+         VALUES ($1, 'SCH-CR-01', 'school', 'Acme Airspace Cooperation', 'Acme Airspace Cooperation', 'Plot 14, Lilongwe', '+265999111222', $2, $3)
+         RETURNING id`,
+        [companyId, districtId, zoneId]
       );
       walletCustomerId = Number(c1.rows[0].id);
 
       const c2 = await tx.query<{ id: number }>(
-        `INSERT INTO customers (company_id, customer_code, customer_type, name, company_name, billing_address, phone)
-         VALUES ($1, 'SCH-CR-02', 'school', 'No Wallet Academy', 'No Wallet Academy', 'Area 47, Lilongwe', '+265888333444')
+        `INSERT INTO customers (company_id, customer_code, customer_type, name, company_name, billing_address, phone, district_id, zone_id)
+         VALUES ($1, 'SCH-CR-02', 'school', 'No Wallet Academy', 'No Wallet Academy', 'Area 47, Lilongwe', '+265888333444', $2, $3)
          RETURNING id`,
-        [companyId]
+        [companyId, districtId, zoneId]
       );
       noWalletCustomerId = Number(c2.rows[0].id);
 

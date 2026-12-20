@@ -103,7 +103,7 @@ async function main() {
       invoiceDate: '2026-11-05',
       dueDate: '2026-12-05',
       taxRate: 16,
-      lines: [{ itemId: item.id, description: 'No permit yet', quantity: 1, rate: 100, taxable: true }],
+      lines: [{ description: 'No permit yet', quantity: 1, rate: 100, taxable: true }],
     });
     assert.equal(noPermitInvoice.status, 201, noPermitInvoice.text);
     assert.equal(Number(noPermitInvoice.json.invoice.taxAmountNum), 16);
@@ -122,7 +122,7 @@ async function main() {
       invoiceDate: '2026-11-06',
       dueDate: '2026-12-06',
       taxRate: 16,
-      lines: [{ itemId: item.id, description: 'Valid permit', quantity: 1, rate: 100, taxable: true }],
+      lines: [{ description: 'Valid permit', quantity: 1, rate: 100, taxable: true }],
     });
     assert.equal(permitInvoice.status, 201, permitInvoice.text);
     assert.equal(Number(permitInvoice.json.invoice.taxAmountNum), 0);

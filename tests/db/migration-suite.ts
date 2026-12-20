@@ -273,11 +273,27 @@ async function main() {
     );
     stationeryVariantId = Number(varRes.rows[0].id);
 
-    const custRes = await db.query<{ id: number }>(
-      `INSERT INTO customers (company_id, customer_type, name, company_name, email)
-       VALUES ($1, 'school', 'Lusaka Boys Secondary', 'Lusaka Boys Secondary School', 'bursar@lbs.edu.zm')
+    const distRes = await db.query<{ id: number }>(
+      `INSERT INTO school_districts (company_id, code, name, region)
+       VALUES ($1, 'LUS', 'Lusaka', 'Central')
        RETURNING id`,
       [compA.companyId]
+    );
+    const districtAId = Number(distRes.rows[0].id);
+
+    const zoneRes = await db.query<{ id: number }>(
+      `INSERT INTO school_zones (company_id, district_id, code, name)
+       VALUES ($1, $2, 'LUS-CBD', 'Lusaka Central Zone')
+       RETURNING id`,
+      [compA.companyId, districtAId]
+    );
+    const zoneAId = Number(zoneRes.rows[0].id);
+
+    const custRes = await db.query<{ id: number }>(
+      `INSERT INTO customers (company_id, customer_type, name, company_name, email, district_id, zone_id)
+       VALUES ($1, 'school', 'Lusaka Boys Secondary', 'Lusaka Boys Secondary School', 'bursar@lbs.edu.zm', $2, $3)
+       RETURNING id`,
+      [compA.companyId, districtAId, zoneAId]
     );
     customerAId = Number(custRes.rows[0].id);
 

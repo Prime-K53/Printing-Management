@@ -32,3 +32,7 @@ firebase-adminsdk*.json
 .turbo/
 *.tsbuildinfo
 __pycache__/
+# Supabase CLI local state & function secrets
+supabase/.temp/
+supabase/functions/.env
+

@@ -1027,7 +1027,7 @@ async function main() {
         const cust = await createCustomer(tx, companyId, actor, {
           name: 'Dr. Test Bursar',
           companyName: 'Test Secondary School',
-          customerType: 'school',
+          customerType: 'corporate',
         });
 
         // Snapshot baseline movement & journal counts on seeded company before invoicing

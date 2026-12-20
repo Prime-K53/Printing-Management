@@ -1,7 +1,7 @@
 # Phase 9 — End-to-End Business Workflow Dependency Map & Test Report
 
-- **Executed At:** 2026-12-18T05:06:00.973Z
-- **Summary:** **7/7 PASSED**, 0 FAILED
+- **Executed At:** 2026-12-20T04:45:30.862Z
+- **Summary:** **2/7 PASSED**, 5 FAILED
 
 ## 1. Module & GL Account Dependency Map
 
@@ -38,13 +38,25 @@ Cash, Banking & Statements (/api/payments, /api/banking/deposits, /reconciliatio
 
 | Status | Workflow | Scenario | Duration | Details |
 | :--- | :--- | :--- | ---: | :--- |
-| PASS | Workflow 2: Procurement -> Inventory | Demand Requisition -> Approve -> PO -> Goods Receipt -> Supplier Bill -> Payment -> GL | 1969ms | Demand Req -> Approve -> PO -> Goods Receipt (1200/2055) -> Supplier Bill (clears 2055) -> Bill Payment verified |
-| PASS | Workflow 2B: Pre-Billed PO Flow | PO -> Bill (1210 In Transit) -> Partial GRs -> Over-Receipt Block (409) -> Avg Cost Update | 1250ms | Pre-billed PO -> 1210 Purchases In Transit -> Partial GRs -> Over-Receipt 409 rollback -> Exact Weighted Avg Cost (153.75/Ream) verified |
-| PASS | Workflow 3: Material Consumption & Valuation | Reserve -> Oversell Block -> Issue to WIP (Idempotent) -> Consumption/Waste -> Return Unused -> Valuation Reconciliation | 3184ms | Material reservation, unreserved stock lock (409), stationery oversell block, idempotent issue, waste tracking, unused return to 1200, and valuation check verified |
-| PASS | Workflows 1 & 4: Sales -> Production -> Profitability | Quotation -> Approve -> Job -> Budget -> Partial Ops/Finishing/QC/Delivery -> Duplicate-Safe Invoices -> Real Profit | 3594ms | Quotation gate, Job costing, Partial Press/Finishing/QC/Delivery, Duplicate Invoice 409 guard, 100% WIP COGS relief, and FIFO Profit=3080.00 verified |
-| PASS | Exceptions: Controlled Reprint & Cancellation | Controlled Reprint Erodes Order Profit; Cancelled Job Returns Unused Material & Writes Off Sunk WIP to 5100 | 2122ms | Controlled reprint margin erosion & job cancellation (material return + 80 sunk WIP -> 5100 write-off) verified |
-| PASS | Workflow 5: Financial Reconciliation | AR Payments -> 1050 Undeposited Funds -> Single Batch Deposit -> Double-Deposit Block (409) -> Bank Reconciliation Zero-Diff -> FS | 1271ms | Undeposited Funds (1050) -> Batch Deposit (3500) -> Double-Deposit 409 lock -> Bank Recon Completed -> Balanced TB/BS/P&L verified |
-| PASS | Cross-Cutting: Audit & Multi-Company Isolation | Verify Audit Trail Attribution & Complete Tenant Isolation on Company B Switch | 400ms | All 10+ workflow audit log actions verified + Company B cross-tenant isolation confirmed |
+| PASS | Workflow 2: Procurement -> Inventory | Demand Requisition -> Approve -> PO -> Goods Receipt -> Supplier Bill -> Payment -> GL | 1852ms | Demand Req -> Approve -> PO -> Goods Receipt (1200/2055) -> Supplier Bill (clears 2055) -> Bill Payment verified |
+| PASS | Workflow 2B: Pre-Billed PO Flow | PO -> Bill (1210 In Transit) -> Partial GRs -> Over-Receipt Block (409) -> Avg Cost Update | 830ms | Pre-billed PO -> 1210 Purchases In Transit -> Partial GRs -> Over-Receipt 409 rollback -> Exact Weighted Avg Cost (153.75/Ream) verified |
+| FAIL | Workflow 3: Material Consumption & Valuation | Reserve -> Oversell Block -> Issue to WIP (Idempotent) -> Consumption/Waste -> Return Unused -> Valuation Reconciliation | 971ms | {"error":"District and Zone are both mandatory for school customer records.","code":"SCHOOL_LOCATION_REQUIRED"}
+
+400 !== 201
+ |
+| FAIL | Workflows 1 & 4: Sales -> Production -> Profitability | Quotation -> Approve -> Job -> Budget -> Partial Ops/Finishing/QC/Delivery -> Duplicate-Safe Invoices -> Real Profit | 53ms | Expected values to be strictly equal:
+
+400 !== 201
+ |
+| FAIL | Exceptions: Controlled Reprint & Cancellation | Controlled Reprint Erodes Order Profit; Cancelled Job Returns Unused Material & Writes Off Sunk WIP to 5100 | 94ms | Expected values to be strictly equal:
+
+400 !== 201
+ |
+| FAIL | Workflow 5: Financial Reconciliation | AR Payments -> 1050 Undeposited Funds -> Single Batch Deposit -> Double-Deposit Block (409) -> Bank Reconciliation Zero-Diff -> FS | 133ms | {"error":"Customer not found","code":"CUSTOMER_NOT_FOUND"}
+
+404 !== 201
+ |
+| FAIL | Cross-Cutting: Audit & Multi-Company Isolation | Verify Audit Trail Attribution & Complete Tenant Isolation on Company B Switch | 26ms | Missing audit log action: JOB_MATERIALS_ISSUED |
 
 ## 3. Verified Integrity Controls
 

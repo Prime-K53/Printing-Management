@@ -2,6 +2,7 @@ import { Transaction } from '@electric-sql/pglite';
 import { writeAuditLog } from '../audit.ts';
 import { queueMessage } from './communicationsService.ts';
 import { extractBranchNameFromNotes, resolveCustomerBranchId } from './customerService.ts';
+import { recordLocationAudit, validateSchoolLocation } from './schoolLocationService.ts';
 import {
   AccountingError,
   ActorContext,
@@ -120,6 +121,11 @@ function mapCustomerRow(r: any) {
     parentBillingAddress: r.parent_billing_address || null,
     parentPhone: r.parent_phone || null,
     customerType: r.customer_type,
+    districtId: r.district_id !== null && r.district_id !== undefined ? Number(r.district_id) : null,
+    districtName: r.district_name || null,
+    zoneId: r.zone_id !== null && r.zone_id !== undefined ? Number(r.zone_id) : null,
+    zoneName: r.zone_name || null,
+    locationVerifiedAt: r.location_verified_at ? new Date(r.location_verified_at).toISOString() : null,
     customerSegmentId: r.customer_segment_id !== null && r.customer_segment_id !== undefined ? Number(r.customer_segment_id) : null,
     customerSegmentCode: r.segment_code || r.customer_type || null,
     customerSegmentName: r.segment_name || null,
@@ -155,6 +161,9 @@ function mapCustomerRow(r: any) {
 const CUSTOMER_SELECT_SQL = `SELECT c.id, c.parent_customer_id, c.school_parent_customer_id, c.account_role, c.department_code,
             p.company_name AS parent_school_name, p.billing_address AS parent_billing_address, p.phone AS parent_phone,
             c.customer_type, c.customer_segment_id, c.price_list_id,
+            c.district_id, sd.name AS district_name,
+            c.zone_id, sz.name AS zone_name,
+            c.location_verified_at,
             cs.code AS segment_code, cs.name AS segment_name,
             pl.name AS price_list_name,
             c.name, c.company_name, c.email, c.phone,
@@ -179,7 +188,9 @@ const CUSTOMER_SELECT_SQL = `SELECT c.id, c.parent_customer_id, c.school_parent_
        LEFT JOIN customers p ON p.company_id = c.company_id AND p.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
        LEFT JOIN customers ref ON ref.company_id = c.company_id AND ref.id = c.referred_by_customer_id
        LEFT JOIN customer_segments cs ON cs.company_id = c.company_id AND cs.id = c.customer_segment_id
-       LEFT JOIN price_lists pl ON pl.company_id = c.company_id AND pl.id = c.price_list_id`;
+       LEFT JOIN price_lists pl ON pl.company_id = c.company_id AND pl.id = c.price_list_id
+       LEFT JOIN school_districts sd ON sd.company_id = c.company_id AND sd.id = c.district_id
+       LEFT JOIN school_zones sz ON sz.company_id = c.company_id AND sz.id = c.zone_id`;
 
 export async function getCustomerById(tx: Transaction, companyId: number, customerId: number) {
   const res = await tx.query<any>(
@@ -358,6 +369,12 @@ export async function createCustomer(
     customerSegmentId: (input as any).customerSegmentId ?? null,
     priceListId: (input as any).priceListId ?? null,
   });
+  const loc = await validateSchoolLocation(tx, companyId, {
+    customerType: segLink.customerType,
+    districtId: (input as any).districtId,
+    zoneId: (input as any).zoneId,
+    requireForSchool: true,
+  });
 
   // Duplicate detection: require company_name, email, or phone uniqueness while
   // allowing distinct companies to share a contact person name (e.g. "John Banda").
@@ -431,8 +448,8 @@ export async function createCustomer(
        is_tax_exempt, notes, customer_code, customer_status, currency_code,
        tax_registration_number, tax_jurisdiction, exemption_certificate_number,
        exemption_certificate_expiry_date, withholding_tax_classification, do_not_contact,
-       date_joined
-     ) VALUES ($1, $2, $3, $24, $25, $4, $5, $6, $7, $8, $9, $10, $11, $12::NUMERIC(19,4), $13, $14, $15, 'active', $21, $16, $17, $18, $19::DATE, $20, $22, $23::DATE)
+       date_joined, district_id, zone_id, location_verified_at, location_verified_by
+     ) VALUES ($1, $2, $3, $24, $25, $4, $5, $6, $7, $8, $9, $10, $11, $12::NUMERIC(19,4), $13, $14, $15, 'active', $21, $16, $17, $18, $19::DATE, $20, $22, $23::DATE, $26, $27, $28, $29)
      RETURNING id`,
     [
       companyId,
@@ -460,10 +477,25 @@ export async function createCustomer(
       dateJoined,
       segLink.segmentId,
       segLink.priceListId,
+      loc.districtId,
+      loc.zoneId,
+      loc.districtId && loc.zoneId ? new Date().toISOString() : null,
+      loc.districtId && loc.zoneId ? actor.userId ?? null : null,
     ]
   );
 
   const id = Number(ins.rows[0].id);
+  if (loc.districtId && loc.zoneId) {
+    await recordLocationAudit(tx, companyId, actor, {
+      customerId: id,
+      previousDistrictId: null,
+      newDistrictId: loc.districtId,
+      previousZoneId: null,
+      newZoneId: loc.zoneId,
+      action: 'assigned',
+      reason: 'Assigned during customer creation',
+    });
+  }
   await writeAuditLog(tx, {
     companyId,
     actorUserId: actor.userId,
@@ -471,7 +503,16 @@ export async function createCustomer(
     action: 'CUSTOMER_CREATED',
     tableName: 'customers',
     recordId: id,
-    newValues: { name, companyName, customerType, customerCode, customerStatus: 'active', dateJoined },
+    newValues: {
+      name,
+      companyName,
+      customerType: segLink.customerType,
+      customerCode,
+      customerStatus: 'active',
+      dateJoined,
+      districtId: loc.districtId,
+      zoneId: loc.zoneId,
+    },
   });
 
   // Verbal referral captured during customer registration (§4, §7.2).
@@ -835,6 +876,29 @@ export async function updateCustomer(
         priceListId: row.price_list_id ?? null,
       };
 
+  const prevDistrictId = row.district_id !== null && row.district_id !== undefined ? Number(row.district_id) : null;
+  const prevZoneId = row.zone_id !== null && row.zone_id !== undefined ? Number(row.zone_id) : null;
+  const locUpdatesRequested = updates.districtId !== undefined || updates.zoneId !== undefined;
+  const becomingSchool = row.customer_type !== 'school' && resolvedSeg.customerType === 'school';
+  const nextLoc =
+    locUpdatesRequested || becomingSchool
+      ? await validateSchoolLocation(tx, companyId, {
+          customerType: resolvedSeg.customerType,
+          districtId: updates.districtId !== undefined ? updates.districtId : prevDistrictId,
+          zoneId: updates.zoneId !== undefined ? updates.zoneId : prevZoneId,
+          requireForSchool: becomingSchool || (prevDistrictId !== null && prevZoneId !== null),
+        })
+      : { districtId: prevDistrictId, zoneId: prevZoneId };
+  const locChanged = nextLoc.districtId !== prevDistrictId || nextLoc.zoneId !== prevZoneId;
+  const nextVerifiedAt =
+    locChanged && nextLoc.districtId && nextLoc.zoneId
+      ? new Date().toISOString()
+      : row.location_verified_at || null;
+  const nextVerifiedBy =
+    locChanged && nextLoc.districtId && nextLoc.zoneId
+      ? actor.userId ?? null
+      : row.location_verified_by || null;
+
   await tx.query(
     `UPDATE customers
         SET name = $3,
@@ -859,7 +923,11 @@ export async function updateCustomer(
             exemption_certificate_expiry_date = $20::DATE,
             withholding_tax_classification = $21,
             date_joined = $22::DATE,
-            referred_by_customer_id = $23
+            referred_by_customer_id = $23,
+            district_id = $26,
+            zone_id = $27,
+            location_verified_at = $28,
+            location_verified_by = $29
       WHERE company_id = $1 AND id = $2`,
     [
       companyId,
@@ -897,8 +965,24 @@ export async function updateCustomer(
       nextReferredById,
       resolvedSeg.segmentId,
       resolvedSeg.priceListId,
+      nextLoc.districtId,
+      nextLoc.zoneId,
+      nextVerifiedAt,
+      nextVerifiedBy,
     ]
   );
+
+  if (locChanged && nextLoc.districtId && nextLoc.zoneId) {
+    await recordLocationAudit(tx, companyId, actor, {
+      customerId,
+      previousDistrictId: prevDistrictId,
+      newDistrictId: nextLoc.districtId,
+      previousZoneId: prevZoneId,
+      newZoneId: nextLoc.zoneId,
+      action: prevDistrictId === null || prevZoneId === null ? 'assigned' : 'changed',
+      reason: updates.locationChangeReason || 'Updated via customer record',
+    });
+  }
 
   if (nextReferredById != null && nextReferredById !== (row.referred_by_customer_id ?? null)) {
     await recordCustomerReferrerOnCreate(tx, companyId, actor, customerId, nextReferredById);

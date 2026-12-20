@@ -1,6 +1,8 @@
 {
-  "name": "Printing Management System",
-  "description": "Server-backed, multi-company accounting and print production suite with double-entry bookkeeping, invoicing, perpetual inventory, procurement, payroll and audit controls.",
+  "name": "PrintFlow Manager",
+  "description": "Streamline and manage your printing operations efficiently with this comprehensive job tracking and workflow application.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

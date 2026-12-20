@@ -20,6 +20,7 @@ import {
   Printer,
   Receipt,
   RefreshCw,
+  Scale,
   Search,
   Settings,
   ShieldCheck,
@@ -68,11 +69,13 @@ import {
   type ViewTabTarget,
 } from '../../services/recordNavigation';
 import { parseWorkspaceLocation } from '../../routing/workspaceRoutes';
+import { FinanceSigRecoveryWorkspace } from '../contracts/FinanceSigRecoveryWorkspace';
 
-type TabKey = 'approvals' | 'periods' | 'reports' | 'schedules' | 'alerts' | 'expenses' | 'accountingControls';
+type TabKey = 'approvals' | 'periods' | 'reports' | 'schedules' | 'alerts' | 'expenses' | 'accountingControls' | 'sig-recovery';
 
 const TABS: Array<{ key: TabKey; label: string; icon: React.ElementType }> = [
   { key: 'approvals', label: 'Approvals', icon: ShieldCheck },
+  { key: 'sig-recovery', label: 'SIG & Recovery', icon: Scale },
   { key: 'periods', label: 'Period Close', icon: ClipboardCheck },
   { key: 'reports', label: 'Operational Reports', icon: Gauge },
   { key: 'schedules', label: 'Scheduled Reports', icon: CalendarClock },
@@ -245,7 +248,8 @@ export const FinanceControlsView: React.FC = () => {
       reqTab === 'schedules' ||
       reqTab === 'alerts' ||
       reqTab === 'expenses' ||
-      reqTab === 'accountingControls'
+      reqTab === 'accountingControls' ||
+      reqTab === 'sig-recovery'
     ) {
       return reqTab;
     }
@@ -263,7 +267,8 @@ export const FinanceControlsView: React.FC = () => {
         detail.tab === 'schedules' ||
         detail.tab === 'alerts' ||
         detail.tab === 'expenses' ||
-        detail.tab === 'accountingControls'
+        detail.tab === 'accountingControls' ||
+        detail.tab === 'sig-recovery'
       ) {
         setActiveTab(detail.tab);
       }
@@ -1991,6 +1996,7 @@ export const FinanceControlsView: React.FC = () => {
       )}
 
       {activeTab === 'approvals' && renderApprovals()}
+      {activeTab === 'sig-recovery' && <FinanceSigRecoveryWorkspace />}
       {activeTab === 'periods' && renderPeriods()}
       {activeTab === 'reports' && renderReports()}
       {activeTab === 'schedules' && renderSchedules()}

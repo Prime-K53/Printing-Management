@@ -7,6 +7,7 @@ import {
   Gauge,
   HelpCircle,
   Landmark,
+  Menu,
   Moon,
   Package,
   Percent,
@@ -81,7 +82,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   } = useAccounting();
 
   const { triggerSpotlight } = useSpotlight();
-  const { tier, band, width, isPhone, isNarrow } = useResponsiveHeader();
+  const { tier, band, width, isPhone, isTablet, isNarrow } = useResponsiveHeader();
   const effectiveSearchTier = isPhone ? 'mobile' : tier === 'mobile' ? 'compact' : tier;
 
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -340,6 +341,424 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             <NotificationsBell
               open={openMenuId === 'bell'}
               onOpenChange={open => setOpenMenuId(open ? 'bell' : null)}
+            />
+          </div>
+        </div>
+      </header>
+    );
+  }
+
+  if (isTablet) {
+    const showExpandedTabletActions = width >= 900;
+    const isDarkTheme = companyProfile.theme === 'dark';
+
+    const handleQuickThemeToggle = (event: React.MouseEvent<HTMLButtonElement>) => {
+      const nextTheme = isDarkTheme ? 'light' : 'dark';
+      setOpenMenuId(null);
+      triggerSpotlight({
+        origin: event,
+        onReveal: () => {
+          updateCompanyProfile({ theme: nextTheme });
+          void settingsApi.updateSection('appearance', { theme: nextTheme }).catch(() => {});
+        },
+      });
+    };
+
+    return (
+      <header
+        className="app-topbar app-topbar-tablet no-print select-none"
+        data-header-tier={tier}
+        data-viewport-band={band}
+      >
+        <input
+          type="file"
+          ref={fileInputRef}
+          onChange={handleImportFile}
+          accept=".sbp,.json"
+          className="hidden"
+          aria-hidden="true"
+          tabIndex={-1}
+        />
+
+        <div className="app-topbar-tablet-row">
+          {/* Left: Drawer trigger + stacked company / financial year identity */}
+          <div className="app-topbar-tablet-left">
+            <button
+              type="button"
+              className="hdr-tablet-nav-btn"
+              onClick={handleSidebarAvatarClick}
+              title={sidebarToggleLabel}
+              aria-label={sidebarToggleLabel}
+              aria-controls="app-navigation-drawer"
+              aria-expanded={isMobileDrawerOpen}
+              data-header-nav-toggle=""
+            >
+              <Menu aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={2.1} />
+            </button>
+
+            <div className="app-topbar-tablet-identity">
+              <CompanySwitcher
+                open={openMenuId === 'company'}
+                onOpenChange={open => setOpenMenuId(open ? 'company' : null)}
+                compactName={width < 768}
+              />
+              <div className="app-topbar-tablet-period">
+                <FinancialYearSwitcher
+                  open={openMenuId === 'fy'}
+                  onOpenChange={open => setOpenMenuId(open ? 'fy' : null)}
+                  variant="header"
+                  placement="bottom"
+                  align="start"
+                  compact={width < 768}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Touch-friendly curated action controls (including Search icon) */}
+          <div className="app-topbar-tablet-right">
+            <GlobalSearch
+              tier="mobile"
+              onOpen={() => {
+                setOpenMenuId(null);
+                setIsCommandPaletteOpen(true);
+              }}
+            />
+
+            {/* Quick Create */}
+            <div className="hdr-menu-wrap">
+              <button
+                ref={tasksTriggerRef}
+                id="hdr-tasks-button"
+                type="button"
+                className="hdr-icon-btn"
+                aria-haspopup="menu"
+                aria-expanded={openMenuId === 'tasks'}
+                aria-controls="hdr-tasks-menu"
+                aria-label="Quick create transactions and tasks"
+                title="Quick create & tasks"
+                onClick={() => toggleMenu('tasks')}
+              >
+                <ClipboardCheck aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.85} />
+              </button>
+
+              <DropdownPanel
+                id="hdr-tasks-menu"
+                open={openMenuId === 'tasks'}
+                onClose={() => setOpenMenuId(null)}
+                anchorRef={tasksTriggerRef}
+                labelledBy="hdr-tasks-button"
+                align="end"
+                className="hdr-quick-panel hdr-quick-panel-wide"
+              >
+                <div className="hdr-menu-heading" aria-hidden="true">
+                  Create &amp; Quick Tasks
+                </div>
+                <HeaderMenuItems
+                  items={quickCreateItems}
+                  onSelect={item => {
+                    setOpenMenuId(null);
+                    if (item.action) runAction(item.action);
+                  }}
+                />
+              </DropdownPanel>
+            </div>
+
+            {/* AI Features (landscape tablets 900px+; available inside Settings menu below 900px) */}
+            {showExpandedTabletActions && (
+              <div className="hdr-menu-wrap">
+                <button
+                  ref={aiTriggerRef}
+                  id="hdr-ai-button"
+                  type="button"
+                  className="hdr-icon-btn hdr-ai-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={openMenuId === 'ai'}
+                  aria-controls="hdr-ai-menu"
+                  aria-label="AI features and intelligent tools"
+                  title="AI Features"
+                  onClick={() => toggleMenu('ai')}
+                >
+                  <Sparkles aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.85} />
+                </button>
+
+                <DropdownPanel
+                  id="hdr-ai-menu"
+                  open={openMenuId === 'ai'}
+                  onClose={() => setOpenMenuId(null)}
+                  anchorRef={aiTriggerRef}
+                  labelledBy="hdr-ai-button"
+                  align="end"
+                  className="hdr-quick-panel"
+                >
+                  <div className="hdr-menu-heading" aria-hidden="true">
+                    AI Features
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-menu-item
+                    className="hdr-menu-item hdr-menu-item-accent"
+                    onClick={() => closeAndNavigate('ai-agent')}
+                  >
+                    <Sparkles aria-hidden="true" className="hdr-menu-item-icon" />
+                    <span className="hdr-menu-item-label">AI Assistant &amp; Ledger Auditor</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-menu-item
+                    className="hdr-menu-item"
+                    onClick={() => {
+                      setOpenMenuId(null);
+                      runAction('ai.ocr');
+                    }}
+                  >
+                    <Receipt aria-hidden="true" className="hdr-menu-item-icon" />
+                    <span className="hdr-menu-item-label">AI Receipt OCR Scanner</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-menu-item
+                    className="hdr-menu-item"
+                    onClick={() => closeAndNavigate('transcription-redesign')}
+                  >
+                    <FileText aria-hidden="true" className="hdr-menu-item-icon" />
+                    <span className="hdr-menu-item-label">AI Transcription &amp; Exam Redesign</span>
+                  </button>
+                  <div className="hdr-menu-separator" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-menu-item
+                    className="hdr-menu-item"
+                    onClick={() => closeAndNavigate('bi-dashboard')}
+                  >
+                    <Gauge aria-hidden="true" className="hdr-menu-item-icon" />
+                    <span className="hdr-menu-item-label">BI &amp; Forecasting Suite</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-menu-item
+                    className="hdr-menu-item"
+                    onClick={() => closeAndNavigate('auto-replenish')}
+                  >
+                    <RefreshCw aria-hidden="true" className="hdr-menu-item-icon" />
+                    <span className="hdr-menu-item-label">Smart Auto-Replenish Forecast</span>
+                  </button>
+                </DropdownPanel>
+              </div>
+            )}
+
+            {/* Notifications */}
+            <NotificationsBell
+              open={openMenuId === 'bell'}
+              onOpenChange={open => setOpenMenuId(open ? 'bell' : null)}
+            />
+
+            {/* Settings, Lists & Overflow Tools */}
+            <div className="hdr-menu-wrap">
+              <button
+                ref={settingsTriggerRef}
+                id="hdr-settings-button"
+                type="button"
+                className="hdr-icon-btn"
+                aria-haspopup="menu"
+                aria-expanded={openMenuId === 'settings'}
+                aria-controls="hdr-settings-menu"
+                aria-label="Settings, lists, and company tools"
+                title="Settings & Tools"
+                onClick={() => toggleMenu('settings')}
+              >
+                <Settings aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.85} />
+              </button>
+
+              <DropdownPanel
+                id="hdr-settings-menu"
+                open={openMenuId === 'settings'}
+                onClose={() => setOpenMenuId(null)}
+                anchorRef={settingsTriggerRef}
+                labelledBy="hdr-settings-button"
+                align="end"
+                className="hdr-quick-panel"
+              >
+                <div className="hdr-menu-heading" aria-hidden="true">
+                  Settings &amp; Lists
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-menu-item
+                  className="hdr-menu-item"
+                  onClick={() => closeAndNavigate('settings')}
+                >
+                  <Settings aria-hidden="true" className="hdr-menu-item-icon" />
+                  <span className="hdr-menu-item-label">Master Settings Centre</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-menu-item
+                  className="hdr-menu-item"
+                  onClick={() => closeAndNavigate('access-control')}
+                >
+                  <Shield aria-hidden="true" className="hdr-menu-item-icon" />
+                  <span className="hdr-menu-item-label">Users &amp; Permissions</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-menu-item
+                  className="hdr-menu-item"
+                  onClick={() => closeAndNavigate('accounts')}
+                >
+                  <BookOpen aria-hidden="true" className="hdr-menu-item-icon" />
+                  <span className="hdr-menu-item-label">Chart of Accounts</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-menu-item
+                  className="hdr-menu-item"
+                  onClick={() => closeAndNavigate('inventory')}
+                >
+                  <Package aria-hidden="true" className="hdr-menu-item-icon" />
+                  <span className="hdr-menu-item-label">Item &amp; Service List</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-menu-item
+                  className="hdr-menu-item"
+                  onClick={() => closeAndNavigate('tax-codes')}
+                >
+                  <Percent aria-hidden="true" className="hdr-menu-item-icon" />
+                  <span className="hdr-menu-item-label">Tax Codes &amp; Rates</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-menu-item
+                  className="hdr-menu-item"
+                  onClick={() => closeAndNavigate('banking')}
+                >
+                  <Landmark aria-hidden="true" className="hdr-menu-item-icon" />
+                  <span className="hdr-menu-item-label">Bank Feeds &amp; Register</span>
+                </button>
+                {!showExpandedTabletActions && (
+                  <>
+                    <div className="hdr-menu-separator" role="separator" />
+                    <div className="hdr-menu-heading" aria-hidden="true">
+                      Intelligent Tools &amp; View
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-menu-item
+                      className="hdr-menu-item hdr-menu-item-accent"
+                      onClick={() => closeAndNavigate('ai-agent')}
+                    >
+                      <Sparkles aria-hidden="true" className="hdr-menu-item-icon" />
+                      <span className="hdr-menu-item-label">AI Assistant &amp; Auditor</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-menu-item
+                      className="hdr-menu-item"
+                      onClick={() => {
+                        setOpenMenuId(null);
+                        runAction('ai.ocr');
+                      }}
+                    >
+                      <Receipt aria-hidden="true" className="hdr-menu-item-icon" />
+                      <span className="hdr-menu-item-label">AI Receipt OCR Scanner</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-menu-item
+                      className="hdr-menu-item"
+                      onClick={handleQuickThemeToggle}
+                    >
+                      {isDarkTheme ? (
+                        <Sun aria-hidden="true" className="hdr-menu-item-icon" />
+                      ) : (
+                        <Moon aria-hidden="true" className="hdr-menu-item-icon" />
+                      )}
+                      <span className="hdr-menu-item-label">
+                        {isDarkTheme ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
+                      </span>
+                    </button>
+                  </>
+                )}
+                <div className="hdr-menu-separator" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-menu-item
+                  className="hdr-menu-item"
+                  onClick={() => {
+                    setOpenMenuId(null);
+                    runAction('file.import');
+                  }}
+                >
+                  <FileText aria-hidden="true" className="hdr-menu-item-icon" />
+                  <span className="hdr-menu-item-label">Import QuickBooks IIF / OFX…</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-menu-item
+                  className="hdr-menu-item"
+                  onClick={() => {
+                    setOpenMenuId(null);
+                    runAction('file.print');
+                  }}
+                >
+                  <Printer aria-hidden="true" className="hdr-menu-item-icon" />
+                  <span className="hdr-menu-item-label">Print Current View</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-menu-item
+                  className="hdr-menu-item"
+                  onClick={() => closeAndNavigate('reports')}
+                >
+                  <BarChart3 aria-hidden="true" className="hdr-menu-item-icon" />
+                  <span className="hdr-menu-item-label">Open Report Center</span>
+                </button>
+              </DropdownPanel>
+            </div>
+
+            {/* Theme toggle (landscape tablets 900px+) */}
+            {showExpandedTabletActions && (
+              <button
+                id="hdr-theme-button"
+                type="button"
+                className="hdr-icon-btn"
+                aria-label={isDarkTheme ? 'Switch to light theme' : 'Switch to dark theme'}
+                title={isDarkTheme ? 'Switch to light theme' : 'Switch to dark theme'}
+                onClick={handleQuickThemeToggle}
+              >
+                {isDarkTheme ? (
+                  <Sun aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.85} />
+                ) : (
+                  <Moon aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.85} />
+                )}
+              </button>
+            )}
+
+            <span className="hdr-tablet-divider" aria-hidden="true" />
+
+            {/* User Profile Avatar */}
+            <UserProfileMenu
+              open={openMenuId === 'user'}
+              onOpenChange={open => setOpenMenuId(open ? 'user' : null)}
+              onPrint={handlePrint}
             />
           </div>
         </div>

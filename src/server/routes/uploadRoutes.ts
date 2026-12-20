@@ -55,8 +55,42 @@ export function createUploadRouter(db: ServerDatabase): Router {
     requirePermission('attachments:write'),
     express.raw({ type: () => true, limit: `${Math.ceil(UPLOAD_MAX_BYTES / (1024 * 1024)) + 2}mb` }),
     async (req: Request, res: Response) => {
+      const auth = req.auth!;
+      let reservedKeyId: number | null = null;
+      let storedObjectKey: string | null = null;
+      const rawIdemHeader = req.get('idempotency-key') ?? req.get('Idempotency-Key') ?? '';
+      const idempotencyKey = rawIdemHeader.trim();
+      const hasIdempotencyKey = idempotencyKey.length > 0;
+
+      if (hasIdempotencyKey && (idempotencyKey.length > 128 || !/^[A-Za-z0-9._:-]+$/.test(idempotencyKey))) {
+        return res.status(400).json({
+          error: 'Invalid Idempotency-Key header format.',
+          code: 'INVALID_IDEMPOTENCY_KEY',
+        });
+      }
+
+      const idempotencyRoute = `POST /api/uploads:u${auth.userId}`;
+      const IDEMPOTENCY_TTL_DAYS = 7;
+
+      const releaseReservation = async () => {
+        if (!reservedKeyId) return;
+        const idToDelete = reservedKeyId;
+        reservedKeyId = null;
+        await db
+          .withCompanyDb(
+            auth.companyId,
+            tx =>
+              tx.query(
+                `DELETE FROM request_keys
+                  WHERE company_id = $1 AND id = $2 AND status_code = 0`,
+                [auth.companyId, idToDelete]
+              ),
+            auth.userId
+          )
+          .catch(() => undefined);
+      };
+
       try {
-        const auth = req.auth!;
         const buffer: Buffer = Buffer.isBuffer(req.body)
           ? req.body
           : Buffer.from(String(req.body ?? ''), 'utf8');
@@ -77,63 +111,267 @@ export function createUploadRouter(db: ServerDatabase): Router {
 
         const format = verdict.format as UploadFormat;
         const sha = crypto.createHash('sha256').update(buffer).digest('hex');
-        const storageKey = `company_${auth.companyId}_${Date.now()}_${crypto
-          .randomBytes(6)
-          .toString('hex')}`;
+        const payloadHash = crypto
+          .createHash('sha256')
+          .update(
+            JSON.stringify({
+              sha,
+              fileName,
+              contentType,
+              entityType,
+              entityId,
+              notes: notes ?? '',
+              userId: auth.userId,
+            })
+          )
+          .digest('hex');
+
+        // 1. Reserve idempotency key atomically BEFORE writing to Supabase Storage so
+        //    simultaneous retries never upload duplicate blobs or insert duplicate rows.
+        if (hasIdempotencyKey) {
+          const checkOrReserve = async (): Promise<
+            | { mode: 'reserved'; id: number }
+            | { mode: 'replayed'; statusCode: number; body: Record<string, unknown> }
+            | { mode: 'mismatch' }
+            | { mode: 'in_progress' }
+          > => {
+            return db.withCompanyDb(
+              auth.companyId,
+              async tx => {
+                // Opportunistic retention cleanup within active tenant scope.
+                await tx.query(
+                  `DELETE FROM request_keys
+                    WHERE company_id = $1 AND expires_at < NOW()`,
+                  [auth.companyId]
+                );
+
+                // Also remove expired collision specifically for this key if present.
+                await tx.query(
+                  `DELETE FROM request_keys
+                    WHERE company_id = $1 AND route = $2 AND idempotency_key = $3
+                      AND expires_at < NOW()`,
+                  [auth.companyId, idempotencyRoute, idempotencyKey]
+                );
+
+                const ins = await tx.query<{ id: number }>(
+                  `INSERT INTO request_keys (
+                     company_id, route, idempotency_key, payload_hash,
+                     status_code, response_json, actor_user_id, expires_at
+                   )
+                   VALUES ($1, $2, $3, $4, 0, NULL, $5, NOW() + ($6 || ' days')::interval)
+                   ON CONFLICT (company_id, route, idempotency_key) DO NOTHING
+                   RETURNING id`,
+                  [
+                    auth.companyId,
+                    idempotencyRoute,
+                    idempotencyKey,
+                    payloadHash,
+                    auth.userId,
+                    String(IDEMPOTENCY_TTL_DAYS),
+                  ]
+                );
+                if (ins.rows.length > 0) {
+                  return { mode: 'reserved', id: Number(ins.rows[0].id) };
+                }
+
+                const existing = await tx.query<{
+                  id: number;
+                  payload_hash: string;
+                  status_code: number;
+                  response_json: Record<string, unknown> | null;
+                  actor_user_id: number | null;
+                  created_at: string;
+                }>(
+                  `SELECT id, payload_hash, status_code, response_json, actor_user_id, created_at
+                     FROM request_keys
+                    WHERE company_id = $1 AND route = $2 AND idempotency_key = $3
+                    LIMIT 1`,
+                  [auth.companyId, idempotencyRoute, idempotencyKey]
+                );
+
+                if (existing.rows.length === 0) {
+                  return { mode: 'in_progress' };
+                }
+
+                const row = existing.rows[0];
+                if (row.payload_hash !== payloadHash) {
+                  return { mode: 'mismatch' };
+                }
+                if (Number(row.status_code) >= 200 && Number(row.status_code) < 300 && row.response_json) {
+                  return {
+                    mode: 'replayed',
+                    statusCode: 200,
+                    body: { ...row.response_json, replayed: true },
+                  };
+                }
+
+                // Stale abandoned reservation (> 60s old with status_code = 0): reclaim safely.
+                const ageMs = Date.now() - new Date(row.created_at).getTime();
+                if (Number(row.status_code) === 0 && ageMs > 60_000) {
+                  const del = await tx.query(
+                    `DELETE FROM request_keys
+                      WHERE company_id = $1 AND id = $2 AND status_code = 0`,
+                    [auth.companyId, row.id]
+                  );
+                  if ((del.rowCount ?? 0) > 0) {
+                    const retryIns = await tx.query<{ id: number }>(
+                      `INSERT INTO request_keys (
+                         company_id, route, idempotency_key, payload_hash,
+                         status_code, response_json, actor_user_id, expires_at
+                       )
+                       VALUES ($1, $2, $3, $4, 0, NULL, $5, NOW() + ($6 || ' days')::interval)
+                       ON CONFLICT (company_id, route, idempotency_key) DO NOTHING
+                       RETURNING id`,
+                      [
+                        auth.companyId,
+                        idempotencyRoute,
+                        idempotencyKey,
+                        payloadHash,
+                        auth.userId,
+                        String(IDEMPOTENCY_TTL_DAYS),
+                      ]
+                    );
+                    if (retryIns.rows.length > 0) {
+                      return { mode: 'reserved', id: Number(retryIns.rows[0].id) };
+                    }
+                  }
+                }
+
+                return { mode: 'in_progress' };
+              },
+              auth.userId
+            );
+          };
+
+          let outcome = await checkOrReserve();
+          if (outcome.mode === 'in_progress') {
+            // Brief wait so simultaneous identical retries smoothly converge to the winner's result.
+            for (let attempt = 0; attempt < 20 && outcome.mode === 'in_progress'; attempt++) {
+              await new Promise(resolve => setTimeout(resolve, 160));
+              outcome = await checkOrReserve();
+            }
+          }
+
+          if (outcome.mode === 'mismatch') {
+            return res.status(409).json({
+              error: 'Idempotency-Key was already used for a different upload payload.',
+              code: 'IDEMPOTENCY_KEY_REUSED',
+            });
+          }
+          if (outcome.mode === 'replayed') {
+            return res.status(outcome.statusCode).json(outcome.body);
+          }
+          if (outcome.mode === 'in_progress') {
+            res.setHeader('Retry-After', '2');
+            return res.status(409).json({
+              error: 'An identical upload is currently in progress. Please retry in a moment.',
+              code: 'IDEMPOTENCY_IN_PROGRESS',
+            });
+          }
+          reservedKeyId = outcome.id;
+        }
+
+        // 2. Store binary in private company vault / Supabase Storage.
+        const storageKey = hasIdempotencyKey
+          ? `company_${auth.companyId}_u${auth.userId}_${crypto
+              .createHash('sha256')
+              .update(idempotencyKey)
+              .digest('hex')
+              .slice(0, 24)}`
+          : `company_${auth.companyId}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+        storedObjectKey = storageKey;
+
         const stored = await storeCompanyFile({
           config: db.config,
           companyId: auth.companyId,
           storageKey,
           buffer,
           contentType: contentType || 'application/octet-stream',
+          upsert: hasIdempotencyKey,
         });
 
-        const record = await db.withCompanyDb(auth.companyId, async tx => {
-          const fRes = await tx.query<{ id: number }>(
-            `INSERT INTO stored_files (
-               company_id, storage_kind, original_name, content_type, size_bytes, sha256_hex, storage_key, created_by
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-             RETURNING id`,
-            [
-              auth.companyId,
-              stored.storageKind,
-              fileName,
-              contentType || 'application/octet-stream',
-              buffer.length,
-              sha,
-              storageKey,
-              auth.userId,
-            ]
-          );
-          const fileId = Number(fRes.rows[0].id);
+        // 3. Persist file metadata, attachment record, audit entry, and completed idempotency record atomically.
+        const responseBody = await db.withCompanyDb(
+          auth.companyId,
+          async tx => {
+            const fRes = await tx.query<{ id: number }>(
+              `INSERT INTO stored_files (
+                 company_id, storage_kind, original_name, content_type, size_bytes, sha256_hex, storage_key, created_by
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+               RETURNING id`,
+              [
+                auth.companyId,
+                stored.storageKind,
+                fileName,
+                contentType || 'application/octet-stream',
+                buffer.length,
+                sha,
+                storageKey,
+                auth.userId,
+              ]
+            );
+            const fileId = Number(fRes.rows[0].id);
 
-          const attRes = await tx.query<{ id: number }>(
-            `INSERT INTO attachments (company_id, stored_file_id, entity_type, entity_id, notes, version_no, is_current)
-             VALUES ($1, $2, $3, $4, $5, 1, TRUE) RETURNING id`,
-            [auth.companyId, fileId, entityType, entityId, notes]
-          );
-          const attachmentId = Number(attRes.rows[0].id);
+            const attRes = await tx.query<{ id: number }>(
+              `INSERT INTO attachments (company_id, stored_file_id, entity_type, entity_id, notes, version_no, is_current)
+               VALUES ($1, $2, $3, $4, $5, 1, TRUE) RETURNING id`,
+              [auth.companyId, fileId, entityType, entityId, notes]
+            );
+            const attachmentId = Number(attRes.rows[0].id);
 
-          await writeAuditLog(tx, {
-            companyId: auth.companyId,
-            actorUserId: auth.userId,
-            actorUsername: auth.username,
-            action: 'ATTACHMENT_UPLOADED',
-            tableName: 'attachments',
-            recordId: attachmentId,
-            newValues: { originalName: fileName, entityType, entityId, sizeBytes: buffer.length, format },
-          });
+            await writeAuditLog(tx, {
+              companyId: auth.companyId,
+              actorUserId: auth.userId,
+              actorUsername: auth.username,
+              action: 'ATTACHMENT_UPLOADED',
+              tableName: 'attachments',
+              recordId: attachmentId,
+              newValues: {
+                originalName: fileName,
+                entityType,
+                entityId,
+                sizeBytes: buffer.length,
+                format,
+                ...(hasIdempotencyKey ? { idempotencyKey } : {}),
+              },
+            });
 
-          return { attachmentId, fileId, originalName: fileName, sha256: sha, format };
-        });
+            const body = {
+              ok: true,
+              attachment: { attachmentId, fileId, originalName: fileName, sha256: sha, format },
+            };
 
-        return res.status(201).json({ ok: true, attachment: record });
+            if (reservedKeyId) {
+              const upd = await tx.query(
+                `UPDATE request_keys
+                    SET status_code = 201,
+                        response_json = $1::jsonb,
+                        expires_at = NOW() + ($2 || ' days')::interval
+                  WHERE company_id = $3 AND id = $4 AND status_code = 0`,
+                [JSON.stringify(body), String(IDEMPOTENCY_TTL_DAYS), auth.companyId, reservedKeyId]
+              );
+              if ((upd.rowCount ?? 0) === 0) {
+                throw Object.assign(new Error('Idempotency reservation was reclaimed before commit; please retry.'), {
+                  code: '23505',
+                });
+              }
+            }
+
+            return body;
+          },
+          auth.userId
+        );
+
+        reservedKeyId = null;
+        return res.status(201).json(responseBody);
       } catch (err: any) {
+        await releaseReservation();
+        // Best-effort log only; do not leave stale pending reservations blocking retries.
         const pgCode = err?.code;
         if (pgCode === '23505' || pgCode === '23514' || pgCode === '23001') {
           return res.status(409).json({ error: err?.message || 'Upload conflict' });
         }
-        console.error('[Upload Route Error]', err);
+        console.error('[Upload Route Error]', { storedObjectKey, message: err?.message || err });
         return res.status(500).json({ error: 'Upload failed' });
       }
     }

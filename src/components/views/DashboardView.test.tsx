@@ -10,6 +10,9 @@ const listBankTransactionsMock = vi.fn();
 const dashboardAlertsMock = vi.fn();
 const salesTrendsMock = vi.fn();
 
+// Mutable company id so switch/race tests can change tenant context on rerender.
+const mockCompanyState = vi.hoisted(() => ({ id: 1 }));
+
 vi.mock('../../context/AccountingContext', () => ({
   useAccounting: () => ({
     companyProfile: { currency: 'ZMW' },
@@ -34,7 +37,7 @@ vi.mock('../../context/AccountingContext', () => ({
 vi.mock('../../context/AuthContext', () => ({
   useAuth: () => ({
     user: { id: 9, username: 'mutinta', displayName: 'Mutinta Banda' },
-    activeCompany: { id: 1 },
+    activeCompany: { id: mockCompanyState.id },
     hasPermission: () => true,
   }),
 }));
@@ -95,12 +98,35 @@ function setViewportWidth(w: number) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockCompanyState.id = 1;
   setViewportWidth(1280);
+  // mockReset (not just clear) so per-test mockImplementation overrides from
+  // race/feed tests cannot leak into later tests.
+  getAnalyticsOverviewMock.mockReset();
+  listBankTransactionsMock.mockReset();
+  dashboardAlertsMock.mockReset();
+  salesTrendsMock.mockReset();
   getAnalyticsOverviewMock.mockResolvedValue(anomalyOverview);
   listBankTransactionsMock.mockResolvedValue([]);
   dashboardAlertsMock.mockResolvedValue({ alerts: [] });
   salesTrendsMock.mockResolvedValue({ trends: [] });
 });
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const companyBOverview = {
+  ...anomalyOverview,
+  kpis: { ...anomalyOverview.kpis, ytdRevenue: 888000 },
+  monthlyTrend: [{ month: '2026-11', revenue: 888000, expenses: 1000 }],
+};
 
 describe('DashboardView (desktop)', () => {
   it('signals workspace-ready exactly once when the initial dashboard load settles', async () => {
@@ -317,4 +343,142 @@ describe('DashboardView (desktop)', () => {
       expect(salesTrendsMock).not.toHaveBeenCalled();
     }
   );
+
+  it('requests a bounded FY-scoped recent bank feed and renders newest first', async () => {
+    // Server contract: newest-first rows (running balances precomputed server-side).
+    const recentDesc = [8, 7, 6, 5, 4, 3].map(id => ({
+      id,
+      accountId: 1,
+      date: `2026-0${id}-15`,
+      payee: `Feed Payee ${id}`,
+      type: 'Deposit',
+      refNumber: `REF-${id}`,
+      amount: id * 100,
+      cleared: true,
+      status: 'posted',
+    }));
+    listBankTransactionsMock.mockResolvedValue(recentDesc);
+
+    const { container } = render(<DashboardView />);
+    expect(await screen.findByText('Feed Payee 8')).toBeInTheDocument();
+
+    expect(listBankTransactionsMock).toHaveBeenCalledWith({
+      status: 'posted',
+      limit: 6,
+      fromDate: '2026-01-01',
+      toDate: '2026-12-31',
+    });
+
+    const text = container.textContent ?? '';
+    const newestIdx = text.indexOf('Feed Payee 8');
+    const oldestIdx = text.indexOf('Feed Payee 3');
+    expect(newestIdx).toBeGreaterThanOrEqual(0);
+    expect(oldestIdx).toBeGreaterThan(newestIdx);
+  });
+
+  it('ignores a late response for the previous company after a company switch', async () => {
+    const companyA = deferred<typeof anomalyOverview>();
+    const companyB = deferred<typeof companyBOverview>();
+    getAnalyticsOverviewMock.mockImplementation(() =>
+      mockCompanyState.id === 1 ? companyA.promise : companyB.promise
+    );
+
+    const { rerender, container } = render(<DashboardView />);
+
+    // Switch company while company A's load is still in flight, then let B land.
+    mockCompanyState.id = 2;
+    rerender(<DashboardView />);
+    companyB.resolve(companyBOverview);
+    expect(await screen.findByText(/K888k/)).toBeInTheDocument();
+
+    // A's slow response arrives afterwards and must not overwrite B's figures.
+    companyA.resolve(anomalyOverview);
+    await waitFor(() => {
+      expect(container.textContent).not.toContain('K5.4k');
+    });
+    expect(container.textContent).toContain('K888k');
+  });
+
+  it('clears the previous company figures while the new company load is pending', async () => {
+    const companyA = deferred<typeof anomalyOverview>();
+    const companyB = deferred<typeof companyBOverview>();
+    getAnalyticsOverviewMock.mockImplementation(() =>
+      mockCompanyState.id === 1 ? companyA.promise : companyB.promise
+    );
+
+    const { rerender, container } = render(<DashboardView />);
+    companyA.resolve(anomalyOverview);
+    expect(await screen.findByText(/K5\.4k/)).toBeInTheDocument();
+
+    mockCompanyState.id = 2;
+    rerender(<DashboardView />);
+
+    await waitFor(() => {
+      expect(container.textContent).not.toContain('K5.4k');
+    });
+    // B has not resolved yet: no figures from either company are shown.
+    expect(container.textContent).not.toContain('K888k');
+  });
+
+  it('exposes exact KPI values in desktop card accessible names', async () => {
+    render(<DashboardView />);
+    expect(await screen.findByText(/Mutinta/)).toBeInTheDocument();
+
+    // Compact visible values (K5.4k) must not hide the exact amounts from AT.
+    expect(screen.getByRole('button', { name: /Total Revenue: K5,400\.00/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Unpaid Invoices: K9,850\.00/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Liquid Business Funds: K86,150\.00/ })).toBeInTheDocument();
+  });
+
+  it('does not mix credit-card debt into the Cost & Operating Expense Mix donut', async () => {
+    getAnalyticsOverviewMock.mockResolvedValue({
+      ...anomalyOverview,
+      kpis: { ...anomalyOverview.kpis, creditCardDebt: 999999 },
+    });
+
+    render(<DashboardView />);
+    expect(await screen.findByText('Cost & Operating Expense Mix')).toBeInTheDocument();
+
+    expect(screen.queryByText('Credit Card & Short-Term Debt')).not.toBeInTheDocument();
+    // Debt stock is still disclosed in the Liquid Funds KPI footer.
+    expect(screen.getByText(/Less: Card \/ Short-Term Debt/)).toBeInTheDocument();
+  });
+
+  it('shows a loading skeleton instead of K0 on phone KPI cards while data is pending', async () => {
+    setViewportWidth(390);
+    const pending = deferred<typeof anomalyOverview>();
+    getAnalyticsOverviewMock.mockImplementation(() => pending.promise);
+
+    const { container } = render(<DashboardView />);
+    expect(await screen.findByText(/Mutinta/)).toBeInTheDocument();
+
+    expect(container.querySelectorAll('.skeleton').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /Revenue: loading/ })).toBeInTheDocument();
+    expect(container.textContent).not.toContain('K0');
+
+    pending.resolve(anomalyOverview);
+  });
+
+  it('uses honest hint copy when there is no revenue (phone)', async () => {
+    setViewportWidth(390);
+    getAnalyticsOverviewMock.mockResolvedValue({
+      ...anomalyOverview,
+      kpis: {
+        ...anomalyOverview.kpis,
+        ytdRevenue: 0,
+        ytdCogs: 0,
+        ytdExpenses: 5000,
+        ytdNetIncome: -5000,
+      },
+      monthlyTrend: [],
+    });
+
+    render(<DashboardView />);
+    expect(await screen.findByText(/Mutinta/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getAllByText('No revenue recorded').length).toBeGreaterThan(0);
+    });
+    expect(screen.queryByText('of revenue')).not.toBeInTheDocument();
+    expect(screen.queryByText('0.0% of revenue')).not.toBeInTheDocument();
+  });
 });

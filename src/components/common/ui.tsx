@@ -711,10 +711,13 @@ export const MetricTile: React.FC<{
   sparkData?: number[];
   progressPct?: number;
   footer?: React.ReactNode;
-}> = ({ label, value, hint, icon, tone = 'neutral', compact = false, trend, sparkData, progressPct, footer }) => {
+  /** Show a skeleton in place of the value (parity with StatCard) instead of a misleading zero. */
+  loading?: boolean;
+}> = ({ label, value, hint, icon, tone = 'neutral', compact = false, trend, sparkData, progressPct, footer, loading }) => {
   const toneStyle = ROUNDING_TONE_STYLES[tone];
   return (
     <div
+      aria-busy={loading || undefined}
       style={{
         background: 'var(--color-surface)',
         padding: compact ? '10px 12px' : '12px 16px',
@@ -738,7 +741,13 @@ export const MetricTile: React.FC<{
           <p style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-fg-subtle)', textTransform: 'uppercase', letterSpacing: -0.01, margin: '0 0 4px' }}>
             {label}
           </p>
-          <p style={{ fontSize: compact ? 16 : 18, fontWeight: 600, color: 'var(--color-fg)', margin: 0 }}>{value}</p>
+          <p style={{ fontSize: compact ? 16 : 18, fontWeight: 600, color: 'var(--color-fg)', margin: 0 }}>
+            {loading ? (
+              <span className="skeleton loading-state-delayed block h-5 w-24" aria-label="Loading metric" />
+            ) : (
+              value
+            )}
+          </p>
           {(hint || trend) && (
             <div className="flex items-center justify-between gap-2">
               {hint && (
@@ -750,7 +759,7 @@ export const MetricTile: React.FC<{
         </div>
       </div>
 
-      {typeof progressPct === 'number' && (
+      {!loading && typeof progressPct === 'number' && (
         <div className="kpi-progress-track" style={{ marginTop: 8 }} aria-hidden="true">
           <AnimatedHorizontalBar
             className={`kpi-progress-fill ${TONE_FILL[tone]}`}
@@ -759,7 +768,7 @@ export const MetricTile: React.FC<{
         </div>
       )}
 
-      {sparkData && sparkData.length > 1 && (
+      {!loading && sparkData && sparkData.length > 1 && (
         <div style={{ marginTop: 8 }}>
           <KpiSparkline data={sparkData} tone={tone} />
         </div>
@@ -823,11 +832,18 @@ export const StatCard: React.FC<{
   progressPct?: number;
   footer?: React.ReactNode;
   onClick?: () => void;
+  /**
+   * Exact formatted value (e.g. full currency) included in the clickable
+   * glass card's accessible name. Without it, `aria-label` would override the
+   * card contents and screen readers would never hear the value — the visible
+   * value is often compact (K1.4M) with the exact figure only in a hover title.
+   */
+  ariaValueLabel?: string;
   /** 'rounding' = PrimeERPsystem Rounding Analytics horizontal card (default); 'glass' = legacy frosted kpi-card (Dashboard). */
   variant?: 'rounding' | 'glass';
   /** Optional sequential entrance index for staggered KPI grid reveals. */
   animationIndex?: number;
-}> = ({ label, value, hint, icon, tone = 'neutral', loading, trend, sparkData, progressPct, footer, onClick, variant = 'rounding', animationIndex = 0 }) => {
+}> = ({ label, value, hint, icon, tone = 'neutral', loading, trend, sparkData, progressPct, footer, onClick, ariaValueLabel, variant = 'rounding', animationIndex = 0 }) => {
   const trendClass =
     trend && trend.direction !== 'neutral'
       ? trend.direction === 'up'
@@ -840,7 +856,7 @@ export const StatCard: React.FC<{
       ? {
           role: 'button' as const,
           tabIndex: 0,
-          'aria-label': `${label} — open details`,
+          'aria-label': ariaValueLabel ? `${label}: ${ariaValueLabel} — open details` : `${label} — open details`,
           onClick,
           onKeyDown: (e: React.KeyboardEvent) => {
             if (e.key === 'Enter' || e.key === ' ') {

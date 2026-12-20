@@ -29,7 +29,7 @@ import { ensureTransportReserveDefaults } from './services/transportReserveServi
  * contract a database driver must provide inside a transaction.
  */
 export interface DatabaseTransaction {
-  query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+  query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[]; rowCount?: number | null }>;
   exec(sql: string): Promise<void>;
 }
 
@@ -40,7 +40,7 @@ export interface DatabaseTransaction {
  * and falls back to embedded PGlite when running locally without `DATABASE_URL`.
  */
 export interface DatabaseDriver {
-  query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
+  query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[]; rowCount?: number | null }>;
   exec(sql: string): Promise<void>;
   transaction<T>(fn: (tx: DatabaseTransaction) => Promise<T>): Promise<T>;
   close(): Promise<void>;
@@ -309,13 +309,15 @@ export async function seedDemoWorkspaceIfEmpty(db: ServerDatabase): Promise<void
     await seedDefaultMalawiConfig(tx, compA.companyId);
     await seedDefaultMalawiConfig(tx, compB.companyId);
 
-    // Seed isolated data in Company A
+    // Seed isolated data in Company A (legacy demo school intentionally keeps unverified NULL district/zone)
+    await tx.query(`SET LOCAL app.allow_legacy_school_import = 'on'`);
     const custA = await tx.query<{ id: number }>(
       `INSERT INTO customers (company_id, customer_code, customer_type, name, company_name, email, balance)
        VALUES ($1, 'CUST-000001', 'school', 'Lusaka Boys Secondary', 'Lusaka Boys Secondary School', 'bursar@lbs.edu.zm', 5400.0000)
        RETURNING id`,
       [compA.companyId]
     );
+    await tx.query(`SET LOCAL app.allow_legacy_school_import = 'off'`);
     const custAId = Number(custA.rows[0].id);
 
     const invARes = await tx.query<{ id: number }>(

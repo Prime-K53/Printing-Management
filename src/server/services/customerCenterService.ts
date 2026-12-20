@@ -109,14 +109,29 @@ export async function createDepartment(
       ? null
       : formatDecimal4(parseDecimal4(input.creditLimit));
 
+  const parentLoc = await tx.query<{ district_id: number | null; zone_id: number | null; location_verified_at: string | null }>(
+    `SELECT district_id, zone_id, location_verified_at FROM customers WHERE company_id = $1 AND id = $2 LIMIT 1`,
+    [companyId, parentCustomerId]
+  );
+  const pLoc = parentLoc.rows[0];
+  if (!pLoc?.district_id || !pLoc?.zone_id) {
+    throw new AccountingError(
+      400,
+      'Assign and verify the parent school District and Zone before adding department accounts.',
+      'SCHOOL_LOCATION_REQUIRED'
+    );
+  }
+
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO customers (
        company_id, customer_type, name, company_name, account_role,
        school_parent_customer_id, department_code, email, phone,
-       credit_limit, currency_code, customer_status, is_active
+       credit_limit, currency_code, customer_status, is_active,
+       district_id, zone_id, location_verified_at, location_verified_by
      ) VALUES (
        $1, 'school', $2, $3, 'department', $4, $5, $6, $7,
-       $8::NUMERIC(19,4), $9, 'active', TRUE
+       $8::NUMERIC(19,4), $9, 'active', TRUE,
+       $10, $11, $12, $13
      ) RETURNING id`,
     [
       companyId,
@@ -128,6 +143,10 @@ export async function createDepartment(
       input.phone?.trim() || null,
       creditLimit,
       currency,
+      Number(pLoc.district_id),
+      Number(pLoc.zone_id),
+      pLoc.location_verified_at || new Date().toISOString(),
+      actor.userId ?? null,
     ]
   );
   const newId = Number(ins.rows[0].id);

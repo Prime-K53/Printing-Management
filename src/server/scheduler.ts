@@ -11,6 +11,7 @@ import {
   processDueNotificationsForCompany,
 } from './services/notificationEngineService.ts';
 import { runDueRecurringInvoices, syncOverdueInvoices } from './services/salesService.ts';
+import { runContractRecoveryTickForCompany } from './services/contractRecoveryService.ts';
 
 let nodemailer: any = null;
 try {
@@ -458,6 +459,18 @@ export async function runTenantTick(
       });
     } catch (err) {
       console.error('[Scheduler] notification processing failed for company', companyId, err);
+    }
+    // Contract SIG 14-day payment deadline monitoring, simple-interest accrual,
+    // and automated debt-recovery stage progression (never auto-posts or auto-suspends).
+    try {
+      await db.withCompanyDb(companyId, (tx: any) =>
+        runContractRecoveryTickForCompany(tx, companyId, {
+          asOfDate: now.toISOString().slice(0, 10),
+          runSource: 'scheduler',
+        })
+      );
+    } catch (err) {
+      console.error('[Scheduler] contract SIG recovery tick failed for company', companyId, err);
     }
     email = await processQueuedEmailsForCompany(db, companyId);
   } catch (err: any) {

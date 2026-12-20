@@ -650,6 +650,17 @@ export const BUSINESS_HUBS: BusinessHubDefinition[] = [
         requiredPermission: 'transport_reserve:read',
         aliases: ['transport reserve', 'transport fund', 'transport allocation', 'delivery expenses', 'fuel reserve'],
       },
+      {
+        id: 'sig-recovery',
+        hubId: 'hub-finance-accounting',
+        label: 'SIG & Recovery',
+        description: 'Track multi-zone SIG authorisations, 14-day payment clocks, 10% p.a. simple interest, demands, and approvals.',
+        icon: Scale,
+        routeViewId: 'finance-controls',
+        queryParams: { tab: 'sig-recovery' },
+        requiredPermission: 'contracts:read',
+        aliases: ['sig', 'recovery', 'school improvement grant', 'late interest', 'districts', 'zones'],
+      },
     ],
   },
   {

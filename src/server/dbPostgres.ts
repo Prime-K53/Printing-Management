@@ -7,6 +7,7 @@ import { createCompanyInTx, seedDemoWorkspaceIfEmpty } from './db.ts';
 
 interface PgQueryResult<R = any> {
   rows: R[];
+  rowCount?: number | null;
 }
 
 interface PgPoolClient {
@@ -26,9 +27,12 @@ const PgPool = (pg as unknown as { Pool: new (config: Record<string, unknown>) =
 class PgTransaction implements DatabaseTransaction {
   constructor(private readonly client: PgPoolClient) {}
 
-  async query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[] }> {
+  async query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[]; rowCount: number | null }> {
     const res = await this.client.query(sql, params as any[]);
-    return { rows: res.rows as T[] };
+    return {
+      rows: res.rows as T[],
+      rowCount: typeof res.rowCount === 'number' ? res.rowCount : null,
+    };
   }
 
   async exec(sql: string): Promise<void> {
@@ -205,7 +209,10 @@ export async function createPostgresServerDatabase(
   const driver: DatabaseDriver = {
     async query<T = any>(sql: string, params?: unknown[]) {
       const res = await pool.query(sql, params as any[]);
-      return { rows: res.rows as T[] };
+      return {
+        rows: res.rows as T[],
+        rowCount: typeof res.rowCount === 'number' ? res.rowCount : null,
+      };
     },
     async exec(sql: string) {
       await pool.query(sql);

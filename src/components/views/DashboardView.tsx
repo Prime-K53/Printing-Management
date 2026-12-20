@@ -120,10 +120,28 @@ export const DashboardView: React.FC = () => {
       setAlerts(nextCached.alerts);
       setLastUpdated(nextCached.lastUpdated);
       setLoading(false);
+    } else {
+      // No cached snapshot for this company/FY: clear any previous
+      // company/FY figures so stale numbers are never shown under the new
+      // context while the fresh load is in flight.
+      setOverview(null);
+      setRecentBankTxns([]);
+      setAlerts(null);
+      setAlertsError(null);
+      setOverviewError(null);
+      setLastUpdated(null);
+      setLoading(true);
     }
   }, [dashboardCacheKey, activeCompany?.id]);
 
+  // Monotonic request sequence: only the latest load may apply state, so a
+  // slow response for a previous company/FY (or an earlier refresh) cannot
+  // overwrite newer dashboard data.
+  const dashboardLoadSeqRef = useRef(0);
+
   const loadDashboard = useCallback(async () => {
+    const seq = ++dashboardLoadSeqRef.current;
+    const isCurrent = () => dashboardLoadSeqRef.current === seq;
     setLoading(true);
     setAlertsError(null);
     try {
@@ -132,15 +150,28 @@ export const DashboardView: React.FC = () => {
           ? commercialApi.getAnalyticsOverview({ startDate: fyStartDate, endDate: fyEndDate })
           : commercialApi.getAnalyticsOverview();
       const [ov, txns, alertFeed] = await Promise.all([
-        ovPromise.catch(err => { setOverviewError(err?.message || 'Dashboard data unavailable'); return null; }),
-        commercialApi.listBankTransactions({ status: 'posted' }).catch(() => []),
+        ovPromise.catch(err => {
+          if (isCurrent()) setOverviewError(err?.message || 'Dashboard data unavailable');
+          return null;
+        }),
+        // Bounded recent feed: newest-first, FY-scoped, max 6 rows instead of
+        // downloading the full posted history. Client filter below stays as a
+        // defensive no-op when the server honours the params.
+        commercialApi
+          .listBankTransactions({
+            status: 'posted',
+            limit: 6,
+            ...(fyStartDate && fyEndDate ? { fromDate: fyStartDate, toDate: fyEndDate } : {}),
+          })
+          .catch(() => []),
         canReadReports
           ? financeControlsApi.dashboardAlerts().catch(err => {
-              setAlertsError(err?.message || 'Operational alerts unavailable');
+              if (isCurrent()) setAlertsError(err?.message || 'Operational alerts unavailable');
               return null;
             })
           : Promise.resolve(null),
       ]);
+      if (!isCurrent()) return;
       const updatedStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       const filteredTxns = activeFinancialYear
         ? txns.filter(
@@ -169,7 +200,7 @@ export const DashboardView: React.FC = () => {
       setRecentBankTxns(slicedTxns);
       setAlerts(alertFeed);
     } finally {
-      setLoading(false);
+      if (dashboardLoadSeqRef.current === seq) setLoading(false);
     }
   }, [activeCompany?.id, canReadReports, fyStartDate, fyEndDate, activeFinancialYear, dashboardCacheKey]);
 
@@ -251,9 +282,14 @@ export const DashboardView: React.FC = () => {
         ? 100
         : 0;
 
+  // Cost & Operating Expense Mix: flow expenses only. Credit-card debt is a
+  // balance-sheet stock (shown in the Liquid Funds KPI footer), not an
+  // expense — mixing it into this donut made the percentages imply parts of
+  // a single whole.
   const expenseSlices = [
     {
       label: 'Cost of Goods Sold',
+      shortLabel: 'COGS',
       amount: Math.max(0, totalCogs),
       color: '#146b60',
       strokeClass: 'stroke-brand-600',
@@ -261,17 +297,11 @@ export const DashboardView: React.FC = () => {
     },
     {
       label: 'Operating Expenses',
+      shortLabel: 'OpEx',
       amount: Math.max(0, totalExpenses),
       color: '#d99a3f',
       strokeClass: 'stroke-amber-500',
       dotClass: 'bg-amber-500',
-    },
-    {
-      label: 'Credit Card & Short-Term Debt',
-      amount: Math.max(0, Number(kpis.creditCardDebt || 0)),
-      color: '#b5493f',
-      strokeClass: 'stroke-rose-600',
-      dotClass: 'bg-rose-600',
     },
   ].filter(s => s.amount > 0);
 
@@ -343,10 +373,17 @@ export const DashboardView: React.FC = () => {
   const grossMarginPct = totalIncome > 0 ? (grossProfit / totalIncome) * 100 : null;
   const pctOfRevenue = (v: number) => (totalIncome > 0 ? (v / totalIncome) * 100 : 0);
   const pctHint = (v: number) => {
+    if (totalIncome <= 0) return v > 0 ? 'No revenue recorded' : 'No revenue';
     const pct = pctOfRevenue(v);
     if (pct > 100) return '>100% of revenue';
     return `${pct.toFixed(1)}% of revenue`;
   };
+  const grossHint =
+    grossMarginPct !== null && Math.abs(grossMarginPct) <= 100
+      ? `${grossMarginPct.toFixed(1)}% of revenue`
+      : totalIncome > 0
+        ? 'Margin over 100% of revenue'
+        : 'No revenue recorded';
   const overdueCount = navBadges.overdueInvoices ?? 0;
   const lowStockCount = navBadges.lowStock ?? 0;
   const alertBannerParts: string[] = [];
@@ -369,14 +406,17 @@ export const DashboardView: React.FC = () => {
     icon: React.ReactNode,
     onClick?: () => void,
     index = 0
-  ) => (
+  ) => {
+    const tileLoading = !overview && !overviewError;
+    return (
     <button
       type="button"
       onClick={onClick ?? (canReadReports ? () => setCurrentView('reports') : undefined)}
       className="block w-full text-left"
-      aria-label={`${label}: ${formatCurrency(value, currency)}`}
+      aria-label={tileLoading ? `${label}: loading` : `${label}: ${formatCurrency(value, currency)}`}
     >
       <MetricTile
+        loading={tileLoading}
         label={label}
         value={
           <AnimatedCounter
@@ -392,7 +432,8 @@ export const DashboardView: React.FC = () => {
         progressPct={barPct}
       />
     </button>
-  );
+    );
+  };
 
 
   const mobileDashboard = (
@@ -438,7 +479,7 @@ export const DashboardView: React.FC = () => {
           'Gross Profit',
           grossProfit,
           grossMarginPct ?? 0,
-          grossMarginPct !== null && Math.abs(grossMarginPct) <= 100 ? `${grossMarginPct.toFixed(1)}% of revenue` : 'of revenue',
+          grossHint,
           'blue',
           <Scale className="h-4 w-4" />,
           undefined,
@@ -724,6 +765,7 @@ export const DashboardView: React.FC = () => {
             variant="glass"
             animationIndex={0}
             label="Total Revenue"
+            ariaValueLabel={formatCurrency(totalIncome, currency)}
             tone="emerald"
             icon={<TrendingUp className="w-4 h-4" />}
             loading={loading && !overview}
@@ -764,6 +806,7 @@ export const DashboardView: React.FC = () => {
             variant="glass"
             animationIndex={1}
             label="Unpaid Invoices"
+            ariaValueLabel={formatCurrency(unpaidInvoicesTotal, currency)}
             tone="rose"
             icon={<FileText className="w-4 h-4" />}
             loading={loading && !overview}
@@ -822,6 +865,7 @@ export const DashboardView: React.FC = () => {
             variant="glass"
             animationIndex={2}
             label="Net Operating Income"
+            ariaValueLabel={formatCurrency(netIncome, currency)}
             tone={netIncome >= 0 ? 'blue' : 'rose'}
             icon={<Scale className="w-4 h-4" />}
             loading={loading && !overview}
@@ -865,6 +909,7 @@ export const DashboardView: React.FC = () => {
             variant="glass"
             animationIndex={3}
             label="Liquid Business Funds"
+            ariaValueLabel={formatCurrency(totalCash, currency)}
             tone="neutral"
             icon={<Landmark className="w-4 h-4" />}
             loading={loading && !overview}

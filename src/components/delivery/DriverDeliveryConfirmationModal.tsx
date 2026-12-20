@@ -23,6 +23,7 @@ import { ModalBody, ModalHeader, ModalShell } from '../common/ui';
 export interface DriverDeliveryConfirmationProps {
   open: boolean;
   companyId: number;
+  userId?: number | null;
   note: {
     id: number;
     deliveryNumber: string;
@@ -128,6 +129,7 @@ async function compressDeliveryPhoto(file: File): Promise<string> {
 export const DriverDeliveryConfirmationModal: React.FC<DriverDeliveryConfirmationProps> = ({
   open,
   companyId,
+  userId,
   note,
   customerName,
   customerAddress,
@@ -367,6 +369,7 @@ export const DriverDeliveryConfirmationModal: React.FC<DriverDeliveryConfirmatio
       const outcome = await enqueueAndTrySyncDeliveryOp({
         clientOpId: clientOpIdRef.current,
         companyId,
+        userId,
         opType: 'delivery.confirm_pod',
         entityId: note.id,
         capturedAt: deliveredIso,

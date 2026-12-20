@@ -188,6 +188,33 @@ export const PAYMENT_AGREEMENT_SECTIONS: ContractTemplateSection[] = [
   },
 ];
 
+export const PAYMENT_AGREEMENT_V2_LEGAL_REVIEW_NOTE =
+  'DRAFT — PENDING MALAWI LAWYER REVIEW: Version 2.0 replaces the legacy Section 4.4 monthly late fee (25%/month) with uncapped simple interest at 10% per annum calculated daily on outstanding eligible principal only (Interest = P × 0.10 × D / 365), commencing the day after expiry of 14 calendar days from actual School receipt of the relevant SIG authorisation. Must be reviewed and approved by a Malawi-licensed lawyer before publication or use as the default template. No legal enforceability is claimed prior to such review.';
+
+export const PAYMENT_AGREEMENT_V2_DEFAULT_ANNUAL_INTEREST_PCT = 10.0;
+
+/**
+ * Version 2.0 Payment Agreement sections preserving all 16 sections and commercial
+ * clauses of the four-page Payment Agreement Contract verbatim, replacing ONLY
+ * Section 4.4 with the revised 10% per annum uncapped simple-interest clause.
+ * Version 1.0 (PAYMENT_AGREEMENT_SECTIONS) remains strictly preserved unchanged.
+ */
+export const PAYMENT_AGREEMENT_V2_SECTIONS: ContractTemplateSection[] =
+  PAYMENT_AGREEMENT_SECTIONS.map(sec => {
+    if (sec.number !== 4) return sec;
+    return {
+      ...sec,
+      numberedItems: [
+        'The School shall pay the Supplier in full within fourteen ({{payment_due_days}}) calendar days after actually receiving the relevant School Improvement Grant (SIG) authorisation. Government announcements, invoice dates, delivery dates, or estimated funding dates shall not start the payment period.',
+        'Payments shall be made via Bank Transfer, Cheque, or Mobile Money, as agreed.',
+        'Partial payments are permitted only with prior written consent of the Supplier. Where the School decides to pay with other funds while waiting for SIG, approved payments shall reduce outstanding eligible principal according to the Supplier’s approved allocation rules.',
+        'Where the School fails to pay within fourteen ({{payment_due_days}}) calendar days after actually receiving the relevant SIG authorisation, outstanding eligible principal shall attract simple interest at {{annual_interest_rate_pct}}% per annum (Interest = P × 0.10 × D / 365). Interest begins on the day immediately after the payment period expires, is calculated daily on outstanding eligible principal only, is not compounded, does not accrue on interest, penalties, fees, or other late charges, and continues without a predetermined maximum cap until eligible principal is fully paid. Interest shall not be charged for any period before actual SIG receipt or during the 14-calendar-day payment window. [PENDING REVIEW AND APPROVAL BY A MALAWI-LICENSED LAWYER]',
+      ],
+      legalReviewFlag: true,
+      legalReviewNote: PAYMENT_AGREEMENT_V2_LEGAL_REVIEW_NOTE,
+    };
+  });
+
 export interface RenderAgreementParams {
   issueDateIso: string; // YYYY-MM-DD
   supplierName: string;
@@ -197,6 +224,7 @@ export interface RenderAgreementParams {
   customerAddress: string;
   customerContact: string;
   latePaymentFeePct: number;
+  annualInterestRatePct?: number;
   deliveryWorkingDays: number;
   paymentDueDays: number;
   defectReplacementDays: number;
@@ -244,6 +272,7 @@ export function renderAgreementDocument(
     school_address: params.customerAddress,
     school_contact: params.customerContact,
     late_payment_fee_pct: Number(params.latePaymentFeePct).toFixed(2).replace(/\.00$/, ''),
+    annual_interest_rate_pct: Number(params.annualInterestRatePct ?? 10).toFixed(2).replace(/\.00$/, ''),
     delivery_working_days: String(params.deliveryWorkingDays),
     payment_due_days: String(params.paymentDueDays),
     defect_replacement_days: String(params.defectReplacementDays),
@@ -266,3 +295,4 @@ export function renderAgreementDocument(
 
   return { preamble, renderedSections, populatedFields: vars };
 }
+

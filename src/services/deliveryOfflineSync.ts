@@ -19,6 +19,7 @@ export type OutboxSyncState = 'pending' | 'syncing' | 'failed';
 export interface QueuedDeliveryOp {
   clientOpId: string;
   companyId: number;
+  userId?: number | null;
   opType: DeliverySyncOpType;
   entityId: number;
   capturedAt: string;
@@ -137,7 +138,16 @@ async function idbDeleteOp(clientOpId: string): Promise<void> {
   }
 }
 
-export async function listDeliveryOutbox(companyId?: number): Promise<QueuedDeliveryOp[]> {
+function matchesDeliveryOwner(itemUserId: number | null | undefined, filterUserId?: number | null): boolean {
+  if (filterUserId == null) return true;
+  if (itemUserId == null) return false;
+  return Number(itemUserId) === Number(filterUserId);
+}
+
+export async function listDeliveryOutbox(
+  companyId?: number,
+  userId?: number | null
+): Promise<QueuedDeliveryOp[]> {
   let all: QueuedDeliveryOp[];
   if (!hasIndexedDb()) {
     all = Array.from(memoryFallbackStore.values()).map(r => ({ ...r }));
@@ -159,29 +169,79 @@ export async function listDeliveryOutbox(companyId?: number): Promise<QueuedDeli
     }
   }
   return all
-    .filter(item => (companyId != null ? item.companyId === companyId : true))
+    .filter(
+      item =>
+        (companyId != null ? item.companyId === companyId : true) &&
+        matchesDeliveryOwner(item.userId, userId)
+    )
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
-export async function clearDeliveryOutboxForTesting(): Promise<void> {
-  memoryFallbackStore.clear();
-  if (!hasIndexedDb()) return;
+/**
+ * Clears locally queued offline delivery payloads.
+ * When `companyId` and/or `userId` are provided, only matching records are removed
+ * so another user's or tenant's pending delivery work on a shared device is never lost.
+ */
+export async function clearDeliveryOutbox(options?: {
+  companyId?: number;
+  userId?: number | null;
+}): Promise<void> {
+  const cid = options?.companyId;
+  const uid = options?.userId ?? null;
+  const scoped = cid != null || uid != null;
+
+  if (!scoped) {
+    memoryFallbackStore.clear();
+  } else {
+    for (const [k, v] of memoryFallbackStore) {
+      if ((cid == null || v.companyId === cid) && matchesDeliveryOwner(v.userId, uid)) {
+        memoryFallbackStore.delete(k);
+      }
+    }
+  }
+
+  if (!hasIndexedDb()) {
+    notifySyncChanged();
+    return;
+  }
   const db = await openOutboxDb();
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_OUTBOX, 'readwrite');
-      tx.objectStore(STORE_OUTBOX).clear();
+      const store = tx.objectStore(STORE_OUTBOX);
+      if (!scoped) {
+        store.clear();
+      } else {
+        const req =
+          cid != null
+            ? store.index('by_company').getAll(IDBKeyRange.only(cid))
+            : store.getAll();
+        req.onsuccess = () => {
+          const rows = (req.result as QueuedDeliveryOp[]) || [];
+          for (const row of rows) {
+            if (matchesDeliveryOwner(row.userId, uid)) {
+              store.delete(row.clientOpId);
+            }
+          }
+        };
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error('Failed to clear offline delivery queue'));
     });
   } finally {
     db.close();
   }
+  notifySyncChanged();
+}
+
+export async function clearDeliveryOutboxForTesting(): Promise<void> {
+  await clearDeliveryOutbox();
 }
 
 export async function enqueueDeliveryOp(input: {
   clientOpId?: string;
   companyId: number;
+  userId?: number | null;
   opType: DeliverySyncOpType;
   entityId: number;
   capturedAt?: string;
@@ -191,6 +251,7 @@ export async function enqueueDeliveryOp(input: {
   const record: QueuedDeliveryOp = {
     clientOpId: input.clientOpId || generateClientOpId(),
     companyId: Number(input.companyId) || 0,
+    userId: input.userId ?? null,
     opType: input.opType,
     entityId: Number(input.entityId),
     capturedAt: input.capturedAt || now,
@@ -379,6 +440,7 @@ export async function flushDeliverySyncQueue(companyId?: number): Promise<FlushS
 export async function enqueueAndTrySyncDeliveryOp(input: {
   clientOpId?: string;
   companyId: number;
+  userId?: number | null;
   opType: DeliverySyncOpType;
   entityId: number;
   capturedAt?: string;

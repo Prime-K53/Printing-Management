@@ -32,8 +32,10 @@ export async function storeCompanyFile(params: {
   storageKey: string;
   buffer: Buffer;
   contentType: string;
+  /** Only enabled by idempotency-key-guarded callers so retries after a mid-flight DB error succeed without duplicate objects. */
+  upsert?: boolean;
 }): Promise<{ storageKind: 'local' | 'supabase' }> {
-  const { config, companyId, storageKey, buffer, contentType } = params;
+  const { config, companyId, storageKey, buffer, contentType, upsert = false } = params;
   const safeKey = sanitizeStorageFileName(storageKey);
   const supabase = createSupabaseStorageClient(config);
 
@@ -43,7 +45,7 @@ export async function storeCompanyFile(params: {
       .from(config.supabaseStorageBucket)
       .upload(objectPath, buffer, {
         contentType: contentType || 'application/octet-stream',
-        upsert: false,
+        upsert,
       });
     if (error) {
       throw new Error(`Supabase Storage upload failed: ${error.message}`);

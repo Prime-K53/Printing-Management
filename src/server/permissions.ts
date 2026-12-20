@@ -189,7 +189,10 @@ export type Permission =
   | 'contracts:policies:manage'
   | 'contracts:templates:manage'
   | 'contracts:override_supply'
-  | 'contracts:audit:read';
+  | 'contracts:audit:read'
+  | 'contracts:sig:manage'
+  | 'contracts:interest:post'
+  | 'contracts:legal:approve';
 
 export interface RoleDefinition {
   role: CompanyRole;
@@ -377,6 +380,9 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'contracts:templates:manage',
       'contracts:override_supply',
       'contracts:audit:read',
+      'contracts:sig:manage',
+      'contracts:interest:post',
+      'contracts:legal:approve',
     ],
   },
   Bookkeeper: {
@@ -464,6 +470,7 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'pricing:simulate',
       'contracts:read',
       'contracts:write',
+      'contracts:sig:manage',
     ],
   },
   Accountant: {
@@ -561,6 +568,8 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'contracts:verify_admin',
       'contracts:override_supply',
       'contracts:audit:read',
+      'contracts:sig:manage',
+      'contracts:interest:post',
     ],
   },
   ProductionManager: {

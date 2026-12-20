@@ -138,7 +138,18 @@ describe('Three-tier responsive navigation (phone <600px, tablet 600–1199px, d
 
     const header = container.querySelector('header');
     expect(header?.className).toContain('app-topbar');
+    expect(header?.className).toContain('app-topbar-tablet');
     expect(header?.className).not.toContain('app-topbar-mobile');
+
+    expect(
+      screen.getByRole('button', { name: 'Search records and open the Command Palette' })
+    ).toBeInTheDocument();
+
+    if (width >= 900) {
+      expect(screen.getByRole('button', { name: 'AI features and intelligent tools' })).toBeInTheDocument();
+    } else {
+      expect(screen.queryByRole('button', { name: 'AI features and intelligent tools' })).not.toBeInTheDocument();
+    }
 
     const drawerBtn = screen.getByRole('button', { name: 'Open navigation drawer' });
     expect(drawerBtn).toHaveAttribute('aria-controls', 'app-navigation-drawer');

@@ -1,23 +1,23 @@
 # Phase 4 — Accounting Foundation Automated Test Execution Report
 
-- **Execution Timestamp (UTC):** 2026-12-14T06:49:10.037Z
+- **Execution Timestamp (UTC):** 2026-12-20T03:57:06.271Z
 - **Runtime Stack:** Express API + PostgreSQL (PGlite WASM) RLS + Exact `BigInt` / `NUMERIC(19,4)` Ledger Engine
-- **Result Summary:** **10 / 10 tests passed** (2273 ms total)
+- **Result Summary:** **10 / 10 tests passed** (7168 ms total)
 
 ## Test Matrix Results
 
 | # | Suite | Test Case | Status | Duration | Verification Notes |
 |---|---|---|---|---|---|
-| 1 | 1. COA & Decimal Arithmetic | Exact 4-decimal Banker rounding, control locks, hierarchy depth/cycle & zero-balance deactivation | PASS | 323 ms | Banker rounding exact, detail_type/control locks enforced, depth limit (5) & cycle guard active |
-| 2 | 2. Debit/Credit Balancing & DB Trigger | Reject unbalanced, dual-sided, inactive, basis-split & direct SQL unbalanced commits | PASS | 156 ms | HTTP validation + DB DEFERRABLE trigger rejected all unbalanced, dual-side, inactive & basis-split attempts |
-| 3 | 3. Account Balances & Rebuild | Stored balances track natural sign accurately and rebuild repairs intentional drift | PASS | 126 ms | 4-decimal deltas exact; corrupted balance repaired by rebuild-balances & audited |
-| 4 | 4. Reversals, Immutability & #340 Guard | Posted entries immutable; mirror reversal links bidirectionally; Accountant limited to own posts | PASS | 202 ms | SQL immutability enforced, #340 Accountant own-post guard verified, bidirectional voiding & reconciled guard pass |
-| 5 | 5. Opening Balances Wizard | Positive/negative normal-sign placement, P&L account block, and Equity 3900 auto-balance offset | PASS | 62 ms | Contra-asset negative sign -> Credit, P&L rejection, and 3900 auto-balance offset verified |
-| 6 | 6. Fiscal Periods & Closing Locks | Soft-close adjusts only, hard close posts Retained Earnings entry & blocks reversals, Admin-only reopen | PASS | 350 ms | Soft-close adjusting-only rule, Retained Earnings closing entry (1700.0000), closed-period lock & Admin reopen verified |
-| 7 | 7. Financial Statements & Reconciliation | Trial Balance, P&L, Balance Sheet, Indirect Cash Flow, Accrual/Cash basis & CSV exports reconcile identically | PASS | 310 ms | TB balanced (diff=0), BS balanced (225294.1250), P&L Accrual/Cash diff=350.0000, CF reconciled (end=88480.1250), GL matches CF |
-| 8 | 8. Concurrent Posting | 10 simultaneous journal postings against overlapping accounts succeed with zero lost updates | PASS | 444 ms | 10/10 concurrent posts succeeded (+255.0000); rebuild-balances found 0 drift |
-| 9 | 9. Idempotency Handling | Identical retry replays original entry (200) without double-posting; modified payload rejected (409) | PASS | 126 ms | Idempotent retry returned 200 replay with zero duplicate ledger impact; payload conflict returned 409 |
-| 10 | 10. Multi-Company & RBAC Accounting Guards | Company B journals/reports isolated from Company A; ProductionManager & Bookkeeper permission boundaries enforced | PASS | 174 ms | ProductionManager/Bookkeeper RBAC guards enforced (403); Company B cannot read or reverse Company A journals (404) |
+| 1 | 1. COA & Decimal Arithmetic | Exact 4-decimal Banker rounding, control locks, hierarchy depth/cycle & zero-balance deactivation | PASS | 755 ms | Banker rounding exact, detail_type/control locks enforced, depth limit (5) & cycle guard active |
+| 2 | 2. Debit/Credit Balancing & DB Trigger | Reject unbalanced, dual-sided, inactive, basis-split & direct SQL unbalanced commits | PASS | 440 ms | HTTP validation + DB DEFERRABLE trigger rejected all unbalanced, dual-side, inactive & basis-split attempts |
+| 3 | 3. Account Balances & Rebuild | Stored balances track natural sign accurately and rebuild repairs intentional drift | PASS | 366 ms | 4-decimal deltas exact; corrupted balance repaired by rebuild-balances & audited |
+| 4 | 4. Reversals, Immutability & #340 Guard | Posted entries immutable; mirror reversal links bidirectionally; Accountant limited to own posts | PASS | 682 ms | SQL immutability enforced, #340 Accountant own-post guard verified, bidirectional voiding & reconciled guard pass |
+| 5 | 5. Opening Balances Wizard | Positive/negative normal-sign placement, P&L account block, and Equity 3900 auto-balance offset | PASS | 176 ms | Contra-asset negative sign -> Credit, P&L rejection, and 3900 auto-balance offset verified |
+| 6 | 6. Fiscal Periods & Closing Locks | Soft-close adjusts only, hard close posts Retained Earnings entry & blocks reversals, Admin-only reopen | PASS | 971 ms | Soft-close adjusting-only rule, Retained Earnings closing entry (1700.0000), closed-period lock & Admin reopen verified |
+| 7 | 7. Financial Statements & Reconciliation | Trial Balance, P&L, Balance Sheet, Indirect Cash Flow, Accrual/Cash basis & CSV exports reconcile identically | PASS | 995 ms | TB balanced (diff=0), BS balanced (225294.1250), P&L Accrual/Cash diff=350.0000, CF reconciled (end=88480.1250), GL matches CF |
+| 8 | 8. Concurrent Posting | 10 simultaneous journal postings against overlapping accounts succeed with zero lost updates | PASS | 1679 ms | 10/10 concurrent posts succeeded (+255.0000); rebuild-balances found 0 drift |
+| 9 | 9. Idempotency Handling | Identical retry replays original entry (200) without double-posting; modified payload rejected (409) | PASS | 517 ms | Idempotent retry returned 200 replay with zero duplicate ledger impact; payload conflict returned 409 |
+| 10 | 10. Multi-Company & RBAC Accounting Guards | Company B journals/reports isolated from Company A; ProductionManager & Bookkeeper permission boundaries enforced | PASS | 587 ms | ProductionManager/Bookkeeper RBAC guards enforced (403); Company B cannot read or reverse Company A journals (404) |
 
 ## Verified Phase 4 Acceptance Criteria
 

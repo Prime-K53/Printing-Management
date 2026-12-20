@@ -73,8 +73,8 @@ async function main() {
   const payload = (ref: string, amount = 100) => ({
     sourceKind: 'quick_print',
     sourceRef: ref,
-    customerName: 'Idempotency Concurrency School',
-    customerType: 'school',
+    customerName: 'Idempotency Concurrency Client',
+    customerType: 'corporate',
     invoiceDate: '2026-11-20',
     dueDate: '2026-12-05',
     terms: 'Due on Receipt',

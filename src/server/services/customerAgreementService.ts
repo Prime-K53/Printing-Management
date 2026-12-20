@@ -19,6 +19,9 @@ import {
   PAYMENT_AGREEMENT_LEGAL_REVIEW_NOTE,
   PAYMENT_AGREEMENT_SECTIONS,
   PAYMENT_AGREEMENT_TEMPLATE_CODE,
+  PAYMENT_AGREEMENT_V2_DEFAULT_ANNUAL_INTEREST_PCT,
+  PAYMENT_AGREEMENT_V2_LEGAL_REVIEW_NOTE,
+  PAYMENT_AGREEMENT_V2_SECTIONS,
   renderAgreementDocument,
   type ContractTemplateSection,
 } from './paymentAgreementTemplate.ts';
@@ -403,6 +406,7 @@ export async function ensureDefaultPaymentAgreementTemplateAndPolicies(
          title, subtitle, header_tagline, supplier_default_address,
          supplier_default_contact, footer_contact_line, sections_json,
          late_payment_fee_pct, late_payment_legal_review_flag, late_payment_legal_review_note,
+         interest_rate_annual_pct, interest_method, legal_approval_status, is_default_template,
          delivery_working_days, payment_due_days, defect_replacement_days, termination_notice_days,
          require_supplier_countersign, require_witness, gps_policy, is_published, created_by
        ) VALUES (
@@ -410,6 +414,7 @@ export async function ensureDefaultPaymentAgreementTemplateAndPolicies(
          $3, $4, $5, $6,
          $7, $8, $9::jsonb,
          25.00, TRUE, $10,
+         NULL, 'legacy_monthly_fee', 'approved_legacy', TRUE,
          14, 14, 7, 30,
          TRUE, FALSE, 'optional', TRUE, $11
        ) RETURNING id`,
@@ -428,6 +433,51 @@ export async function ensureDefaultPaymentAgreementTemplateAndPolicies(
       ]
     );
     templateVersionId = Number(insVer.rows[0].id);
+  }
+
+  // Ensure Version 2.0 (10% p.a. simple interest) exists as a legally-gated DRAFT version
+  // alongside the preserved historical Version 1.0 (25%/month). It MUST NOT be published
+  // or used as default before Malawi-licensed lawyer review and approval.
+  const v2Check = await tx.query<{ id: number }>(
+    `SELECT id FROM customer_agreement_template_versions
+      WHERE company_id = $1 AND template_id = $2 AND version_number = 2 LIMIT 1`,
+    [companyId, templateId]
+  );
+  if (v2Check.rows.length === 0) {
+    await tx.query(
+      `INSERT INTO customer_agreement_template_versions (
+         company_id, template_id, version_number, version_label,
+         title, subtitle, header_tagline, supplier_default_address,
+         supplier_default_contact, footer_contact_line, sections_json,
+         late_payment_fee_pct, late_payment_legal_review_flag, late_payment_legal_review_note,
+         interest_rate_annual_pct, interest_method, legal_approval_status, is_default_template,
+         delivery_working_days, payment_due_days, defect_replacement_days, termination_notice_days,
+         require_supplier_countersign, require_witness, gps_policy, is_published, created_by
+       ) VALUES (
+         $1, $2, 2, 'v2.0',
+         $3, $4, $5, $6,
+         $7, $8, $9::jsonb,
+         0.00, TRUE, $10,
+         $11, 'simple_annual_365', 'pending_lawyer_review', FALSE,
+         14, 14, 7, 30,
+         TRUE, FALSE, 'optional', FALSE, $12
+       )
+       ON CONFLICT (company_id, template_id, version_number) DO NOTHING`,
+      [
+        companyId,
+        templateId,
+        PAYMENT_AGREEMENT_DEFAULT_TITLE,
+        PAYMENT_AGREEMENT_DEFAULT_SUBTITLE,
+        PAYMENT_AGREEMENT_HEADER_TAGLINE,
+        PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_ADDRESS,
+        PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_CONTACT,
+        PAYMENT_AGREEMENT_FOOTER_CONTACT,
+        JSON.stringify(PAYMENT_AGREEMENT_V2_SECTIONS),
+        PAYMENT_AGREEMENT_V2_LEGAL_REVIEW_NOTE,
+        PAYMENT_AGREEMENT_V2_DEFAULT_ANNUAL_INTEREST_PCT,
+        actorUserId ?? null,
+      ]
+    );
   }
 
   // Seed default enforcement policies ONLY if company has none yet
@@ -538,6 +588,13 @@ export async function listTemplates(tx: Transaction, companyId: number) {
                 'latePaymentFeePct', v.late_payment_fee_pct::float8,
                 'latePaymentLegalReviewFlag', v.late_payment_legal_review_flag,
                 'latePaymentLegalReviewNote', v.late_payment_legal_review_note,
+                'interestRateAnnualPct', CASE WHEN v.interest_rate_annual_pct IS NULL THEN NULL ELSE v.interest_rate_annual_pct::float8 END,
+                'interestMethod', v.interest_method,
+                'legalApprovalStatus', v.legal_approval_status,
+                'legalApprovedByName', v.legal_approved_by_name,
+                'legalApprovedAt', v.legal_approved_at,
+                'legalApprovalRef', v.legal_approval_ref,
+                'isDefaultTemplate', v.is_default_template,
                 'deliveryWorkingDays', v.delivery_working_days,
                 'paymentDueDays', v.payment_due_days,
                 'defectReplacementDays', v.defect_replacement_days,
@@ -1003,11 +1060,23 @@ export async function createAgreementFromCustomer(
       [companyId, input.templateVersionId]
     );
     verRow = vRes.rows[0];
+    if (!verRow) {
+      throw new AccountingError(404, 'Contract template version not found', 'TEMPLATE_VERSION_NOT_FOUND');
+    }
+    if (verRow.legal_approval_status === 'rejected') {
+      throw new AccountingError(
+        409,
+        `Template version ${verRow.version_label} was rejected during legal review and cannot be used.`,
+        'TEMPLATE_LEGAL_REJECTED'
+      );
+    }
   } else {
+    // Only select a PUBLISHED (and legally cleared) version as the automatic default.
+    // Unpublished v2.0 drafts awaiting Malawi lawyer review are NEVER auto-selected.
     const vRes = await tx.query<any>(
       `SELECT * FROM customer_agreement_template_versions
-        WHERE company_id = $1 AND template_id = $2
-        ORDER BY version_number DESC LIMIT 1`,
+        WHERE company_id = $1 AND template_id = $2 AND is_published = TRUE
+        ORDER BY is_default_template DESC, version_number DESC LIMIT 1`,
       [companyId, templateId]
     );
     verRow = vRes.rows[0];
@@ -1045,6 +1114,13 @@ export async function createAgreementFromCustomer(
     ? verRow.sections_json
     : PAYMENT_AGREEMENT_SECTIONS;
 
+  const annualInterestRatePct =
+    verRow.interest_rate_annual_pct != null
+      ? Number(verRow.interest_rate_annual_pct)
+      : verRow.interest_method === 'simple_annual_365'
+      ? PAYMENT_AGREEMENT_V2_DEFAULT_ANNUAL_INTEREST_PCT
+      : undefined;
+
   const rendered = renderAgreementDocument(sections, {
     issueDateIso,
     supplierName,
@@ -1054,6 +1130,7 @@ export async function createAgreementFromCustomer(
     customerAddress,
     customerContact,
     latePaymentFeePct: lateFeePct,
+    annualInterestRatePct,
     deliveryWorkingDays: Number(verRow.delivery_working_days),
     paymentDueDays: Number(verRow.payment_due_days),
     defectReplacementDays: Number(verRow.defect_replacement_days),
@@ -1119,10 +1196,11 @@ export async function createAgreementFromCustomer(
     `INSERT INTO customer_agreement_versions (
        company_id, agreement_id, version_number, version_label,
        rendered_title, rendered_preamble, rendered_sections, populated_fields,
-       late_payment_fee_pct, legal_review_flagged, content_sha256,
+       late_payment_fee_pct, interest_rate_annual_pct, interest_method, payment_due_days,
+       legal_review_flagged, content_sha256,
        amendment_reason, is_locked, created_by
      ) VALUES (
-       $1,$2,1,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10,$11,FALSE,$12
+       $1,$2,1,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10,$11,$12,$13,$14,FALSE,$15
      ) RETURNING id`,
     [
       companyId,
@@ -1133,6 +1211,9 @@ export async function createAgreementFromCustomer(
       JSON.stringify(rendered.renderedSections),
       JSON.stringify(rendered.populatedFields),
       lateFeePct,
+      annualInterestRatePct ?? null,
+      verRow.interest_method || 'legacy_monthly_fee',
+      Number(verRow.payment_due_days ?? 14),
       Boolean(verRow.late_payment_legal_review_flag),
       contentSha256,
       input.amendmentReason || null,

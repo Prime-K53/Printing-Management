@@ -39,7 +39,8 @@
     "test:migration": "tsx tests/migration/slowbooks-migration.test.ts",
     "test:documents": "tsx tests/documents/documents-and-invoicing.test.ts",
     "migrate:slowbooks": "tsx scripts/migrate-slowbooks.ts",
-    "verify:quoted": "tsx scripts/verify-quoted.tsx"
+    "verify:quoted": "tsx scripts/verify-quoted.tsx",
+    "supabase:check": "tsx scripts/check-supabase.ts"
   },
   "dependencies": {
     "@axe-core/playwright": "^4.14.1",
@@ -84,6 +85,7 @@
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.25.0",
+    "supabase": "^3.7.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2"
   }

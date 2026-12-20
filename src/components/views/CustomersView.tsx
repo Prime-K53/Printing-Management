@@ -21,6 +21,12 @@ import {
   ApiPriceList,
   commercialApi,
 } from '../../services/commercialApi';
+import {
+  schoolLocationsApi,
+  type SchoolDistrictItem,
+  type SchoolZoneItem,
+} from '../../services/schoolLocationsApi';
+import { SchoolLocationQuickAdd } from '../contracts/SchoolLocationQuickAdd';
 import { AttachmentItem, documentsApi } from '../../services/documentsApi';
 import {
   transportReserveApi,
@@ -221,6 +227,8 @@ export const CustomersView: React.FC = () => {
   const [editingCust, setEditingCust] = useState(false);
   const [customerSegments, setCustomerSegments] = useState<ApiCustomerSegment[]>([]);
   const [priceLists, setPriceLists] = useState<ApiPriceList[]>([]);
+  const [schoolDistricts, setSchoolDistricts] = useState<SchoolDistrictItem[]>([]);
+  const [schoolZones, setSchoolZones] = useState<SchoolZoneItem[]>([]);
   const [editForm, setEditForm] = useState({
     companyName: '',
     name: '',
@@ -232,6 +240,8 @@ export const CustomersView: React.FC = () => {
     dateJoined: '',
     customerSegmentId: '',
     priceListId: '',
+    districtId: '',
+    zoneId: '',
   });
   const [unappliedPayments, setUnappliedPayments] = useState<any[]>([]);
   const [statements, setStatements] = useState<any[]>([]);
@@ -275,18 +285,22 @@ export const CustomersView: React.FC = () => {
     }
     setErrorMsg(null);
     try {
-      const [custs, invs, perms, segs, pls] = await Promise.all([
+      const [custs, invs, perms, segs, pls, dists, zns] = await Promise.all([
         commercialApi.listCustomers(),
         commercialApi.listInvoices(),
         commercialApi.listResellerPermits().catch(() => []),
         commercialApi.listCustomerSegments().catch(() => []),
         commercialApi.listPriceLists().catch(() => []),
+        schoolLocationsApi.listDistricts(false).catch(() => []),
+        schoolLocationsApi.listZones({ includeInactive: false }).catch(() => []),
       ]);
       setCustomers(custs);
       setInvoices(invs);
       setPermits(perms);
       setCustomerSegments(segs);
       setPriceLists(pls);
+      setSchoolDistricts(dists);
+      setSchoolZones(zns);
       setViewCache('customers:list', { customers: custs, invoices: invs, permits: perms }, activeCompany?.id);
       setSelectedCustomerId(prev =>
         prev && custs.some(c => c.id === prev) ? prev : custs[0]?.id ?? null
@@ -1144,6 +1158,13 @@ export const CustomersView: React.FC = () => {
     setErrorMsg(null);
     try {
       const selectedSeg = customerSegments.find(s => String(s.id) === editForm.customerSegmentId) || null;
+      const isSchoolCustomer =
+        (selectedSeg?.code || selectedCustomer.customerType || '').toLowerCase() === 'school';
+      if (isSchoolCustomer && (!editForm.districtId || !editForm.zoneId)) {
+        setErrorMsg('District and Zone are both required for school customer records.');
+        setBusy(false);
+        return;
+      }
       await commercialApi.updateCustomer(selectedCustomer.id, {
         companyName: resolvedCompanyName,
         name: resolvedContactName,
@@ -1156,6 +1177,8 @@ export const CustomersView: React.FC = () => {
         customerSegmentId: editForm.customerSegmentId ? Number(editForm.customerSegmentId) : null,
         customerType: selectedSeg?.code || undefined,
         priceListId: editForm.priceListId ? Number(editForm.priceListId) : null,
+        districtId: editForm.districtId ? Number(editForm.districtId) : null,
+        zoneId: editForm.zoneId ? Number(editForm.zoneId) : null,
       });
       setEditingCust(false);
       triggerShortcutNotice('Customer details updated');
@@ -1181,6 +1204,8 @@ export const CustomersView: React.FC = () => {
       dateJoined: selectedCustomer.dateJoined || '',
       customerSegmentId: selectedCustomer.customerSegmentId ? String(selectedCustomer.customerSegmentId) : '',
       priceListId: selectedCustomer.priceListId ? String(selectedCustomer.priceListId) : '',
+      districtId: selectedCustomer.districtId ? String(selectedCustomer.districtId) : '',
+      zoneId: selectedCustomer.zoneId ? String(selectedCustomer.zoneId) : '',
     });
     setEditingCust(true);
     setActionsMenuOpen(false);
@@ -1910,6 +1935,102 @@ export const CustomersView: React.FC = () => {
                       </select>
                     </FormField>
                   </div>
+                  {(
+                    (customerSegments.find(s => String(s.id) === editForm.customerSegmentId)?.code ||
+                      selectedCustomer.customerType ||
+                      ''
+                    ).toLowerCase() === 'school'
+                  ) && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-2">
+                        <FormField label="District *">
+                          <select
+                            className="app-input"
+                            value={editForm.districtId}
+                            onChange={e => {
+                              const nextDist = e.target.value;
+                              setEditForm(f => ({
+                                ...f,
+                                districtId: nextDist,
+                                zoneId: schoolZones.some(
+                                  z => String(z.id) === f.zoneId && String(z.districtId) === nextDist
+                                )
+                                  ? f.zoneId
+                                  : '',
+                              }));
+                            }}
+                            required
+                          >
+                            <option value="">Select district…</option>
+                            {schoolDistricts.map(d => (
+                              <option key={d.id} value={d.id}>
+                                {d.name}
+                              </option>
+                            ))}
+                          </select>
+                        </FormField>
+                        <FormField label="Zone *">
+                          <select
+                            className="app-input"
+                            value={editForm.zoneId}
+                            disabled={!editForm.districtId}
+                            onChange={e => setEditForm(f => ({ ...f, zoneId: e.target.value }))}
+                            required
+                          >
+                            <option value="">
+                              {editForm.districtId ? 'Select zone…' : 'Select district first'}
+                            </option>
+                            {schoolZones
+                              .filter(z => String(z.districtId) === editForm.districtId)
+                              .map(z => (
+                                <option key={z.id} value={z.id}>
+                                  {z.name}
+                                </option>
+                              ))}
+                          </select>
+                        </FormField>
+                      </div>
+                      {canWrite && (
+                        <div className="flex flex-wrap items-start gap-x-4 gap-y-1">
+                          <SchoolLocationQuickAdd
+                            mode="district"
+                            districts={schoolDistricts}
+                            canWrite={canWrite}
+                            onDistrictCreated={created => {
+                              setSchoolDistricts(prev =>
+                                prev.some(d => d.id === created.id)
+                                  ? prev
+                                  : [...prev, created].sort((a, b) => a.name.localeCompare(b.name))
+                              );
+                              setEditForm(f => ({ ...f, districtId: String(created.id), zoneId: '' }));
+                              triggerShortcutNotice(`District "${created.name}" added`);
+                            }}
+                            onError={msg => setErrorMsg(msg)}
+                          />
+                          <SchoolLocationQuickAdd
+                            mode="zone"
+                            selectedDistrictId={editForm.districtId}
+                            districts={schoolDistricts}
+                            canWrite={canWrite}
+                            onZoneCreated={created => {
+                              setSchoolZones(prev =>
+                                prev.some(z => z.id === created.id)
+                                  ? prev
+                                  : [...prev, created].sort((a, b) => a.name.localeCompare(b.name))
+                              );
+                              setEditForm(f => ({
+                                ...f,
+                                districtId: String(created.districtId),
+                                zoneId: String(created.id),
+                              }));
+                              triggerShortcutNotice(`Zone "${created.name}" added`);
+                            }}
+                            onError={msg => setErrorMsg(msg)}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <FormField label="Billing Address">
                     <input
                       className="app-input"
@@ -2016,6 +2137,22 @@ export const CustomersView: React.FC = () => {
                       'Default'}
                   </div>
                 </div>
+                {(selectedCustomer.customerType || '').toLowerCase() === 'school' && (
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1 text-2xs font-medium text-slate-400">
+                      <MapPin className="h-3 w-3 shrink-0" /> District / Zone
+                    </div>
+                    {selectedCustomer.districtName && selectedCustomer.zoneName ? (
+                      <div className="mt-0.5 font-semibold text-slate-800 dark:text-slate-200 truncate">
+                        {selectedCustomer.districtName} / {selectedCustomer.zoneName}
+                      </div>
+                    ) : (
+                      <div className="mt-0.5 inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                        Location incomplete
+                      </div>
+                    )}
+                  </div>
+                )}
                 {selectedCustomer.referredByName && (
                   <div className="min-w-0">
                     <div className="flex items-center gap-1 text-2xs font-medium text-slate-400">
@@ -2293,38 +2430,48 @@ export const CustomersView: React.FC = () => {
               </div>
             )}
 
-            {canReadTransportReserve && customerTransportReserve && (
-              <div
-                data-testid="customer-transport-reserve-summary"
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200/80 bg-indigo-50/60 px-3.5 py-2.5 text-xs dark:border-indigo-500/25 dark:bg-indigo-500/10"
-              >
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2 font-semibold text-indigo-950 dark:text-indigo-200">
-                    <Truck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                    <span>Accumulated Transport Reserve Contributions</span>
-                    <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
-                      Internal Only
-                    </span>
-                  </div>
-                  <div className="text-2xs text-indigo-700/90 dark:text-indigo-300/85">
-                    {customerTransportReserve.contributingInvoiceCount} contributing invoice
-                    {customerTransportReserve.contributingInvoiceCount === 1 ? '' : 's'}
-                    {` · Gross ${formatCurrency(customerTransportReserve.grossContributions, customerTransportReserve.currency)}`}
-                    {customerTransportReserve.reversals > 0
-                      ? ` · Reversals -${formatCurrency(customerTransportReserve.reversals, customerTransportReserve.currency)}`
-                      : ''}
-                    {' · Excluded from customer statements & PDFs'}
-                  </div>
+          </div>
+
+          {canReadTransportReserve && customerTransportReserve && (
+            <div
+              data-testid="customer-transport-reserve-summary"
+              className="surface p-4 flex flex-wrap items-center justify-between gap-4 border-l-4 border-l-indigo-500 dark:border-l-indigo-400"
+            >
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300">
+                    <Truck className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Accumulated Transport Reserve Contributions
+                  </h2>
+                  <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-indigo-700 border border-indigo-200/70 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/30">
+                    Internal Only
+                  </span>
                 </div>
-                <div className="font-mono text-sm font-bold tabular-nums text-indigo-950 dark:text-indigo-100">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {customerTransportReserve.contributingInvoiceCount} contributing invoice
+                  {customerTransportReserve.contributingInvoiceCount === 1 ? '' : 's'}
+                  {` · Gross ${formatCurrency(customerTransportReserve.grossContributions, customerTransportReserve.currency)}`}
+                  {customerTransportReserve.reversals > 0
+                    ? ` · Reversals -${formatCurrency(customerTransportReserve.reversals, customerTransportReserve.currency)}`
+                    : ''}
+                  {' · Excluded from customer statements & PDFs'}
+                </p>
+              </div>
+              <div className="shrink-0 text-right">
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Net Accumulated
+                </div>
+                <div className="font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-white">
                   {formatCurrency(
                     customerTransportReserve.netAccumulatedContributions,
                     customerTransportReserve.currency
                   )}
                 </div>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* Main Ledger Card */}
           <div className="surface overflow-hidden">

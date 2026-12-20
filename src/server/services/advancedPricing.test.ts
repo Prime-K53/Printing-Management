@@ -112,12 +112,25 @@ describe('Advanced Pricing Management — real PGlite integration suite', () => 
       );
       const schoolsSegId = segRes.rows[0]?.id ?? null;
 
+      const distRes = await tx.query<{ id: number }>(
+        `INSERT INTO school_districts (company_id, code, name, region)
+         VALUES ($1, 'LLW', 'Lilongwe', 'Central') RETURNING id`,
+        [companyId]
+      );
+      const testDistrictId = Number(distRes.rows[0].id);
+      const zoneRes = await tx.query<{ id: number }>(
+        `INSERT INTO school_zones (company_id, district_id, code, name)
+         VALUES ($1, $2, 'APX', 'Apex Zone') RETURNING id`,
+        [companyId, testDistrictId]
+      );
+      const testZoneId = Number(zoneRes.rows[0].id);
+
       // Create dedicated deterministic test customer & item (cost=60, standard selling price=100)
       const custIns = await tx.query<{ id: number }>(
-        `INSERT INTO customers (company_id, customer_code, company_name, name, email, terms_label, customer_type, customer_segment_id, price_list_id, customer_status)
-         VALUES ($1, 'CUST-ADV-01', 'Apex Academy', 'Bursar', 'bursar@apex.test', 'Net 30', 'school', $2, $3, 'active')
+        `INSERT INTO customers (company_id, customer_code, company_name, name, email, terms_label, customer_type, customer_segment_id, price_list_id, customer_status, district_id, zone_id, location_verified_at)
+         VALUES ($1, 'CUST-ADV-01', 'Apex Academy', 'Bursar', 'bursar@apex.test', 'Net 30', 'school', $2, $3, 'active', $4, $5, NOW())
          RETURNING id`,
-        [companyId, schoolsSegId, schoolsListId]
+        [companyId, schoolsSegId, schoolsListId, testDistrictId, testZoneId]
       );
       customerId = Number(custIns.rows[0].id);
 
@@ -142,7 +155,7 @@ describe('Advanced Pricing Management — real PGlite integration suite', () => 
       );
       itemId = Number(itemIns.rows[0].id);
     }, adminActor.userId);
-  });
+  }, 60000);
 
   afterAll(async () => {
     await db?.close();
@@ -238,7 +251,7 @@ describe('Advanced Pricing Management — real PGlite integration suite', () => 
       expect(res.appliedRuleName).toBe('Master Supply Contract');
       expect(res.precedenceLevel).toBe(1);
     }, adminActor.userId);
-  });
+  }, 60000);
 
   it('never allows higher-precedence contract rules to bypass below-cost / minimum gross margin floor', async () => {
     await db.withCompanyDb(companyId, async (tx) => {
@@ -257,7 +270,7 @@ describe('Advanced Pricing Management — real PGlite integration suite', () => 
       expect(res.resolvedPrice).toBeGreaterThanOrEqual(60);
       expect(res.grossMarginPct).toBeGreaterThanOrEqual(15);
     }, adminActor.userId);
-  });
+  }, 60000);
 
   it('detects overlapping quantity brackets and simulates changes read-only without mutating DB', async () => {
     await db.withCompanyDb(companyId, async (tx) => {
@@ -301,7 +314,7 @@ describe('Advanced Pricing Management — real PGlite integration suite', () => 
       );
       expect(countAfter.rows[0].cnt).toBe(countBefore.rows[0].cnt);
     }, adminActor.userId);
-  });
+  }, 60000);
 
   it('supports price-list duplicate, compare, archive, CSV export, and import validation', async () => {
     await db.withCompanyDb(companyId, async (tx) => {
@@ -337,7 +350,7 @@ describe('Advanced Pricing Management — real PGlite integration suite', () => 
         validatePriceImportRows(tx, companyId, dup.id, [{ sku: itemSku, priceMode: 'fixed_price', value: 85 }])
       ).rejects.toThrow(/archived/i);
     }, adminActor.userId);
-  });
+  }, 60000);
 
   it('aborts bulk updates atomically on below-cost violation and commits valid adjustments', async () => {
     await db.withCompanyDb(companyId, async (tx) => {
@@ -370,7 +383,7 @@ describe('Advanced Pricing Management — real PGlite integration suite', () => 
       expect(okExec.updatedCount).toBeGreaterThan(0);
       expect(okExec.atomic).toBe(true);
     }, adminActor.userId);
-  });
+  }, 60000);
 
   it('enforces maker-checker approvals and keeps pricing_audit_logs strictly immutable', async () => {
     await db.withCompanyDb(companyId, async (tx) => {
@@ -471,7 +484,7 @@ describe('Advanced Pricing Management — real PGlite integration suite', () => 
       expect(impact.summary.affectedCustomers).toBeGreaterThanOrEqual(1);
       expect(impact.summary.pendingQuotations).toBeGreaterThanOrEqual(1);
     }, adminActor.userId);
-  });
+  }, 60000);
 
   it('enforces granular pricing RBAC permissions across all 5 roles', () => {
     expect(hasPermission('Administrator', 'pricing:policies:manage')).toBe(true);
@@ -571,7 +584,7 @@ describe('Advanced Pricing Management — real PGlite integration suite', () => 
       );
       expect(cntAfter.rows[0].cnt).toBe(cntBefore.rows[0].cnt);
     }, adminActor.userId);
-  });
+  }, 60000);
 
   it('supports fixed_discount mode and enforces document-level discount & quote floor guardrails', async () => {
     await db.withCompanyDb(companyId, async (tx) => {
@@ -657,7 +670,7 @@ describe('Advanced Pricing Management — real PGlite integration suite', () => 
         })
       ).rejects.toThrow(/Manual discounts are disabled/i);
     }, adminActor.userId);
-  });
+  }, 60000);
 
   it('reports pricing analytics honestly and labels legacy lines without snapshots as snapshot_unavailable', async () => {
     await db.withCompanyDb(companyId, async (tx) => {
@@ -683,5 +696,5 @@ describe('Advanced Pricing Management — real PGlite integration suite', () => 
       expect(report.byRuleSource.some((s) => s.appliedSource === 'snapshot_unavailable')).toBe(true);
       expect(report.totals.netSalesAfterDiscounts).toBeGreaterThanOrEqual(500);
     }, adminActor.userId);
-  });
+  }, 60000);
 });

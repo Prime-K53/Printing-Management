@@ -151,10 +151,10 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
                 value={posForm.itemPictureDisplayMode ?? 'pos_and_inventory'}
                 disabled={!canEdit}
                 onChange={e =>
-                  setPosForm({
-                    ...posForm,
+                  setPosForm(prev => ({
+                    ...prev,
                     itemPictureDisplayMode: e.target.value as any,
-                  })
+                  }))
                 }
               >
                 <option value="pos_only">POS Only (hide in Inventory)</option>
@@ -174,10 +174,10 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
                 value={posForm.posPictureLayout ?? 'thumbnail'}
                 disabled={!canEdit}
                 onChange={e =>
-                  setPosForm({
-                    ...posForm,
+                  setPosForm(prev => ({
+                    ...prev,
                     posPictureLayout: e.target.value as any,
-                  })
+                  }))
                 }
               >
                 <option value="thumbnail">Compact Thumbnail (next to title)</option>

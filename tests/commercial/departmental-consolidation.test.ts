@@ -49,8 +49,23 @@ async function main() {
   let bankAcctId = 0;
   let invBId = 0;
 
+  let districtId = 0;
+  let zoneId = 0;
+
   await test('create parent school + two departments', async () => {
     await db.withCompanyDb(companyId, async tx => {
+      const dist = await tx.query<{ id: number }>(
+        `INSERT INTO school_districts (company_id, code, name, region)
+         VALUES ($1, 'DC01', 'Consolidation District', 'Central') RETURNING id`,
+        [companyId]
+      );
+      districtId = Number(dist.rows[0].id);
+      const zn = await tx.query<{ id: number }>(
+        `INSERT INTO school_zones (company_id, district_id, code, name)
+         VALUES ($1, $2, 'ZC01', 'Consolidation Zone') RETURNING id`,
+        [companyId, districtId]
+      );
+      zoneId = Number(zn.rows[0].id);
       const ba = await tx.query<{ id: number }>(
         `INSERT INTO accounts (company_id, code, name, account_type, normal_balance)
          VALUES ($1,'1010','Bank','Bank','debit') RETURNING id`,
@@ -58,9 +73,9 @@ async function main() {
       );
       bankAcctId = Number(ba.rows[0].id);
       const p = await tx.query<{ id: number }>(
-        `INSERT INTO customers (company_id, customer_type, name, company_name, account_role)
-         VALUES ($1,'school','Green Hill','Green Hill','parent_school') RETURNING id`,
-        [companyId]
+        `INSERT INTO customers (company_id, customer_type, name, company_name, account_role, district_id, zone_id)
+         VALUES ($1,'school','Green Hill','Green Hill','parent_school',$2,$3) RETURNING id`,
+        [companyId, districtId, zoneId]
       );
       parentId = Number(p.rows[0].id);
       const a = await center.createDepartment(tx, companyId, actor, parentId, { name: 'Primary', departmentCode: 'primary' });
@@ -176,8 +191,8 @@ async function main() {
     let sid = 0;
     await db.withCompanyDb(companyId, async tx => {
       const r = await tx.query<{ id: number }>(
-        `INSERT INTO customers (company_id, customer_type, name, company_name) VALUES ($1,'school','New School','New School') RETURNING id`,
-        [companyId]
+        `INSERT INTO customers (company_id, customer_type, name, company_name, district_id, zone_id) VALUES ($1,'school','New School','New School',$2,$3) RETURNING id`,
+        [companyId, districtId, zoneId]
       );
       sid = Number(r.rows[0].id);
       await center.classifyCustomer(tx, companyId, actor, sid, { accountRole: 'parent_school' });

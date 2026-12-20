@@ -125,8 +125,14 @@ export function createBankingRouter(db: ServerDatabase): Router {
       const status = req.query.status ? String(req.query.status) : undefined;
       const isCleared =
         req.query.cleared === 'true' ? true : req.query.cleared === 'false' ? false : undefined;
+      const isoDate = (v: unknown) =>
+        typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined;
+      const fromDate = isoDate(req.query.fromDate);
+      const toDate = isoDate(req.query.toDate);
+      const parsedLimit = req.query.limit ? Number.parseInt(String(req.query.limit), 10) : NaN;
+      const limit = Number.isFinite(parsedLimit) ? Math.min(100, Math.max(1, parsedLimit)) : undefined;
       const transactions = await db.withCompanyDb(req.auth!.companyId, tx =>
-        listBankTransactions(tx, req.auth!.companyId, { accountId, status, isCleared })
+        listBankTransactions(tx, req.auth!.companyId, { accountId, status, isCleared, fromDate, toDate, limit })
       );
       return res.json({ companyId: req.auth!.companyId, transactions });
     } catch (err) {

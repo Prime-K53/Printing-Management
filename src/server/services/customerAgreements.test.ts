@@ -68,19 +68,32 @@ describe('Customer Contract Management & Secure Digital Signing — PGlite integ
         role: 'Bookkeeper',
       };
 
-      const sRes = await tx.query<{ id: number }>(
-        `INSERT INTO customers (company_id, name, company_name, customer_type, phone, email, billing_address, account_role)
-         VALUES ($1, 'Grace Banda', 'Mtakataka Secondary School', 'school', '+265991234567', 'head@mtakataka.mw', 'P.O. Box 12, Mtakataka', 'parent_school')
-         RETURNING id`,
+      const distRes = await tx.query<{ id: number }>(
+        `INSERT INTO school_districts (company_id, code, name, region)
+         VALUES ($1, 'DDZ', 'Dedza', 'Central') RETURNING id`,
         [companyId]
+      );
+      const testDistrictId = Number(distRes.rows[0].id);
+      const zoneRes = await tx.query<{ id: number }>(
+        `INSERT INTO school_zones (company_id, district_id, code, name)
+         VALUES ($1, $2, 'MTK', 'Mtakataka Zone') RETURNING id`,
+        [companyId, testDistrictId]
+      );
+      const testZoneId = Number(zoneRes.rows[0].id);
+
+      const sRes = await tx.query<{ id: number }>(
+        `INSERT INTO customers (company_id, name, company_name, customer_type, phone, email, billing_address, account_role, district_id, zone_id, location_verified_at)
+         VALUES ($1, 'Grace Banda', 'Mtakataka Secondary School', 'school', '+265991234567', 'head@mtakataka.mw', 'P.O. Box 12, Mtakataka', 'parent_school', $2, $3, NOW())
+         RETURNING id`,
+        [companyId, testDistrictId, testZoneId]
       );
       schoolId = Number(sRes.rows[0].id);
 
       const dRes = await tx.query<{ id: number }>(
-        `INSERT INTO customers (company_id, name, company_name, customer_type, phone, account_role, school_parent_customer_id, department_code)
-         VALUES ($1, 'Science Head', 'Mtakataka Secondary — Science Dept', 'school', '+265991111222', 'department', $2, 'SCI')
+        `INSERT INTO customers (company_id, name, company_name, customer_type, phone, account_role, school_parent_customer_id, department_code, district_id, zone_id, location_verified_at)
+         VALUES ($1, 'Science Head', 'Mtakataka Secondary — Science Dept', 'school', '+265991111222', 'department', $2, 'SCI', $3, $4, NOW())
          RETURNING id`,
-        [companyId, schoolId]
+        [companyId, schoolId, testDistrictId, testZoneId]
       );
       deptId = Number(dRes.rows[0].id);
 
@@ -121,8 +134,16 @@ describe('Customer Contract Management & Secure Digital Signing — PGlite integ
       expect(templates.length).toBeGreaterThanOrEqual(1);
       const pay = templates.find(t => t.code === 'PAYMENT_AGREEMENT_SIG');
       expect(pay).toBeDefined();
-      expect(pay!.versions[0].latePaymentFeePct).toBe(25);
-      expect(pay!.versions[0].latePaymentLegalReviewFlag).toBe(true);
+      const v1 = pay!.versions.find((v: any) => v.versionLabel === 'v1.0');
+      expect(v1).toBeDefined();
+      expect(v1!.latePaymentFeePct).toBe(25);
+      expect(v1!.latePaymentLegalReviewFlag).toBe(true);
+      const v2 = pay!.versions.find((v: any) => v.versionLabel === 'v2.0');
+      expect(v2).toBeDefined();
+      expect(v2!.isPublished).toBe(false);
+      expect(v2!.isDefaultTemplate).toBe(false);
+      expect(v2!.legalApprovalStatus).toBe('pending_lawyer_review');
+      expect(v2!.interestRateAnnualPct).toBe(10);
 
       const policies = await listPolicies(tx, companyId);
       expect(policies.some(p => p.customerType === 'school' && p.supplyArrangement === 'pay_forward_sig' && p.requiresExecutedContract)).toBe(true);

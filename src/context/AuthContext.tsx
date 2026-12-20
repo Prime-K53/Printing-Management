@@ -11,6 +11,20 @@ import {
 } from '../services/http';
 import { settingsApi } from '../services/settingsApi';
 import { clearViewCache } from '../services/viewDataCache';
+import { clearDeliveryOutbox } from '../services/deliveryOfflineSync';
+import {
+  clearOfflineData,
+  clearOfflineSessionSnapshot,
+  loadOfflineSessionSnapshot,
+  saveOfflineSessionSnapshot,
+} from '../services/offlineDb';
+import {
+  getPendingLogoutSummary,
+  getPendingLogoutSummaryAcrossCompanies,
+  PendingLogoutSummary,
+  runFullSyncCycle,
+} from '../services/offlineSyncEngine';
+import { LogoutConfirmModal } from '../components/modals/LogoutConfirmModal';
 
 export type ServerCompanyRole =
   | 'Administrator'
@@ -54,6 +68,7 @@ interface AuthContextValue {
   companies: AuthorizedCompany[];
   authError: string | null;
   twoFactorRequired: boolean;
+  isOfflineSession: boolean;
   clearAuthError: () => void;
   hasPermission: (perm: string) => boolean;
   refreshStatus: () => Promise<void>;
@@ -101,12 +116,25 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [companies, setCompanies] = useState<AuthorizedCompany[]>([]);
   const [authError, setAuthError] = useState<string | null>(null);
   const [twoFactorRequired, setTwoFactorRequired] = useState(false);
+  const [isOfflineSession, setIsOfflineSession] = useState(false);
+  const [logoutGuardOpen, setLogoutGuardOpen] = useState(false);
+  const [logoutGuardSyncing, setLogoutGuardSyncing] = useState(false);
+  const [logoutGuardError, setLogoutGuardError] = useState<string | null>(null);
+  const [logoutPendingSummary, setLogoutPendingSummary] = useState<PendingLogoutSummary>({
+    pendingRecords: 0,
+    failedRecords: 0,
+    deadLetterRecords: 0,
+    pendingAttachments: 0,
+    pendingDeliveries: 0,
+    conflicts: 0,
+    totalPending: 0,
+  });
 
   // Company-scoped document config (logo, identity, template settings) is
   // cached in localStorage for the PDF generators. It must never survive a
   // company switch or sign-out, or documents would carry the previous
   // company's branding.
-  const clearCompanyConfigCache = useCallback((companyId?: number | null) => {
+  const clearCompanyConfigCache = useCallback((companyId?: number | null, purgeAllTenants = false) => {
     clearViewCache();
     try {
       const targetId = companyId ?? getActiveCompanyHeaderId();
@@ -118,6 +146,32 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       localStorage.removeItem('nexus_company_config');
       localStorage.removeItem('company_config');
       localStorage.removeItem('prime_master_settings');
+
+      if (purgeAllTenants) {
+        const tenantPrefixes = [
+          'nexus_company_config',
+          'company_config',
+          'prime_master_settings',
+          'pms_workspace_prefs_v1',
+          'prime:fy:',
+          'prime_fy_',
+          'pms:fy:',
+        ];
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const key = localStorage.key(i);
+          if (key && tenantPrefixes.some(prefix => key === prefix || key.startsWith(prefix))) {
+            localStorage.removeItem(key);
+          }
+        }
+        try {
+          sessionStorage.removeItem('pms:pos:suspendId');
+        } catch {
+          // ignore sessionStorage privacy errors
+        }
+        if (typeof navigator !== 'undefined' && navigator.serviceWorker?.controller) {
+          navigator.serviceWorker.controller.postMessage('CLEAR_RUNTIME_CACHE');
+        }
+      }
     } catch {
       // Storage unavailable (privacy mode / SSR) — nothing cached to clear.
     }
@@ -148,18 +202,29 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setPermissions(Array.isArray(data.permissions) ? data.permissions : []);
       setCompanies(Array.isArray(data.companies) ? data.companies : []);
       setAuthError(null);
-      if (!data?.csrfToken) void refreshCsrfToken();
+      setIsOfflineSession(Boolean(data?.__offlineRestored));
+      if (!data?.__offlineRestored && data?.user && data?.activeCompany) {
+        void saveOfflineSessionSnapshot({
+          user: data.user,
+          activeCompany: data.activeCompany,
+          companies: Array.isArray(data.companies) ? data.companies : [],
+          permissions: Array.isArray(data.permissions) ? data.permissions : [],
+        }).catch(() => undefined);
+      }
+      if (!data?.__offlineRestored && !data?.csrfToken) void refreshCsrfToken();
     } else {
       const prevCompanyId = getActiveCompanyHeaderId();
       setActiveCompanyHeaderId(null);
       setSessionToken(null);
       setCsrfToken(null);
       setAuthenticated(false);
+      setIsOfflineSession(false);
       setUser(null);
       setActiveCompany(null);
       setPermissions([]);
       setCompanies([]);
-      clearCompanyConfigCache(prevCompanyId);
+      clearCompanyConfigCache(prevCompanyId, true);
+      void clearOfflineSessionSnapshot().catch(() => undefined);
     }
   }, [clearCompanyConfigCache]);
 
@@ -174,11 +239,39 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
       if (ok && data?.authenticated) {
         applySessionPayload(data);
+      } else if (status === 0) {
+        // Network unreachable — safely restore last token-free session snapshot for offline viewing/queueing.
+        const snap = await loadOfflineSessionSnapshot().catch(() => null);
+        if (snap) {
+          applySessionPayload({
+            authenticated: true,
+            __offlineRestored: true,
+            user: snap.user,
+            activeCompany: snap.activeCompany,
+            companies: snap.companies,
+            permissions: snap.permissions,
+          });
+        } else {
+          applySessionPayload({ authenticated: false });
+        }
       } else {
+        // Explicit server 401 / unauthenticated — never restore an expired or revoked session.
         applySessionPayload({ authenticated: false });
       }
     } catch {
-      applySessionPayload({ authenticated: false });
+      const snap = await loadOfflineSessionSnapshot().catch(() => null);
+      if (snap) {
+        applySessionPayload({
+          authenticated: true,
+          __offlineRestored: true,
+          user: snap.user,
+          activeCompany: snap.activeCompany,
+          companies: snap.companies,
+          permissions: snap.permissions,
+        });
+      } else {
+        applySessionPayload({ authenticated: false });
+      }
     } finally {
       setLoading(false);
     }
@@ -187,6 +280,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   useEffect(() => {
     refreshStatus();
   }, [refreshStatus]);
+
+  // When connectivity returns while in an offline-restored session, re-verify with the server.
+  useEffect(() => {
+    if (!isOfflineSession) return undefined;
+    const onOnline = () => {
+      void refreshStatus();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [isOfflineSession, refreshStatus]);
 
   // Any API client that receives a 401 emits SESSION_EXPIRED_EVENT.
   // Re-verify the session so the app drops to the sign-in screen with a
@@ -312,6 +415,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setActiveCompany(data.activeCompany);
     setPermissions(data.permissions || []);
     setCompanies(data.companies || []);
+    setIsOfflineSession(false);
+    if (user && data?.activeCompany) {
+      void saveOfflineSessionSnapshot({
+        user,
+        activeCompany: data.activeCompany,
+        companies: data.companies || [],
+        permissions: data.permissions || [],
+      }).catch(() => undefined);
+    }
     resyncCompanyConfigCache(targetId);
     return true;
   };
@@ -341,9 +453,83 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return true;
   };
 
+  const executeLogout = async (discardOwnerOutbox: boolean) => {
+    const userId = user?.id ?? null;
+    try {
+      await apiJson('/api/auth/logout', { method: 'POST' });
+    } finally {
+      await Promise.allSettled([
+        discardOwnerOutbox
+          ? clearDeliveryOutbox(userId != null ? { userId } : activeCompany?.id ? { companyId: activeCompany.id } : undefined)
+          : Promise.resolve(),
+        clearOfflineData({
+          userId: userId ?? undefined,
+          includeOutbox: discardOwnerOutbox,
+        }),
+        clearOfflineSessionSnapshot(),
+      ]);
+      setLogoutGuardOpen(false);
+      setLogoutGuardError(null);
+      setLogoutGuardSyncing(false);
+      applySessionPayload({ authenticated: false });
+    }
+  };
+
   const logout = async () => {
-    await apiJson('/api/auth/logout', { method: 'POST' });
-    applySessionPayload({ authenticated: false });
+    const userId = user?.id ?? null;
+    const companyIds = [activeCompany?.id, ...companies.map(c => c.id)];
+    const summary = await getPendingLogoutSummaryAcrossCompanies(companyIds, userId).catch(() => null);
+    if (summary && summary.totalPending > 0) {
+      setLogoutPendingSummary(summary);
+      setLogoutGuardError(null);
+      setLogoutGuardOpen(true);
+      return;
+    }
+    await executeLogout(false);
+  };
+
+  const handleSyncAndLogout = async () => {
+    const companyId = activeCompany?.id ?? null;
+    const userId = user?.id ?? null;
+    if (!companyId) {
+      await executeLogout(false);
+      return;
+    }
+    setLogoutGuardSyncing(true);
+    setLogoutGuardError(null);
+    try {
+      const status = await runFullSyncCycle(companyId, userId);
+      const companyIds = [companyId, ...companies.map(c => c.id)];
+      const after = await getPendingLogoutSummaryAcrossCompanies(companyIds, userId);
+      setLogoutPendingSummary(after);
+      if (after.totalPending === 0) {
+        await executeLogout(false);
+      } else {
+        const activeAfter = await getPendingLogoutSummary(companyId, userId);
+        const otherTenantNote =
+          after.totalPending > activeAfter.totalPending
+            ? ` (${after.totalPending - activeAfter.totalPending} in another company — switch companies to sync them.)`
+            : '';
+        setLogoutGuardError(
+          status.reachable
+            ? `${after.totalPending} item${after.totalPending === 1 ? '' : 's'} still could not sync (${after.conflicts} conflict${after.conflicts === 1 ? '' : 's'}).${otherTenantNote} Resolve them before signing out or confirm discard below.`
+            : 'Still offline. Reconnect to synchronize your changes, stay signed in, or explicitly confirm discard below.'
+        );
+      }
+    } catch {
+      setLogoutGuardError('Synchronization failed. Your local changes are preserved on this device.');
+    } finally {
+      setLogoutGuardSyncing(false);
+    }
+  };
+
+  const handleDiscardAndLogout = async () => {
+    setLogoutGuardSyncing(true);
+    try {
+      await executeLogout(true);
+    } finally {
+      setLogoutGuardSyncing(false);
+    }
   };
 
   const hasPermission = useCallback(
@@ -362,6 +548,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         companies,
         authError,
         twoFactorRequired,
+        isOfflineSession,
         clearAuthError: () => {
           setAuthError(null);
           setTwoFactorRequired(false);
@@ -379,6 +566,20 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }}
     >
       {children}
+      <LogoutConfirmModal
+        open={logoutGuardOpen}
+        summary={logoutPendingSummary}
+        syncing={logoutGuardSyncing}
+        errorMessage={logoutGuardError}
+        onCancel={() => {
+          if (!logoutGuardSyncing) {
+            setLogoutGuardOpen(false);
+            setLogoutGuardError(null);
+          }
+        }}
+        onSyncAndLogout={handleSyncAndLogout}
+        onDiscardAndLogout={handleDiscardAndLogout}
+      />
     </AuthContext.Provider>
   );
 };

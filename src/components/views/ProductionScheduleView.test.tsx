@@ -25,6 +25,12 @@ vi.mock('../../context/AccountingContext', () => ({
   }),
 }));
 
+vi.mock('../../context/AuthContext', () => ({
+  useAuth: () => ({
+    activeCompany: { id: 1, name: 'Test Co', role: 'Administrator' },
+  }),
+}));
+
 vi.mock('../../services/printingApi', () => ({
   printingApi: {
     listJobs: listJobsMock,

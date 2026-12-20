@@ -2,6 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { commercialApi, type ApiCustomerSegment, type ApiPriceList } from '../../services/commercialApi';
+import {
+  schoolLocationsApi,
+  type SchoolDistrictItem,
+  type SchoolZoneItem,
+} from '../../services/schoolLocationsApi';
+import { SchoolLocationQuickAdd } from '../contracts/SchoolLocationQuickAdd';
 import { AlertTriangle, Save, Users, X } from 'lucide-react';
 import { ModalShell } from '../common/ui';
 import { CURRENCY_CODES, DEFAULT_CURRENCY } from '../../utils/currency';
@@ -28,6 +34,10 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
   const [notes, setNotes] = useState('');
   const [segments, setSegments] = useState<ApiCustomerSegment[]>([]);
   const [priceLists, setPriceLists] = useState<ApiPriceList[]>([]);
+  const [districts, setDistricts] = useState<SchoolDistrictItem[]>([]);
+  const [zones, setZones] = useState<SchoolZoneItem[]>([]);
+  const [districtId, setDistrictId] = useState<string>('');
+  const [zoneId, setZoneId] = useState<string>('');
   const [customerSegmentId, setCustomerSegmentId] = useState<string>('');
   const [priceListId, setPriceListId] = useState<string>('');
   const [creditLimit, setCreditLimit] = useState<number>(0);
@@ -56,6 +66,8 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
     setNotes('');
     setCustomerSegmentId('');
     setPriceListId('');
+    setDistrictId('');
+    setZoneId('');
     setCreditLimit(0);
     setDoNotContact(false);
     setIsTaxExempt(false);
@@ -87,6 +99,8 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
         setCurrency(customer.currencyCode || companyCurrency);
         setCustomerSegmentId(customer.customerSegmentId ? String(customer.customerSegmentId) : '');
         setPriceListId(customer.priceListId ? String(customer.priceListId) : '');
+        setDistrictId(customer.districtId ? String(customer.districtId) : '');
+        setZoneId(customer.zoneId ? String(customer.zoneId) : '');
       } else {
         setEditingId(null);
       }
@@ -94,6 +108,18 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
         .listCustomers()
         .then(list => setCustomerOptions(list))
         .catch(() => setCustomerOptions([]));
+      Promise.all([
+        schoolLocationsApi.listDistricts(false),
+        schoolLocationsApi.listZones({ includeInactive: false }),
+      ])
+        .then(([dList, zList]) => {
+          setDistricts(dList);
+          setZones(zList);
+        })
+        .catch(() => {
+          setDistricts([]);
+          setZones([]);
+        });
       Promise.all([
         commercialApi.listCustomerSegments(),
         commercialApi.listPriceLists(),
@@ -133,7 +159,13 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
 
   if (!isNewCustomerOpen) return null;
 
-  const canSubmit = Boolean(companyName.trim() || name.trim());
+  const selectedSegObj = segments.find(s => String(s.id) === customerSegmentId) || null;
+  const isSchoolType =
+    (selectedSegObj?.code || (editingId ? customer?.customerType : '') || '').toLowerCase() === 'school';
+  const availableZones = zones.filter(z => String(z.districtId) === districtId);
+  const canSubmit =
+    Boolean(companyName.trim() || name.trim()) &&
+    (!isSchoolType || Boolean(districtId && zoneId));
 
   const close = () => setIsNewCustomerOpen(false);
 
@@ -142,6 +174,10 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
     if (!companyName.trim() && !name.trim()) return;
     if (!canWriteCustomers) {
       setErrorMsg('Your role cannot create customers (customers:write).');
+      return;
+    }
+    if (isSchoolType && (!districtId || !zoneId)) {
+      setErrorMsg('District and Zone are both mandatory for school customer records.');
       return;
     }
 
@@ -165,6 +201,8 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
           customerSegmentId: customerSegmentId ? Number(customerSegmentId) : null,
           customerType: selectedSeg?.code || undefined,
           priceListId: priceListId ? Number(priceListId) : null,
+          districtId: districtId ? Number(districtId) : null,
+          zoneId: zoneId ? Number(zoneId) : null,
         } as any);
         triggerShortcutNotice('Customer updated');
         setIsNewCustomerOpen(false);
@@ -181,6 +219,8 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
         customerType: selectedSeg?.code || undefined,
         customerSegmentId: customerSegmentId ? Number(customerSegmentId) : null,
         priceListId: priceListId ? Number(priceListId) : null,
+        districtId: districtId ? Number(districtId) : null,
+        zoneId: zoneId ? Number(zoneId) : null,
         notes,
         creditLimit: creditLimit > 0 ? creditLimit : null,
         do_not_contact: doNotContact,
@@ -216,7 +256,7 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
       onClose={close}
       size="4xl"
       titleId="new-customer-title"
-      className="min-[600px]:max-h-[min(85vh,640px)] min-[600px]:max-w-[728px]"
+      className="min-[600px]:max-h-[80dvh] min-[600px]:!max-w-[1040px]"
     >
       {/* Header */}
       <div className="modal-head flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5 min-[600px]:px-[22px] min-[600px]:py-4 dark:border-white/10">
@@ -445,6 +485,99 @@ export const NewCustomerModal: React.FC<{ customer?: any | null }> = ({ customer
               />
             </div>
           </div>
+
+          {isSchoolType && (
+            <div className="mt-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="block text-caption text-slate-500 dark:text-slate-400">
+                    District <span className="text-rose-500">*</span>
+                  </label>
+                  <SchoolLocationQuickAdd
+                    mode="district"
+                    districts={districts}
+                    canWrite={canWriteCustomers}
+                    onDistrictCreated={created => {
+                      setDistricts(prev =>
+                        prev.some(d => d.id === created.id)
+                          ? prev
+                          : [...prev, created].sort((a, b) => a.name.localeCompare(b.name))
+                      );
+                      setDistrictId(String(created.id));
+                      setZoneId('');
+                      triggerShortcutNotice(`District "${created.name}" added`);
+                    }}
+                    onError={msg => setErrorMsg(msg)}
+                  />
+                </div>
+                <select
+                  value={districtId}
+                  onChange={e => {
+                    const nextDist = e.target.value;
+                    setDistrictId(nextDist);
+                    // Clear Zone if it no longer belongs to the newly selected District
+                    setZoneId(prev =>
+                      zones.some(z => String(z.id) === prev && String(z.districtId) === nextDist)
+                        ? prev
+                        : ''
+                    );
+                  }}
+                  className="app-input"
+                  required
+                >
+                  <option value="">Select district…</option>
+                  {districts.map(d => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="block text-caption text-slate-500 dark:text-slate-400">
+                    Zone <span className="text-rose-500">*</span>
+                  </label>
+                  <SchoolLocationQuickAdd
+                    mode="zone"
+                    selectedDistrictId={districtId}
+                    districts={districts}
+                    canWrite={canWriteCustomers}
+                    onZoneCreated={created => {
+                      setZones(prev =>
+                        prev.some(z => z.id === created.id)
+                          ? prev
+                          : [...prev, created].sort((a, b) => a.name.localeCompare(b.name))
+                      );
+                      setDistrictId(String(created.districtId));
+                      setZoneId(String(created.id));
+                      triggerShortcutNotice(`Zone "${created.name}" added`);
+                    }}
+                    onError={msg => setErrorMsg(msg)}
+                  />
+                </div>
+                <select
+                  value={zoneId}
+                  onChange={e => setZoneId(e.target.value)}
+                  disabled={!districtId}
+                  className="app-input"
+                  required
+                >
+                  <option value="">{districtId ? 'Select zone…' : 'Select district first'}</option>
+                  {availableZones.map(z => (
+                    <option key={z.id} value={z.id}>
+                      {z.name}
+                    </option>
+                  ))}
+                </select>
+                {districts.length === 0 && !canWriteCustomers && (
+                  <p className="mt-1.5 text-2xs text-amber-700 dark:text-amber-300">
+                    Ask an authorised user to add Districts &amp; Zones first.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="mt-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
             <div>

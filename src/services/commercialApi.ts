@@ -33,6 +33,12 @@ export interface ApiCustomer {
   parentBillingAddress?: string | null;
   parentPhone?: string | null;
   customerType?: string | null;
+  districtId?: number | null;
+  districtName?: string | null;
+  zoneId?: number | null;
+  zoneName?: string | null;
+  locationVerifiedAt?: string | null;
+  locationChangeReason?: string | null;
   customerSegmentId?: number | null;
   customerSegmentCode?: string | null;
   customerSegmentName?: string | null;
@@ -1507,7 +1513,16 @@ export const commercialApi = {
       })),
     };
   },
-  async listBankTransactions(params: { accountId?: number; status?: string } = {}): Promise<ApiBankTransaction[]> {
+  async listBankTransactions(
+    params: {
+      accountId?: number;
+      status?: string;
+      cleared?: boolean;
+      fromDate?: string;
+      toDate?: string;
+      limit?: number;
+    } = {}
+  ): Promise<ApiBankTransaction[]> {
     const d = await requestJson<{ transactions: ApiBankTransaction[] }>(`/api/banking/transactions${buildQuery(params)}`);
     return d.transactions;
   },

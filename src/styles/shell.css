@@ -259,21 +259,231 @@
 }
 
 @media (min-width: 600px) and (max-width: 1199px) {
-  .app-topbar-mobile-row {
-    gap: 14px;
-    padding: calc(14px + var(--safe-top)) max(20px, var(--safe-right)) 10px max(20px, var(--safe-left));
+  .app-topbar.app-topbar-tablet {
+    background: rgba(255, 255, 255, 0.96);
+    border-bottom: 1px solid var(--color-line);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    backdrop-filter: blur(12px);
   }
 
-  .app-topbar-mobile-left {
+  .dark .app-topbar.app-topbar-tablet {
+    background: rgba(20, 25, 36, 0.95);
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  }
+
+  .app-topbar-tablet-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: 12px;
+    min-height: 60px;
+    width: 100%;
+    min-width: 0;
+    padding: calc(8px + var(--safe-top)) max(16px, var(--safe-right)) 8px max(16px, var(--safe-left));
   }
 
-  .app-topbar-mobile .hdr-company-name {
-    font-size: 17px;
+  .app-topbar-tablet-left {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
-  .app-topbar-mobile-right {
-    gap: 12px;
+  .app-topbar-tablet .hdr-tablet-nav-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex: 0 0 auto;
+    padding: 0;
+    border: 0;
+    border-radius: 11px;
+    background: linear-gradient(155deg, #2ca01c, #1f7a14);
+    color: #ffffff;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(31, 122, 20, 0.28);
+    transition: transform 140ms ease, filter 140ms ease, box-shadow 140ms ease;
+  }
+
+  .app-topbar-tablet .hdr-tablet-nav-btn:hover {
+    filter: brightness(0.95);
+    box-shadow: 0 2px 6px rgba(31, 122, 20, 0.34);
+  }
+
+  .app-topbar-tablet .hdr-tablet-nav-btn:active {
+    transform: scale(0.96);
+  }
+
+  .app-topbar-tablet .hdr-tablet-nav-btn[aria-expanded='true'] {
+    background: linear-gradient(155deg, #1b6b12, #144f0d);
+  }
+
+  .app-topbar-tablet-identity {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 1px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .app-topbar-tablet .hdr-company-wrap {
+    display: flex;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .app-topbar-tablet .hdr-company {
+    height: auto;
+    min-height: 20px;
+    min-width: 0;
+    padding: 0 2px;
+    border-radius: 5px;
+  }
+
+  .app-topbar-tablet .hdr-company-name {
+    max-width: 180px;
+    font-size: 14px;
+    font-weight: 650;
+    line-height: 1.2;
+    letter-spacing: -0.015em;
+    color: var(--color-fg-heading);
+  }
+
+  .app-topbar-tablet-period {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .app-topbar-tablet .hdr-fy-trigger {
+    height: auto;
+    min-height: 18px;
+    padding: 1px 4px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-3);
+    font-size: 11.5px;
+    font-weight: 500;
+    gap: 4px;
+  }
+
+  .app-topbar-tablet .hdr-fy-trigger:hover,
+  .app-topbar-tablet .hdr-fy-trigger[aria-expanded='true'] {
+    background: rgba(15, 23, 42, 0.05);
+    color: var(--text);
+  }
+
+  .dark .app-topbar-tablet .hdr-fy-trigger:hover,
+  .dark .app-topbar-tablet .hdr-fy-trigger[aria-expanded='true'] {
+    background: rgba(255, 255, 255, 0.08);
+    color: #f1f5f9;
+  }
+
+  .app-topbar-tablet .hdr-fy-trigger .hdr-fy-icon {
+    width: 12px;
+    height: 12px;
+  }
+
+  .app-topbar-tablet .hdr-fy-trigger .hdr-fy-chevron {
+    width: 12px;
+    height: 12px;
+  }
+
+  .app-topbar-tablet .hdr-fy-trigger .hdr-fy-tag {
+    display: none;
+  }
+
+  .app-topbar-tablet .hdr-fy-trigger.hdr-fy-trigger-historical {
+    color: #b45309;
+    font-weight: 600;
+  }
+
+  .dark .app-topbar-tablet .hdr-fy-trigger.hdr-fy-trigger-historical {
+    color: #fbbf24;
+  }
+
+  .app-topbar-tablet-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+  }
+
+  .app-topbar-tablet .hdr-icon-btn {
+    width: 40px;
+    height: 40px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: #374151;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+
+  .app-topbar-tablet .hdr-icon-btn:hover,
+  .app-topbar-tablet .hdr-icon-btn[aria-expanded='true'] {
+    border-color: var(--color-line);
+    background: #f3f5f8;
+    color: #111827;
+  }
+
+  .dark .app-topbar-tablet .hdr-icon-btn {
+    color: #cbd5e1;
+  }
+
+  .dark .app-topbar-tablet .hdr-icon-btn:hover,
+  .dark .app-topbar-tablet .hdr-icon-btn[aria-expanded='true'] {
+    border-color: rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
+  }
+
+  .app-topbar-tablet .hdr-ai-btn {
+    color: #0d9488;
+  }
+
+  .dark .app-topbar-tablet .hdr-ai-btn {
+    color: #2dd4bf;
+  }
+
+  .app-topbar-tablet .hdr-bell-badge {
+    top: 3px;
+    right: 3px;
+  }
+
+  .app-topbar-tablet .hdr-tablet-divider {
+    width: 1px;
+    height: 24px;
+    margin: 0 2px;
+    background: var(--color-line);
+    flex: 0 0 auto;
+  }
+
+  .dark .app-topbar-tablet .hdr-tablet-divider {
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .app-topbar-tablet .hdr-user-trigger {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+  }
+}
+
+@media (min-width: 900px) and (max-width: 1199px) {
+  .app-topbar-tablet-row {
+    gap: 16px;
+    padding: calc(9px + var(--safe-top)) max(20px, var(--safe-right)) 9px max(20px, var(--safe-left));
+  }
+
+  .app-topbar-tablet .hdr-company-name {
+    max-width: 340px;
+    font-size: 14.5px;
   }
 }
 

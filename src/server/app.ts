@@ -2,7 +2,13 @@ import express, { Express, Request, Response, NextFunction } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import { ServerDatabase } from './db.ts';
+import { evaluateSupabaseReadiness } from './lib/supabaseCheck.ts';
 import { logger, newCorrelationId } from './logger.ts';
+import {
+  publishTenantChange,
+  resolveRealtimeScope,
+  subscribeTenantEvents,
+} from './realtimeHub.ts';
 import { rateLimit } from './rateLimiter.ts';
 import { createAuthRouter } from './routes/authRoutes.ts';
 import { createCompanyRouter } from './routes/companyRoutes.ts';
@@ -107,6 +113,22 @@ export function createApiExpressApp(db: ServerDatabase): Express {
     const start = Date.now();
     res.on('finish', () => {
       logger.info('http_request', { method: req.method, path: req.path, status: res.statusCode, durationMs: Date.now() - start }, cid);
+      if (
+        req.auth?.companyId &&
+        res.statusCode >= 200 &&
+        res.statusCode < 300 &&
+        ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)
+      ) {
+        const scope = resolveRealtimeScope(req.originalUrl || req.path);
+        if (scope) {
+          publishTenantChange({
+            companyId: req.auth.companyId,
+            scope,
+            actorUserId: req.auth.userId,
+            method: req.method,
+          });
+        }
+      }
     });
     next();
   });
@@ -148,10 +170,83 @@ export function createApiExpressApp(db: ServerDatabase): Express {
     }
   });
 
+  // Lightweight reachability probe for offline-first sync (returns no tenant data).
+  app.get('/api/sync/ping', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, serverTime: new Date().toISOString() });
+  });
+
   app.get('/api/auth/public-config', (_req: Request, res: Response) => {
     res.json({
       supabaseUrl: db.config.supabaseUrl || null,
       supabasePublishableKey: db.config.supabasePublishableKey || null,
+    });
+  });
+
+  // Development-only, secret-free readiness probe so the live server can confirm
+  // whether runtime secrets (like AI Studio Secrets) activated Supabase Postgres & Storage.
+  app.get('/api/supabase/status', async (_req: Request, res: Response) => {
+    if (db.config.isProduction) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    const readiness = evaluateSupabaseReadiness(db.config);
+    const databaseDriver = db.config.databaseUrl ? 'postgres' : 'pglite';
+    let publicTablesCount: number | null = null;
+    let migrationsApplied: number | null = null;
+    let companiesCount: number | null = null;
+    let usersCount: number | null = null;
+    try {
+      await db.withSystemDb(async (tx: any) => {
+        const t = await tx.query(
+          `SELECT COUNT(*)::int AS cnt FROM pg_tables WHERE schemaname = 'public'`
+        );
+        publicTablesCount = Number(t.rows[0]?.cnt ?? 0);
+        const m = await tx.query(`SELECT COUNT(*)::int AS cnt FROM schema_migrations`);
+        migrationsApplied = Number(m.rows[0]?.cnt ?? 0);
+        const c = await tx.query(`SELECT COUNT(*)::int AS cnt FROM companies`);
+        companiesCount = Number(c.rows[0]?.cnt ?? 0);
+        const u = await tx.query(`SELECT COUNT(*)::int AS cnt FROM users`);
+        usersCount = Number(u.rows[0]?.cnt ?? 0);
+      });
+    } catch {
+      // leave counts null on transient query failure
+    }
+
+    let storageBucketStatus: 'found' | 'missing' | 'unconfigured' | 'error' = 'unconfigured';
+    if (
+      readiness.supabaseUrl === 'ready' &&
+      readiness.secretKey === 'ready' &&
+      readiness.storageBucket === 'ready' &&
+      db.config.supabaseStorageBucket
+    ) {
+      try {
+        const { createSupabaseAdminClient } = await import('./supabaseAuth.ts');
+        const admin = createSupabaseAdminClient(db.config);
+        if (admin) {
+          const { data: buckets, error } = await admin.storage.listBuckets();
+          if (error) {
+            storageBucketStatus = 'error';
+          } else {
+            storageBucketStatus = (buckets || []).some(
+              b => b.name === db.config.supabaseStorageBucket
+            )
+              ? 'found'
+              : 'missing';
+          }
+        }
+      } catch {
+        storageBucketStatus = 'error';
+      }
+    }
+
+    res.json({
+      databaseDriver,
+      publicTablesCount,
+      migrationsApplied,
+      companiesCount,
+      usersCount,
+      storageBucketStatus,
+      readiness,
     });
   });
 
@@ -162,6 +257,36 @@ export function createApiExpressApp(db: ServerDatabase): Express {
     const token = generateCsrfToken(sessionId);
     res.setHeader('X-CSRF-Token', token);
     return res.json({ csrfToken: token });
+  });
+
+  // Server-authenticated, strictly tenant-scoped real-time invalidation stream (SSE).
+  // Carries metadata only ({ type, companyId, scope, timestamp }) — never row payloads.
+  app.get('/api/realtime/events', requireAuthForCsrf, (req: Request, res: Response) => {
+    const auth = req.auth;
+    if (!auth || !auth.companyId) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const unsubscribe = subscribeTenantEvents(auth.companyId, auth.userId, res);
+    res.write(
+      `event: connected\ndata: ${JSON.stringify({ type: 'connected', companyId: auth.companyId })}\n\n`
+    );
+
+    const keepAlive = setInterval(() => {
+      if (!res.writableEnded && !res.destroyed) {
+        res.write(': keepalive\n\n');
+      }
+    }, 25_000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      unsubscribe();
+    });
   });
 
   if (db.config.isProduction) {

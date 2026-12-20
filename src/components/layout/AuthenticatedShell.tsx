@@ -5,6 +5,7 @@ import { AccountingProvider, useAccounting } from '../../context/AccountingConte
 import { canAccessView, VIEW_REQUIRED_PERMISSION } from '../../config/viewPermissions';
 import { isHubViewId, resolveHubForView } from '../../config/navigationConfig';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+import { useRealtimeSync } from '../../hooks/useRealtimeSync';
 import { isDynamicImportError, lazyWithRetry } from '../../utils/lazyWithRetry';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import {
@@ -931,7 +932,8 @@ const AppContent: React.FC = () => {
 };
 
 export const AuthenticatedShell: React.FC = () => {
-  const { activeCompany } = useAuth();
+  const { activeCompany, authenticated } = useAuth();
+  useRealtimeSync(activeCompany?.id ?? null, Boolean(authenticated && activeCompany?.id));
   return (
     <AccountingProvider key={activeCompany?.id ?? 'no-company'}>
       <AppContent />

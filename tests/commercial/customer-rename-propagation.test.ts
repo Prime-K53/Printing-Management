@@ -119,7 +119,7 @@ async function main() {
     const quoteRes = await request('POST', '/api/quotes', {
       customerId,
       title: 'Flyers Quote A',
-      lines: [{ itemId: stationeryItem.id, description: 'Quoted item', quantity: 5, rate: 20 }],
+      lines: [{ itemId: stationeryItem.id, description: 'Quoted item', quantity: 5, rate: 25 }],
     });
     assert.equal(quoteRes.status, 201, quoteRes.text);
     const quoteId = Number(quoteRes.json.quote.id);

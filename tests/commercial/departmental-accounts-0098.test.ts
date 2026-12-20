@@ -107,14 +107,31 @@ async function main() {
     assert.ok(cid > 0);
   });
 
+  let districtId = 0;
+  let zoneId = 0;
+  await db.withCompanyDb(companyId, async tx => {
+    const d = await tx.query<{ id: number }>(
+      `INSERT INTO school_districts (company_id, code, name, region)
+       VALUES ($1, 'D098', 'District 0098', 'Central') RETURNING id`,
+      [companyId]
+    );
+    districtId = Number(d.rows[0].id);
+    const z = await tx.query<{ id: number }>(
+      `INSERT INTO school_zones (company_id, district_id, code, name)
+       VALUES ($1, $2, 'Z098', 'Zone 0098') RETURNING id`,
+      [companyId, districtId]
+    );
+    zoneId = Number(z.rows[0].id);
+  }, userId);
+
   await test('department requires a parent_school (trigger)', async () => {
     let errMsg = '';
     try {
       await db.withCompanyDb(companyId, async tx => {
         await tx.query(
-          `INSERT INTO customers (company_id, customer_type, name, company_name, account_role, department_code)
-           VALUES ($1, 'school', 'Dept X', 'Dept X', 'department', 'PRIMARY')`,
-          [companyId]
+          `INSERT INTO customers (company_id, customer_type, name, company_name, account_role, department_code, district_id, zone_id)
+           VALUES ($1, 'school', 'Dept X', 'Dept X', 'department', 'PRIMARY', $2, $3)`,
+          [companyId, districtId, zoneId]
         );
       }, userId);
     } catch (e: any) {
@@ -128,15 +145,15 @@ async function main() {
     let deptId = 0;
     await db.withCompanyDb(companyId, async tx => {
       const p = await tx.query<{ id: number }>(
-        `INSERT INTO customers (company_id, customer_type, name, company_name, account_role)
-         VALUES ($1, 'school', 'ABC School', 'ABC School', 'parent_school') RETURNING id`,
-        [companyId]
+        `INSERT INTO customers (company_id, customer_type, name, company_name, account_role, district_id, zone_id)
+         VALUES ($1, 'school', 'ABC School', 'ABC School', 'parent_school', $2, $3) RETURNING id`,
+        [companyId, districtId, zoneId]
       );
       parentId = Number(p.rows[0].id);
       const d = await tx.query<{ id: number; department_code: string }>(
-        `INSERT INTO customers (company_id, customer_type, name, company_name, account_role, school_parent_customer_id, department_code)
-         VALUES ($1, 'school', 'Primary', 'Primary', 'department', $2, ' primary ') RETURNING id, department_code`,
-        [companyId, parentId]
+        `INSERT INTO customers (company_id, customer_type, name, company_name, account_role, school_parent_customer_id, department_code, district_id, zone_id)
+         VALUES ($1, 'school', 'Primary', 'Primary', 'department', $2, ' primary ', $3, $4) RETURNING id, department_code`,
+        [companyId, parentId, districtId, zoneId]
       );
       deptId = Number(d.rows[0].id);
       assert.equal(d.rows[0].department_code, 'PRIMARY');
@@ -148,24 +165,24 @@ async function main() {
     let parentId = 0;
     await db.withCompanyDb(companyId, async tx => {
       const p = await tx.query<{ id: number }>(
-        `INSERT INTO customers (company_id, customer_type, name, company_name, account_role)
-         VALUES ($1, 'school', 'Dup School', 'Dup School', 'parent_school') RETURNING id`,
-        [companyId]
+        `INSERT INTO customers (company_id, customer_type, name, company_name, account_role, district_id, zone_id)
+         VALUES ($1, 'school', 'Dup School', 'Dup School', 'parent_school', $2, $3) RETURNING id`,
+        [companyId, districtId, zoneId]
       );
       parentId = Number(p.rows[0].id);
       await tx.query(
-        `INSERT INTO customers (company_id, customer_type, name, company_name, account_role, school_parent_customer_id, department_code)
-         VALUES ($1, 'school', 'P', 'P', 'department', $2, 'PRIMARY')`,
-        [companyId, parentId]
+        `INSERT INTO customers (company_id, customer_type, name, company_name, account_role, school_parent_customer_id, department_code, district_id, zone_id)
+         VALUES ($1, 'school', 'P', 'P', 'department', $2, 'PRIMARY', $3, $4)`,
+        [companyId, parentId, districtId, zoneId]
       );
     }, userId);
     let err = '';
     try {
       await db.withCompanyDb(companyId, async tx => {
         await tx.query(
-          `INSERT INTO customers (company_id, customer_type, name, company_name, account_role, school_parent_customer_id, department_code)
-           VALUES ($1, 'school', 'P2', 'P2', 'department', $2, 'primary')`,
-          [companyId, parentId]
+          `INSERT INTO customers (company_id, customer_type, name, company_name, account_role, school_parent_customer_id, department_code, district_id, zone_id)
+           VALUES ($1, 'school', 'P2', 'P2', 'department', $2, 'primary', $3, $4)`,
+          [companyId, parentId, districtId, zoneId]
         );
       }, userId);
     } catch (e: any) {

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { getCurrencySymbol } from '../../utils/currency';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { AnimatedCounter, AnimatedSvgBar, EASE_OUT_EXPO, isTestEnvironment, MOTION_DURATIONS } from '../animation';
+import { EmptyState } from '../common/ui';
 
 interface MonthlyPoint {
   month: string;
@@ -255,6 +256,8 @@ export const MonthlyCashflowChart: React.FC<MonthlyCashflowChartProps> = ({
 
 interface ExpenseSlice {
   label: string;
+  /** Compact centre-readout label (e.g. "COGS"); falls back to the first word of `label`. */
+  shortLabel?: string;
   amount: number;
   color: string;
   strokeClass: string;
@@ -272,28 +275,84 @@ export const ExpenseBreakdownDonut: React.FC<ExpenseBreakdownDonutProps> = ({
 }) => {
   const sym = getCurrencySymbol(currency);
   const [activeSlice, setActiveSlice] = useState<number | null>(null);
+  // Measure the panel (not the viewport): in the dashboard alerts grid this
+  // panel can be ~310px wide on smaller windows, where a side-by-side
+  // 160px donut + legend overflows and the panel's overflow:hidden clips
+  // the legend amounts. Below 400px of content width, stack the legend.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 0) setMeasuredWidth(w);
+    };
+    updateWidth();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateWidth);
+    ro.observe(el);
+    return () => ro.disconnect();
+    // Re-run when slices populate: during load the EmptyState branch renders
+    // no measured root, so the mount effect would otherwise never attach.
+  }, [slices.length]);
+  const isNarrowPanel = measuredWidth !== null && measuredWidth < 400;
+  const layoutClass =
+    measuredWidth === null ? 'flex-col min-[600px]:flex-row' : isNarrowPanel ? 'flex-col' : 'flex-row';
+  // In the row range just above the stack breakpoint, shrink the donut a
+  // step so the legend keeps full labels instead of ellipsis-truncating.
+  const isCompactDonut = measuredWidth !== null && !isNarrowPanel && measuredWidth < 520;
   const prefersReducedMotion = useReducedMotion();
   const skipAnimation = Boolean(prefersReducedMotion) || isTestEnvironment();
-  const total = slices.reduce((sum, s) => sum + s.amount, 0) || 1;
+  const rawTotal = slices.reduce((sum, s) => sum + s.amount, 0);
+  const total = rawTotal || 1;
+  // Guard: a data refresh can shrink `slices` while a slice is highlighted.
+  const safeActiveSlice = activeSlice !== null && slices[activeSlice] ? activeSlice : null;
+  // Centre readout must fit inside the ring's inner hole (diameter ≈ 98px).
+  // Long amounts shrink a step so the text never spills onto the ring.
+  const centreAmount = safeActiveSlice !== null ? slices[safeActiveSlice].amount : total;
+  const centreAmountLen = `${sym}${Math.round(centreAmount).toLocaleString('en-US', { maximumFractionDigits: 0 })}`.length;
+  const centreAmountClass = centreAmountLen > 11 ? 'text-[11px]' : centreAmountLen > 9 ? 'text-xs' : 'text-sm';
 
-  const size = 160;
+  if (slices.length === 0) {
+    return (
+      <EmptyState
+        title="No expenses recorded yet"
+        description="Cost of goods sold and operating expenses will appear here once posted for this period."
+      />
+    );
+  }
+
+  const chartSummary = `Expense mix donut chart. ${slices
+    .map(s => `${s.label} ${sym}${s.amount.toLocaleString('en-US', { maximumFractionDigits: 0 })} (${((s.amount / total) * 100).toFixed(1)}%)`)
+    .join('. ')}.`;
+
+  const size = isCompactDonut ? 136 : 160;
   const center = size / 2;
-  const radius = 58;
+  const radius = isCompactDonut ? 49 : 58;
+  const strokeWidth = isCompactDonut ? 15 : 18;
   const circumference = 2 * Math.PI * radius;
 
   let cumulativePercent = 0;
 
   return (
-    <div className="flex flex-col min-[600px]:flex-row items-center gap-4 min-[600px]:gap-6">
+    <div ref={rootRef} className={`flex ${layoutClass} items-center gap-4 ${isCompactDonut ? '' : 'min-[600px]:gap-6'}`}>
       <div className="relative shrink-0">
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+        <svg
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          className="-rotate-90"
+          role="img"
+          aria-label={chartSummary}
+        >
           <circle
             cx={center}
             cy={center}
             r={radius}
             fill="none"
             className="stroke-slate-100 dark:stroke-slate-800"
-            strokeWidth="18"
+            strokeWidth={strokeWidth}
           />
           {slices.map((slice, idx) => {
             const pct = slice.amount / total;
@@ -310,7 +369,7 @@ export const ExpenseBreakdownDonut: React.FC<ExpenseBreakdownDonutProps> = ({
                 r={radius}
                 fill="none"
                 stroke={slice.color}
-                strokeWidth={isHovered ? 22 : 18}
+                strokeWidth={isHovered ? strokeWidth + 4 : strokeWidth}
                 strokeDasharray={`${dashLength} ${circumference}`}
                 strokeDashoffset={dashOffset}
                 onMouseEnter={() => setActiveSlice(idx)}
@@ -325,7 +384,7 @@ export const ExpenseBreakdownDonut: React.FC<ExpenseBreakdownDonutProps> = ({
                 r={radius}
                 fill="none"
                 stroke={slice.color}
-                strokeWidth={isHovered ? 22 : 18}
+                strokeWidth={isHovered ? strokeWidth + 4 : strokeWidth}
                 initial={{ strokeDasharray: `0 ${circumference}`, opacity: 0.4 }}
                 animate={{ strokeDasharray: `${dashLength} ${circumference}`, opacity: 1 }}
                 transition={{
@@ -343,15 +402,17 @@ export const ExpenseBreakdownDonut: React.FC<ExpenseBreakdownDonutProps> = ({
         </svg>
 
         {/* Center Readout */}
-        <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-          <span className="text-2xs font-semibold text-slate-400 uppercase tracking-wider">
-            {activeSlice !== null ? slices[activeSlice].label.split(' ')[0] : 'Total Outflow'}
+        <div className="absolute inset-0 flex flex-col items-center justify-center px-5 text-center pointer-events-none">
+          <span className={`${isCompactDonut ? 'max-w-[72px]' : 'max-w-[84px]'} text-2xs font-semibold leading-tight text-slate-400 uppercase`}>
+            {safeActiveSlice !== null
+              ? (slices[safeActiveSlice].shortLabel ?? slices[safeActiveSlice].label.split(' ')[0])
+              : 'Total Outflow'}
           </span>
-          <span className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+          <span className={`mt-0.5 ${isCompactDonut ? 'max-w-[80px]' : 'max-w-[92px]'} font-mono ${centreAmountClass} font-bold leading-tight text-slate-900 dark:text-white tabular-nums`}>
             <AnimatedCounter
-              value={activeSlice !== null ? slices[activeSlice].amount : total}
+              value={centreAmount}
               durationMs={450}
-              animateOnMount={activeSlice === null}
+              animateOnMount={safeActiveSlice === null}
               formatter={val =>
                 `${sym}${Math.round(val).toLocaleString('en-US', {
                   maximumFractionDigits: 0,
@@ -359,25 +420,30 @@ export const ExpenseBreakdownDonut: React.FC<ExpenseBreakdownDonutProps> = ({
               }
             />
           </span>
-          {activeSlice !== null && (
-            <span className="font-mono text-2xs text-blue-600 dark:text-blue-400 font-semibold">
-              {((slices[activeSlice].amount / total) * 100).toFixed(1)}%
+          {safeActiveSlice !== null && (
+            <span className={`${isCompactDonut ? 'max-w-[72px]' : 'max-w-[84px]'} font-mono text-2xs text-blue-600 dark:text-blue-400 font-semibold`}>
+              {((slices[safeActiveSlice].amount / total) * 100).toFixed(1)}%
             </span>
           )}
         </div>
       </div>
 
       {/* Interactive Legend */}
-      <div className="flex-1 w-full space-y-2">
+      <div className="flex-1 w-full min-w-0 space-y-2">
         {slices.map((slice, idx) => {
           const pct = (slice.amount / total) * 100;
           const isHovered = activeSlice === idx;
           return (
-            <div
+            <button
+              type="button"
               key={slice.label}
               onMouseEnter={() => setActiveSlice(idx)}
               onMouseLeave={() => setActiveSlice(null)}
-              className={`flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs cursor-pointer transition-colors ${
+              onFocus={() => setActiveSlice(idx)}
+              onBlur={() => setActiveSlice(null)}
+              aria-pressed={isHovered}
+              aria-label={`${slice.label}: ${sym}${slice.amount.toLocaleString('en-US', { maximumFractionDigits: 0 })} (${pct.toFixed(1)}%)`}
+              className={`flex w-full items-center justify-between px-2.5 py-1.5 rounded-md text-xs text-left cursor-pointer transition-colors ${
                 isHovered ? 'bg-slate-100 dark:bg-slate-800' : ''
               }`}
             >
@@ -393,7 +459,7 @@ export const ExpenseBreakdownDonut: React.FC<ExpenseBreakdownDonutProps> = ({
                   {sym}{slice.amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                 </span>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>

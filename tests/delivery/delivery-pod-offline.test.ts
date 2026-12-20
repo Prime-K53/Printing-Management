@@ -70,6 +70,7 @@ async function main() {
   const prodMgr = new Client(baseUrl);
 
   let companyId = 1;
+  let customerId = 1;
   let driverId = 0;
   let expiredDriverId = 0;
   let vehicleId = 0;
@@ -93,19 +94,19 @@ async function main() {
       });
       assert.equal(p.status, 200, p.text);
 
-      await db.withCompanyDb(companyId, async tx => {
-        await tx.query(
-          `UPDATE customers
-              SET shipping_address = 'Plot 42, Kamuzu Procession Rd, Lilongwe'
-            WHERE company_id = $1 AND id = 1`,
-          [companyId]
-        );
+      const custRes = await admin.req('POST', '/api/customers', {
+        name: 'Lilongwe Corporate Logistics',
+        companyName: 'Lilongwe Corporate Logistics',
+        customerType: 'corporate',
+        shippingAddress: 'Plot 42, Kamuzu Procession Rd, Lilongwe',
       });
+      assert.equal(custRes.status, 201, custRes.text);
+      customerId = Number(custRes.json.customer.id);
     });
 
     await testCase('Scenario 1 & 2: Auto-generated DN from Invoice starts Prepared & blocks duplicates', async () => {
       const invRes = await admin.req('POST', '/api/invoices', {
-        customerId: 1,
+        customerId,
         invoiceDate: '2026-12-01',
         dueDate: '2026-12-15',
         taxRate: 0,
@@ -153,8 +154,8 @@ async function main() {
         ]);
         const est = await tx.query<any>(
           `INSERT INTO estimates (company_id, estimate_number, customer_id, estimate_date, status, subtotal, tax_rate, tax_amount, total, total_cost)
-           VALUES ($1, $2, 1, '2026-12-01', 'accepted', 400, 0, 0, 400, 100) RETURNING id`,
-          [companyId, `EST-DN-SO-${Date.now()}`]
+           VALUES ($1, $2, $3, '2026-12-01', 'accepted', 400, 0, 0, 400, 100) RETURNING id`,
+          [companyId, `EST-DN-SO-${Date.now()}`, customerId]
         );
         const estId = Number(est.rows[0].id);
         await tx.query(

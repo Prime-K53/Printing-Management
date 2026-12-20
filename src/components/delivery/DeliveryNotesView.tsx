@@ -105,7 +105,8 @@ export const DeliveryNotesView: React.FC = () => {
   const isMobileLayout = width < 1200; // card breakpoint matches invoice lists (rich cards: operational fields/actions)
   const { customers, triggerShortcutNotice } = useAccounting();
   const openDocumentPreviewFor = useBackendDocumentPreview();
-  const { activeCompany, hasPermission } = useAuth();
+  const { activeCompany, hasPermission, user } = useAuth();
+  const userId = user?.id ?? null;
   const companyId = activeCompany?.id ?? 1;
   const canWrite = hasPermission('delivery:write');
   const canAssign = hasPermission('delivery:assign');
@@ -486,6 +487,7 @@ export const DeliveryNotesView: React.FC = () => {
       const outcome = await enqueueAndTrySyncDeliveryOp({
         clientOpId: generateClientOpId(`dispatch-${dispatchModalNote.id}`),
         companyId,
+        userId,
         opType: 'delivery.dispatch',
         entityId: dispatchModalNote.id,
         capturedAt: dispatchedAt,
@@ -538,6 +540,7 @@ export const DeliveryNotesView: React.FC = () => {
       const outcome = await enqueueAndTrySyncDeliveryOp({
         clientOpId: generateClientOpId(`attempt-${attemptModalNote.id}`),
         companyId,
+        userId,
         opType: 'delivery.record_attempt',
         entityId: attemptModalNote.id,
         capturedAt: attemptedAt,
@@ -573,6 +576,7 @@ export const DeliveryNotesView: React.FC = () => {
       const outcome = await enqueueAndTrySyncDeliveryOp({
         clientOpId: generateClientOpId(`gps-${note.id}`),
         companyId,
+        userId,
         opType: 'delivery.transit_gps',
         entityId: note.id,
         capturedAt: gps.capturedAt || new Date().toISOString(),
@@ -699,6 +703,7 @@ export const DeliveryNotesView: React.FC = () => {
       <DriverDeliveryConfirmationModal
         open={Boolean(podConfirmNote)}
         companyId={companyId}
+        userId={userId}
         note={podConfirmNote}
         customerName={podConfirmNote ? getCustomerName(podConfirmNote.customerId, podConfirmNote.customerName) : undefined}
         customerAddress={podConfirmNote ? getCustomerAddress(podConfirmNote) : undefined}

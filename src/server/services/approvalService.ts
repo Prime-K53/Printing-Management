@@ -53,6 +53,13 @@ export const APPROVAL_ACTION_TYPES = [
   'pricing_exception',
   'pricing_bulk_update',
   'pricing_rule_approval',
+  'sig_receipt_date_correction',
+  'contract_interest_posting',
+  'contract_interest_waiver',
+  'contract_demand_dispatch',
+  'contract_credit_suspension',
+  'contract_payment_extension',
+  'sig_batch_correction',
 ] as const;
 
 export type ApprovalActionType = (typeof APPROVAL_ACTION_TYPES)[number];
