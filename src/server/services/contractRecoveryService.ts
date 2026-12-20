@@ -8,6 +8,7 @@ import {
 } from '../../shared/decimal.ts';
 import { writeAuditLog } from '../audit.ts';
 import { AccountingError, postJournalEntry, type ActorContext } from './accountingEngine.ts';
+import { getCompanySigInterestRatePct } from './customerAgreementService.ts';
 import {
   approveApprovalRequest,
   consumeApprovalRequest,
@@ -572,10 +573,9 @@ export async function recordSigAuthorisation(
     ? 'available_not_received'
     : 'not_available';
 
-  // Preserve historical v1.0 contract terms! Only use 10% simple_annual_365 when contract
-  // version specifies it (v2.0) — otherwise default rate metadata to 10% only for display/policy.
-  const interestMethod = agr.interest_method || 'legacy_monthly_fee';
-  const annualRate = agr.interest_rate_annual_pct ?? (interestMethod === 'simple_annual_365' ? '10.0000' : '10.0000');
+  const interestMethod = agr.interest_method || 'simple_annual_365';
+  const defaultRatePct = await getCompanySigInterestRatePct(tx, companyId);
+  const annualRate = agr.interest_rate_annual_pct ?? String(defaultRatePct);
 
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO contract_sig_authorisations (
@@ -857,12 +857,13 @@ export async function listSigAuthorisations(
   );
 
   const asOf = filters.asOfDate && ISO_DATE_RE.test(filters.asOfDate) ? filters.asOfDate : todayUtcIso();
+  const defaultRatePct = await getCompanySigInterestRatePct(tx, companyId);
   const out = [];
   for (const r of res.rows) {
     const payments = await loadInvoicePaymentSlices(tx, companyId, r.invoice_id ? Number(r.invoice_id) : null);
     const calc = calculateSigInterestSchedule({
       originalPrincipal: getOriginalPrincipalForSig(r),
-      annualRatePct: r.annual_interest_rate_pct ?? 10,
+      annualRatePct: r.annual_interest_rate_pct ?? defaultRatePct,
       actualReceiptDate: r.actual_receipt_date ? toIsoDate(r.actual_receipt_date) : null,
       paymentWindowDays: Number(r.payment_window_days || 14),
       extendedDeadlineDate: r.extended_deadline_date ? toIsoDate(r.extended_deadline_date) : null,
@@ -883,7 +884,7 @@ export async function listSigAuthorisations(
       branchName: r.branch_name || null,
       agreementId: r.agreement_id !== null ? Number(r.agreement_id) : null,
       contractReference: r.contract_reference || null,
-      agreementVersionLabel: r.version_label || 'v1.0',
+      agreementVersionLabel: r.version_label || 'v2.0',
       agreementStatus: r.agreement_status || null,
       interestMethod: r.interest_method,
       invoiceId: r.invoice_id ? Number(r.invoice_id) : null,
@@ -928,9 +929,10 @@ export async function getSigDetail(
   const r = await loadSigRowWithContext(tx, companyId, sigId);
   const asOf = asOfDate && ISO_DATE_RE.test(asOfDate) ? asOfDate : todayUtcIso();
   const payments = await loadInvoicePaymentSlices(tx, companyId, r.invoice_id ? Number(r.invoice_id) : null);
+  const defaultRatePct = await getCompanySigInterestRatePct(tx, companyId);
   const calc = calculateSigInterestSchedule({
     originalPrincipal: getOriginalPrincipalForSig(r),
-    annualRatePct: r.annual_interest_rate_pct ?? 10,
+    annualRatePct: r.annual_interest_rate_pct ?? defaultRatePct,
     actualReceiptDate: r.actual_receipt_date ? toIsoDate(r.actual_receipt_date) : null,
     paymentWindowDays: Number(r.payment_window_days || 14),
     extendedDeadlineDate: r.extended_deadline_date ? toIsoDate(r.extended_deadline_date) : null,
@@ -987,7 +989,7 @@ export async function getSigDetail(
     branchName: r.branch_name || null,
     agreementId: r.agreement_id !== null ? Number(r.agreement_id) : null,
     contractReference: r.contract_reference || null,
-    agreementVersionLabel: r.version_label || 'v1.0',
+    agreementVersionLabel: r.version_label || 'v2.0',
     agreementStatus: r.agreement_status || null,
     creditSuspensionPermitted: contractPermitsCreditSuspension(r),
     invoiceId: r.invoice_id ? Number(r.invoice_id) : null,

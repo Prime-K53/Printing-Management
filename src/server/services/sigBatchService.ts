@@ -1,5 +1,6 @@
 import { Transaction } from '@electric-sql/pglite';
 import { AccountingError, type ActorContext } from './accountingEngine.ts';
+import { getCompanySigInterestRatePct } from './customerAgreementService.ts';
 import { writeAuditLog } from '../audit.ts';
 import { consumeApprovalRequest, evaluateApprovalGate } from './approvalService.ts';
 import {
@@ -673,6 +674,7 @@ export async function confirmSigBatch(
     }
   }
 
+  const defaultRatePct = await getCompanySigInterestRatePct(tx, companyId);
   let createdAuthorisations = 0;
   for (const r of includedRows) {
     // 14-day clock applies to all schools in selected zones with a head-office balance (with or without contracts), never branches
@@ -703,7 +705,7 @@ export async function confirmSigBatch(
     const ratePct =
       r.interest_rate_annual_pct !== null && r.interest_rate_annual_pct !== undefined
         ? Number(r.interest_rate_annual_pct)
-        : 10;
+        : defaultRatePct;
     const method = r.interest_method === 'legacy_monthly_fee' ? 'legacy_monthly_fee' : 'simple_annual_365';
 
     const sigIns = await tx.query<{ id: number }>(

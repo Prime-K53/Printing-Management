@@ -135,15 +135,14 @@ describe('Customer Contract Management & Secure Digital Signing — PGlite integ
       const pay = templates.find(t => t.code === 'PAYMENT_AGREEMENT_SIG');
       expect(pay).toBeDefined();
       const v1 = pay!.versions.find((v: any) => v.versionLabel === 'v1.0');
-      expect(v1).toBeDefined();
-      expect(v1!.latePaymentFeePct).toBe(25);
-      expect(v1!.latePaymentLegalReviewFlag).toBe(true);
+      expect(v1).toBeUndefined();
       const v2 = pay!.versions.find((v: any) => v.versionLabel === 'v2.0');
       expect(v2).toBeDefined();
-      expect(v2!.isPublished).toBe(false);
-      expect(v2!.isDefaultTemplate).toBe(false);
-      expect(v2!.legalApprovalStatus).toBe('pending_lawyer_review');
-      expect(v2!.interestRateAnnualPct).toBe(10);
+      expect(v2!.isPublished).toBe(true);
+      expect(v2!.isDefaultTemplate).toBe(true);
+      expect(v2!.legalApprovalStatus).toBe('lawyer_approved');
+      expect(v2!.latePaymentLegalReviewFlag).toBe(false);
+      expect(v2!.interestRateAnnualPct).toBe(20);
 
       const policies = await listPolicies(tx, companyId);
       expect(policies.some(p => p.customerType === 'school' && p.supplyArrangement === 'pay_forward_sig' && p.requiresExecutedContract)).toBe(true);

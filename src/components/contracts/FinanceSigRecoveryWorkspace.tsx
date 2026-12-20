@@ -53,7 +53,7 @@ export const FinanceSigRecoveryWorkspace: React.FC = () => {
     <div className="space-y-5">
       <PageHeader
         title="SIG & Recovery Control Center"
-        subtitle="Track multi-zone SIG authorisations, 14-calendar-day payment clocks from Actual Zone Receipt Date, 10% p.a. simple interest, demands, escalations, and approvals."
+        subtitle="Track multi-zone SIG authorisations, 14-calendar-day payment clocks from Actual Zone Receipt Date, configurable simple interest (default 20% p.a.), demands, escalations, and approvals."
         icon={<Scale className="h-5 w-5" />}
         actions={
           <Button

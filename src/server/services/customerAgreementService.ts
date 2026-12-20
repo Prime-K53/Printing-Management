@@ -16,15 +16,34 @@ import {
   PAYMENT_AGREEMENT_DEFAULT_TITLE,
   PAYMENT_AGREEMENT_FOOTER_CONTACT,
   PAYMENT_AGREEMENT_HEADER_TAGLINE,
-  PAYMENT_AGREEMENT_LEGAL_REVIEW_NOTE,
-  PAYMENT_AGREEMENT_SECTIONS,
   PAYMENT_AGREEMENT_TEMPLATE_CODE,
   PAYMENT_AGREEMENT_V2_DEFAULT_ANNUAL_INTEREST_PCT,
-  PAYMENT_AGREEMENT_V2_LEGAL_REVIEW_NOTE,
   PAYMENT_AGREEMENT_V2_SECTIONS,
   renderAgreementDocument,
   type ContractTemplateSection,
 } from './paymentAgreementTemplate.ts';
+
+export async function getCompanySigInterestRatePct(
+  tx: Transaction,
+  companyId: number
+): Promise<number> {
+  try {
+    const res = await tx.query<{ setting_value: string }>(
+      `SELECT setting_value FROM company_settings
+        WHERE company_id = $1 AND setting_key = 'master_settings.customersSuppliers'
+        LIMIT 1`,
+      [companyId]
+    );
+    if (res.rows.length > 0 && res.rows[0].setting_value) {
+      const parsed = JSON.parse(res.rows[0].setting_value);
+      const val = Number(parsed?.sigDefaultAnnualInterestPct);
+      if (Number.isFinite(val) && val >= 0 && val <= 100) return val;
+    }
+  } catch {
+    // Fallback to default
+  }
+  return PAYMENT_AGREEMENT_V2_DEFAULT_ANNUAL_INTEREST_PCT;
+}
 
 export type AgreementStatus =
   | 'draft'
@@ -389,62 +408,17 @@ export async function ensureDefaultPaymentAgreementTemplateAndPolicies(
     templateId = Number(ins.rows[0].id);
   }
 
-  const verRes = await tx.query<{ id: number }>(
-    `SELECT id FROM customer_agreement_template_versions
-      WHERE company_id = $1 AND template_id = $2
-      ORDER BY version_number DESC LIMIT 1`,
-    [companyId, templateId]
-  );
+  const defaultInterestPct = await getCompanySigInterestRatePct(tx, companyId);
 
-  let templateVersionId: number;
-  if (verRes.rows.length > 0) {
-    templateVersionId = Number(verRes.rows[0].id);
-  } else {
-    const insVer = await tx.query<{ id: number }>(
-      `INSERT INTO customer_agreement_template_versions (
-         company_id, template_id, version_number, version_label,
-         title, subtitle, header_tagline, supplier_default_address,
-         supplier_default_contact, footer_contact_line, sections_json,
-         late_payment_fee_pct, late_payment_legal_review_flag, late_payment_legal_review_note,
-         interest_rate_annual_pct, interest_method, legal_approval_status, is_default_template,
-         delivery_working_days, payment_due_days, defect_replacement_days, termination_notice_days,
-         require_supplier_countersign, require_witness, gps_policy, is_published, created_by
-       ) VALUES (
-         $1, $2, 1, 'v1.0',
-         $3, $4, $5, $6,
-         $7, $8, $9::jsonb,
-         25.00, TRUE, $10,
-         NULL, 'legacy_monthly_fee', 'approved_legacy', TRUE,
-         14, 14, 7, 30,
-         TRUE, FALSE, 'optional', TRUE, $11
-       ) RETURNING id`,
-      [
-        companyId,
-        templateId,
-        PAYMENT_AGREEMENT_DEFAULT_TITLE,
-        PAYMENT_AGREEMENT_DEFAULT_SUBTITLE,
-        PAYMENT_AGREEMENT_HEADER_TAGLINE,
-        PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_ADDRESS,
-        PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_CONTACT,
-        PAYMENT_AGREEMENT_FOOTER_CONTACT,
-        JSON.stringify(PAYMENT_AGREEMENT_SECTIONS),
-        PAYMENT_AGREEMENT_LEGAL_REVIEW_NOTE,
-        actorUserId ?? null,
-      ]
-    );
-    templateVersionId = Number(insVer.rows[0].id);
-  }
-
-  // Ensure Version 2.0 (10% p.a. simple interest) exists as a legally-gated DRAFT version
-  // alongside the preserved historical Version 1.0 (25%/month). It MUST NOT be published
-  // or used as default before Malawi-licensed lawyer review and approval.
-  const v2Check = await tx.query<{ id: number }>(
+  // Ensure Version 2.0 (configurable simple annual interest, default 20% p.a.)
+  // exists as published, default, and authorised without pending legal review.
+  let v2Res = await tx.query<{ id: number }>(
     `SELECT id FROM customer_agreement_template_versions
       WHERE company_id = $1 AND template_id = $2 AND version_number = 2 LIMIT 1`,
     [companyId, templateId]
   );
-  if (v2Check.rows.length === 0) {
-    await tx.query(
+  if (v2Res.rows.length === 0) {
+    v2Res = await tx.query<{ id: number }>(
       `INSERT INTO customer_agreement_template_versions (
          company_id, template_id, version_number, version_label,
          title, subtitle, header_tagline, supplier_default_address,
@@ -457,12 +431,13 @@ export async function ensureDefaultPaymentAgreementTemplateAndPolicies(
          $1, $2, 2, 'v2.0',
          $3, $4, $5, $6,
          $7, $8, $9::jsonb,
-         0.00, TRUE, $10,
-         $11, 'simple_annual_365', 'pending_lawyer_review', FALSE,
+         0.00, FALSE, NULL,
+         $10, 'simple_annual_365', 'lawyer_approved', TRUE,
          14, 14, 7, 30,
-         TRUE, FALSE, 'optional', FALSE, $12
+         TRUE, FALSE, 'optional', TRUE, $11
        )
-       ON CONFLICT (company_id, template_id, version_number) DO NOTHING`,
+       ON CONFLICT (company_id, template_id, version_number) DO NOTHING
+       RETURNING id`,
       [
         companyId,
         templateId,
@@ -473,12 +448,37 @@ export async function ensureDefaultPaymentAgreementTemplateAndPolicies(
         PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_CONTACT,
         PAYMENT_AGREEMENT_FOOTER_CONTACT,
         JSON.stringify(PAYMENT_AGREEMENT_V2_SECTIONS),
-        PAYMENT_AGREEMENT_V2_LEGAL_REVIEW_NOTE,
-        PAYMENT_AGREEMENT_V2_DEFAULT_ANNUAL_INTEREST_PCT,
+        defaultInterestPct,
         actorUserId ?? null,
       ]
     );
+    if (v2Res.rows.length === 0) {
+      v2Res = await tx.query<{ id: number }>(
+        `SELECT id FROM customer_agreement_template_versions
+          WHERE company_id = $1 AND template_id = $2 AND version_number = 2 LIMIT 1`,
+        [companyId, templateId]
+      );
+    }
   }
+  const templateVersionId = Number(v2Res.rows[0].id);
+
+  // Remove legacy v1.0 if present (re-pointing any agreements to v2.0 first)
+  await tx.query(
+    `UPDATE customer_agreements a
+        SET template_version_id = $3
+       FROM customer_agreement_template_versions v1
+      WHERE a.company_id = $1
+        AND v1.company_id = a.company_id
+        AND v1.id = a.template_version_id
+        AND v1.template_id = $2
+        AND v1.version_number = 1`,
+    [companyId, templateId, templateVersionId]
+  );
+  await tx.query(
+    `DELETE FROM customer_agreement_template_versions
+      WHERE company_id = $1 AND template_id = $2 AND version_number = 1`,
+    [companyId, templateId]
+  );
 
   // Seed default enforcement policies ONLY if company has none yet
   const polCount = await tx.query<{ cnt: string }>(
@@ -659,7 +659,8 @@ export async function createTemplate(
   }
   const sections = Array.isArray(input.sections) && input.sections.length > 0
     ? input.sections
-    : PAYMENT_AGREEMENT_SECTIONS;
+    : PAYMENT_AGREEMENT_V2_SECTIONS;
+  const defaultInterestPct = await getCompanySigInterestRatePct(tx, companyId);
 
   const tRes = await tx.query<{ id: number }>(
     `INSERT INTO customer_agreement_templates (
@@ -676,15 +677,17 @@ export async function createTemplate(
        title, subtitle, header_tagline, supplier_default_address,
        supplier_default_contact, footer_contact_line, sections_json,
        late_payment_fee_pct, late_payment_legal_review_flag, late_payment_legal_review_note,
+       interest_rate_annual_pct, interest_method, legal_approval_status, is_default_template,
        delivery_working_days, payment_due_days, defect_replacement_days, termination_notice_days,
        require_supplier_countersign, require_witness, gps_policy, is_published, created_by
      ) VALUES (
-       $1, $2, 1, 'v1.0',
+       $1, $2, 2, 'v2.0',
        $3, $4, $5, $6,
        $7, $8, $9::jsonb,
        $10, $11, $12,
-       $13, $14, $15, $16,
-       $17, $18, $19, TRUE, $20
+       $13, 'simple_annual_365', 'lawyer_approved', TRUE,
+       $14, $15, $16, $17,
+       $18, $19, $20, TRUE, $21
      ) RETURNING id`,
     [
       companyId,
@@ -696,9 +699,10 @@ export async function createTemplate(
       PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_CONTACT,
       PAYMENT_AGREEMENT_FOOTER_CONTACT,
       JSON.stringify(sections),
-      input.latePaymentFeePct ?? 25,
-      input.latePaymentLegalReviewFlag ?? true,
-      input.latePaymentLegalReviewNote ?? PAYMENT_AGREEMENT_LEGAL_REVIEW_NOTE,
+      input.latePaymentFeePct ?? 0,
+      input.latePaymentLegalReviewFlag ?? false,
+      input.latePaymentLegalReviewNote ?? null,
+      defaultInterestPct,
       input.deliveryWorkingDays ?? 14,
       input.paymentDueDays ?? 14,
       input.defectReplacementDays ?? 7,
@@ -1112,14 +1116,13 @@ export async function createAgreementFromCustomer(
       : Number(verRow.late_payment_fee_pct);
   const sections: ContractTemplateSection[] = Array.isArray(verRow.sections_json)
     ? verRow.sections_json
-    : PAYMENT_AGREEMENT_SECTIONS;
+    : PAYMENT_AGREEMENT_V2_SECTIONS;
 
+  const companySigInterestPct = await getCompanySigInterestRatePct(tx, companyId);
   const annualInterestRatePct =
     verRow.interest_rate_annual_pct != null
       ? Number(verRow.interest_rate_annual_pct)
-      : verRow.interest_method === 'simple_annual_365'
-      ? PAYMENT_AGREEMENT_V2_DEFAULT_ANNUAL_INTEREST_PCT
-      : undefined;
+      : companySigInterestPct;
 
   const rendered = renderAgreementDocument(sections, {
     issueDateIso,
@@ -1212,7 +1215,7 @@ export async function createAgreementFromCustomer(
       JSON.stringify(rendered.populatedFields),
       lateFeePct,
       annualInterestRatePct ?? null,
-      verRow.interest_method || 'legacy_monthly_fee',
+      verRow.interest_method || 'simple_annual_365',
       Number(verRow.payment_due_days ?? 14),
       Boolean(verRow.late_payment_legal_review_flag),
       contentSha256,

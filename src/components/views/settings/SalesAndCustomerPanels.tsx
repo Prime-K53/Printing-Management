@@ -259,6 +259,26 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
                 ))}
               </select>
             </FieldRow>
+            <FieldRow label="SIG / Pay Forward Interest (% p.a.)">
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step="0.01"
+                className="app-input w-full font-mono tabular-nums"
+                value={custForm.sigDefaultAnnualInterestPct ?? 20}
+                disabled={!canEdit}
+                onChange={e =>
+                  setCustForm({
+                    ...custForm,
+                    sigDefaultAnnualInterestPct: Math.max(
+                      0,
+                      Math.min(100, Number(e.target.value) || 0)
+                    ),
+                  })
+                }
+              />
+            </FieldRow>
             <FieldRow label="Default Supplier Terms">
               <select
                 className="app-input w-full"

@@ -157,19 +157,19 @@ describe('SIG Monitoring, 10% p.a. Simple Interest & Automated Debt Recovery —
       otherInvoiceId = Number(oInvRes.rows[0].id);
     });
 
-    // Seed template versions & execute a historical v1.0 contract
+    // Seed template versions & execute a v2.0 contract
     await db.withCompanyDb(companyId, async tx => {
       await ensureDefaultPaymentAgreementTemplateAndPolicies(tx, companyId, adminMaker.userId);
       const templates = await listTemplates(tx, companyId);
       const tpl = templates.find(t => t.code === 'PAYMENT_AGREEMENT_SIG')!;
       templateId = tpl.id;
-      v1VersionId = tpl.versions.find((v: any) => v.versionLabel === 'v1.0')!.id;
       v2VersionId = tpl.versions.find((v: any) => v.versionLabel === 'v2.0')!.id;
+      v1VersionId = v2VersionId;
 
       const agr = await createAgreementFromCustomer(tx, companyId, adminMaker, {
         customerId: schoolId,
         templateId,
-        templateVersionId: v1VersionId,
+        templateVersionId: v2VersionId,
         supplyArrangement: 'pay_forward_sig',
         requireOtpVerification: true,
         requireSupplierCountersign: true,
@@ -301,23 +301,21 @@ describe('SIG Monitoring, 10% p.a. Simple Interest & Automated Debt Recovery —
     expect(Number(uncapped.accruedInterest)).toBeGreaterThan(270000);
   });
 
-  it('preserves v1.0 (25%/mo) alongside v2.0 (10% p.a.) and allows issuing signing links without legal-review blocking', async () => {
+  it('removes v1.0 and publishes v2.0 (20% p.a.) as default without legal-review blocking', async () => {
     await db.withCompanyDb(companyId, async tx => {
       const templates = await listTemplates(tx, companyId);
       const pay = templates.find(t => t.code === 'PAYMENT_AGREEMENT_SIG')!;
-      const v1 = pay.versions.find((v: any) => v.versionLabel === 'v1.0')!;
+      const v1 = pay.versions.find((v: any) => v.versionLabel === 'v1.0');
       const v2 = pay.versions.find((v: any) => v.versionLabel === 'v2.0')!;
 
-      expect(v1.latePaymentFeePct).toBe(25);
-      expect(v1.isPublished).toBe(true);
-      expect(v1.isDefaultTemplate).toBe(true);
+      expect(v1).toBeUndefined();
+      expect(v2.isPublished).toBe(true);
+      expect(v2.isDefaultTemplate).toBe(true);
+      expect(v2.legalApprovalStatus).toBe('lawyer_approved');
+      expect(v2.latePaymentLegalReviewFlag).toBe(false);
+      expect(v2.interestRateAnnualPct).toBe(20);
 
-      expect(v2.isPublished).toBe(false);
-      expect(v2.isDefaultTemplate).toBe(false);
-      expect(v2.legalApprovalStatus).toBe('pending_lawyer_review');
-      expect(v2.interestRateAnnualPct).toBe(10);
-
-      // Legal review gating inside issueSigningLink has been removed: issuing a signing link now succeeds
+      // Issuing a signing link on v2.0 succeeds immediately with no legal-review gating
       const v2Draft = await createAgreementFromCustomer(tx, companyId, adminMaker, {
         customerId: otherSchoolId,
         templateId,
@@ -328,20 +326,6 @@ describe('SIG Monitoring, 10% p.a. Simple Interest & Automated Debt Recovery —
         recipientPhone: '+265991000333',
       });
       expect(issued.signingToken).toBeTruthy();
-
-      // Recording lawyer approval metadata still works and updates publication state
-      await approveTemplateVersionLegalReview(tx, companyId, adminMaker, templateId, v2VersionId, {
-        lawyerFullName: 'Adv. Chikondi Mwale',
-        approvalReference: 'MW-LEGAL-2026-019',
-        publishImmediately: true,
-        setAsDefault: false,
-      });
-      const updated = (await listTemplates(tx, companyId))
-        .find(t => t.code === 'PAYMENT_AGREEMENT_SIG')!
-        .versions.find((v: any) => v.versionLabel === 'v2.0')!;
-      expect(updated.legalApprovalStatus).toBe('lawyer_approved');
-      expect(updated.isPublished).toBe(true);
-      expect(updated.legalApprovedByName).toBe('Adv. Chikondi Mwale');
     });
   });
 

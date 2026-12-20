@@ -557,6 +557,7 @@ export interface CustomersSuppliersSettings {
   allowSchoolDepartmentSplitBilling: boolean;
   autoCreateCustomerWallet: boolean;
   requireSupplierTaxId: boolean;
+  sigDefaultAnnualInterestPct: number;
 }
 
 export interface DiscountTaxRulesSettings {
@@ -976,6 +977,7 @@ export const DEFAULT_MASTER_SETTINGS: Omit<MasterSettingsBundle, 'organization' 
     allowSchoolDepartmentSplitBilling: true,
     autoCreateCustomerWallet: true,
     requireSupplierTaxId: false,
+    sigDefaultAnnualInterestPct: 20,
   },
   discountsTax: {
     salesTaxRate: 0,

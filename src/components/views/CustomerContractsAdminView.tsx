@@ -607,7 +607,7 @@ export const CustomerContractsAdminView: React.FC = () => {
               Require witness signature
             </label>
             <span className="text-[11px] text-slate-600 dark:text-slate-300">
-              v2.0 uses 10% p.a. uncapped simple interest. SIG &amp; Recovery monitoring is now in Finance &amp; Accounting.
+              v2.0 uses configurable simple interest (default 20% p.a., authorised — no legal review required). SIG &amp; Recovery monitoring is in Finance &amp; Accounting.
             </span>
           </div>
           <div className="flex justify-end gap-2">

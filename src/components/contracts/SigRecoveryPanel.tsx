@@ -76,7 +76,7 @@ export const SigRecoveryPanel: React.FC<SigRecoveryPanelProps> = ({
 
   // Interactive calculator (calls backend BigInt engine — never client float math)
   const [calcPrincipal, setCalcPrincipal] = useState('1000000');
-  const [calcRate, setCalcRate] = useState('10');
+  const [calcRate, setCalcRate] = useState('20');
   const [calcReceiptDate, setCalcReceiptDate] = useState('2026-01-01');
   const [calcAsOfDate, setCalcAsOfDate] = useState('2026-04-15');
   const [calcResult, setCalcResult] = useState<any>(null);
@@ -363,9 +363,9 @@ export const SigRecoveryPanel: React.FC<SigRecoveryPanelProps> = ({
         />
         <MetricTile
           loading={loading}
-          label="Calculated Interest (10% p.a.)"
+          label="Calculated Interest (20% p.a.)"
           value={fmtMwk(totalAccrued)}
-          hint="Simple daily (P × 0.10 × D / 365)"
+          hint="Simple daily (P × r × D / 365)"
           tone={totalAccrued > 0 ? 'amber' : 'neutral'}
           icon={<Percent className="h-4 w-4" />}
         />

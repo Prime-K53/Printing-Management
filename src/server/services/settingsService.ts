@@ -1224,8 +1224,22 @@ export async function updateSettingsSection(
         allowSchoolDepartmentSplitBilling: boolVal(patch.allowSchoolDepartmentSplitBilling, prev.allowSchoolDepartmentSplitBilling),
         autoCreateCustomerWallet: boolVal(patch.autoCreateCustomerWallet, prev.autoCreateCustomerWallet),
         requireSupplierTaxId: boolVal(patch.requireSupplierTaxId, prev.requireSupplierTaxId),
+        sigDefaultAnnualInterestPct: clampNum(
+          patch.sigDefaultAnnualInterestPct,
+          0,
+          100,
+          prev.sigDefaultAnnualInterestPct ?? 20
+        ),
       };
       await upsertSettingKey(tx, companyId, `${SECTION_SETTING_PREFIX}customersSuppliers`, JSON.stringify(next));
+      if (patch.sigDefaultAnnualInterestPct !== undefined) {
+        await tx.query(
+          `UPDATE customer_agreement_template_versions
+              SET interest_rate_annual_pct = $2
+            WHERE company_id = $1 AND version_number = 2 AND interest_method = 'simple_annual_365'`,
+          [companyId, next.sigDefaultAnnualInterestPct]
+        );
+      }
       break;
     }
     case 'transactionPolicies': {
