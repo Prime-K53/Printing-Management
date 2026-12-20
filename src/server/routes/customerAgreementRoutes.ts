@@ -31,6 +31,51 @@ import {
   verifyPublicContract,
   verifySigningOtp,
 } from '../services/customerAgreementService.ts';
+import {
+  approveTemplateVersionLegalReview,
+  calculateSigInterestSchedule,
+  decideContractRecoveryApproval,
+  getSigDetail,
+  listAutomationRuns,
+  listContractRecoveryApprovals,
+  listRecoveryEvents,
+  listSigAuthorisations,
+  recordSigAuthorisation,
+  requestOrApplyCreditReinstatement,
+  requestOrApplyCreditSuspension,
+  requestOrApplyInterestWaiver,
+  requestOrApplyPaymentExtension,
+  requestOrApplySigReceiptDateCorrection,
+  requestOrDispatchDemand,
+  requestOrPostInterestCharge,
+  runContractRecoveryTickForCompany,
+  todayUtcIso,
+  verifySigAuthorisation,
+} from '../services/contractRecoveryService.ts';
+import {
+  assignSchoolLocation,
+  createDistrict,
+  createZone,
+  deleteDistrict,
+  deleteZone,
+  listDistricts,
+  listIncompleteSchools,
+  listLocationAudit,
+  listZones,
+  updateDistrict,
+  updateZone,
+} from '../services/schoolLocationService.ts';
+import {
+  cancelDraftSigBatch,
+  confirmSigBatch,
+  createDraftSigBatch,
+  gatherSchoolsForZones,
+  getSigBatchDetail,
+  getSigRecoveryKpis,
+  listSigBatches,
+  requestOrApplySigBatchCorrection,
+  updateDraftSigBatch,
+} from '../services/sigBatchService.ts';
 
 function toActor(req: Request): ActorContext {
   const auth = req.auth!;
@@ -340,6 +385,38 @@ export function createCustomerAgreementRoutes(db: ServerDatabase): Router {
     }
   );
 
+  // Legal review sign-off for versioned contract templates (e.g. v2.0 10% p.a. simple interest)
+  router.post(
+    '/customer-contracts/templates/:templateId/versions/:versionId/legal-approve',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:legal:approve'),
+    async (req: Request, res: Response) => {
+      try {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          approveTemplateVersionLegalReview(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            Number(req.params.templateId),
+            Number(req.params.versionId),
+            {
+              lawyerFullName: String(req.body?.lawyerFullName || ''),
+              approvalReference: String(req.body?.approvalReference || ''),
+              publishImmediately: Boolean(req.body?.publishImmediately),
+              setAsDefault: Boolean(req.body?.setAsDefault),
+              note: req.body?.note ? String(req.body.note) : null,
+            }
+          )
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
   // Policies
   router.get(
     '/customer-contracts/policies',
@@ -415,6 +492,453 @@ export function createCustomerAgreementRoutes(db: ServerDatabase): Router {
             branchId,
             canOverride: hasPermission(req.auth!.role, 'contracts:override_supply'),
           })
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  // ── SIG Authorisation Tracking, 10% p.a. Simple Interest & Debt Recovery ──
+
+  router.get(
+    '/customer-contracts/interest-preview',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const principal = String(req.query.principal || '0');
+        const rate = req.query.annualRatePct ? String(req.query.annualRatePct) : '10';
+        const actualReceiptDate = req.query.actualReceiptDate
+          ? String(req.query.actualReceiptDate)
+          : null;
+        const asOfDate = req.query.asOfDate ? String(req.query.asOfDate) : todayUtcIso();
+        const paymentWindowDays = req.query.paymentWindowDays
+          ? Number(req.query.paymentWindowDays)
+          : 14;
+        const schedule = calculateSigInterestSchedule({
+          originalPrincipal: principal,
+          annualRatePct: rate,
+          actualReceiptDate,
+          paymentWindowDays,
+          asOfDate,
+        });
+        return res.json(schedule);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/customer-contracts/sig',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const rows = await db.withCompanyDb(req.auth!.companyId, tx =>
+          listSigAuthorisations(tx, req.auth!.companyId, {
+            customerId: req.query.customerId ? Number(req.query.customerId) : null,
+            branchId: req.query.branchId ? Number(req.query.branchId) : null,
+            agreementId: req.query.agreementId ? Number(req.query.agreementId) : null,
+            status: req.query.status ? String(req.query.status) : null,
+            asOfDate: req.query.asOfDate ? String(req.query.asOfDate) : null,
+          })
+        );
+        return res.json({ items: rows });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:sig:manage'),
+    async (req: Request, res: Response) => {
+      try {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          recordSigAuthorisation(tx, req.auth!.companyId, toActor(req), {
+            agreementId: Number(req.body?.agreementId),
+            invoiceId: req.body?.invoiceId ? Number(req.body.invoiceId) : null,
+            sigReference: req.body?.sigReference || null,
+            authorisedAmount: req.body?.authorisedAmount ?? null,
+            issueDate: req.body?.issueDate || null,
+            actualReceiptDate: req.body?.actualReceiptDate || null,
+            availableNotReceived: Boolean(req.body?.availableNotReceived),
+            evidenceAttachmentId: req.body?.evidenceAttachmentId
+              ? Number(req.body.evidenceAttachmentId)
+              : null,
+            evidenceNote: req.body?.evidenceNote || null,
+            disputeNote: req.body?.disputeNote || null,
+            promiseToPayDate: req.body?.promiseToPayDate || null,
+            promiseToPayNote: req.body?.promiseToPayNote || null,
+          })
+        );
+        return res.status(201).json({ sig: result });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/customer-contracts/sig/:id(\\d+)',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const sig = await db.withCompanyDb(req.auth!.companyId, tx =>
+          getSigDetail(
+            tx,
+            req.auth!.companyId,
+            Number(req.params.id),
+            req.query.asOfDate ? String(req.query.asOfDate) : null
+          )
+        );
+        return res.json({ sig });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig/:id(\\d+)/verify',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:sig:manage'),
+    async (req: Request, res: Response) => {
+      try {
+        const sig = await db.withCompanyDb(req.auth!.companyId, tx =>
+          verifySigAuthorisation(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            Number(req.params.id),
+            req.body?.note || null
+          )
+        );
+        return res.json({ sig });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig/:id(\\d+)/correct-receipt-date',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:sig:manage'),
+    async (req: Request, res: Response) => {
+      try {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          requestOrApplySigReceiptDateCorrection(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            Number(req.params.id),
+            {
+              newReceiptDate: String(req.body?.newReceiptDate || ''),
+              reason: String(req.body?.reason || ''),
+              approvalRequestId: req.body?.approvalRequestId
+                ? Number(req.body.approvalRequestId)
+                : null,
+            }
+          )
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig/:id(\\d+)/interest/post',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:interest:post'),
+    async (req: Request, res: Response) => {
+      try {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          requestOrPostInterestCharge(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            Number(req.params.id),
+            {
+              asOfDate: req.body?.asOfDate || null,
+              amount: req.body?.amount ?? null,
+              reason: String(req.body?.reason || 'Post accrued 10% p.a. simple interest'),
+              approvalRequestId: req.body?.approvalRequestId
+                ? Number(req.body.approvalRequestId)
+                : null,
+              idempotencyKey: req.body?.idempotencyKey || null,
+            }
+          )
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig/:id(\\d+)/interest/waive',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:interest:post'),
+    async (req: Request, res: Response) => {
+      try {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          requestOrApplyInterestWaiver(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            Number(req.params.id),
+            {
+              amount: req.body?.amount,
+              reason: String(req.body?.reason || ''),
+              approvalRequestId: req.body?.approvalRequestId
+                ? Number(req.body.approvalRequestId)
+                : null,
+              idempotencyKey: req.body?.idempotencyKey || null,
+            }
+          )
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig/:id(\\d+)/credit-suspension',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('customers:place_credit_hold'),
+    async (req: Request, res: Response) => {
+      try {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          requestOrApplyCreditSuspension(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            Number(req.params.id),
+            {
+              reason: String(req.body?.reason || ''),
+              approvalRequestId: req.body?.approvalRequestId
+                ? Number(req.body.approvalRequestId)
+                : null,
+            }
+          )
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig/:id(\\d+)/credit-reinstatement',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('customers:release_credit_hold'),
+    async (req: Request, res: Response) => {
+      try {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          requestOrApplyCreditReinstatement(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            Number(req.params.id),
+            {
+              reason: String(req.body?.reason || ''),
+              approvalRequestId: req.body?.approvalRequestId
+                ? Number(req.body.approvalRequestId)
+                : null,
+            }
+          )
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig/:id(\\d+)/payment-extension',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:sig:manage'),
+    async (req: Request, res: Response) => {
+      try {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          requestOrApplyPaymentExtension(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            Number(req.params.id),
+            {
+              newDeadlineDate: String(req.body?.newDeadlineDate || ''),
+              reason: String(req.body?.reason || ''),
+              approvalRequestId: req.body?.approvalRequestId
+                ? Number(req.body.approvalRequestId)
+                : null,
+            }
+          )
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/customer-contracts/recovery/events',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const events = await db.withCompanyDb(req.auth!.companyId, tx =>
+          listRecoveryEvents(tx, req.auth!.companyId, {
+            customerId: req.query.customerId ? Number(req.query.customerId) : null,
+            branchId: req.query.branchId ? Number(req.query.branchId) : null,
+            stage: req.query.stage ? String(req.query.stage) : null,
+            status: req.query.status ? String(req.query.status) : null,
+          })
+        );
+        return res.json({ events });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/recovery/events/:eventId/dispatch',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          requestOrDispatchDemand(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            Number(req.params.eventId),
+            {
+              reason: req.body?.reason ? String(req.body.reason) : undefined,
+              approvalRequestId: req.body?.approvalRequestId
+                ? Number(req.body.approvalRequestId)
+                : null,
+            }
+          )
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/customer-contracts/recovery/runs',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:audit:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const runs = await db.withCompanyDb(req.auth!.companyId, tx =>
+          listAutomationRuns(tx, req.auth!.companyId)
+        );
+        return res.json({ runs });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/recovery/run-now',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:sig:manage'),
+    async (req: Request, res: Response) => {
+      try {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          runContractRecoveryTickForCompany(tx, req.auth!.companyId, {
+            asOfDate: req.body?.asOfDate ? String(req.body.asOfDate) : undefined,
+            runSource: 'manual',
+          })
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/customer-contracts/recovery/approvals',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('approvals:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const approvals = await db.withCompanyDb(req.auth!.companyId, tx =>
+          listContractRecoveryApprovals(tx, req.auth!.companyId)
+        );
+        return res.json({ approvals });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/recovery/approvals/:requestId/decide',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('approvals:decide'),
+    async (req: Request, res: Response) => {
+      try {
+        const decision = req.body?.decision === 'reject' ? 'reject' : 'approve';
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          decideContractRecoveryApproval(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            Number(req.params.requestId),
+            decision,
+            req.body?.note ? String(req.body.note) : null
+          )
         );
         return res.json(result);
       } catch (err) {
@@ -714,8 +1238,15 @@ export function createCustomerAgreementRoutes(db: ServerDatabase): Router {
             inferRequestBaseUrl(req)
           )
         );
+        const safeFilename = String(pdf.filename || `contract-${req.params.id}.pdf`)
+          .replace(/[\r\n"\\/]+/g, '-')
+          .trim() || `contract-${req.params.id}.pdf`;
+        const asAttachment = req.query.download === '1' || req.query.download === 'true';
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `inline; filename="${pdf.filename}"`);
+        res.setHeader(
+          'Content-Disposition',
+          `${asAttachment ? 'attachment' : 'inline'}; filename="${safeFilename}"`
+        );
         res.setHeader('X-Content-SHA256', pdf.sha256);
         res.setHeader('Cache-Control', 'no-store');
         return res.status(200).send(pdf.buffer);
@@ -736,6 +1267,391 @@ export function createCustomerAgreementRoutes(db: ServerDatabase): Router {
           verifyExecutedPdfIntegrity(tx, db.config, req.auth!.companyId, Number(req.params.id))
         );
         return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  // ─── Controlled School Districts & Zones Master Data ────────────────────
+
+  router.get(
+    '/school-locations/districts',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('customers:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const includeInactive = req.query.includeInactive !== 'false';
+        const districts = await db.withCompanyDb(req.auth!.companyId, tx =>
+          listDistricts(tx, req.auth!.companyId, includeInactive)
+        );
+        return res.json({ districts });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/school-locations/districts',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('customers:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const district = await db.withCompanyDb(req.auth!.companyId, tx =>
+          createDistrict(tx, req.auth!.companyId, toActor(req), req.body || {})
+        );
+        return res.status(201).json({ district });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.patch(
+    '/school-locations/districts/:id',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('customers:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const id = Number(req.params.id);
+        const district = await db.withCompanyDb(req.auth!.companyId, tx =>
+          updateDistrict(tx, req.auth!.companyId, toActor(req), id, req.body || {})
+        );
+        return res.json({ district });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.delete(
+    '/school-locations/districts/:id',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('customers:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const id = Number(req.params.id);
+        await db.withCompanyDb(req.auth!.companyId, tx =>
+          deleteDistrict(tx, req.auth!.companyId, toActor(req), id)
+        );
+        return res.json({ deleted: true });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/school-locations/zones',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('customers:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const districtId = req.query.districtId ? Number(req.query.districtId) : null;
+        const includeInactive = req.query.includeInactive !== 'false';
+        const zones = await db.withCompanyDb(req.auth!.companyId, tx =>
+          listZones(tx, req.auth!.companyId, { districtId, includeInactive })
+        );
+        return res.json({ zones });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/school-locations/zones',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('customers:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const zone = await db.withCompanyDb(req.auth!.companyId, tx =>
+          createZone(tx, req.auth!.companyId, toActor(req), req.body || {})
+        );
+        return res.status(201).json({ zone });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.patch(
+    '/school-locations/zones/:id',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('customers:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const id = Number(req.params.id);
+        const zone = await db.withCompanyDb(req.auth!.companyId, tx =>
+          updateZone(tx, req.auth!.companyId, toActor(req), id, req.body || {})
+        );
+        return res.json({ zone });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.delete(
+    '/school-locations/zones/:id',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('customers:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const id = Number(req.params.id);
+        await db.withCompanyDb(req.auth!.companyId, tx =>
+          deleteZone(tx, req.auth!.companyId, toActor(req), id)
+        );
+        return res.json({ deleted: true });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/school-locations/incomplete-schools',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('customers:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const schools = await db.withCompanyDb(req.auth!.companyId, tx =>
+          listIncompleteSchools(tx, req.auth!.companyId)
+        );
+        return res.json({ schools });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/school-locations/schools/:customerId(\\d+)/assign',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('customers:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const customerId = Number(req.params.customerId);
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          assignSchoolLocation(tx, req.auth!.companyId, toActor(req), customerId, {
+            districtId: Number(req.body?.districtId),
+            zoneId: Number(req.body?.zoneId),
+            reason: req.body?.reason || null,
+          })
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/school-locations/audit',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('customers:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const customerId = req.query.customerId ? Number(req.query.customerId) : null;
+        const audit = await db.withCompanyDb(req.auth!.companyId, tx =>
+          listLocationAudit(tx, req.auth!.companyId, customerId)
+        );
+        return res.json({ audit });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  // ─── Multi-Zone SIG Receipt Batches & Finance Hub KPIs ──────────────────
+
+  router.get(
+    '/customer-contracts/sig/kpis',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const asOfDate = req.query.asOfDate ? String(req.query.asOfDate) : null;
+        const kpis = await db.withCompanyDb(req.auth!.companyId, tx =>
+          getSigRecoveryKpis(tx, req.auth!.companyId, asOfDate)
+        );
+        return res.json({ kpis });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig/batches/gather-schools',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const zoneIds = Array.isArray(req.body?.zoneIds) ? req.body.zoneIds : [];
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          gatherSchoolsForZones(tx, req.auth!.companyId, zoneIds)
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/customer-contracts/sig/batches',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const status = req.query.status ? String(req.query.status) : null;
+        const batches = await db.withCompanyDb(req.auth!.companyId, tx =>
+          listSigBatches(tx, req.auth!.companyId, status)
+        );
+        return res.json({ batches });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/customer-contracts/sig/batches/:batchId(\\d+)',
+    requireAuth,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const batch = await db.withCompanyDb(req.auth!.companyId, tx =>
+          getSigBatchDetail(tx, req.auth!.companyId, Number(req.params.batchId))
+        );
+        return res.json({ batch });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig/batches',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:sig:manage'),
+    async (req: Request, res: Response) => {
+      try {
+        const batch = await db.withCompanyDb(req.auth!.companyId, tx =>
+          createDraftSigBatch(tx, req.auth!.companyId, toActor(req), req.body || {})
+        );
+        return res.status(201).json({ batch });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.patch(
+    '/customer-contracts/sig/batches/:batchId(\\d+)',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:sig:manage'),
+    async (req: Request, res: Response) => {
+      try {
+        const batch = await db.withCompanyDb(req.auth!.companyId, tx =>
+          updateDraftSigBatch(tx, req.auth!.companyId, toActor(req), Number(req.params.batchId), req.body || {})
+        );
+        return res.json({ batch });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig/batches/:batchId(\\d+)/confirm',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:sig:manage'),
+    async (req: Request, res: Response) => {
+      try {
+        const batch = await db.withCompanyDb(req.auth!.companyId, tx =>
+          confirmSigBatch(tx, req.auth!.companyId, toActor(req), Number(req.params.batchId), req.body || {})
+        );
+        return res.json({ batch });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig/batches/:batchId(\\d+)/cancel',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:sig:manage'),
+    async (req: Request, res: Response) => {
+      try {
+        const batch = await db.withCompanyDb(req.auth!.companyId, tx =>
+          cancelDraftSigBatch(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            Number(req.params.batchId),
+            req.body?.reason || null
+          )
+        );
+        return res.json({ batch });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-contracts/sig/batches/:batchId(\\d+)/correct-date',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requirePermission('contracts:sig:manage'),
+    async (req: Request, res: Response) => {
+      try {
+        const result = await db.withCompanyDb(req.auth!.companyId, tx =>
+          requestOrApplySigBatchCorrection(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            Number(req.params.batchId),
+            req.body || {}
+          )
+        );
+        return res.status(result.approvalRequired ? 202 : 200).json(result);
       } catch (err) {
         return handleError(res, err);
       }
