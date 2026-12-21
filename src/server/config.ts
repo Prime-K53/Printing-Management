@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 
 export type DatabaseSslMode = 'auto' | 'require' | 'disable';
@@ -71,32 +72,75 @@ export function resolveDatabaseSsl(
   }
 }
 
-export function resolveAuthSessionSecret(): string {
+let cachedFallbackSecret: string | null = null;
+
+function resolveDbDataDir(): string {
+  return (process.env.PMS_PG_DATA_DIR || path.resolve(process.cwd(), '.data', 'pms-pg')).trim();
+}
+
+export function resolveAuthSessionSecret(dbDataDir?: string): string {
   const envSecret = (process.env.AUTH_SESSION_SECRET || '').trim();
   if (envSecret) return envSecret;
-  return crypto
-    .createHash('sha256')
-    .update(process.env.SUPABASE_SECRET_KEY || process.cwd() || 'pms-dev-local-fallback')
-    .digest('hex');
+
+  if (cachedFallbackSecret) return cachedFallbackSecret;
+
+  const isProd = (process.env.NODE_ENV || 'development').trim() === 'production';
+  if (!isProd) {
+    cachedFallbackSecret = crypto
+      .createHash('sha256')
+      .update(process.env.SUPABASE_SECRET_KEY || process.cwd() || 'pms-dev-local-fallback')
+      .digest('hex');
+    return cachedFallbackSecret;
+  }
+
+  // In production when AUTH_SESSION_SECRET is not configured, derive from
+  // SUPABASE_SECRET_KEY if present, or load/create a CSPRNG secret persisted
+  // with mode 0600 inside the app data directory (falling back to in-memory
+  // CSPRNG on read-only filesystems).
+  if (process.env.SUPABASE_SECRET_KEY?.trim()) {
+    cachedFallbackSecret = crypto
+      .createHash('sha256')
+      .update(process.env.SUPABASE_SECRET_KEY.trim())
+      .digest('hex');
+    return cachedFallbackSecret;
+  }
+
+  const secretFile = path.join(dbDataDir || resolveDbDataDir(), '.auth-session-secret');
+  try {
+    if (fs.existsSync(secretFile)) {
+      const existing = fs.readFileSync(secretFile, 'utf8').trim();
+      if (existing.length >= 32) {
+        cachedFallbackSecret = existing;
+        return cachedFallbackSecret;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.mkdirSync(path.dirname(secretFile), { recursive: true });
+    fs.writeFileSync(secretFile, generated, { mode: 0o600, encoding: 'utf8' });
+    cachedFallbackSecret = generated;
+    return cachedFallbackSecret;
+  } catch {
+    cachedFallbackSecret = crypto.randomBytes(32).toString('hex');
+    return cachedFallbackSecret;
+  }
 }
 
 export function loadServerConfig(): ServerConfig {
   const supabaseUrl = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
   const nodeEnv = (process.env.NODE_ENV || 'development').trim();
   const isProduction = nodeEnv === 'production';
+  const dbDataDir = resolveDbDataDir();
+  const authSessionSecret = resolveAuthSessionSecret(dbDataDir);
 
-  // Fail fast in production if critical session secret is not explicitly provided.
   if (isProduction) {
-    const missing: string[] = [];
-    if (!process.env.AUTH_SESSION_SECRET?.trim()) missing.push('AUTH_SESSION_SECRET');
-    if (missing.length > 0) {
-      throw new Error(
-        `[config] Refusing to start in production without: ${missing.join(', ')}. ` +
-          'Set these environment variables to strong random values.'
+    if (!process.env.AUTH_SESSION_SECRET?.trim()) {
+      console.warn(
+        '[config] AUTH_SESSION_SECRET is not set; using an auto-generated runtime secret. ' +
+          'Set AUTH_SESSION_SECRET to a strong random value in environment secrets for stable multi-instance sessions.'
       );
     }
     if (!process.env.TOTP_ENC_KEY?.trim()) {
-      console.warn('[config] TOTP_ENC_KEY is not set; secretCrypto will derive its key from AUTH_SESSION_SECRET.');
+      console.warn('[config] TOTP_ENC_KEY is not set; secretCrypto will derive its key from the active session secret.');
     }
   }
 
@@ -115,7 +159,7 @@ export function loadServerConfig(): ServerConfig {
     databaseUrl,
     databaseSsl: parseSslMode(process.env.DATABASE_SSL),
     databasePoolMax: parsePositiveInt(process.env.DATABASE_POOL_MAX, 10),
-    dbDataDir: (process.env.PMS_PG_DATA_DIR || path.resolve(process.cwd(), '.data', 'pms-pg')).trim(),
+    dbDataDir,
     attachmentsDir: (
       process.env.PMS_ATTACHMENTS_DIR || path.resolve(process.cwd(), '.data', 'attachments')
     ).trim(),
@@ -127,7 +171,7 @@ export function loadServerConfig(): ServerConfig {
       (supabaseUrl ? `${supabaseUrl}/auth/v1/.well-known/jwks.json` : '')
     ).trim(),
     supabaseStorageBucket: (process.env.SUPABASE_STORAGE_BUCKET || '').trim() || null,
-    authSessionSecret: resolveAuthSessionSecret(),
+    authSessionSecret,
     sessionTtlSeconds: parsePositiveInt(process.env.AUTH_SESSION_TTL_SECONDS, 60 * 60 * 12),
     idleTimeoutSeconds: parsePositiveInt(process.env.AUTH_IDLE_TIMEOUT_SECONDS, 60 * 60 * 2),
     cookieName: 'pms_session',

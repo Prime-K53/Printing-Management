@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useAccounting } from '../../../context/AccountingContext';
+import { appDialog } from '../../../design-system';
 import { FinishingOptionRow, settingsApi, UnitOfMeasureRow, WarehouseRow } from '../../../services/settingsApi';
 import {
   ContractAssessmentTypeSetting,
@@ -281,6 +282,7 @@ export const InventoryAndProductionPanels: React.FC<SettingsPanelProps> = ({
                     <th>Category</th>
                     <th>Base</th>
                     <th>Conversion</th>
+                    <th>Status</th>
                     {canEdit && <th className="text-right">Action</th>}
                   </tr>
                 </thead>
@@ -292,19 +294,65 @@ export const InventoryAndProductionPanels: React.FC<SettingsPanelProps> = ({
                       <td className="uppercase text-2xs text-slate-500">{u.category}</td>
                       <td className="font-mono">{u.baseUnitCode || u.code}</td>
                       <td className="font-mono tabular-nums">{u.conversionFactor}</td>
+                      <td>
+                        <div className="flex items-center gap-1.5">
+                          <StatusBadge tone={u.isActive ? 'success' : 'neutral'}>
+                            {u.isActive ? 'Active' : 'Inactive'}
+                          </StatusBadge>
+                          {u.isDefault && <StatusBadge tone="info">Default</StatusBadge>}
+                        </div>
+                      </td>
                       {canEdit && (
-                        <td className="text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={async () => {
-                              await settingsApi.deleteUom(u.id);
-                              await onRefresh();
-                            }}
-                            icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
-                          >
-                            Remove
-                          </Button>
+                        <td className="text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {!u.isDefault && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={async () => {
+                                  try {
+                                    await settingsApi.updateUom(u.id, { isActive: !u.isActive });
+                                    triggerShortcutNotice(
+                                      u.isActive
+                                        ? `Unit ${u.code} deactivated`
+                                        : `Unit ${u.code} reactivated`
+                                    );
+                                    await onRefresh();
+                                  } catch (err: any) {
+                                    triggerShortcutNotice(err?.message || 'Failed to update UOM status', 'error');
+                                  }
+                                }}
+                              >
+                                {u.isActive ? 'Deactivate' : 'Reactivate'}
+                              </Button>
+                            )}
+                            {!u.isDefault && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={async () => {
+                                  const ok = await appDialog.confirm({
+                                    title: `Remove UOM ${u.code}?`,
+                                    message: `Remove "${u.name}" (${u.code})? Units referenced by inventory items cannot be deleted and should be deactivated instead.`,
+                                    confirmLabel: 'Remove UOM',
+                                    cancelLabel: 'Cancel',
+                                    destructive: true,
+                                  });
+                                  if (!ok) return;
+                                  try {
+                                    await settingsApi.deleteUom(u.id);
+                                    triggerShortcutNotice(`Unit ${u.code} removed`);
+                                    await onRefresh();
+                                  } catch (err: any) {
+                                    triggerShortcutNotice(err?.message || 'Failed to remove UOM', 'error');
+                                  }
+                                }}
+                                icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
+                              >
+                                Remove
+                              </Button>
+                            )}
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -482,18 +530,46 @@ export const InventoryAndProductionPanels: React.FC<SettingsPanelProps> = ({
                         </div>
                       </td>
                       {canEdit && (
-                        <td className="text-right">
+                        <td className="text-right whitespace-nowrap">
                           {!w.isDefault && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={async () => {
-                                await settingsApi.updateWarehouse(w.id, { isDefault: true });
-                                await onRefresh();
-                              }}
-                            >
-                              Make Default
-                            </Button>
+                            <div className="inline-flex items-center gap-1.5">
+                              {w.isActive && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={async () => {
+                                    try {
+                                      await settingsApi.updateWarehouse(w.id, { isDefault: true });
+                                      triggerShortcutNotice(`${w.name} set as default warehouse`);
+                                      await onRefresh();
+                                    } catch (err: any) {
+                                      triggerShortcutNotice(err?.message || 'Failed to set default warehouse', 'error');
+                                    }
+                                  }}
+                                >
+                                  Make Default
+                                </Button>
+                              )}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={async () => {
+                                  try {
+                                    await settingsApi.updateWarehouse(w.id, { isActive: !w.isActive });
+                                    triggerShortcutNotice(
+                                      w.isActive
+                                        ? `Warehouse ${w.code} deactivated`
+                                        : `Warehouse ${w.code} reactivated`
+                                    );
+                                    await onRefresh();
+                                  } catch (err: any) {
+                                    triggerShortcutNotice(err?.message || 'Failed to update warehouse status', 'error');
+                                  }
+                                }}
+                              >
+                                {w.isActive ? 'Deactivate' : 'Reactivate'}
+                              </Button>
+                            </div>
                           )}
                         </td>
                       )}
@@ -941,6 +1017,8 @@ export const InventoryAndProductionPanels: React.FC<SettingsPanelProps> = ({
                   <th>Default Price</th>
                   <th>Waste %</th>
                   <th>QC Gate</th>
+                  <th>Status</th>
+                  {canEdit && <th className="text-right">Action</th>}
                 </tr>
               </thead>
               <tbody>
@@ -960,6 +1038,34 @@ export const InventoryAndProductionPanels: React.FC<SettingsPanelProps> = ({
                         {fo.requiresQc ? 'QC Required' : 'Optional'}
                       </StatusBadge>
                     </td>
+                    <td>
+                      <StatusBadge tone={fo.isActive ? 'success' : 'neutral'}>
+                        {fo.isActive ? 'Active' : 'Inactive'}
+                      </StatusBadge>
+                    </td>
+                    {canEdit && (
+                      <td className="text-right whitespace-nowrap">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={async () => {
+                            try {
+                              await settingsApi.updateFinishingOption(fo.id, { isActive: !fo.isActive });
+                              triggerShortcutNotice(
+                                fo.isActive
+                                  ? `Finishing option ${fo.code} deactivated`
+                                  : `Finishing option ${fo.code} reactivated`
+                              );
+                              await onRefresh();
+                            } catch (err: any) {
+                              triggerShortcutNotice(err?.message || 'Failed to update finishing option', 'error');
+                            }
+                          }}
+                        >
+                          {fo.isActive ? 'Deactivate' : 'Reactivate'}
+                        </Button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

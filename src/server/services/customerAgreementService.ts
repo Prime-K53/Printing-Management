@@ -6,9 +6,17 @@ import { loadCompanyFileBuffer, storeCompanyFile } from './fileVault.ts';
 import { sendTwilioMessage, twilioConfigFromEnv } from './twilioService.ts';
 import {
   generateCustomerAgreementPdfBuffer,
+  resolveSafePdfLogoDataUrl,
   type AgreementPdfRenderData,
   type AgreementPdfSignatory,
 } from './customerAgreementPdfService.ts';
+import {
+  cleanAddressField,
+  formatContactInline,
+  formatContactLines,
+  formatStructuredAddress,
+  formatStructuredAddressLines,
+} from '../../utils/addressFormatter.ts';
 import {
   PAYMENT_AGREEMENT_DEFAULT_SUBTITLE,
   PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_ADDRESS,
@@ -271,11 +279,332 @@ function validateSignaturePngDataUrl(dataUrl: string): string {
   return trimmed;
 }
 
-function sanitizePublicBaseUrl(baseUrl?: string | null): string {
-  const raw = String(baseUrl || process.env.APP_URL || '').trim().replace(/\/+$/, '');
-  if (!raw) return '';
-  if (/^https?:\/\//i.test(raw)) return raw;
+function isPlaceholderUrl(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return true;
+  if (/^MY_[A-Z0-9_]+$/i.test(s)) return true;
+  return false;
+}
+
+function isLocalhostBaseUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+function normalizeHttpBaseUrl(raw: string | null | undefined): string {
+  const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed || isPlaceholderUrl(trimmed)) return '';
+  if (!/^https?:\/\//i.test(trimmed)) return '';
+  return trimmed;
+}
+
+export function sanitizePublicBaseUrl(baseUrl?: string | null): string {
+  const envUrl =
+    normalizeHttpBaseUrl(process.env.PUBLIC_APP_URL) ||
+    normalizeHttpBaseUrl(process.env.APP_URL);
+  const callerUrl = normalizeHttpBaseUrl(baseUrl);
+
+  // Prefer a configured non-localhost production/public URL over request-derived hosts.
+  if (envUrl && !isLocalhostBaseUrl(envUrl)) return envUrl;
+  if (callerUrl && !isLocalhostBaseUrl(callerUrl)) return callerUrl;
+  // Do not hardcode localhost in generated verification URLs.
   return '';
+}
+
+interface DynamicCompanyProfile {
+  supplierName: string;
+  supplierTradingName: string;
+  supplierPhysicalAddress: string | null;
+  supplierPostalAddress: string | null;
+  supplierCity: string | null;
+  supplierDistrict: string | null;
+  supplierCountry: string | null;
+  supplierAddressLines: string[];
+  supplierAddress: string;
+  supplierPhone: string | null;
+  supplierEmail: string | null;
+  supplierWebsite: string | null;
+  supplierContactLines: string[];
+  supplierContact: string;
+  supplierSlogan: string | null;
+  supplierLogoDataUrl: string | null;
+  pdfFontFamily: string | null;
+  pdfBodyFontSize: number | null;
+}
+
+interface DynamicCustomerProfile {
+  customerName: string;
+  branchName: string | null;
+  customerPhysicalAddress: string | null;
+  customerPostalAddress: string | null;
+  customerDistrict: string | null;
+  customerZone: string | null;
+  customerRegion: string | null;
+  customerAddressLines: string[];
+  customerAddress: string;
+  customerPhone: string | null;
+  customerEmail: string | null;
+  customerContactLines: string[];
+  customerContact: string;
+}
+
+async function loadCompanyProfileForContract(
+  tx: Transaction,
+  companyId: number
+): Promise<DynamicCompanyProfile> {
+  const compRes = await tx.query<any>(
+    `SELECT name, legal_name, address, city_state_zip, postal_address, phone, email, website,
+            COALESCE(tagline, '') AS tagline
+       FROM companies WHERE id = $1 LIMIT 1`,
+    [companyId]
+  );
+  const company = compRes.rows[0] || {};
+
+  let orgJson: Record<string, any> = {};
+  let invoiceTemplateJson: Record<string, any> = {};
+  let logoBase64Raw = '';
+  try {
+    const settingsRes = await tx.query<{ setting_key: string; setting_value: string }>(
+      `SELECT setting_key, setting_value FROM company_settings
+        WHERE company_id = $1
+          AND setting_key IN ('branding.logo_base64', 'master_settings.organization', 'invoice_templates', 'master_settings.invoice_templates')`,
+      [companyId]
+    );
+    for (const row of settingsRes.rows) {
+      if (row.setting_key === 'branding.logo_base64') {
+        logoBase64Raw = row.setting_value || '';
+      } else if (row.setting_key === 'master_settings.organization' && row.setting_value) {
+        try {
+          const parsed = JSON.parse(row.setting_value);
+          if (parsed && typeof parsed === 'object') orgJson = parsed;
+        } catch {
+          // ignore malformed JSON
+        }
+      } else if (
+        (row.setting_key === 'invoice_templates' || row.setting_key === 'master_settings.invoice_templates') &&
+        row.setting_value
+      ) {
+        try {
+          const parsed = JSON.parse(row.setting_value);
+          if (parsed && typeof parsed === 'object') invoiceTemplateJson = { ...invoiceTemplateJson, ...parsed };
+        } catch {
+          // ignore malformed JSON
+        }
+      }
+    }
+  } catch {
+    // Graceful fallback if company_settings row is absent
+  }
+
+  const tradingName = cleanAddressField(company.name) || cleanAddressField(orgJson.name) || '';
+  const legalName =
+    cleanAddressField(company.legal_name) ||
+    cleanAddressField(orgJson.legalName) ||
+    tradingName ||
+    '';
+
+  const physicalAddress = cleanAddressField(company.address) || cleanAddressField(orgJson.address);
+  const postalAddress =
+    cleanAddressField(company.postal_address) || cleanAddressField(orgJson.postalAddress);
+  const city =
+    cleanAddressField(company.city_state_zip) ||
+    cleanAddressField(orgJson.cityStateZip) ||
+    cleanAddressField(orgJson.city);
+  const district = cleanAddressField(orgJson.district);
+  const country = cleanAddressField(orgJson.country);
+
+  const addressLines = formatStructuredAddressLines({
+    physicalAddress,
+    postalAddress,
+    cityStateZip: city,
+    district,
+    country,
+  });
+
+  const phone = cleanAddressField(company.phone) || cleanAddressField(orgJson.phone);
+  const email = cleanAddressField(company.email) || cleanAddressField(orgJson.email);
+  const website = cleanAddressField(company.website) || cleanAddressField(orgJson.website);
+
+  const contactLines = formatContactLines({ phone, email, website });
+  const slogan =
+    cleanAddressField(company.tagline) ||
+    cleanAddressField(orgJson.tagline) ||
+    cleanAddressField(orgJson.slogan);
+  const pdfFontFamily = String(
+    invoiceTemplateJson.fontFamily || orgJson?.invoiceTemplates?.fontFamily || ''
+  ).trim() || null;
+  const rawBodyFontSize = Number(
+    invoiceTemplateJson.bodyFontSize ?? orgJson?.invoiceTemplates?.bodyFontSize
+  );
+  const pdfBodyFontSize =
+    Number.isFinite(rawBodyFontSize) && rawBodyFontSize >= 9 && rawBodyFontSize <= 16
+      ? rawBodyFontSize
+      : null;
+
+  return {
+    supplierName: legalName,
+    supplierTradingName: tradingName,
+    supplierPhysicalAddress: physicalAddress,
+    supplierPostalAddress: postalAddress,
+    supplierCity: city,
+    supplierDistrict: district,
+    supplierCountry: country,
+    supplierAddressLines: addressLines,
+    supplierAddress: addressLines.join(', '),
+    supplierPhone: phone,
+    supplierEmail: email,
+    supplierWebsite: website,
+    supplierContactLines: contactLines,
+    supplierContact: contactLines.join(' | '),
+    supplierSlogan: slogan,
+    supplierLogoDataUrl: resolveSafePdfLogoDataUrl(logoBase64Raw),
+    pdfFontFamily,
+    pdfBodyFontSize,
+  };
+}
+
+async function loadCustomerProfileForContract(
+  tx: Transaction,
+  companyId: number,
+  customerId: number,
+  branchId?: number | null
+): Promise<DynamicCustomerProfile> {
+  const custRes = await tx.query<any>(
+    `SELECT c.name, c.company_name, c.customer_type, c.phone, c.email,
+            c.billing_address, c.shipping_address,
+            sd.name AS district_name, sd.region AS district_region,
+            sz.name AS zone_name
+       FROM customers c
+       LEFT JOIN school_districts sd ON sd.company_id = c.company_id AND sd.id = c.district_id
+       LEFT JOIN school_zones sz ON sz.company_id = c.company_id AND sz.id = c.zone_id
+      WHERE c.company_id = $1 AND c.id = $2
+      LIMIT 1`,
+    [companyId, customerId]
+  );
+  if (custRes.rows.length === 0) {
+    throw new AccountingError(404, 'Customer not found', 'CUSTOMER_NOT_FOUND');
+  }
+  const c = custRes.rows[0];
+
+  let branchName: string | null = null;
+  let branchAddress: string | null = null;
+  let branchPhone: string | null = null;
+  if (branchId) {
+    const bRes = await tx.query<{ branch_name: string; address: string | null; phone: string | null }>(
+      `SELECT branch_name, address, phone FROM customer_branches
+        WHERE company_id = $1 AND customer_id = $2 AND id = $3 LIMIT 1`,
+      [companyId, customerId, branchId]
+    );
+    if (bRes.rows.length > 0) {
+      branchName = cleanAddressField(bRes.rows[0].branch_name);
+      branchAddress = cleanAddressField(bRes.rows[0].address);
+      branchPhone = cleanAddressField(bRes.rows[0].phone);
+    }
+  }
+
+  const customerName =
+    cleanAddressField(c.company_name) || cleanAddressField(c.name) || 'Customer';
+
+  // Never fall back to supplier/company profile for customer addresses.
+  const billingAddress = cleanAddressField(c.billing_address);
+  const shippingAddress = cleanAddressField(c.shipping_address);
+  const physicalAddress = branchAddress || billingAddress || shippingAddress;
+  const postalAddress =
+    shippingAddress &&
+    physicalAddress &&
+    shippingAddress.toLowerCase() !== physicalAddress.toLowerCase()
+      ? shippingAddress
+      : null;
+
+  const district = cleanAddressField(c.district_name);
+  const zone = cleanAddressField(c.zone_name);
+  const region = cleanAddressField(c.district_region);
+
+  const addressLines = formatStructuredAddressLines({
+    physicalAddress,
+    postalAddress,
+    district,
+    zone,
+    region,
+  });
+
+  const phone = branchPhone || cleanAddressField(c.phone);
+  const email = cleanAddressField(c.email);
+  const contactLines = formatContactLines({ phone, email });
+
+  return {
+    customerName,
+    branchName,
+    customerPhysicalAddress: physicalAddress,
+    customerPostalAddress: postalAddress,
+    customerDistrict: district,
+    customerZone: zone,
+    customerRegion: region,
+    customerAddressLines: addressLines,
+    customerAddress: addressLines.join(', '),
+    customerPhone: phone,
+    customerEmail: email,
+    customerContactLines: contactLines,
+    customerContact: contactLines.join(' | '),
+  };
+}
+
+function enrichPopulatedFieldsWithSnapshot(
+  baseFields: Record<string, string>,
+  supplier: DynamicCompanyProfile,
+  customer: DynamicCustomerProfile
+): Record<string, string> {
+  return {
+    ...baseFields,
+    supplier_name: supplier.supplierName,
+    supplier_trading_name: supplier.supplierTradingName,
+    supplier_physical_address: supplier.supplierPhysicalAddress || '',
+    supplier_postal_address: supplier.supplierPostalAddress || '',
+    supplier_city: supplier.supplierCity || '',
+    supplier_district: supplier.supplierDistrict || '',
+    supplier_country: supplier.supplierCountry || '',
+    supplier_phone: supplier.supplierPhone || '',
+    supplier_email: supplier.supplierEmail || '',
+    supplier_website: supplier.supplierWebsite || '',
+    supplier_slogan: supplier.supplierSlogan || '',
+    supplier_address: formatStructuredAddress({
+      physicalAddress: supplier.supplierPhysicalAddress,
+      postalAddress: supplier.supplierPostalAddress,
+      cityStateZip: supplier.supplierCity,
+      district: supplier.supplierDistrict,
+      country: supplier.supplierCountry,
+    }, '\n'),
+    supplier_contact: formatContactInline({
+      phone: supplier.supplierPhone,
+      email: supplier.supplierEmail,
+      website: supplier.supplierWebsite,
+    }),
+    school_name: customer.customerName,
+    school_branch_name: customer.branchName || '',
+    school_physical_address: customer.customerPhysicalAddress || '',
+    school_postal_address: customer.customerPostalAddress || '',
+    school_district: customer.customerDistrict || '',
+    school_zone: customer.customerZone || '',
+    school_region: customer.customerRegion || '',
+    school_phone: customer.customerPhone || '',
+    school_email: customer.customerEmail || '',
+    school_address: formatStructuredAddress({
+      physicalAddress: customer.customerPhysicalAddress,
+      postalAddress: customer.customerPostalAddress,
+      district: customer.customerDistrict,
+      zone: customer.customerZone,
+      region: customer.customerRegion,
+    }, '\n'),
+    school_contact: formatContactInline({
+      phone: customer.customerPhone,
+      email: customer.customerEmail,
+    }),
+  };
 }
 
 export function buildPublicContractSigningUrl(token: string, baseUrl?: string | null): string {
@@ -519,10 +848,10 @@ export async function ensureDefaultPaymentAgreementTemplateAndPolicies(
         name: 'Schools — Pay Forward Scheme (SIG)',
         customerType: 'school',
         arrangement: 'pay_forward_sig',
-        requires: true,
+        requires: false,
         blockQuotes: false,
-        blockOrders: true,
-        blockInvoices: true,
+        blockOrders: false,
+        blockInvoices: false,
         blockCash: false,
       },
       {
@@ -1116,22 +1445,13 @@ export async function createAgreementFromCustomer(
     verRow = fallbackRes.rows[0];
   }
 
-  const supplierName = company.legal_name || company.name || 'Prime Printing Service';
-  const supplierAddress =
-    [company.address, company.city_state_zip, company.postal_address].filter(Boolean).join(', ') ||
-    verRow.supplier_default_address ||
-    PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_ADDRESS;
-  const supplierContact =
-    [company.phone ? `Tel: ${company.phone}` : null, company.email].filter(Boolean).join('\n') ||
-    verRow.supplier_default_contact ||
-    PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_CONTACT;
-  const customerDisplayName = customer.company_name || customer.name;
-  const customerAddress =
-    branchAddress || customer.billing_address || customer.shipping_address || 'Address to be confirmed';
-  const customerPhone = branchPhone || customer.phone;
-  const customerContact =
-    [customerPhone ? `Tel: ${customerPhone}` : null, customer.email].filter(Boolean).join(' | ') ||
-    'Contact to be confirmed';
+  const supplierProfile = await loadCompanyProfileForContract(tx, companyId);
+  const customerProfile = await loadCustomerProfileForContract(
+    tx,
+    companyId,
+    input.customerId,
+    input.branchId ?? null
+  );
 
   const issueDateIso = input.effectiveDate || new Date().toISOString().slice(0, 10);
   const lateFeePct =
@@ -1150,12 +1470,14 @@ export async function createAgreementFromCustomer(
 
   const rendered = renderAgreementDocument(sections, {
     issueDateIso,
-    supplierName,
-    supplierAddress,
-    supplierContact,
-    customerName: branchName ? `${customerDisplayName} — ${branchName}` : customerDisplayName,
-    customerAddress,
-    customerContact,
+    supplierName: supplierProfile.supplierName,
+    supplierAddress: supplierProfile.supplierAddress,
+    supplierContact: supplierProfile.supplierContact,
+    customerName: customerProfile.branchName
+      ? `${customerProfile.customerName} — ${customerProfile.branchName}`
+      : customerProfile.customerName,
+    customerAddress: customerProfile.customerAddress,
+    customerContact: customerProfile.customerContact,
     latePaymentFeePct: lateFeePct,
     annualInterestRatePct,
     deliveryWorkingDays: Number(verRow.delivery_working_days),
@@ -1163,6 +1485,12 @@ export async function createAgreementFromCustomer(
     defectReplacementDays: Number(verRow.defect_replacement_days),
     terminationNoticeDays: Number(verRow.termination_notice_days),
   });
+
+  rendered.populatedFields = enrichPopulatedFieldsWithSnapshot(
+    rendered.populatedFields,
+    supplierProfile,
+    customerProfile
+  );
 
   const contentSha256 = computeAgreementContentSha256({
     title: verRow.title,
@@ -1550,22 +1878,17 @@ async function refreshUnlockedAgreementDocument(
   );
   if (Number(sigCountRes.rows[0]?.cnt || 0) > 0) return null;
 
-  const supplierName = r.comp_legal_name || r.comp_name || 'Prime Printing Service';
-  const supplierAddress =
-    [r.comp_address, r.comp_city_state_zip, r.comp_postal_address].filter(Boolean).join(', ') ||
-    r.supplier_default_address ||
-    PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_ADDRESS;
-  const supplierContact =
-    [r.comp_phone ? `Tel: ${r.comp_phone}` : null, r.comp_email].filter(Boolean).join('\n') ||
-    r.supplier_default_contact ||
-    PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_CONTACT;
-  const customerDisplayName = r.cust_company_name || r.cust_name;
-  const customerAddress =
-    r.branch_address || r.billing_address || r.shipping_address || 'Address to be confirmed';
-  const customerPhone = r.branch_phone || r.cust_phone;
-  const customerContact =
-    [customerPhone ? `Tel: ${customerPhone}` : null, r.cust_email].filter(Boolean).join(' | ') ||
-    'Contact to be confirmed';
+  const supplierProfile = await loadCompanyProfileForContract(tx, companyId);
+  const custBranchRes = await tx.query<{ customer_id: number; branch_id: number | null }>(
+    `SELECT customer_id, branch_id FROM customer_agreements WHERE company_id = $1 AND id = $2 LIMIT 1`,
+    [companyId, agreementId]
+  );
+  const customerProfile = await loadCustomerProfileForContract(
+    tx,
+    companyId,
+    Number(custBranchRes.rows[0].customer_id),
+    custBranchRes.rows[0].branch_id ? Number(custBranchRes.rows[0].branch_id) : null
+  );
 
   const annualInterestRatePct = await getCompanySigInterestRatePct(tx, companyId);
   const sections: ContractTemplateSection[] = Array.isArray(r.sections_json)
@@ -1578,12 +1901,14 @@ async function refreshUnlockedAgreementDocument(
 
   const rendered = renderAgreementDocument(sections, {
     issueDateIso,
-    supplierName,
-    supplierAddress,
-    supplierContact,
-    customerName: r.branch_name ? `${customerDisplayName} — ${r.branch_name}` : customerDisplayName,
-    customerAddress,
-    customerContact,
+    supplierName: supplierProfile.supplierName,
+    supplierAddress: supplierProfile.supplierAddress,
+    supplierContact: supplierProfile.supplierContact,
+    customerName: customerProfile.branchName
+      ? `${customerProfile.customerName} — ${customerProfile.branchName}`
+      : customerProfile.customerName,
+    customerAddress: customerProfile.customerAddress,
+    customerContact: customerProfile.customerContact,
     latePaymentFeePct: lateFeePct,
     annualInterestRatePct,
     deliveryWorkingDays: Number(r.delivery_working_days ?? 14),
@@ -1591,6 +1916,12 @@ async function refreshUnlockedAgreementDocument(
     defectReplacementDays: Number(r.defect_replacement_days ?? 7),
     terminationNoticeDays: Number(r.termination_notice_days ?? 30),
   });
+
+  rendered.populatedFields = enrichPopulatedFieldsWithSnapshot(
+    rendered.populatedFields,
+    supplierProfile,
+    customerProfile
+  );
 
   const titleRes = await tx.query<{ rendered_title: string }>(
     `SELECT rendered_title FROM customer_agreement_versions WHERE company_id = $1 AND id = $2 LIMIT 1`,
@@ -2705,7 +3036,8 @@ export async function listAgreements(
 export async function getAgreementDetail(
   tx: Transaction,
   companyId: number,
-  agreementId: number
+  agreementId: number,
+  baseUrl?: string | null
 ) {
   await refreshUnlockedAgreementDocument(tx, companyId, agreementId);
   const res = await tx.query<any>(
@@ -2804,7 +3136,7 @@ export async function getAgreementDetail(
     publicVerifyRef: r.public_verify_ref || null,
     publicVerifyUrl:
       r.public_verify_ref && verifyTok
-        ? buildPublicContractVerifyUrl(r.contract_reference, verifyTok)
+        ? buildPublicContractVerifyUrl(r.contract_reference, verifyTok, baseUrl)
         : null,
     signatories: sigsRes.rows.map(s => ({
       partyType: s.party_type,
@@ -2859,17 +3191,21 @@ export async function buildAgreementPdfRenderData(
 ): Promise<AgreementPdfRenderData> {
   await refreshUnlockedAgreementDocument(tx, companyId, agreementId);
   const res = await tx.query<any>(
-    `SELECT a.*, c.company_name AS customer_name, c.billing_address, c.shipping_address,
+    `SELECT a.*, c.company_name AS customer_name, c.name AS customer_contact_name,
+            c.billing_address, c.shipping_address,
             c.phone AS customer_phone, c.email AS customer_email,
+            sd.name AS district_name, sd.region AS district_region, sz.name AS zone_name,
             cb.branch_name, cb.address AS branch_address, cb.phone AS branch_phone,
-            comp.name AS supplier_name, comp.legal_name AS supplier_legal_name,
-            comp.address AS supplier_address, comp.city_state_zip, comp.postal_address AS supplier_postal_address,
-            comp.phone AS supplier_phone, comp.email AS supplier_email,
-            tv.subtitle, tv.header_tagline, tv.footer_contact_line, tv.supplier_default_address, tv.supplier_default_contact,
+            comp.name AS supplier_trading_name, comp.legal_name AS supplier_legal_name,
+            tv.subtitle, tv.header_tagline, tv.footer_contact_line,
+            tv.legal_approval_status,
             v.version_label, v.rendered_title, v.rendered_preamble, v.rendered_sections,
+            v.populated_fields, v.is_locked,
             v.late_payment_fee_pct::float8 AS late_payment_fee_pct, v.legal_review_flagged, v.content_sha256
        FROM customer_agreements a
        JOIN customers c ON c.company_id = a.company_id AND c.id = a.customer_id
+       LEFT JOIN school_districts sd ON sd.company_id = c.company_id AND sd.id = c.district_id
+       LEFT JOIN school_zones sz ON sz.company_id = c.company_id AND sz.id = c.zone_id
        LEFT JOIN customer_branches cb ON cb.company_id = a.company_id AND cb.id = a.branch_id
        JOIN companies comp ON comp.id = a.company_id
        JOIN customer_agreement_template_versions tv ON tv.company_id = a.company_id AND tv.id = a.template_version_id
@@ -2912,34 +3248,162 @@ export async function buildAgreementPdfRenderData(
       ? buildPublicContractVerifyUrl(r.contract_reference, verifyTok, baseUrl)
       : null;
 
+  // Always load logo & live profiles from ERP DB. For locked/executed/signed
+  // contracts, preserve the original populated_fields snapshot for supplier &
+  // customer text fields so historical records never mutate silently.
+  const liveCompany = await loadCompanyProfileForContract(tx, companyId);
+  const snapshot: Record<string, any> =
+    r.populated_fields && typeof r.populated_fields === 'object' ? r.populated_fields : {};
+  const useSnapshotOnly =
+    Boolean(r.is_locked) ||
+    !['draft', 'pending_signature'].includes(String(r.status)) ||
+    signatories.length > 0;
+
+  const supplierName =
+    (useSnapshotOnly ? cleanAddressField(snapshot.supplier_name) : null) ||
+    liveCompany.supplierName;
+  const supplierTradingName =
+    (useSnapshotOnly ? cleanAddressField(snapshot.supplier_trading_name) : null) ||
+    liveCompany.supplierTradingName ||
+    supplierName;
+  const supplierSlogan =
+    (useSnapshotOnly ? cleanAddressField(snapshot.supplier_slogan) : null) ||
+    liveCompany.supplierSlogan ||
+    cleanAddressField(r.header_tagline);
+  const supplierAddressLines = useSnapshotOnly
+    ? formatStructuredAddressLines({
+        physicalAddress:
+          cleanAddressField(snapshot.supplier_physical_address) ||
+          cleanAddressField(snapshot.supplier_address),
+        postalAddress: cleanAddressField(snapshot.supplier_postal_address),
+        cityStateZip: cleanAddressField(snapshot.supplier_city),
+        district: cleanAddressField(snapshot.supplier_district),
+        country: cleanAddressField(snapshot.supplier_country),
+      })
+    : liveCompany.supplierAddressLines;
+  const supplierContactLines = useSnapshotOnly
+    ? (() => {
+        const structured = formatContactLines({
+          phone: cleanAddressField(snapshot.supplier_phone),
+          email: cleanAddressField(snapshot.supplier_email),
+          website: cleanAddressField(snapshot.supplier_website),
+        });
+        if (structured.length > 0) return structured;
+        return String(snapshot.supplier_contact || '')
+          .split(/[\n|]+/)
+          .map(cleanAddressField)
+          .filter((l): l is string => Boolean(l));
+      })()
+    : liveCompany.supplierContactLines;
+  const supplierWebsite = useSnapshotOnly
+    ? cleanAddressField(snapshot.supplier_website)
+    : liveCompany.supplierWebsite;
+
+  let customerName: string;
+  let branchName: string | null;
+  let customerDistrict: string | null;
+  let customerZone: string | null;
+  let customerRegion: string | null;
+  let customerAddressLines: string[];
+  let customerContactLines: string[];
+
+  if (useSnapshotOnly && (snapshot.school_name || snapshot.school_address)) {
+    customerName =
+      cleanAddressField(snapshot.school_name) ||
+      cleanAddressField(r.customer_name) ||
+      cleanAddressField(r.customer_contact_name) ||
+      'Customer';
+    branchName = cleanAddressField(snapshot.school_branch_name) || cleanAddressField(r.branch_name);
+    customerDistrict = cleanAddressField(snapshot.school_district) || cleanAddressField(r.district_name);
+    customerZone = cleanAddressField(snapshot.school_zone) || cleanAddressField(r.zone_name);
+    customerRegion = cleanAddressField(snapshot.school_region) || cleanAddressField(r.district_region);
+    customerAddressLines = formatStructuredAddressLines({
+      physicalAddress:
+        cleanAddressField(snapshot.school_physical_address) ||
+        cleanAddressField(snapshot.school_address),
+      postalAddress: cleanAddressField(snapshot.school_postal_address),
+      district: customerDistrict,
+      zone: customerZone,
+      region: customerRegion,
+    });
+    const structuredCustContact = formatContactLines({
+      phone: cleanAddressField(snapshot.school_phone),
+      email: cleanAddressField(snapshot.school_email),
+    });
+    customerContactLines =
+      structuredCustContact.length > 0
+        ? structuredCustContact
+        : String(snapshot.school_contact || '')
+            .split(/[\n|]+/)
+            .map(cleanAddressField)
+            .filter((l): l is string => Boolean(l));
+  } else {
+    const liveCustomer = await loadCustomerProfileForContract(
+      tx,
+      companyId,
+      Number(r.customer_id),
+      r.branch_id ? Number(r.branch_id) : null
+    );
+    customerName = liveCustomer.customerName;
+    branchName = liveCustomer.branchName;
+    customerDistrict = liveCustomer.customerDistrict;
+    customerZone = liveCustomer.customerZone;
+    customerRegion = liveCustomer.customerRegion;
+    customerAddressLines = liveCustomer.customerAddressLines;
+    customerContactLines = liveCustomer.customerContactLines;
+  }
+
+  // Recompute content SHA-256 honestly; never claim verified merely because a QR exists.
+  const recomputedSha256 = computeAgreementContentSha256({
+    title: r.rendered_title,
+    preamble: r.rendered_preamble,
+    sections: Array.isArray(r.rendered_sections) ? r.rendered_sections : [],
+    populatedFields: snapshot,
+  });
+  const isContentHashValid =
+    recomputedSha256 === r.content_sha256 &&
+    (!r.current_content_sha256 || recomputedSha256 === r.current_content_sha256);
+
   return {
     contractReference: r.contract_reference,
     status: r.status,
     versionLabel: r.version_label,
     title: r.rendered_title,
     subtitle: r.subtitle || PAYMENT_AGREEMENT_DEFAULT_SUBTITLE,
-    headerTagline: r.header_tagline || PAYMENT_AGREEMENT_HEADER_TAGLINE,
-    footerContactLine: r.footer_contact_line || PAYMENT_AGREEMENT_FOOTER_CONTACT,
-    supplierName: r.supplier_legal_name || r.supplier_name || 'Prime Printing Service',
-    supplierAddress:
-      [r.supplier_address, r.city_state_zip, r.supplier_postal_address].filter(Boolean).join(', ') ||
-      r.supplier_default_address ||
-      PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_ADDRESS,
-    supplierContact:
-      [r.supplier_phone ? `Tel: ${r.supplier_phone}` : null, r.supplier_email].filter(Boolean).join('\n') ||
-      r.supplier_default_contact ||
-      PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_CONTACT,
-    customerName: r.customer_name,
-    branchName: r.branch_name || null,
-    customerAddress: r.branch_address || r.billing_address || r.shipping_address || '',
-    customerContact: [r.branch_phone || r.customer_phone, r.customer_email].filter(Boolean).join(' | '),
+    headerTagline: supplierSlogan || null,
+    footerContactLine: null,
+    supplierName,
+    supplierTradingName,
+    supplierLogoDataUrl: liveCompany.supplierLogoDataUrl,
+    supplierSlogan: supplierSlogan || null,
+    supplierAddress: supplierAddressLines.join('\n'),
+    supplierAddressLines,
+    supplierContact: supplierContactLines.join('\n'),
+    supplierContactLines,
+    supplierWebsite,
+    fontFamily: liveCompany.pdfFontFamily,
+    bodyFontSize: liveCompany.pdfBodyFontSize,
+    customerName,
+    branchName,
+    customerAddress: customerAddressLines.join('\n'),
+    customerAddressLines,
+    customerContact: customerContactLines.join(' | '),
+    customerContactLines,
+    customerDistrict,
+    customerZone,
+    customerRegion,
     preamble: r.rendered_preamble,
     sections: Array.isArray(r.rendered_sections) ? r.rendered_sections : [],
     effectiveDate: r.effective_date ? String(r.effective_date).slice(0, 10) : null,
     expiryDate: r.expiry_date ? String(r.expiry_date).slice(0, 10) : null,
     contentSha256: r.content_sha256,
+    executedPdfSha256: r.executed_pdf_sha256 || null,
     latePaymentFeePct: Number(r.late_payment_fee_pct ?? 25),
     legalReviewFlagged: Boolean(r.legal_review_flagged),
+    legalApprovalStatus: r.legal_approval_status || null,
+    isLocked: Boolean(r.is_locked),
+    isIntegrityVerified: r.status === 'executed' && isContentHashValid && Boolean(r.executed_pdf_sha256),
+    adminVerifiedAt: r.admin_verified_at ? new Date(r.admin_verified_at).toISOString() : null,
     executedAtUtc: r.executed_at ? new Date(r.executed_at).toISOString() : null,
     executedAtLocal: r.executed_at ? formatMalawiLocalTime(new Date(r.executed_at)) : null,
     publicVerifyRef: r.public_verify_ref || null,
@@ -3069,8 +3533,9 @@ export async function verifyPublicContract(
   const tokHash = hashOpaqueToken(cleanTok);
 
   const res = await tx.query<any>(
-    `SELECT a.id, a.company_id, a.contract_reference, a.contract_type, a.status,
+    `SELECT a.id, a.company_id, a.current_version_id, a.contract_reference, a.contract_type, a.status,
             a.effective_date::text, a.expiry_date::text, a.executed_at,
+            a.require_supplier_countersign, a.require_witness,
             a.public_disclose_customer_name, a.public_verify_ref,
             a.executed_pdf_storage_key, a.executed_pdf_storage_kind, a.executed_pdf_sha256,
             a.current_content_sha256,
@@ -3099,7 +3564,10 @@ export async function verifyPublicContract(
     populatedFields: r.populated_fields,
   });
   let integrityStatus: 'verified' | 'mismatch' =
-    recomputedContentHash === r.content_sha256 ? 'verified' : 'mismatch';
+    recomputedContentHash === r.content_sha256 &&
+    (!r.current_content_sha256 || recomputedContentHash === r.current_content_sha256)
+      ? 'verified'
+      : 'mismatch';
 
   if (integrityStatus === 'verified' && r.executed_pdf_storage_key && r.executed_pdf_sha256) {
     const buf = await loadCompanyFileBuffer({
@@ -3116,10 +3584,28 @@ export async function verifyPublicContract(
     }
   }
 
+  // Confirm required execution signatory records exist for executed contracts.
+  let signaturesComplete = true;
+  if (r.status === 'executed') {
+    const sigRes = await tx.query<{ party_type: string }>(
+      `SELECT party_type FROM customer_agreement_signatories
+        WHERE company_id = $1 AND agreement_id = $2 AND version_id = $3`,
+      [Number(r.company_id), Number(r.id), Number(r.current_version_id)]
+    );
+    const parties = new Set(sigRes.rows.map(s => s.party_type));
+    const customerOk = parties.has('customer');
+    const supplierOk = !r.require_supplier_countersign || parties.has('supplier');
+    const witnessOk = !r.require_witness || parties.has('witness');
+    signaturesComplete = customerOk && supplierOk && witnessOk;
+    if (!signaturesComplete) {
+      integrityStatus = 'mismatch';
+    }
+  }
+
   // Strictly minimal non-sensitive public projection:
   // NO phone, email, GPS, IP, OTP, device fingerprint, balance, or PDF download link.
   return {
-    valid: r.status === 'executed' && integrityStatus === 'verified',
+    valid: r.status === 'executed' && integrityStatus === 'verified' && signaturesComplete,
     verificationStatus:
       integrityStatus === 'mismatch'
         ? ('integrity_mismatch' as const)

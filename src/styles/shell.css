@@ -4286,6 +4286,20 @@
   }
 }
 
+/* Tablet (600–1199px): the open navigation drawer pushes the main content
+   area aside (248px, matching the drawer) instead of covering it. The
+   drawer's scrim is transparent at this range, so the pushed content
+   stays fully bright (not dimmed). */
+@media (min-width: 600px) and (max-width: 1199px) {
+  .app-root .app-canvas {
+    transition: margin-left 200ms ease-out;
+  }
+
+  .app-root.nav-drawer-open .app-canvas {
+    margin-left: 248px;
+  }
+}
+
 @media print {
   .app-root {
     height: auto;

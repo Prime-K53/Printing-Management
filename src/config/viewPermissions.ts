@@ -15,6 +15,7 @@ export const VIEW_REQUIRED_PERMISSION: Record<string, string | null> = {
   invoices: 'invoices:read',
   payments: 'invoices:read',
   'credit-memos': 'invoices:read',
+  'sales-exchanges': 'invoices:read',
   recurring: 'invoices:read',
   'reminders-log': 'invoices:read',
   'marketing-messages': 'smart_ops:read',

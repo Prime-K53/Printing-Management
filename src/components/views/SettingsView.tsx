@@ -231,6 +231,11 @@ export const SettingsView: React.FC = () => {
     [canEdit, refreshMasterSettings, refreshStatus, triggerShortcutNotice, activeCompany?.id]
   );
 
+  const totalDestinations = useMemo(
+    () => SETTINGS_CATEGORIES.reduce((sum, cat) => sum + cat.destinations.length, 0),
+    []
+  );
+
   const filteredCategories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const scoped =
@@ -355,7 +360,7 @@ export const SettingsView: React.FC = () => {
                     type="text"
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
-                    placeholder="Search 36 destinations..."
+                    placeholder={`Search ${totalDestinations} destinations...`}
                     aria-label="Search settings destinations"
                     className="app-input pl-8 pr-7 text-xs"
                   />
@@ -383,7 +388,9 @@ export const SettingsView: React.FC = () => {
                   }}
                   className="app-input text-xs"
                 >
-                  <option value="all">All 10 Categories (36 Destinations)</option>
+                  <option value="all">
+                    All {SETTINGS_CATEGORIES.length} Categories ({totalDestinations} Destinations)
+                  </option>
                   {SETTINGS_CATEGORIES.map(cat => (
                     <option key={cat.id} value={cat.id}>
                       {cat.code} · {cat.title} ({cat.destinations.length})

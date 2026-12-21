@@ -51,12 +51,19 @@ vi.mock('../../services/v2Api', () => ({
   customerBranchApi: { list: vi.fn().mockResolvedValue({ data: [] }) },
 }));
 
+vi.mock('../../services/smartOpsApi', () => ({
+  smartOpsApi: {
+    listPromotions: vi.fn().mockResolvedValue({ promotions: [], redemptions: [] }),
+  },
+}));
+
 vi.mock('./QuickPrintJobModal', () => ({ QuickPrintJobModal: () => null }));
 
 import { NewInvoiceModal } from './NewInvoiceModal';
 import { commercialApi } from '../../services/commercialApi';
 import { accountingApi } from '../../services/accountingApi';
 import { aiApi } from '../../services/v2Api';
+import { smartOpsApi } from '../../services/smartOpsApi';
 
 const customer = (over: Record<string, unknown> = {}) => ({
   id: 1,
@@ -411,5 +418,64 @@ describe('NewInvoiceModal', () => {
     fireEvent.change(screen.getByLabelText('Discount value'), { target: { value: '75' } });
     expect(await screen.findByText(/Discount cannot exceed subtotal/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save & Finalise' })).toBeDisabled();
+  });
+
+  it('wires itemized charges, adjustment credits, and coupons under Other charges', async () => {
+    (smartOpsApi.listPromotions as any).mockResolvedValue({
+      promotions: [
+        {
+          id: 77,
+          code: 'SAVE10',
+          name: '10% Off Promo',
+          discountType: 'percent',
+          discountValue: 10,
+          minOrderAmount: 20,
+          maxDiscountAmount: 100,
+          usageLimit: 50,
+          usageCount: 2,
+          isActive: true,
+          startsAt: null,
+          endsAt: null,
+        },
+      ],
+      redemptions: [],
+    });
+    (commercialApi.createInvoice as any).mockResolvedValue({ id: 52, invoiceNumber: 'INV-52', total: 69.6 });
+
+    await openAndLoad();
+    await addItem(); // 1 x 50 = 50
+
+    fireEvent.click(screen.getByLabelText('Other charges'));
+    expect(await screen.findByText(/Coupon \/ Promotion Code/i)).toBeInTheDocument();
+
+    // Add a delivery charge (+15)
+    fireEvent.change(screen.getByLabelText('Adjustment description'), { target: { value: 'Delivery / Freight' } });
+    fireEvent.change(screen.getByLabelText('Adjustment amount'), { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(await screen.findByRole('button', { name: 'Remove Delivery / Freight' })).toBeInTheDocument();
+
+    // Add an adjustment credit (-5)
+    fireEvent.change(screen.getByLabelText('Adjustment type'), { target: { value: 'adjustment_credit' } });
+    fireEvent.change(screen.getByLabelText('Adjustment description'), { target: { value: 'Rounding Credit' } });
+    fireEvent.change(screen.getByLabelText('Adjustment amount'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(await screen.findByRole('button', { name: 'Remove Rounding Credit' })).toBeInTheDocument();
+
+    // Apply coupon SAVE10 (10% of 50 = 5)
+    fireEvent.change(screen.getByLabelText('Coupon code'), { target: { value: 'save10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Coupon' }));
+    expect(await screen.findByText('Coupon (SAVE10)')).toBeInTheDocument();
+
+    // Submit and verify combined charges/discount payload:
+    // otherCharges = 15, totalDiscountApplied = 5 (credit) + 5 (coupon) = 10
+    fireEvent.click(screen.getByRole('button', { name: 'Save & Finalise' }));
+    await waitFor(() => expect(commercialApi.createInvoice).toHaveBeenCalledTimes(1));
+    const payload = (commercialApi.createInvoice as any).mock.calls[0][0];
+    expect(payload.otherCharges).toBe('15');
+    expect(payload.discountType).toBe('amount');
+    expect(payload.discountValue).toBe('10');
+    expect(payload.notes).toContain('Delivery / Freight');
+    expect(payload.notes).toContain('Rounding Credit');
+    expect(payload.notes).toContain('SAVE10');
   });
 });

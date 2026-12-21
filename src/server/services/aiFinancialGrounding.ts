@@ -554,15 +554,18 @@ export async function buildEvidenceSet(
   else if (/(wastage|waste)/.test(q)) {
     domain = 'wastage';
     if (gate(domain)) {
+      const { getConfiguredWastageThresholdPct } = await import('./settingsService.ts');
+      const thresholdPct = await getConfiguredWastageThresholdPct(tx, companyId);
       const r = await tx.query<any>(
         `SELECT COUNT(*)::int AS count, COALESCE(SUM(waste_usage_qty),0)::text AS waste_qty
            FROM job_material_requirements
-          WHERE company_id = $1 AND issued_usage_qty > 0 AND waste_usage_qty > issued_usage_qty * 0.10`,
-        [companyId]
+          WHERE company_id = $1 AND issued_usage_qty > 0 AND waste_usage_qty > issued_usage_qty * $2`,
+        [companyId, thresholdPct / 100]
       );
-      pushReport('inventory_item', 'job_material_consumption', 'Material Wastage (lines > 10% waste)', {
+      pushReport('inventory_item', 'job_material_consumption', `Material Wastage (lines > ${thresholdPct}% waste)`, {
         count: String(r.rows[0]?.count ?? 0),
         wasteQty: normMoney(r.rows[0]?.waste_qty ?? 0),
+        thresholdPct: String(thresholdPct),
       }, { asOf });
     }
   }

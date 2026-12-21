@@ -39,6 +39,8 @@ export interface OcrExtractResult {
   needsReview: boolean;
   /** A prior non-identical document with the same business identity exists. */
   businessDuplicate: boolean;
+  /** Estimated page count for PDF uploads (1 for images). */
+  pageCount?: number;
 }
 
 export interface OcrCapabilitiesResponse {
@@ -79,7 +81,16 @@ export const ocrApi = {
       body: JSON.stringify({ kind, imageBase64, mime }),
     });
   },
-  async get(id: string): Promise<{ id: string; kind: string; extraction_jsonb: OcrExtraction; confidence: number; model: string; status: string }> {
+  async get(id: string): Promise<{ id: string; kind: string; mime?: string; page_count?: number; matched_vendor_id?: number | null; prepared_action_id?: number | null; extraction_jsonb: OcrExtraction; confidence: number; model: string; status: string }> {
     return requestJson(`/api/ai/ocr/${id}`);
+  },
+  async prepareBillDraft(
+    id: string,
+    payload: { vendorId?: number | null; counterpartyName?: string; billNumber?: string; date?: string; total?: number }
+  ): Promise<{ id: string; actionId: number; status: string; matchedVendorId: number | null; matchedVendorName: string | null; duplicateBillNumber: string | null }> {
+    return requestJson(`/api/ai/ocr/${encodeURIComponent(id)}/prepare-bill-draft`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
 };

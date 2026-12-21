@@ -107,12 +107,32 @@ function handleError(res: Response, err: unknown) {
 }
 
 function inferRequestBaseUrl(req: Request): string {
-  if (process.env.APP_URL && /^https?:\/\//i.test(process.env.APP_URL)) {
-    return process.env.APP_URL.replace(/\/+$/, '');
+  const candidates = [process.env.PUBLIC_APP_URL, process.env.APP_URL];
+  for (const raw of candidates) {
+    const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+    if (trimmed && !/^MY_[A-Z0-9_]+$/i.test(trimmed) && /^https?:\/\//i.test(trimmed)) {
+      try {
+        const host = new URL(trimmed).hostname.toLowerCase();
+        if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
+          return trimmed;
+        }
+      } catch {
+        // ignore invalid URL
+      }
+    }
   }
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
-  const host = String(req.get('host') || '').trim();
-  return host ? `${proto}://${host}` : '';
+  const hostHeader = String(req.get('host') || '').trim();
+  if (!hostHeader) return '';
+  try {
+    const host = new URL(`${proto}://${hostHeader}`).hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') {
+      return '';
+    }
+    return `${proto}://${hostHeader}`;
+  } catch {
+    return '';
+  }
 }
 
 export function renderPublicContractVerifyPageHandler(db: ServerDatabase) {
@@ -169,6 +189,10 @@ export function renderPublicContractVerifyPageHandler(db: ServerDatabase) {
         )
         .join('');
 
+      const displayIssuer =
+        'companyName' in result && result.companyName
+          ? String(result.companyName)
+          : 'Contract Verification Portal';
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store');
       return res.status(isAuthentic ? 200 : result.verificationStatus === 'not_found' ? 404 : 200).send(`<!doctype html>
@@ -176,12 +200,12 @@ export function renderPublicContractVerifyPageHandler(db: ServerDatabase) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Prime Printing — Contract Verification</title>
+  <title>${escapeHtml(displayIssuer)} — Contract Verification</title>
 </head>
 <body style="margin:0;padding:24px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
   <div style="max-width:600px;margin:24px auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;box-shadow:0 4px 16px rgba(15,23,42,.06);">
     <div style="background:#0f4c81;color:#fff;padding:20px 24px;">
-      <div style="font-size:18px;font-weight:700;letter-spacing:.3px;">Prime Printing Service</div>
+      <div style="font-size:18px;font-weight:700;letter-spacing:.3px;">${escapeHtml(displayIssuer)}</div>
       <div style="font-size:12px;opacity:.85;margin-top:2px;">Official Contract Authenticity Verification</div>
     </div>
     <div style="padding:20px 24px;">
@@ -1013,7 +1037,7 @@ export function createCustomerAgreementRoutes(db: ServerDatabase): Router {
     async (req: Request, res: Response) => {
       try {
         const agreement = await db.withCompanyDb(req.auth!.companyId, tx =>
-          getAgreementDetail(tx, req.auth!.companyId, Number(req.params.id))
+          getAgreementDetail(tx, req.auth!.companyId, Number(req.params.id), inferRequestBaseUrl(req))
         );
         return res.json({ agreement });
       } catch (err) {

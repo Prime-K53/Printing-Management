@@ -342,4 +342,35 @@ describe('Master Settings Centre — taxonomy, ownership registry, and UX', () =
     expect(screen.queryByText('Transport & Cost Allocation Policy')).toBeNull();
     expect(screen.queryByText('Scheduled & Zone Transport Cost Rates')).toBeNull();
   });
+
+  it('reflects Master Settings audit repairs: FIFO default, honest ownership registry, no dev placeholder, and Sales Exchange cross-link', async () => {
+    expect(DEFAULT_MASTER_SETTINGS.inventory.valuationMethod).toBe('fifo');
+    expect(SETTINGS_OWNERSHIP_REGISTRY.transport_cost_allocation.wiringStatus).toBe('wired');
+    expect(SETTINGS_OWNERSHIP_REGISTRY.transport_cost_allocation.authoritativeOwner).toContain(
+      'transport_reserve_settings'
+    );
+    expect(SETTINGS_OWNERSHIP_REGISTRY.pricing_rules.wiringStatus).toBe('wired');
+    expect(SETTINGS_OWNERSHIP_REGISTRY.profit_markups.wiringStatus).toBe('wired');
+    expect(SETTINGS_OWNERSHIP_REGISTRY.customers_suppliers.wiringStatus).toBe('wired');
+    expect(SETTINGS_OWNERSHIP_REGISTRY.inventory.gapNote).toContain('Perpetual FIFO');
+
+    render(<SettingsView />);
+    await waitFor(() => {
+      expect(screen.getByText('Company Legal Identity')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /02\s*Appearance/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Workspace Theme & Interface Preferences')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Design System Token Reference')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /11\s*Transaction Policies/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Defective Product Exchanges (Separate Policy)')).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole('button', { name: /Open Sales Exchanges & Reasons/i })
+    ).toBeInTheDocument();
+  }, 15000);
 });

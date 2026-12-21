@@ -137,6 +137,7 @@ export type Permission =
   // V2 gap-closure modules
   | 'ai:read'
   | 'ai:write'
+  | 'ai:admin'
   | 'ai:memory:reindex'
   | 'delivery:read'
   | 'delivery:write'
@@ -327,6 +328,7 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'referral:view_reports',
       'ai:read',
       'ai:write',
+      'ai:admin',
       'ai:memory:reindex',
       'delivery:read',
       'delivery:write',
@@ -471,6 +473,8 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'contracts:read',
       'contracts:write',
       'contracts:sig:manage',
+      'ai:read',
+      'ai:write',
     ],
   },
   Accountant: {
@@ -570,6 +574,8 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'contracts:audit:read',
       'contracts:sig:manage',
       'contracts:interest:post',
+      'ai:read',
+      'ai:write',
     ],
   },
   ProductionManager: {
@@ -637,6 +643,8 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'pricing:read',
       'pricing:simulate',
       'contracts:read',
+      'ai:read',
+      'ai:write',
     ],
   },
   'Read-Only': {
@@ -677,6 +685,7 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'accounting:controls:read',
       'pricing:read',
       'contracts:read',
+      'ai:read',
     ],
   },
 };

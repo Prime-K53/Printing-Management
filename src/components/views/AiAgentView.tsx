@@ -17,6 +17,10 @@ import {
   MessageSquare,
   Loader2,
   KeyRound,
+  Search,
+  Workflow,
+  TrendingUp,
+  CalendarClock,
 } from 'lucide-react';
 import {
   aiApi,
@@ -40,26 +44,43 @@ type ChatMessage = AiMessage & {
 };
 import { Button, InlineAlert, PageHeader, PageShell, Panel, StatCard, StatusBadge, Tabs } from '../common/ui';
 import { appDialog } from '../../design-system';
+import { AnalyseTab, AutomateTab, ExecuteTab, ForecastTab } from './ai/PrimeIntelligenceTabs';
 
-type Tab = 'chat' | 'anomalies' | 'actions' | 'settings';
+type Tab = 'chat' | 'analyse' | 'anomalies' | 'execute' | 'forecast' | 'automate' | 'actions' | 'settings';
+
+function formatEvidence(evidence: unknown): string {
+  if (evidence == null) return '';
+  if (typeof evidence === 'string') return evidence;
+  try {
+    return JSON.stringify(evidence, null, 2);
+  } catch {
+    return String(evidence);
+  }
+}
 
 /**
- * WS-2 — AI assistant.
- *
- * Replaces the previous client-side mock with the real server-backed
- * `/api/ai/*` endpoints: live provider config + model discovery, RAG chat with
- * citations, server-side anomaly detection, maker-checker proposed actions,
- * token/cost budgets, retention purge and an audit trail.
+ * Prime Intelligence — unified enterprise AI intelligence & automation workspace.
+ * Combines grounded conversational AI, cross-module specialist analysis,
+ * proactive anomaly monitoring, multi-step workflow execution, statistical
+ * forecasts, recurring automations, maker-checker actions, and audit controls.
  */
 export const AiAgentView: React.FC = () => {
-  const { setIsOcrScannerOpen, triggerShortcutNotice } = useAccounting();
+  const accounting = useAccounting() as any;
+  const { setIsOcrScannerOpen, triggerShortcutNotice } = accounting;
+  const setCurrentView: ((v: string) => void) | undefined = accounting?.setCurrentView;
   const [tab, setTab] = useState<Tab>('chat');
+  const [pendingWorkflowType, setPendingWorkflowType] = useState<string | null>(null);
+
+  const launchWorkflow = useCallback((workflowType: string) => {
+    setPendingWorkflowType(workflowType);
+    setTab('execute');
+  }, []);
 
   return (
     <PageShell>
       <PageHeader
-        title="AI Assistant"
-        subtitle="Record-grounded answers over your own tenant data, with role-aware retrieval, source citations, anomaly detection, and maker-checker approval before any action posts to the ledger."
+        title="Prime Intelligence"
+        subtitle="Cross-module business intelligence, printing & financial analysis, proactive monitoring, statistical forecasts, recurring automations, and maker-checker workflow execution."
         icon={<Sparkles className="h-5 w-5" strokeWidth={1.75} />}
         actions={
           <Button
@@ -74,19 +95,39 @@ export const AiAgentView: React.FC = () => {
       />
 
       <Tabs
-        ariaLabel="AI assistant sections"
+        ariaLabel="Prime Intelligence sections"
         value={tab}
         onChange={(id) => setTab(id as Tab)}
         tabs={[
-          { id: 'chat', label: 'Chat', icon: <MessageSquare className="h-3.5 w-3.5" /> },
-          { id: 'anomalies', label: 'Anomaly Alerts', icon: <ShieldAlert className="h-3.5 w-3.5" /> },
-          { id: 'actions', label: 'Proposed Actions', icon: <ListChecks className="h-3.5 w-3.5" /> },
+          { id: 'chat', label: 'Ask & Chat', icon: <MessageSquare className="h-3.5 w-3.5" /> },
+          { id: 'analyse', label: 'Analyse', icon: <Search className="h-3.5 w-3.5" /> },
+          { id: 'anomalies', label: 'Monitor', icon: <ShieldAlert className="h-3.5 w-3.5" /> },
+          { id: 'execute', label: 'Execute', icon: <Workflow className="h-3.5 w-3.5" /> },
+          { id: 'forecast', label: 'Forecast', icon: <TrendingUp className="h-3.5 w-3.5" /> },
+          { id: 'automate', label: 'Automate', icon: <CalendarClock className="h-3.5 w-3.5" /> },
+          { id: 'actions', label: 'Approvals', icon: <ListChecks className="h-3.5 w-3.5" /> },
           { id: 'settings', label: 'Configuration', icon: <Settings className="h-3.5 w-3.5" /> },
         ]}
       />
 
       {tab === 'chat' && <ChatTab onNotice={triggerShortcutNotice} onConfigure={() => setTab('settings')} />}
+      {tab === 'analyse' && (
+        <AnalyseTab
+          onNotice={triggerShortcutNotice}
+          onNavigate={setCurrentView}
+          onLaunchWorkflow={launchWorkflow}
+        />
+      )}
       {tab === 'anomalies' && <AnomaliesTab onNotice={triggerShortcutNotice} />}
+      {tab === 'execute' && (
+        <ExecuteTab
+          onNotice={triggerShortcutNotice}
+          pendingWorkflowType={pendingWorkflowType}
+          onConsumedPending={() => setPendingWorkflowType(null)}
+        />
+      )}
+      {tab === 'forecast' && <ForecastTab onNotice={triggerShortcutNotice} />}
+      {tab === 'automate' && <AutomateTab onNotice={triggerShortcutNotice} />}
       {tab === 'actions' && <ActionsTab onNotice={triggerShortcutNotice} />}
       {tab === 'settings' && <SettingsTab onNotice={triggerShortcutNotice} />}
     </PageShell>
@@ -544,14 +585,25 @@ const AnomaliesTab: React.FC<{ onNotice: (m: string, t?: any) => void }> = ({ on
                 </div>
                 <StatusBadge tone={tone(a.severity)}>{a.anomalyType}</StatusBadge>
               </div>
-              {a.evidence && (
+              {a.impactSummary && (
+                <p className="mt-2 text-xs text-slate-700 dark:text-slate-300">
+                  <span className="font-semibold">Impact:</span> {a.impactSummary}
+                </p>
+              )}
+              {a.recommendedAction && (
+                <p className="mt-1 text-xs text-brand-700 dark:text-brand-300">
+                  <span className="font-semibold">Recommended:</span> {a.recommendedAction}
+                </p>
+              )}
+              {a.evidence != null && (
                 <pre className="mt-2 overflow-x-auto rounded-lg bg-slate-50 p-2 font-mono text-2xs text-slate-600 dark:bg-slate-900 dark:text-slate-400">
-                  {a.evidence}
+                  {formatEvidence(a.evidence)}
                 </pre>
               )}
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                 <div className="text-2xs text-slate-400">
-                  {new Date(a.createdAt).toLocaleString()}
+                  {new Date(a.lastSeenAt || a.createdAt).toLocaleString()}
+                  {a.occurrenceCount && a.occurrenceCount > 1 ? ` · seen ${a.occurrenceCount}×` : ''}
                 </div>
                 <div className="flex gap-2">
                   {a.status === 'open' && (

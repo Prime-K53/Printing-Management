@@ -212,8 +212,36 @@ export function mapPreviewModelToPrimeDoc(rawDoc: DocumentPreviewModel): {
     total: totalAmount,
     amount: totalAmount,
     amountPaid: totals.amountPaid ?? 0,
-    amountReceived: totalAmount,
-    balanceDue: totals.balanceDue,
+    amountReceived: doc.receiptMeta?.amountReceived ?? totalAmount,
+    balanceDue:
+      type === 'RECEIPT' && doc.receiptMeta?.remainingBalance !== undefined
+        ? doc.receiptMeta.remainingBalance
+        : totals.balanceDue,
+    ...(type === 'RECEIPT' && doc.receiptMeta
+      ? {
+          paymentMethod: doc.receiptMeta.paymentMethod || doc.terms || 'Cash',
+          paymentReference: doc.receiptMeta.paymentReference || undefined,
+          account: doc.receiptMeta.depositAccountName || undefined,
+          amountApplied: doc.receiptMeta.amountApplied,
+          unallocatedAmount: doc.receiptMeta.unallocatedAmount,
+          invoiceTotal: doc.receiptMeta.invoiceTotal,
+          allocations: doc.receiptMeta.allocations,
+          paymentStatus:
+            (doc.receiptMeta.unallocatedAmount ?? 0) > 0.005
+              ? 'OVERPAID'
+              : (doc.receiptMeta.remainingBalance ?? 0) > 0.005
+                ? 'PARTIALLY PAID'
+                : 'PAID',
+          overpaymentAmount:
+            (doc.receiptMeta.unallocatedAmount ?? 0) > 0.005
+              ? doc.receiptMeta.unallocatedAmount
+              : undefined,
+          walletDeposit:
+            (doc.receiptMeta.unallocatedAmount ?? 0) > 0.005
+              ? doc.receiptMeta.unallocatedAmount
+              : 0,
+        }
+      : {}),
     appliedInvoices:
       type === 'RECEIPT'
         ? doc.appliedInvoices?.length
@@ -226,7 +254,10 @@ export function mapPreviewModelToPrimeDoc(rawDoc: DocumentPreviewModel): {
               ),
             ]
         : [],
-    currentBalance: totals.balanceDue ?? 0,
+    currentBalance:
+      type === 'RECEIPT' && doc.receiptMeta?.remainingBalance !== undefined
+        ? doc.receiptMeta.remainingBalance
+        : totals.balanceDue ?? 0,
     notes: doc.notes,
     instructions: doc.notes || doc.title || 'Work Order',
     documentType: type,

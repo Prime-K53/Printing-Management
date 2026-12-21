@@ -116,6 +116,17 @@ export function ocrImageTokens(policy: OcrModelPolicy, width: number, height: nu
   return policy.baseImageTokens + policy.tileTokens * tiles;
 }
 
+/**
+ * Conservative upper bound for PDF document OCR tokens by page count.
+ * Uses a safe per-page allowance grounded in provider document token ceilings.
+ */
+export function ocrPdfTokens(policy: OcrModelPolicy, pageCount: number): number {
+  const pages = Math.max(1, Math.min(50, Math.floor(pageCount || 1)));
+  if (policy.provider === 'anthropic') return pages * 3_000;
+  if (policy.provider === 'gemini') return pages * 1_536;
+  return pages * 2_500;
+}
+
 export interface OcrProviderMatrixEntry {
   provider: OcrSupportedProvider;
   label: string;
@@ -176,7 +187,7 @@ export function listSupportedOcrProviders(): OcrProviderCapabilities {
       },
     ],
     safeguards: {
-      allowedMimeTypes: ['image/png', 'image/jpeg'],
+      allowedMimeTypes: ['image/png', 'image/jpeg', 'application/pdf'],
       maxPayloadBytes: 10 * 1024 * 1024,
       maxDimension: 8000,
       maxPixels: 40_000_000,

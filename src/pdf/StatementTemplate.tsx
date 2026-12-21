@@ -182,6 +182,7 @@ export const StatementTemplate: React.FC<{ data: StatementData; configOverride?:
   const data = stripTransportReserveFields(rawData);
   const config = configOverride || getStoredCompanyConfig();
   const templateSettings = resolvePrimeTemplateSettings(config);
+  const fontScale = templateSettings.bodyFontSize / 12;
   const issuer = resolveIssuerIdentity(config, data as any);
   const companyName = issuer.companyName || 'Prime ERP';
   const currency = resolveDocumentCurrency(data, config);
@@ -225,19 +226,19 @@ export const StatementTemplate: React.FC<{ data: StatementData; configOverride?:
       subject="Customer Account Statement"
       creator={companyName}
     >
-      <Page size="A4" style={[styles.page, { fontFamily: templateSettings.fontFamily }]}>
+      <Page size="A4" style={[styles.page, { fontFamily: templateSettings.fontFamily, fontSize: 9 * fontScale }]}>
         <PaginationFurniture identity={identity} companyName={companyName} showPageNumber={false} />
 
         <View style={styles.headerSection}>
           <View>
             {logo ? <Image src={logo} style={styles.logo} /> : null}
-            <Text style={styles.title}>Account Statement</Text>
-            <Text style={{ fontSize: 8.5, color: '#475569' }}>
+            <Text style={[styles.title, { fontSize: 20 * fontScale }]}>Account Statement</Text>
+            <Text style={{ fontSize: 8.5 * fontScale, color: '#475569' }}>
               Ref: {identity.number}
             </Text>
           </View>
           <View style={styles.companyInfo}>
-            <Text style={{ fontSize: 10, fontWeight: 'bold', color: '#0f172a' }}>{companyName}</Text>
+            <Text style={{ fontSize: 10 * fontScale, fontWeight: 'bold', color: '#0f172a' }}>{companyName}</Text>
             {issuer.legalName ? <Text>{issuer.legalName}</Text> : null}
             {issuer.taxId ? <Text>Tax ID / TPIN: {issuer.taxId}</Text> : null}
           </View>
@@ -245,8 +246,8 @@ export const StatementTemplate: React.FC<{ data: StatementData; configOverride?:
 
         <View style={styles.customerSection}>
           <View style={{ maxWidth: '55%' }}>
-            <Text style={styles.sectionTitle}>STATEMENT FOR:</Text>
-            <Text style={{ fontSize: 11, fontWeight: 'bold' }}>
+            <Text style={[styles.sectionTitle, { fontSize: 8 * fontScale }]}>STATEMENT FOR:</Text>
+            <Text style={{ fontSize: 11 * fontScale, fontWeight: 'bold' }}>
               {parentSchoolLabel || customerName}
             </Text>
             {data.customer.address ? <Text>{data.customer.address}</Text> : null}

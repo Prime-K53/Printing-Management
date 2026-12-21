@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AiAssistPanel } from '../ai/AiAssistPanel';
 import {
   CheckCircle2,
   Eye,
@@ -891,6 +892,20 @@ const openDocumentPreviewFor = useBackendDocumentPreview();
           }
         }}
       />
+      <div className="mt-4">
+        <AiAssistPanel
+          title="Prime Intelligence — Sales Orders"
+          moduleName="sales_orders"
+          entityType={soOpenId ? 'sales_order' : undefined}
+          entityId={soOpenId ?? undefined}
+          context={soOpenId ? `Sales Order #${soOpenId}` : 'Sales Orders Workspace'}
+          suggestions={[
+            'Check production bottlenecks affecting open orders',
+            'Flag low raw materials for pending print orders',
+            'Summarize overdue deliveries and billing status',
+          ]}
+        />
+      </div>
     </PageShell>
   );
 };

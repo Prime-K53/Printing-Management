@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AiAssistPanel } from '../ai/AiAssistPanel';
 import { RefreshCw, Search, Wrench } from 'lucide-react';
 import { Button, CompactStatusPill, CompactTransactionCard, CompactTxnMeta, EmptyState, LoadingState, PageHeader, PageShell } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
@@ -270,6 +271,18 @@ export const WorkOrdersView: React.FC = () => {
           </div>
         )}
         </ContentReveal>
+      </div>
+      <div className="mt-4">
+        <AiAssistPanel
+          title="Prime Intelligence — Work Orders"
+          moduleName="work_orders"
+          context="Production Work Orders Workspace"
+          suggestions={[
+            'Identify delayed work orders and machine bottlenecks',
+            'Check paper wastage and production cost variance',
+            'Investigate printing profitability changes this month',
+          ]}
+        />
       </div>
     </PageShell>
   );

@@ -170,12 +170,27 @@ export const ReceiptSchema = z.object({
   amountRetained: z.number().optional(),
   changeGiven: z.number().optional(),
   paymentMethod: z.string(),
+  paymentReference: z.string().optional(),
   // Display name of the account the payment was received into. Optional:
   // payments with no accountId resolve to '' and the row is omitted.
   account: z.string().optional(),
   appliedInvoices: z.array(z.string()), // ["INV-001", "INV-002"] 
   appliedOrders: z.array(z.string()).optional(), // ["ORD-001", "ORD-002"]
+  allocations: z
+    .array(
+      z.object({
+        invoiceNumber: z.string(),
+        invoiceDate: z.string().optional(),
+        description: z.string().optional(),
+        invoiceTotal: z.number().optional(),
+        allocatedAmount: z.number(),
+        invoiceBalanceDue: z.number().optional(),
+        invoiceStatus: z.string().optional(),
+      })
+    )
+    .optional(),
   invoiceTotal: z.number().optional(), // Sum of total amount of all applied invoices
+  unallocatedAmount: z.number().optional(),
   paymentStatus: z.enum(['PARTIALLY PAID', 'PAID', 'OVERPAID']).optional(),
   balanceDue: z.number().optional(), // Remaining balance if partially paid
   overpaymentAmount: z.number().optional(), // Excess amount if overpaid

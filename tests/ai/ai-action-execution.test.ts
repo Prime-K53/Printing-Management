@@ -48,10 +48,18 @@ async function main() {
     const noAccess: Actor = { userId: 999999, username: 'noaccess', role: 'NoAccess' };
 
     const customerId = await db.withCompanyDb(companyId, async (tx: any) => {
-      const r = await tx.query(`SELECT id FROM customers WHERE company_id = $1 ORDER BY id LIMIT 1`, [companyId]);
-      return Number(r.rows[0].id);
+      const existing = await tx.query(
+        `SELECT id FROM customers WHERE company_id = $1 AND name = 'AI Action Test Customer' LIMIT 1`,
+        [companyId]
+      );
+      if (existing.rows.length > 0) return Number(existing.rows[0].id);
+      const inserted = await tx.query(
+        `INSERT INTO customers (company_id, name, company_name) VALUES ($1, 'AI Action Test Customer', 'AI Action Test Customer') RETURNING id`,
+        [companyId]
+      );
+      return Number(inserted.rows[0].id);
     });
-    assert.ok(customerId > 0, 'need a seeded customer');
+    assert.ok(customerId > 0, 'need a standalone test customer');
 
     const quoteParams = (title: string) => ({
       customerId,

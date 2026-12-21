@@ -84,6 +84,7 @@ import {
   TaxFormsView,
   TranscriptionRedesignView,
   TransportReserveView,
+  SalesExchangeView,
   SigRecoveryView,
   VehicleManagement,
   VendorCreditsView,
@@ -478,6 +479,7 @@ const AppContent: React.FC = () => {
     closePrimePreview,
     transactionSuccess,
     closeTransactionSuccess,
+    isMobileDrawerOpen,
     setIsMobileDrawerOpen,
   } = useAccounting();
   const [routeHydrated, setRouteHydrated] = React.useState(false);
@@ -667,6 +669,8 @@ const AppContent: React.FC = () => {
         return <FinanceControlsView />;
       case 'transport-reserve':
         return <TransportReserveView />;
+      case 'sales-exchanges':
+        return <SalesExchangeView />;
       case 'sig-recovery':
         return <SigRecoveryView />;
       case 'ai-agent':
@@ -722,7 +726,7 @@ const AppContent: React.FC = () => {
 
   return (
     <div
-      className={`theme-${companyProfile.theme} app-root flex h-[100dvh] min-h-0 flex-col overflow-hidden font-sans text-slate-900 transition-colors dark:text-slate-100`}
+      className={`theme-${companyProfile.theme} app-root flex h-[100dvh] min-h-0 flex-col overflow-hidden font-sans text-slate-900 transition-colors dark:text-slate-100${isMobileDrawerOpen ? ' nav-drawer-open' : ''}`}
     >
       <a href="#main-workspace" className="skip-link">
         Skip to main content

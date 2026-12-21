@@ -191,6 +191,28 @@ export interface DocumentPreviewModel {
   };
   journalEntryNumber?: string | null;
   appliedInvoices?: string[];
+  receiptMeta?: {
+    paymentMethod?: string;
+    paymentReference?: string;
+    depositAccountName?: string;
+    amountReceived?: number;
+    amountApplied?: number;
+    unallocatedAmount?: number;
+    invoiceTotal?: number;
+    remainingBalance?: number;
+    allocations?: Array<{
+      invoiceNumber: string;
+      invoiceDate?: string;
+      description?: string;
+      invoiceTotal?: number;
+      allocatedAmount: number;
+      invoiceBalanceDue?: number;
+      invoiceStatus?: string;
+    }>;
+  };
+  verificationToken?: string;
+  documentHash?: string;
+  sealedAt?: string;
   notes?: string;
   contractMeta?: {
     contractTitle: string;
@@ -438,12 +460,17 @@ export function mapApiPreviewToModel(raw: any, fallbackCurrency = 'K'): Document
         raw.totals?.grossProfit !== undefined ? Number(raw.totals.grossProfit) : undefined,
     },
     journalEntryNumber: raw.journalEntryNumber || null,
+    appliedInvoices: Array.isArray(raw.appliedInvoices) ? raw.appliedInvoices : undefined,
+    receiptMeta: raw.receiptMeta,
     notes: raw.notes || '',
     contractMeta: raw.contractMeta,
     examMeta: raw.examMeta,
     deliveryMeta: raw.deliveryMeta,
     fileMeta: raw.fileMeta,
     attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
+    ...(raw.verificationToken ? { verificationToken: raw.verificationToken } : {}),
+    ...(raw.documentHash ? { documentHash: raw.documentHash } : {}),
+    ...(raw.sealedAt ? { sealedAt: raw.sealedAt } : {}),
     linkedInvoiceRef: linkedInvoiceId
       ? {
           backendInvoiceId: Number(linkedInvoiceId),

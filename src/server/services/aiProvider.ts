@@ -82,7 +82,10 @@ export async function listModels(config: AiProviderConfig): Promise<AiModel[]> {
 
   try {
     if (provider === 'gemini') {
-      const res = await fetch(`${baseUrl}/models?key=${apiKey}`, { signal: AbortSignal.timeout(AI_TIMEOUT_MS) });
+      const res = await fetch(`${baseUrl}/models`, {
+        headers: { 'x-goog-api-key': apiKey },
+        signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+      });
       if (!res.ok) throw new Error(`Gemini models fetch failed: ${res.status}`);
       const data = await res.json();
       return (data.models || []).map((m: any) => ({
@@ -180,9 +183,12 @@ export async function chatCompletion(
         body.generationConfig = { ...(body.generationConfig || {}), maxOutputTokens: opts.maxOutputTokens };
       }
 
-      const res = await fetch(`${baseUrl}/models/${modelName}:generateContent?key=${apiKey}`, {
+      const res = await fetch(`${baseUrl}/models/${encodeURIComponent(modelName)}:generateContent`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(AI_TIMEOUT_MS),
       });
@@ -410,10 +416,13 @@ export async function embedContent(
       // gemini — batchEmbedContents
       const base = PROVIDER_BASE_URLS[provider];
       const res = await fetch(
-        `${base}/models/${encodeURIComponent(modelName)}:batchEmbedContents?key=${config.apiKey}`,
+        `${base}/models/${encodeURIComponent(modelName)}:batchEmbedContents`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': config.apiKey,
+          },
           body: JSON.stringify({ requests: texts.map((t) => ({ content: { parts: [{ text: t }] } })) }),
           signal: controller.signal,
         }

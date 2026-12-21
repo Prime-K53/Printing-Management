@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Globe, Image as ImageIcon, Layers, Moon, Sun, Trash2, Upload } from 'lucide-react';
-import { DESIGN_TOKENS } from '../../../design-system';
-import { Button, InlineAlert, LoadingState, EmptyState, ErrorState, StatusBadge } from '../../common/ui';
+import { Clock, Globe, Image as ImageIcon, Moon, Sun, Trash2, Upload } from 'lucide-react';
+import { Button, InlineAlert } from '../../common/ui';
 import {
   FieldRow,
   SectionCard,
@@ -470,51 +469,6 @@ export const OrgAndAccountPanels: React.FC<SettingsPanelProps> = ({
               </Button>
             </div>
           </div>
-        </SectionCard>
-
-        <SectionCard
-          title="Design System Token Reference"
-          subtitle="Live Prime Printing ERP UI tokens and standard feedback patterns."
-        >
-          <div className="grid gap-3 sm:grid-cols-4">
-            <div className="rounded-md border border-slate-200 p-3 dark:border-white/10">
-              <div className="text-2xs font-semibold text-slate-500">Iconography Stroke</div>
-              <div className="mt-1 font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
-                {DESIGN_TOKENS.iconography.strokeWidth}px · Lucide
-              </div>
-            </div>
-            <div className="rounded-md border border-slate-200 p-3 dark:border-white/10">
-              <div className="text-2xs font-semibold text-slate-500">Semantic Tone</div>
-              <div className="mt-1 flex items-center gap-1.5">
-                <StatusBadge tone="success" showIcon>Verified</StatusBadge>
-              </div>
-            </div>
-            <div className="rounded-md border border-slate-200 p-3 dark:border-white/10">
-              <div className="text-2xs font-semibold text-slate-500">Notice Pattern</div>
-              <div className="mt-1 text-2xs text-slate-700 dark:text-slate-300">InlineAlert &amp; StatusBadge</div>
-            </div>
-            <div className="rounded-md border border-slate-200 p-3 dark:border-white/10">
-              <div className="text-2xs font-semibold text-slate-500">Numeric Format</div>
-              <div className="mt-1 font-mono text-xs tabular-nums text-slate-900 dark:text-slate-100">12,450.00</div>
-            </div>
-          </div>
-          <div className="grid gap-3 md:grid-cols-3">
-            <div className="rounded-md border border-slate-200 dark:border-white/10">
-              <LoadingState label="Standard loading state" rows={2} immediate />
-            </div>
-            <div className="rounded-md border border-slate-200 dark:border-white/10">
-              <EmptyState title="Empty state" description="Shown cleanly when no rows match." />
-            </div>
-            <ErrorState title="Recoverable error" message="Non-blocking retry notice." onRetry={() => {}} />
-          </div>
-          <InlineAlert tone="info">
-            <span className="inline-flex items-center gap-1.5">
-              <Layers className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                <strong className="font-semibold">Design tokens active:</strong> Single-elevation borders, tabular monospace figures, and light/dark CSS variables are unified.
-              </span>
-            </span>
-          </InlineAlert>
         </SectionCard>
 
         <SectionSaveBar

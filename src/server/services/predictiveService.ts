@@ -20,15 +20,56 @@ async function openAlert(
   anomalyType: string,
   severity: Severity,
   description: string,
-  evidence: any
+  evidence: any,
+  opts: { entityType?: string; entityId?: string; impactSummary?: string; recommendedAction?: string } = {}
 ): Promise<void> {
+  const existing = await tx.query<{ id: number }>(
+    `SELECT id FROM ai_anomaly_alerts
+      WHERE company_id = $1 AND anomaly_type = $2
+        AND COALESCE(entity_type, '') = COALESCE($3, '')
+        AND COALESCE(entity_id, '') = COALESCE($4, '')
+        AND status = 'open'
+      LIMIT 1`,
+    [companyId, anomalyType, opts.entityType ?? null, opts.entityId ?? null]
+  );
+  if (existing.rows.length > 0) {
+    await tx.query(
+      `UPDATE ai_anomaly_alerts
+          SET severity = $3,
+              description = $4,
+              evidence = $5::jsonb,
+              impact_summary = COALESCE($6, impact_summary),
+              recommended_action = COALESCE($7, recommended_action),
+              occurrence_count = COALESCE(occurrence_count, 1) + 1,
+              last_seen_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [
+        companyId,
+        existing.rows[0].id,
+        severity,
+        description,
+        JSON.stringify(evidence),
+        opts.impactSummary ?? null,
+        opts.recommendedAction ?? null,
+      ]
+    );
+    return;
+  }
   await tx.query(
-    `INSERT INTO ai_anomaly_alerts (company_id, anomaly_type, severity, description, evidence, status)
-     SELECT $1, $2, $3, $4, $5::jsonb, 'open'
-      WHERE NOT EXISTS (
-        SELECT 1 FROM ai_anomaly_alerts WHERE company_id = $1 AND anomaly_type = $2 AND status = 'open'
-      )`,
-    [companyId, anomalyType, severity, description, JSON.stringify(evidence)]
+    `INSERT INTO ai_anomaly_alerts
+       (company_id, anomaly_type, severity, description, evidence, entity_type, entity_id, impact_summary, recommended_action, status)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, 'open')`,
+    [
+      companyId,
+      anomalyType,
+      severity,
+      description,
+      JSON.stringify(evidence),
+      opts.entityType ?? null,
+      opts.entityId ?? null,
+      opts.impactSummary ?? null,
+      opts.recommendedAction ?? null,
+    ]
   );
 }
 

@@ -32,6 +32,7 @@ import {
   COMPLIANCE_SPEC_VERSION,
   validateComplianceConfig,
 } from '../../../shared/complianceValidation';
+import { SETTINGS_CATEGORIES } from '../../../shared/settingsSchema';
 import { adminApi, aiApi, AuditSummary } from '../../../services/v2Api';
 import { HealthDashboard } from '../../admin/HealthDashboard';
 import { ReleaseManager } from '../../admin/ReleaseManager';
@@ -1484,7 +1485,9 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
         actions={
           <div className="flex items-center gap-2 text-2xs text-slate-500 dark:text-slate-400">
             <Activity className="h-3.5 w-3.5 text-emerald-600" />
-            <span>36 Destinations Indexed</span>
+            <span>
+              {SETTINGS_CATEGORIES.reduce((sum, cat) => sum + cat.destinations.length, 0)} Destinations Indexed
+            </span>
           </div>
         }
       >

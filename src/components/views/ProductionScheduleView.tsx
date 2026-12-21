@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AiAssistPanel } from '../ai/AiAssistPanel';
 import { printingApi, ApiPrintingJob } from '../../services/printingApi';
 import { commercialApi } from '../../services/commercialApi';
 import { useAccounting } from '../../context/AccountingContext';
@@ -1288,6 +1289,20 @@ export const ProductionScheduleView: React.FC = () => {
           </footer>
         </ModalShell>
       )}
+      <div className="mt-4">
+        <AiAssistPanel
+          title="Prime Intelligence — Production Schedule"
+          moduleName="production_schedule"
+          entityType={selected?.id ? 'printing_job' : undefined}
+          entityId={selected?.id}
+          context={selected?.id ? `Job #${selected.id}` : `Production schedule (${activeTab})`}
+          suggestions={[
+            'Summarize machine utilization and overdue print jobs',
+            'Flag low raw materials affecting scheduled runs',
+            'Analyze job cost variance and wastage rates',
+          ]}
+        />
+      </div>
     </PageShell>
   );
 };

@@ -429,7 +429,10 @@ export async function readMasterSettingsBundle(
       defaultTaxCode: kv.get('documents.default_tax_code') ?? discJson.defaultTaxCode ?? '',
     },
     transactionPolicies: sec('transactionPolicies', DEFAULT_MASTER_SETTINGS.transactionPolicies),
-    inventory: sec('inventory', DEFAULT_MASTER_SETTINGS.inventory),
+    inventory: {
+      ...sec('inventory', DEFAULT_MASTER_SETTINGS.inventory),
+      valuationMethod: 'fifo' as const,
+    },
     locations: sec('locations', DEFAULT_MASTER_SETTINGS.locations),
     production: {
       ...prodJson,
@@ -1261,14 +1264,11 @@ export async function updateSettingsSection(
     }
     case 'inventory': {
       const prev = beforeAll.inventory;
-      const valuation = ['weighted_average', 'fifo', 'standard'].includes(patch.valuationMethod)
-        ? patch.valuationMethod
-        : prev.valuationMethod;
       const posting = ['immediate_issue', 'on_completion'].includes(patch.defaultConsumptionPosting)
         ? patch.defaultConsumptionPosting
         : prev.defaultConsumptionPosting;
       const next = {
-        valuationMethod: valuation,
+        valuationMethod: 'fifo' as const,
         allowNegativeStock: boolVal(patch.allowNegativeStock, prev.allowNegativeStock),
         defaultLowStockThreshold: Math.trunc(clampNum(patch.defaultLowStockThreshold, 0, 1_000_000, prev.defaultLowStockThreshold)),
         defaultReorderPoint: Math.trunc(clampNum(patch.defaultReorderPoint, 0, 1_000_000, prev.defaultReorderPoint)),
@@ -1606,6 +1606,39 @@ export async function getConfiguredWastageThresholdPct(tx: Queryable, companyId:
     return clampNum(aiCfg.anomalyWastageThresholdPct, 1, 100, 10);
   } catch {
     return 10;
+  }
+}
+
+export interface ConfiguredAiSettings {
+  ocrConfidenceThreshold: number;
+  ocrAutoCreateDraft: boolean;
+  anomalyWastageThresholdPct: number;
+  anomalyOverdueDaysThreshold: number;
+  anomalyNegativeMarginAlert: boolean;
+  aiMemoryAutoIndex: boolean;
+}
+
+export async function getConfiguredAiSettings(tx: Queryable, companyId: number): Promise<ConfiguredAiSettings> {
+  try {
+    const kv = await readSettingMap(tx, companyId);
+    const aiCfg = safeJsonParse(kv.get(`${SECTION_SETTING_PREFIX}ai`), DEFAULT_MASTER_SETTINGS.ai);
+    return {
+      ocrConfidenceThreshold: clampNum(aiCfg.ocrConfidenceThreshold, 0.1, 0.99, 0.6),
+      ocrAutoCreateDraft: Boolean(aiCfg.ocrAutoCreateDraft ?? false),
+      anomalyWastageThresholdPct: clampNum(aiCfg.anomalyWastageThresholdPct, 1, 100, 10),
+      anomalyOverdueDaysThreshold: Math.trunc(clampNum(aiCfg.anomalyOverdueDaysThreshold, 1, 365, 7)),
+      anomalyNegativeMarginAlert: aiCfg.anomalyNegativeMarginAlert !== false,
+      aiMemoryAutoIndex: aiCfg.aiMemoryAutoIndex !== false,
+    };
+  } catch {
+    return {
+      ocrConfidenceThreshold: 0.6,
+      ocrAutoCreateDraft: false,
+      anomalyWastageThresholdPct: 10,
+      anomalyOverdueDaysThreshold: 7,
+      anomalyNegativeMarginAlert: true,
+      aiMemoryAutoIndex: true,
+    };
   }
 }
 

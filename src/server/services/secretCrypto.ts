@@ -1,19 +1,20 @@
 import crypto from 'node:crypto';
+import { resolveAuthSessionSecret } from '../config.ts';
 
 /**
  * AES-256-GCM encryption for secrets at rest (AI API keys, TOTP secrets).
  *
- * Key is derived from TOTP_ENC_KEY, falling back to AUTH_SESSION_SECRET.
+ * Key is derived from TOTP_ENC_KEY, falling back to AUTH_SESSION_SECRET
+ * (or the active runtime session secret managed by config.ts).
  * Format: base64(iv).base64(tag).base64(ciphertext).
  * Legacy plain-base64 values are decrypted for backward compatibility.
  */
 
 function getEncryptionKey(): Buffer {
   const secret =
-    process.env.TOTP_ENC_KEY ||
-    process.env.AUTH_SESSION_SECRET ||
-    // Dev-only fallback; production is enforced by config.ts fail-fast.
-    (process.env.NODE_ENV === 'production' ? '' : 'pms-local-dev-totp-key-change-me');
+    process.env.TOTP_ENC_KEY?.trim() ||
+    process.env.AUTH_SESSION_SECRET?.trim() ||
+    resolveAuthSessionSecret();
   if (!secret) {
     throw new Error('[secretCrypto] No encryption key configured (TOTP_ENC_KEY / AUTH_SESSION_SECRET)');
   }

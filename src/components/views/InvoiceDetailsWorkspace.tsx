@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
+import { AiAssistPanel } from '../ai/AiAssistPanel';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -1642,6 +1643,20 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
               </div>
             )}
           </section>
+          <div className="mt-4">
+            <AiAssistPanel
+              title="Prime Intelligence — Invoice Analysis"
+              moduleName="invoices"
+              entityType={inv?.id ? 'invoice' : undefined}
+              entityId={inv?.id}
+              context={`Invoice ${inv?.invoiceNumber || `#${inv?.id ?? ''}`} · Customer: ${customer?.name || 'N/A'}`}
+              suggestions={[
+                'Check if this customer has other overdue invoices',
+                'Summarize payment history and credit exposure',
+                'Explain production and billing status for this invoice',
+              ]}
+            />
+          </div>
         </div>
       </div>
     </div>

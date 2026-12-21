@@ -506,8 +506,24 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
   const activePoint = activeIdx !== null && pts[activeIdx] ? pts[activeIdx] : null;
 
   const maxVisibleXLabels = Math.max(4, Math.floor(plotW / (isPhone ? 46 : 48)));
+  // Step labels so neighbours stay at least `xLabelStep` periods apart, and
+  // include the final period by backing off the last stepped label when it
+  // would sit too close to the end. (Force-showing the last label on top of
+  // the stepped ones made the final two labels collide at tablet widths,
+  // e.g. "Nov 01Dec 01".)
   const xLabelStep =
     data.length > maxVisibleXLabels ? Math.ceil(data.length / maxVisibleXLabels) : 1;
+  const shownXLabelIdx = new Set<number>();
+  for (let i = 0; i < data.length; i += xLabelStep) shownXLabelIdx.add(i);
+  if (data.length > 0 && !shownXLabelIdx.has(data.length - 1)) {
+    const lastStepped = Math.max(...shownXLabelIdx);
+    if (data.length - 1 - lastStepped >= xLabelStep) {
+      shownXLabelIdx.add(data.length - 1);
+    } else if (shownXLabelIdx.size > 1) {
+      shownXLabelIdx.delete(lastStepped);
+      shownXLabelIdx.add(data.length - 1);
+    }
+  }
   const currentPeriodOption = PERIOD_OPTIONS.find(p => p.value === period) ?? PERIOD_OPTIONS[0];
 
   const toggleIncome = () => {
@@ -945,12 +961,17 @@ export const SalesOverviewChart: React.FC<SalesOverviewChartProps> = ({
               {/* X-axis period labels */}
               {data.map((d, i) => {
                 const isActive = activeIdx === i;
-                const isLast = i === data.length - 1;
-                if (!isActive && i % xLabelStep !== 0 && !isLast) return null;
+                if (!isActive && !shownXLabelIdx.has(i)) return null;
+                // Keep edge labels inside the plot so they never clip off-canvas.
+                const labelHalfWidth = Math.max(12, d.label.length * 3.4);
+                const labelX = Math.min(
+                  Math.max(pts[i]?.x ?? padLeft, labelHalfWidth + 2),
+                  Math.max(labelHalfWidth + 2, chartWidth - labelHalfWidth - 2),
+                );
                 return (
                   <text
                     key={`${d.raw}-${i}`}
-                    x={pts[i]?.x ?? padLeft}
+                    x={labelX}
                     y={chartHeight - 8}
                     textAnchor="middle"
                     className={`font-sans text-[11px] ${

@@ -136,6 +136,47 @@ export function createOcrRouter(db: ServerDatabase): Router {
     }
   });
 
+  // POST /ai/ocr/:id/confirm — confirm receipt/supplier bill for review (vendor match + duplicate check)
+  router.post('/ai/ocr/:id/confirm', requirePermission('bills:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const { counterpartyName, date, total, vendorId } = req.body || {};
+      const actor = { userId: auth.userId, username: auth.username };
+      const result = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        ocrService.confirmOcrForReview(tx, auth.companyId, actor, String(req.params.id), {
+          counterpartyName: counterpartyName ? String(counterpartyName) : undefined,
+          date: date ? String(date) : undefined,
+          total: total != null ? Number(total) : undefined,
+          vendorId: vendorId != null ? Number(vendorId) : null,
+        })
+      );
+      return res.json(result);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  // POST /ai/ocr/:id/prepare-bill-draft — propose a pending maker-checker AP draft (never auto-posts to GL)
+  router.post('/ai/ocr/:id/prepare-bill-draft', requirePermission('bills:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const { vendorId, counterpartyName, billNumber, date, total } = req.body || {};
+      const actor = { userId: auth.userId, username: auth.username };
+      const result = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        ocrService.prepareBillDraftFromOcr(tx, auth.companyId, actor, String(req.params.id), {
+          vendorId: vendorId != null && vendorId !== '' ? Number(vendorId) : null,
+          counterpartyName: counterpartyName ? String(counterpartyName) : undefined,
+          billNumber: billNumber ? String(billNumber) : undefined,
+          date: date ? String(date) : undefined,
+          total: total != null && total !== '' ? Number(total) : undefined,
+        })
+      );
+      return res.status(201).json(result);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
   // POST /ai/ocr/retention/purge — delete unconfirmed extractions older than N days
   router.post('/ai/ocr/retention/purge', requirePermission('invoices:write'), async (req: Request, res: Response) => {
     try {

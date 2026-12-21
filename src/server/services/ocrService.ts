@@ -5,8 +5,8 @@ import { decryptSecret } from './secretCrypto.ts';
 import { chatCompletion, type AiProvider, type AiProviderConfig, type AiChatResponse } from './aiProvider.ts';
 import { parseOcrExtraction, type OcrExtraction, type OcrKind } from './ocrSchema.ts';
 import { reserveAttempt, settleAttempt } from './aiService.ts';
-import { resolveOcrModel, ocrImageTokens, conservativeTextTokens } from './ocrEligibility.ts';
-import { decodeOcrImage } from './ocrImage.ts';
+import { resolveOcrModel, ocrImageTokens, ocrPdfTokens, conservativeTextTokens } from './ocrEligibility.ts';
+import { decodeOcrImage, decodeOcrPdf } from './ocrImage.ts';
 import { writeAuditLog } from '../audit.ts';
 import { getConfiguredOcrThreshold } from './settingsService.ts';
 
@@ -101,9 +101,11 @@ export interface OcrExtractResult {
   needsReview: boolean;
   /** True when a prior non-identical document with the same business identity exists. */
   businessDuplicate: boolean;
+  /** Estimated page count for PDF documents (1 for images). */
+  pageCount?: number;
 }
 
-type OcrProviderMessages = Array<{ role: 'user' | 'assistant' | 'system'; content: string; images?: string[] }>;
+type OcrProviderMessages = Array<{ role: 'user' | 'assistant' | 'system'; content: string; images?: string[]; files?: string[] }>;
 
 /**
  * Phase 1 (D-08): short company-scoped transaction. Validates the request,
@@ -123,6 +125,7 @@ export interface PreparedOcr {
   imageHash: string;
   kind: OcrKind;
   mime: string;
+  pageCount: number;
   /** Reserved + enforced maximum output tokens for the provider call. */
   maxOutputTokens: number;
 }
@@ -138,18 +141,23 @@ export async function prepareOcrExtraction(
   _actor: { userId: number; username: string },
   input: { kind: OcrKind; imageBase64: string; mime?: string }
 ): Promise<PreparedOcr | PreparedOcrDuplicate> {
-  // Validate + decode the ACTUAL image (format + dimensions) before anything else.
-  const decoded = decodeOcrImage(input.imageBase64);
-  const imageHash = await sha256(decoded.dataUrl);
+  const isPdf = /^data:application\/pdf;base64,/s.test(input.imageBase64) || input.mime === 'application/pdf';
+  const decodedPdf = isPdf ? decodeOcrPdf(input.imageBase64) : null;
+  const decodedImg = !isPdf ? decodeOcrImage(input.imageBase64) : null;
+  const dataUrl = decodedPdf ? decodedPdf.dataUrl : decodedImg!.dataUrl;
+  const mime = decodedPdf ? 'application/pdf' : (decodedImg!.format === 'jpeg' ? 'image/jpeg' : 'image/png');
+  const pageCount = decodedPdf ? decodedPdf.pageCount : 1;
+  const imageHash = await sha256(dataUrl);
 
-  // Existing deduplication: a previously stored extraction for the same image is
+  // Existing deduplication: a previously stored extraction for the same document is
   // returned as-is. No provider call and no new reservation for a duplicate.
-  const existing = await tx.query<{ id: string; extraction_jsonb: any; model: string }>(
-    `SELECT id::text AS id, extraction_jsonb, model FROM ocr_extractions
+  const existing = await tx.query<{ id: string; extraction_jsonb: any; model: string; page_count: number | null }>(
+    `SELECT id::text AS id, extraction_jsonb, model, page_count FROM ocr_extractions
       WHERE company_id = $1 AND image_sha256 = $2 LIMIT 1`,
     [companyId, imageHash]
   );
   if (existing.rows.length > 0) {
+    const threshold = await getConfiguredOcrThreshold(tx, companyId);
     return {
       duplicate: true,
       result: {
@@ -158,8 +166,9 @@ export async function prepareOcrExtraction(
         extraction: existing.rows[0].extraction_jsonb as OcrExtraction,
         model: existing.rows[0].model || '',
         duplicate: true,
-        needsReview: Number(existing.rows[0].extraction_jsonb?.confidence ?? 0) < OCR_CONFIDENCE_THRESHOLD,
+        needsReview: Number(existing.rows[0].extraction_jsonb?.confidence ?? 0) < threshold,
         businessDuplicate: false,
+        pageCount: existing.rows[0].page_count ?? 1,
       },
     };
   }
@@ -182,20 +191,26 @@ export async function prepareOcrExtraction(
 
   const messages: OcrProviderMessages = [
     { role: 'system', content: buildOcrSystemPrompt(input.kind) },
-    {
-      role: 'user',
-      content: `Extract this ${input.kind}. Return only the JSON.`,
-      images: [decoded.dataUrl],
-    },
+    decodedPdf
+      ? {
+          role: 'user',
+          content: `Extract this ${input.kind} from the attached PDF (${pageCount} page(s)). Return only the JSON.`,
+          files: [dataUrl],
+        }
+      : {
+          role: 'user',
+          content: `Extract this ${input.kind}. Return only the JSON.`,
+          images: [dataUrl],
+        },
   ];
 
-  // Defensible maximum image tokens for the exact representation (detail:"high").
-  // Provably conservative text upper bound (UTF-8 bytes + framing), not chars/4.
+  // Defensible maximum document/image tokens for the exact representation.
   const textTokens = conservativeTextTokens(messages);
-  const maxImageTokens = ocrImageTokens(policy, decoded.width, decoded.height);
+  const maxMediaTokens = decodedPdf
+    ? ocrPdfTokens(policy, pageCount)
+    : ocrImageTokens(policy, decodedImg!.width, decodedImg!.height);
   const maxOutputTokens = policy.maxOutputTokens;
-  // Complete maximum request cost reserved BEFORE any provider invocation.
-  const totalReservation = textTokens + maxImageTokens + maxOutputTokens;
+  const totalReservation = textTokens + maxMediaTokens + maxOutputTokens;
   const requestId = randomUUID();
   const reservation = await reserveAttempt(
     tx,
@@ -208,8 +223,6 @@ export async function prepareOcrExtraction(
     maxOutputTokens,
     { tokenOverride: totalReservation }
   );
-  // The reservation is immutable and matches the exact request (same messages,
-  // image representation and output ceiling) sent in Phase 2.
 
   return {
     duplicate: false,
@@ -219,7 +232,8 @@ export async function prepareOcrExtraction(
     messages,
     imageHash,
     kind: input.kind,
-    mime: decoded.format === 'jpeg' ? 'image/jpeg' : 'image/png',
+    mime,
+    pageCount,
     maxOutputTokens,
   };
 }
@@ -278,14 +292,15 @@ export async function finalizeOcrExtraction(
 
   const ins = await tx.query<{ id: string }>(
     `INSERT INTO ocr_extractions
-       (company_id, kind, image_sha256, mime, raw_text, extraction_jsonb, confidence, model, prompt_version, status, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6::JSONB, $7, $8, $9, $10, $11)
+       (company_id, kind, image_sha256, mime, page_count, raw_text, extraction_jsonb, confidence, model, prompt_version, status, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::JSONB, $8, $9, $10, $11, $12)
      RETURNING id::text AS id`,
     [
       companyId,
       prep.kind,
       prep.imageHash,
       prep.mime,
+      prep.pageCount || 1,
       extraction.rawText || null,
       JSON.stringify(extraction),
       extraction.confidence ?? 0,
@@ -303,20 +318,235 @@ export async function finalizeOcrExtraction(
     action: 'ocr.extract',
     tableName: 'ocr_extractions',
     recordId: 0,
-    newValues: { id: ins.rows[0].id, kind: prep.kind, confidence: extraction.confidence, model: raw.model, status, businessDuplicate },
+    newValues: { id: ins.rows[0].id, kind: prep.kind, mime: prep.mime, pageCount: prep.pageCount || 1, confidence: extraction.confidence, model: raw.model, status, businessDuplicate },
   });
 
-  return { id: ins.rows[0].id, imageHash: prep.imageHash, extraction, model: raw.model, duplicate: false, needsReview, businessDuplicate };
+  return { id: ins.rows[0].id, imageHash: prep.imageHash, extraction, model: raw.model, duplicate: false, needsReview, businessDuplicate, pageCount: prep.pageCount || 1 };
 }
 
 export async function getExtraction(tx: Transaction, companyId: number, id: string) {
   const res = await tx.query<any>(
-    `SELECT id::text AS id, kind, extraction_jsonb, confidence, model, status, created_at::text AS created_at
+    `SELECT id::text AS id, kind, mime, page_count, matched_vendor_id, prepared_action_id, extraction_jsonb, confidence, model, status, created_at::text AS created_at
        FROM ocr_extractions WHERE company_id = $1 AND id = $2::uuid LIMIT 1`,
     [companyId, id]
   );
   if (res.rows.length === 0) throw new AccountingError(404, 'Extraction not found', 'OCR_NOT_FOUND');
   return res.rows[0];
+}
+
+/**
+ * Confirm an OCR extraction for review/draft workflow without silently posting
+ * to the ledger. For supplier_bill/receipt extractions, records confirmed status,
+ * matches any existing vendor by name, checks for duplicate bills, and creates a
+ * pending review record so accounting controls stay intact.
+ */
+export async function confirmOcrForReview(
+  tx: Transaction,
+  companyId: number,
+  actor: { userId: number; username: string },
+  id: string,
+  overrides: { counterpartyName?: string; date?: string; total?: number; vendorId?: number | null } = {}
+): Promise<{
+  id: string;
+  status: string;
+  matchedVendorId: number | null;
+  matchedVendorName: string | null;
+  duplicateBillNumber: string | null;
+  autoCreateDraftEnabled: boolean;
+}> {
+  const rowRes = await tx.query<any>(
+    `SELECT id::text AS id, kind, extraction_jsonb, status
+       FROM ocr_extractions WHERE company_id = $1 AND id = $2::uuid FOR UPDATE`,
+    [companyId, id]
+  );
+  if (rowRes.rows.length === 0) throw new AccountingError(404, 'Extraction not found', 'OCR_NOT_FOUND');
+  const row = rowRes.rows[0];
+  const ext = (row.extraction_jsonb || {}) as OcrExtraction;
+  const vendorName = String(overrides.counterpartyName || ext.counterpartyName || '').trim();
+  const billDate = String(overrides.date || ext.date || '').trim();
+  const total = Number(overrides.total ?? ext.total ?? 0);
+
+  let matchedVendorId: number | null = overrides.vendorId ? Number(overrides.vendorId) : null;
+  let matchedVendorName: string | null = null;
+  if (matchedVendorId) {
+    const vRes = await tx.query<{ id: number; company_name: string }>(
+      `SELECT id, company_name FROM vendors WHERE company_id = $1 AND id = $2 LIMIT 1`,
+      [companyId, matchedVendorId]
+    );
+    if (vRes.rows[0]) {
+      matchedVendorName = vRes.rows[0].company_name;
+    } else {
+      matchedVendorId = null;
+    }
+  } else if (vendorName) {
+    const exactRes = await tx.query<{ id: number; company_name: string }>(
+      `SELECT id, company_name FROM vendors
+        WHERE company_id = $1 AND lower(company_name) = lower($2) LIMIT 1`,
+      [companyId, vendorName]
+    );
+    if (exactRes.rows[0]) {
+      matchedVendorId = Number(exactRes.rows[0].id);
+      matchedVendorName = exactRes.rows[0].company_name;
+    } else {
+      // Fuzzy supplier match on normalized substring prefix/token overlap
+      const cleanPattern = vendorName.replace(/[%_\\]/g, '').trim();
+      if (cleanPattern.length >= 3) {
+        const fuzzyRes = await tx.query<{ id: number; company_name: string }>(
+          `SELECT id, company_name FROM vendors
+            WHERE company_id = $1 AND (lower(company_name) LIKE '%' || lower($2) || '%' OR lower($2) LIKE '%' || lower(company_name) || '%')
+            ORDER BY LENGTH(company_name) ASC LIMIT 1`,
+          [companyId, cleanPattern]
+        );
+        if (fuzzyRes.rows[0]) {
+          matchedVendorId = Number(fuzzyRes.rows[0].id);
+          matchedVendorName = fuzzyRes.rows[0].company_name;
+        }
+      }
+    }
+  }
+
+  let duplicateBillNumber: string | null = null;
+  if (matchedVendorId && billDate && total > 0) {
+    const dupRes = await tx.query<{ bill_number: string }>(
+      `SELECT bill_number FROM bills
+        WHERE company_id = $1 AND vendor_id = $2 AND bill_date = $3::date AND total = $4
+        LIMIT 1`,
+      [companyId, matchedVendorId, billDate, total]
+    );
+    duplicateBillNumber = dupRes.rows[0]?.bill_number ?? null;
+  }
+
+  const { getConfiguredAiSettings } = await import('./settingsService.ts');
+  const aiSettings = await getConfiguredAiSettings(tx, companyId);
+
+  await tx.query(
+    `UPDATE ocr_extractions
+        SET status = 'confirmed',
+            confirmed_doc_type = $3,
+            matched_vendor_id = COALESCE($4, matched_vendor_id)
+      WHERE company_id = $1 AND id = $2::uuid`,
+    [companyId, id, String(row.kind), matchedVendorId]
+  );
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'ocr.confirmed_for_review',
+    tableName: 'ocr_extractions',
+    recordId: 0,
+    newValues: { id, kind: row.kind, matchedVendorId, duplicateBillNumber, autoCreateDraftEnabled: aiSettings.ocrAutoCreateDraft },
+  });
+
+  return {
+    id,
+    status: 'confirmed',
+    matchedVendorId,
+    matchedVendorName,
+    duplicateBillNumber,
+    autoCreateDraftEnabled: aiSettings.ocrAutoCreateDraft,
+  };
+}
+
+/**
+ * Prepare a maker-checker pending `create_bill_draft` action from an OCR
+ * extraction. NEVER posts directly to the General Ledger or creates a bill
+ * until a separate approval & execution step runs.
+ */
+export async function prepareBillDraftFromOcr(
+  tx: Transaction,
+  companyId: number,
+  actor: { userId: number; username: string },
+  id: string,
+  overrides: { vendorId?: number | null; counterpartyName?: string; billNumber?: string; date?: string; total?: number } = {}
+): Promise<{
+  id: string;
+  actionId: number;
+  status: string;
+  matchedVendorId: number | null;
+  matchedVendorName: string | null;
+  duplicateBillNumber: string | null;
+}> {
+  const rowRes = await tx.query<any>(
+    `SELECT id::text AS id, kind, extraction_jsonb, matched_vendor_id, prepared_action_id
+       FROM ocr_extractions WHERE company_id = $1 AND id = $2::uuid FOR UPDATE`,
+    [companyId, id]
+  );
+  if (rowRes.rows.length === 0) throw new AccountingError(404, 'Extraction not found', 'OCR_NOT_FOUND');
+  const row = rowRes.rows[0];
+  const ext = (row.extraction_jsonb || {}) as OcrExtraction;
+
+  // Idempotent return if already prepared
+  if (row.prepared_action_id) {
+    return {
+      id,
+      actionId: Number(row.prepared_action_id),
+      status: 'pending',
+      matchedVendorId: row.matched_vendor_id ? Number(row.matched_vendor_id) : null,
+      matchedVendorName: ext.counterpartyName || null,
+      duplicateBillNumber: null,
+    };
+  }
+
+  const confirmed = await confirmOcrForReview(tx, companyId, actor, id, {
+    counterpartyName: overrides.counterpartyName,
+    date: overrides.date,
+    total: overrides.total,
+    vendorId: overrides.vendorId ?? (row.matched_vendor_id ? Number(row.matched_vendor_id) : null),
+  });
+
+  if (!confirmed.matchedVendorId) {
+    throw new AccountingError(400, 'Select a matching supplier before preparing an AP draft', 'OCR_VENDOR_REQUIRED');
+  }
+  if (confirmed.duplicateBillNumber) {
+    throw new AccountingError(
+      409,
+      `Possible duplicate bill detected (${confirmed.duplicateBillNumber}) for this supplier, date, and amount`,
+      'OCR_DUPLICATE_BILL'
+    );
+  }
+
+  const rawLines = Array.isArray(ext.lines) && ext.lines.length > 0
+    ? ext.lines.map((l) => ({
+        description: String(l.description || 'Scanned line item'),
+        quantity: Number(l.quantity) || 1,
+        rate: Number(l.rate) || 0,
+      }))
+    : [{ description: ext.reference || `OCR ${row.kind}`, quantity: 1, rate: Number(overrides.total ?? ext.total ?? 0) }];
+
+  const { proposeAction } = await import('./aiService.ts');
+  const action = await proposeAction(
+    tx,
+    companyId,
+    actor.userId,
+    null,
+    'create_bill_draft',
+    `OCR AP Bill Draft — ${confirmed.matchedVendorName || ext.counterpartyName} (${ext.currency || ''} ${Number(overrides.total ?? ext.total ?? 0).toFixed(2)})`.trim(),
+    {
+      vendorId: confirmed.matchedVendorId,
+      billNumber: overrides.billNumber || ext.reference || undefined,
+      billDate: overrides.date || ext.date || new Date().toISOString().slice(0, 10),
+      currencyCode: ext.currency || undefined,
+      memo: `Prepared from OCR extraction ${id}`,
+      ocrExtractionId: id,
+      lines: rawLines,
+    },
+    { isAiGenerated: true }
+  );
+
+  await tx.query(
+    `UPDATE ocr_extractions SET prepared_action_id = $3, matched_vendor_id = $4 WHERE company_id = $1 AND id = $2::uuid`,
+    [companyId, id, action.id, confirmed.matchedVendorId]
+  );
+
+  return {
+    id,
+    actionId: action.id,
+    status: action.status,
+    matchedVendorId: confirmed.matchedVendorId,
+    matchedVendorName: confirmed.matchedVendorName,
+    duplicateBillNumber: null,
+  };
 }
 
 /**

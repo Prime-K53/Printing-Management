@@ -1528,11 +1528,35 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
     }
   }, [activeCompany?.id, docCustomerId, fetchInvoicesViaPagination, triggerShortcutNotice]);
 
-  const openWorkspace = useCallback(async (id: number) => {
-    if (openingRef.current) return;
-    if (workspaceData?.invoice?.id === id) return;
+  const workspaceInvoiceIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    workspaceInvoiceIdRef.current = workspaceData?.invoice?.id != null ? Number(workspaceData.invoice.id) : null;
+  }, [workspaceData]);
+
+  const refreshOpenWorkspace = useCallback(async (idOverride?: number) => {
+    const targetId = idOverride ?? workspaceInvoiceIdRef.current;
+    if (!targetId) return;
+    try {
+      const ws = await commercialApi.getInvoiceWorkspace(targetId, {
+        includeCosts: true,
+        includeProduction: true,
+        includeAudit: true,
+        includeDelivery: true,
+      });
+      // Only apply if the user hasn't closed or switched to another invoice meanwhile.
+      if (workspaceInvoiceIdRef.current === targetId) {
+        setWorkspaceData(ws);
+      }
+    } catch {
+      // Keep existing workspace visible on transient background refresh error.
+    }
+  }, []);
+
+  const openWorkspace = useCallback(async (id: number, opts?: { force?: boolean }) => {
+    if (openingRef.current && !opts?.force) return;
+    if (!opts?.force && workspaceData?.invoice?.id === id) return;
     openingRef.current = true;
-    setWorkspaceLoading(true);
+    if (!opts?.force) setWorkspaceLoading(true);
     setErrorMsg(null);
     try {
       const ws = await commercialApi.getInvoiceWorkspace(id, {
@@ -1545,14 +1569,15 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
       setSelectedInvoiceId(id);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to load invoice workspace');
-      setWorkspaceData(null);
+      if (!opts?.force) setWorkspaceData(null);
     } finally {
-      setWorkspaceLoading(false);
+      if (!opts?.force) setWorkspaceLoading(false);
       openingRef.current = false;
     }
   }, [workspaceData]);
 
   const handleWorkspaceBack = useCallback(() => {
+    workspaceInvoiceIdRef.current = null;
     setWorkspaceData(null);
   }, []);
 
@@ -1694,10 +1719,13 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
   }, [loadData]);
 
   useEffect(() => {
-    const handler = () => loadData();
+    const handler = () => {
+      void loadData();
+      void refreshOpenWorkspace();
+    };
     window.addEventListener(ACCOUNTING_UPDATED_EVENT, handler);
     return () => window.removeEventListener(ACCOUNTING_UPDATED_EVENT, handler);
-  }, [loadData]);
+  }, [loadData, refreshOpenWorkspace]);
 
   useEffect(() => {
     if (!isDocModalOpen) return;

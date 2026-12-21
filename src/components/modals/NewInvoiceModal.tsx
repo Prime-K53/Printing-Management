@@ -10,14 +10,29 @@ import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
 import { openQuoteRecord } from '../../services/recordNavigation';
 import { ModalHeader, ModalShell, Button, InlineAlert } from '../common/ui';
 import { appDialog } from '../../design-system';
-import { Sparkles, Copy, FileText, X, ChevronDown, Gift } from 'lucide-react';
+import { Sparkles, Copy, FileText, X, ChevronDown, Gift, Tag, Plus } from 'lucide-react';
 import { printingApi } from '../../services/printingApi';
 import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModal';
 import { aiApi, AiProposedAction } from '../../services/v2Api';
+import { smartOpsApi, type ApiPromotion } from '../../services/smartOpsApi';
 import { useFxRates } from '../../hooks/useFxRates';
 import { CustomerBranchSelect, useCustomerBranches, withBranchNote } from '../common/CustomerBranchSelect';
 import { FinancialAccountSelector, useFinancialAccounts } from '../common/FinancialAccountSelector';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+
+interface ChargeAdjustmentItem {
+  id: string;
+  label: string;
+  kind: 'charge' | 'adjustment_add' | 'adjustment_credit';
+  amount: number;
+}
+
+const CHARGE_PRESETS = [
+  'Delivery / Freight',
+  'Rush / Express Fee',
+  'Design / Artwork',
+  'Packaging & Handling',
+] as const;
 
 export interface QuotePrefillLine {
   itemId?: number | null;
@@ -309,6 +324,14 @@ export const NewInvoiceModal: React.FC<{
   const [discountValue, setDiscountValue] = useState('');
   const [otherChargesEnabled, setOtherChargesEnabled] = useState(false);
   const [otherCharges, setOtherCharges] = useState('');
+  const [adjustments, setAdjustments] = useState<ChargeAdjustmentItem[]>([]);
+  const [adjLabel, setAdjLabel] = useState('');
+  const [adjKind, setAdjKind] = useState<ChargeAdjustmentItem['kind']>('charge');
+  const [adjAmount, setAdjAmount] = useState('');
+  const [promotions, setPromotions] = useState<ApiPromotion[]>([]);
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; name: string; discountAmount: number; promoId: number } | null>(null);
+  const [couponError, setCouponError] = useState<string | null>(null);
   const [taxPercent, setTaxPercent] = useState(0);
   const [bankAccountId, setBankAccountId] = useState<string>('');
   const {
@@ -434,6 +457,13 @@ export const NewInvoiceModal: React.FC<{
     );
     setOtherChargesEnabled(quotePre != null && Number(quotePre.otherCharges || 0) > 0);
     setOtherCharges(quotePre != null && Number(quotePre.otherCharges || 0) > 0 ? String(quotePre.otherCharges) : '');
+    setAdjustments([]);
+    setAdjLabel('');
+    setAdjKind('charge');
+    setAdjAmount('');
+    setCouponInput('');
+    setAppliedCoupon(null);
+    setCouponError(null);
     setLastAdded(null);
     setError(null);
     setOverrideReason('');
@@ -879,8 +909,25 @@ export const NewInvoiceModal: React.FC<{
     discountAmount = Math.min(discountAmount, referralEligibility.maxRefereeDiscountPerOrder);
   }
 
-  const otherChargesValue = otherChargesEnabled ? Math.max(0, Number(otherCharges) || 0) : 0;
-  const net = subtotal - discountAmount + otherChargesValue;
+  const addedAdjustmentsTotal = otherChargesEnabled
+    ? adjustments
+        .filter(a => a.kind === 'charge' || a.kind === 'adjustment_add')
+        .reduce((s, a) => s + Math.max(0, Number(a.amount) || 0), 0)
+    : 0;
+  const creditAdjustmentsTotal = otherChargesEnabled
+    ? adjustments
+        .filter(a => a.kind === 'adjustment_credit')
+        .reduce((s, a) => s + Math.max(0, Number(a.amount) || 0), 0)
+    : 0;
+  const couponDiscountValue = appliedCoupon ? Math.max(0, appliedCoupon.discountAmount) : 0;
+
+  const baseOtherChargesValue = otherChargesEnabled ? Math.max(0, Number(otherCharges) || 0) : 0;
+  const otherChargesValue = Math.round((baseOtherChargesValue + addedAdjustmentsTotal) * 100) / 100;
+  const totalDiscountApplied = Math.min(
+    subtotal,
+    Math.round((discountAmount + creditAdjustmentsTotal + couponDiscountValue) * 100) / 100
+  );
+  const net = subtotal - totalDiscountApplied + otherChargesValue;
   const taxRate = isExempt ? 0 : Math.max(0, taxPercent) / 100;
   const taxAmount = Math.max(0, net) * taxRate;
   const total = Math.max(0, net) + taxAmount;
@@ -912,10 +959,123 @@ export const NewInvoiceModal: React.FC<{
         : projectedBase > creditProfile.creditLimit)
   );
 
+  // Load real active promotions/coupons when the user enables Other charges & adjustments.
+  useEffect(() => {
+    if (!open || !otherChargesEnabled) return;
+    let cancelled = false;
+    smartOpsApi
+      .listPromotions()
+      .then(res => {
+        if (!cancelled) {
+          const active = (res?.promotions || []).filter(p => p.isActive);
+          setPromotions(active);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setPromotions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, otherChargesEnabled]);
+
+  const addAdjustmentItem = (overrideLabel?: string, overrideKind?: ChargeAdjustmentItem['kind']) => {
+    const label = (overrideLabel ?? adjLabel).trim();
+    const kind = overrideKind ?? adjKind;
+    const amt = Math.max(0, Number(adjAmount) || 0);
+    if (!label || amt <= 0) return;
+    setAdjustments(prev => [...prev, { id: `adj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, label, kind, amount: Math.round(amt * 100) / 100 }]);
+    setAdjLabel('');
+    setAdjAmount('');
+  };
+
+  const applyCouponByCode = (rawCode: string) => {
+    const code = rawCode.trim().toUpperCase();
+    setCouponError(null);
+    if (!code) {
+      setCouponError('Enter a coupon or promotion code.');
+      return;
+    }
+    const promo = promotions.find(p => String(p.code || '').trim().toUpperCase() === code);
+    if (!promo) {
+      setCouponError(`Code "${code}" not found or inactive.`);
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    if (promo.startsAt && promo.startsAt.slice(0, 10) > today) {
+      setCouponError(`Coupon "${code}" starts on ${promo.startsAt.slice(0, 10)}.`);
+      return;
+    }
+    if (promo.endsAt && promo.endsAt.slice(0, 10) < today) {
+      setCouponError(`Coupon "${code}" expired on ${promo.endsAt.slice(0, 10)}.`);
+      return;
+    }
+    if (promo.usageLimit != null && promo.usageCount >= promo.usageLimit) {
+      setCouponError(`Coupon "${code}" has reached its usage limit.`);
+      return;
+    }
+    if (promo.minOrderAmount > 0 && subtotal < promo.minOrderAmount) {
+      setCouponError(`Requires minimum subtotal of ${fmt(promo.minOrderAmount)}.`);
+      return;
+    }
+    let disc = 0;
+    if (promo.discountType === 'percent') {
+      disc = subtotal * (Math.max(0, promo.discountValue) / 100);
+      if (promo.maxDiscountAmount != null && promo.maxDiscountAmount > 0) {
+        disc = Math.min(disc, promo.maxDiscountAmount);
+      }
+    } else if (promo.discountType === 'fixed_amount') {
+      disc = Math.max(0, promo.discountValue);
+    } else {
+      setCouponError(`"${promo.discountType}" promotions apply per item; adjust line rates manually.`);
+      return;
+    }
+    disc = Math.min(subtotal, Math.round(disc * 100) / 100);
+    if (disc <= 0) {
+      setCouponError('Coupon computes zero discount for the current subtotal.');
+      return;
+    }
+    setAppliedCoupon({ code: promo.code, name: promo.name, discountAmount: disc, promoId: promo.id });
+    setCouponInput(promo.code);
+  };
+
+  const buildNotesWithAdjustments = () => {
+    const parts: string[] = [];
+    if (notes.trim()) parts.push(notes.trim());
+    if (otherChargesEnabled && adjustments.length > 0) {
+      const summary = adjustments
+        .map(a => `${a.label}: ${a.kind === 'adjustment_credit' ? '-' : '+'}${fmt(a.amount)}`)
+        .join('; ');
+      parts.push(`Charges/Adjustments: ${summary}`);
+    }
+    if (appliedCoupon) {
+      parts.push(`Coupon Applied: ${appliedCoupon.code} (${appliedCoupon.name}, -${fmt(appliedCoupon.discountAmount)})`);
+    }
+    return withBranchNote(parts.join('\n'), selectedBranch);
+  };
+
+  const buildEffectiveDiscountPayload = (): Record<string, string> => {
+    const combinedExtras = creditAdjustmentsTotal + couponDiscountValue;
+    if (combinedExtras > 0) {
+      return totalDiscountApplied > 0
+        ? { discountType: 'amount', discountValue: String(totalDiscountApplied) }
+        : {};
+    }
+    if (rawDiscount > 0) {
+      return {
+        discountType: discountMode === '%' ? 'percent' : 'amount',
+        discountValue: String(discountMode === '%' ? effectiveDiscountPercent : rawDiscount),
+      };
+    }
+    return {};
+  };
+
   const isDirty =
     validLineCount > 0 ||
     notes.trim().length > 0 ||
     discountValue.trim().length > 0 ||
+    adjustments.length > 0 ||
+    Boolean(appliedCoupon) ||
     (otherChargesEnabled && otherCharges.trim().length > 0) ||
     lines.some(l => Boolean(l.quickPrint));
 
@@ -961,14 +1121,9 @@ export const NewInvoiceModal: React.FC<{
         title: quoteTitle,
         validUntil: validUntilDate,
         taxRate: String(Math.max(0, taxPercent)),
-        ...(rawDiscount > 0
-          ? {
-              discountType: discountMode === '%' ? 'percent' : 'amount',
-              discountValue: String(discountMode === '%' ? effectiveDiscountPercent : rawDiscount),
-            }
-          : {}),
+        ...buildEffectiveDiscountPayload(),
         ...(otherChargesValue > 0 ? { otherCharges: String(otherChargesValue) } : {}),
-        notes: withBranchNote(notes, selectedBranch),
+        notes: buildNotesWithAdjustments(),
         lines: payloadLines,
       });
       const quoteId = q?.id || q?.quote?.id || undefined;
@@ -1057,17 +1212,12 @@ export const NewInvoiceModal: React.FC<{
         ...(selectedBranch ? { branchId: selectedBranch.id, branchName: selectedBranch.branchName } : {}),
         estimateDate: date,
         taxRate: String(Math.max(0, taxPercent)),
-        ...(rawDiscount > 0
-          ? {
-              discountType: discountMode === '%' ? 'percent' : 'amount',
-              discountValue: String(discountMode === '%' ? effectiveDiscountPercent : rawDiscount),
-            }
-          : {}),
+        ...buildEffectiveDiscountPayload(),
         ...(otherChargesValue > 0 ? { otherCharges: String(otherChargesValue) } : {}),
         isTaxExempt: isExempt,
         currencyCode: currency,
         exchangeRate: isForeign ? String(fxRate) : '1',
-        notes: withBranchNote(notes, selectedBranch),
+        notes: buildNotesWithAdjustments(),
         lines: payloadLines,
       } as any);
       const estNum = (est as any).estimateNumber || 'Recorded';
@@ -1180,19 +1330,14 @@ export const NewInvoiceModal: React.FC<{
         dueDate,
         terms,
         taxRate: String(Math.max(0, taxPercent)),
-        ...(rawDiscount > 0
-          ? {
-              discountType: discountMode === '%' ? 'percent' : 'amount',
-              discountValue: String(discountMode === '%' ? effectiveDiscountPercent : rawDiscount),
-            }
-          : {}),
+        ...buildEffectiveDiscountPayload(),
         ...(otherChargesValue > 0 ? { otherCharges: String(otherChargesValue) } : {}),
         ...(applyReferralDiscount ? { applyReferralDiscount: true } : {}),
         isTaxExempt: isExempt,
         isSalesReceipt,
         currencyCode: currency,
         exchangeRate: isForeign ? String(fxRate) : '1',
-        notes: withBranchNote(notes, selectedBranch),
+        notes: buildNotesWithAdjustments(),
         lines: payloadLines,
         idempotencyKey: idemKeyRef.current,
         ...(pendingApprovalId ? { approvalRequestId: pendingApprovalId } : {}),
@@ -1894,17 +2039,190 @@ export const NewInvoiceModal: React.FC<{
                 Other charges
               </label>
               {otherChargesEnabled && (
-                <div className="flex items-center gap-2.5">
-                  <label htmlFor="inv-other" className="w-16 text-caption text-slate-500 dark:text-slate-400">Amount</label>
-                  <input
-                    id="inv-other"
-                    type="number"
-                    min={0}
-                    value={otherCharges}
-                    onChange={e => setOtherCharges(e.target.value)}
-                    placeholder="0.00"
-                    className="app-input !w-28 text-right font-mono tabular-nums"
-                  />
+                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-white/[0.08] dark:bg-white/[0.02]">
+                  <div className="flex items-center gap-2.5">
+                    <label htmlFor="inv-other" className="w-16 text-caption text-slate-500 dark:text-slate-400">Amount</label>
+                    <input
+                      id="inv-other"
+                      type="number"
+                      min={0}
+                      value={otherCharges}
+                      onChange={e => setOtherCharges(e.target.value)}
+                      placeholder="0.00"
+                      className="app-input !w-28 text-right font-mono tabular-nums"
+                    />
+                    <span className="text-2xs text-slate-500 dark:text-slate-400">Base extra charge (delivery, handling, etc.)</span>
+                  </div>
+
+                  {/* Itemized charges & adjustments */}
+                  <div className="space-y-1.5 border-t border-slate-200/80 pt-2.5 dark:border-white/[0.06]">
+                    <div className="text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Itemized Charges &amp; Adjustments
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {CHARGE_PRESETS.map(preset => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setAdjLabel(preset);
+                            setAdjKind('charge');
+                          }}
+                          className="rounded border border-slate-200 bg-white px-2 py-0.5 text-2xs text-slate-600 hover:border-brand-400 hover:text-brand-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300"
+                        >
+                          + {preset}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="Adjustment type"
+                        value={adjKind}
+                        onChange={e => setAdjKind(e.target.value as ChargeAdjustmentItem['kind'])}
+                        className="app-input !w-36 text-xs"
+                      >
+                        <option value="charge">Extra Charge (+)</option>
+                        <option value="adjustment_add">Surcharge (+)</option>
+                        <option value="adjustment_credit">Adjustment Credit (−)</option>
+                      </select>
+                      <input
+                        type="text"
+                        aria-label="Adjustment description"
+                        value={adjLabel}
+                        onChange={e => setAdjLabel(e.target.value)}
+                        placeholder="e.g. Rush fee, rounding credit"
+                        className="app-input min-w-[140px] flex-1 text-xs"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        aria-label="Adjustment amount"
+                        value={adjAmount}
+                        onChange={e => setAdjAmount(e.target.value)}
+                        placeholder="0.00"
+                        className="app-input !w-24 text-right font-mono tabular-nums"
+                      />
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        icon={<Plus className="h-3.5 w-3.5" />}
+                        onClick={() => addAdjustmentItem()}
+                        disabled={!adjLabel.trim() || !(Number(adjAmount) > 0)}
+                      >
+                        Add
+                      </Button>
+                    </div>
+                    {adjustments.length > 0 && (
+                      <div className="space-y-1 pt-1">
+                        {adjustments.map(item => (
+                          <div
+                            key={item.id}
+                            className="flex items-center justify-between gap-2 rounded bg-white px-2.5 py-1 text-2xs ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-white/10"
+                          >
+                            <span className="text-slate-700 dark:text-slate-200">
+                              {item.label}{' '}
+                              <span className="text-slate-400">
+                                ({item.kind === 'adjustment_credit' ? 'Credit' : item.kind === 'adjustment_add' ? 'Surcharge' : 'Charge'})
+                              </span>
+                            </span>
+                            <span className="flex items-center gap-2">
+                              <span className={`font-mono font-semibold tabular-nums ${item.kind === 'adjustment_credit' ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-200'}`}>
+                                {item.kind === 'adjustment_credit' ? '-' : '+'}{fmt(item.amount)}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Remove ${item.label}`}
+                                onClick={() => setAdjustments(prev => prev.filter(x => x.id !== item.id))}
+                                className="text-slate-400 hover:text-rose-600"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Coupon / Promotion Code */}
+                  <div className="space-y-1.5 border-t border-slate-200/80 pt-2.5 dark:border-white/[0.06]">
+                    <div className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <Tag className="h-3 w-3" />
+                      Coupon / Promotion Code
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        aria-label="Coupon code"
+                        value={couponInput}
+                        onChange={e => {
+                          setCouponInput(e.target.value.toUpperCase());
+                          setCouponError(null);
+                        }}
+                        placeholder="Enter promo code"
+                        className="app-input min-w-[140px] flex-1 font-mono text-xs uppercase"
+                      />
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => applyCouponByCode(couponInput)}
+                        disabled={!couponInput.trim()}
+                      >
+                        Apply Coupon
+                      </Button>
+                    </div>
+                    {promotions.length > 0 && !appliedCoupon && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {promotions.slice(0, 6).map(p => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => applyCouponByCode(p.code)}
+                            className="rounded border border-brand-200 bg-brand-50/70 px-2 py-0.5 text-2xs font-medium text-brand-700 hover:bg-brand-100 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-300"
+                          >
+                            {p.code} · {p.discountType === 'percent' ? `${p.discountValue}% off` : `${fmt(p.discountValue)} off`}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {couponError && (
+                      <p className="text-2xs font-medium text-rose-600 dark:text-rose-400">{couponError}</p>
+                    )}
+                    {appliedCoupon && (
+                      <div className="flex items-center justify-between gap-2 rounded bg-emerald-50 px-2.5 py-1 text-2xs text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:ring-emerald-800/40">
+                        <span>
+                          Applied <strong>{appliedCoupon.code}</strong> ({appliedCoupon.name}): −{fmt(appliedCoupon.discountAmount)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAppliedCoupon(null);
+                            setCouponInput('');
+                          }}
+                          className="font-semibold text-emerald-700 hover:text-rose-600 dark:text-emerald-300"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    )}
+                    {referralEligibility?.eligible && !applyReferralDiscount && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiscountMode('%');
+                          setDiscountValue(String(referralEligibility.refereeDiscountPercent));
+                          setApplyReferralDiscount(true);
+                        }}
+                        className="inline-flex items-center gap-1 text-2xs font-semibold text-brand-700 hover:underline dark:text-brand-300"
+                      >
+                        <Gift className="h-3 w-3" />
+                        Apply customer referral discount ({referralEligibility.refereeDiscountPercent}%)
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-2.5">
@@ -2050,6 +2368,22 @@ export const NewInvoiceModal: React.FC<{
                   </span>
                   <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                     -{fmt(discountAmount)}
+                  </span>
+                </div>
+              )}
+              {creditAdjustmentsTotal > 0 && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Adjustment Credits</span>
+                  <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                    -{fmt(creditAdjustmentsTotal)}
+                  </span>
+                </div>
+              )}
+              {appliedCoupon && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">Coupon ({appliedCoupon.code})</span>
+                  <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                    -{fmt(appliedCoupon.discountAmount)}
                   </span>
                 </div>
               )}

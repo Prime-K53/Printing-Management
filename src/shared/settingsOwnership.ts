@@ -155,10 +155,13 @@ export const SETTINGS_OWNERSHIP_REGISTRY: Record<
     canonicalWriter: 'PUT /api/settings/sections/customersSuppliers',
     scope: 'Company-wide',
     sensitivity: 'Operational',
-    wiringStatus: 'centrally_managed',
-    consumers: ['Master Settings Customers & Suppliers defaults store'],
+    wiringStatus: 'wired',
+    consumers: [
+      'customerAgreementService.ts (sigDefaultAnnualInterestPct updates template v2 interest rate)',
+      'Master Settings Customers & Suppliers defaults store',
+    ],
     gapNote:
-      'Defaults are persisted centrally and audited; customer/vendor creation forms do not yet auto-fill default credit limit or supplier payment terms from this JSON.',
+      'SIG annual interest rate is live-wired to customer agreements; default credit limit, classification, and payment terms are stored centrally and are not yet auto-filled in customer/vendor onboarding forms.',
   },
   discount_pricing_rules: {
     destinationId: 'discount_pricing_rules',
@@ -175,7 +178,7 @@ export const SETTINGS_OWNERSHIP_REGISTRY: Record<
       'NewInvoiceModal / salesService.ts default salesTaxRate',
     ],
     gapNote:
-      'Default sales tax rate & tax codes are live-wired; cashier/manager discount percentage caps are persisted centrally pending POS server-side cap enforcement.',
+      'Default sales tax rate & tax codes are live-wired. Discount caps, stacking, and price overrides are governed separately under #17 Pricing Policies (pricingRules).',
   },
   transaction_policies: {
     destinationId: 'transaction_policies',
@@ -186,9 +189,12 @@ export const SETTINGS_OWNERSHIP_REGISTRY: Record<
     scope: 'Company-wide',
     sensitivity: 'Financial-critical',
     wiringStatus: 'wired',
-    consumers: ['posService.ts (blocks on_account checkout when allowCreditSales is false)'],
+    consumers: [
+      'posService.ts (blocks on_account checkout when allowCreditSales is false)',
+      'salesExchangeService.ts (enforces 14-day defective-product exchange window separately)',
+    ],
     gapNote:
-      'Credit sales toggle is enforced at POS checkout; max refund window days & payment allocation order are persisted centrally pending automated invoice matching hooks.',
+      'Credit sales toggle is enforced at POS checkout; max refund/void window days & payment allocation order are persisted centrally pending automated invoice matching hooks.',
   },
   inventory: {
     destinationId: 'inventory',
@@ -202,7 +208,7 @@ export const SETTINGS_OWNERSHIP_REGISTRY: Record<
     wiringStatus: 'centrally_managed',
     consumers: ['Inventory UOM catalog (units_of_measure)', 'Inventory Operations view'],
     gapNote:
-      'UOM catalog is live in DB; company-wide valuationMethod & global reorder defaults are centrally stored while stock valuation remains authoritative weighted average in inventoryService.ts.',
+      'UOM catalog is editable and soft-deactivatable in DB (referenced UOMs cannot be deleted). Stock valuation is authoritative Perpetual FIFO in fifoLotService.ts and operationalReports.ts.',
   },
   locations_warehouses: {
     destinationId: 'locations_warehouses',
@@ -253,42 +259,49 @@ export const SETTINGS_OWNERSHIP_REGISTRY: Record<
     sectionKey: 'profitMarkups',
     authoritativeOwner:
       'PostgreSQL tables: profit_markup_rules + company_settings (master_settings.profitMarkups)',
-    canonicalReader: 'GET /api/settings (listDomainTables)',
+    canonicalReader: 'GET /api/settings (readMasterSettingsBundle + listDomainTables)',
     canonicalWriter: 'PUT /api/settings/sections/profitMarkups + /api/settings/profit-markups',
     scope: 'Company-wide',
     sensitivity: 'Financial-critical',
-    wiringStatus: 'centrally_managed',
-    consumers: ['Profit Markup Rules registry (profit_markup_rules)'],
+    wiringStatus: 'wired',
+    consumers: [
+      'pricingEngineService.ts (reads global markupCfg defaults)',
+      'biForecastingService.ts (defaultGlobalMarkupPct target baseline)',
+      'Profit Markup Rules registry (profit_markup_rules)',
+    ],
     gapNote:
-      'Markup rules are persisted centrally in profit_markup_rules; Quote & Quick Print line calculators still use direct unit pricing without automatic rule lookup.',
+      'Global markup defaults feed pricingEngineService & BI forecasting; granular profit_markup_rules rows are stored centrally and are not yet auto-applied by Quote/Quick Print line calculators.',
   },
   pricing_rules: {
     destinationId: 'pricing_rules',
     sectionKey: 'pricingRules',
     authoritativeOwner:
       'PostgreSQL tables: pricing_rules + company_settings (master_settings.pricingRules)',
-    canonicalReader: 'GET /api/settings (listDomainTables)',
+    canonicalReader: 'GET /api/settings (readMasterSettingsBundle + listDomainTables)',
     canonicalWriter: 'PUT /api/settings/sections/pricingRules + /api/settings/pricing-rules',
     scope: 'Company-wide',
     sensitivity: 'Financial-critical',
-    wiringStatus: 'centrally_managed',
-    consumers: ['Commercial Pricing & Margin Guardrails registry (pricing_rules)'],
-    gapNote:
-      'Pricing rules & margin floors are stored centrally; Smart Ops Price Cards and Quote pricing calculation still resolve independently.',
+    wiringStatus: 'wired',
+    consumers: [
+      'pricingEngineService.ts (7-tier precedence, stacking, promo compatibility, margin floor)',
+      'advancedPricingService.ts & pricingRoutes.ts (approval thresholds & floor enforcement)',
+      'biForecastingService.ts (defaultMinimumMarginPct)',
+    ],
   },
   transport_cost_allocation: {
     destinationId: 'transport_cost_allocation',
-    sectionKey: 'transport',
+    sectionKey: 'domain_table',
     authoritativeOwner:
-      'PostgreSQL tables: transport_cost_rates + company_settings (master_settings.transport)',
-    canonicalReader: 'GET /api/settings (listDomainTables)',
-    canonicalWriter: 'PUT /api/settings/sections/transport + /api/settings/transport-rates',
+      'PostgreSQL tables: transport_reserve_settings, transport_reserve_rate_history, transport_expense_categories',
+    canonicalReader: 'GET /api/transport-reserve/settings + GET /api/transport-reserve/categories',
+    canonicalWriter: 'PUT /api/transport-reserve/settings + POST/PATCH /api/transport-reserve/categories',
     scope: 'Company-wide',
-    sensitivity: 'Operational',
-    wiringStatus: 'centrally_managed',
-    consumers: ['Transport & Delivery Rate table (transport_cost_rates)'],
-    gapNote:
-      'Transport allocation rates are persisted centrally; delivery dispatches & job costing do not yet auto-apply transport_cost_rates formulas.',
+    sensitivity: 'Financial-critical',
+    wiringStatus: 'wired',
+    consumers: [
+      'transportReserveService.ts (automatic reserve percentage applied to new sales invoices)',
+      'Transport Reserve expense tracking & shortfall alerts',
+    ],
   },
   pdf_templates: {
     destinationId: 'pdf_templates',
@@ -333,10 +346,11 @@ export const SETTINGS_OWNERSHIP_REGISTRY: Record<
     wiringStatus: 'centrally_managed',
     consumers: [
       'communicationsService.ts (SMS/WhatsApp/Email templates)',
+      'whatsappDeliveryService.ts (reads whatsappBusinessNumber)',
       'Communications Inbox & Dispatch log',
     ],
     gapNote:
-      'Message templates are live in DB; quiet hours & automated event-trigger queuing are persisted centrally pending background scheduler dispatch.',
+      'Message templates and WhatsApp sender number are live; quiet hours & automated event-trigger queuing are persisted centrally pending background scheduler dispatch.',
   },
   integrations: {
     destinationId: 'integrations',
@@ -510,9 +524,10 @@ export const SETTINGS_OWNERSHIP_REGISTRY: Record<
     wiringStatus: 'centrally_managed',
     consumers: [
       'ConsentManagement & communicationsService.ts consent/suppression checks',
+      'complianceValidation.ts (payrollBankClearingFormat export format)',
     ],
     gapNote:
-      'Consent/suppression enforcement is live; automated age-based purge cron for retention years is not scheduled automatically.',
+      'Consent/suppression enforcement and payroll bank clearing format are live; automated age-based purge cron for retention years is not scheduled automatically.',
   },
   backup_recovery: {
     destinationId: 'backup_recovery',

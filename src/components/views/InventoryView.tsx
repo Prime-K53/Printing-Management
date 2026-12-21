@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { AiAssistPanel } from '../ai/AiAssistPanel';
 import { useAccounting } from '../../context/AccountingContext';
 import { downloadSafeCsv } from '../../utils/csv';
 import { useAuth } from '../../context/AuthContext';
@@ -2957,6 +2958,24 @@ export const InventoryView: React.FC = () => {
           />
         ) : null;
       })()}
+      <div className="mt-4">
+        <AiAssistPanel
+          title="Prime Intelligence — Inventory & Paper"
+          moduleName="inventory"
+          entityType={detailItemId ? 'inventory_item' : undefined}
+          entityId={detailItemId ?? undefined}
+          context={
+            detailItemId
+              ? `Item ${detailItemLabel.sku || ''} ${detailItemLabel.name || `#${detailItemId}`}`.trim()
+              : 'Inventory & Raw Materials Workspace'
+          }
+          suggestions={[
+            'Which raw materials are below reorder level?',
+            'Forecast paper and ink requirements for the next 30 days',
+            'Analyze material wastage and stock variance',
+          ]}
+        />
+      </div>
     </PageShell>
   );
 };

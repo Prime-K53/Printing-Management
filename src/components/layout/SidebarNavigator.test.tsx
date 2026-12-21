@@ -435,7 +435,12 @@ describe('SidebarNavigator (Hub-Based)', () => {
 
   it('keeps company and financial-year context out of both desktop and mobile drawer sidebar footers', () => {
     accountingState.isMobileDrawerOpen = true;
-    render(<SidebarNavigator />);
+    const { container } = render(<SidebarNavigator />);
+
+    // Tablet drawer: scrim is transparent at >=600px so the pushed main
+    // content behind it is not dimmed (click-outside still closes).
+    expect(screen.getByRole('dialog', { name: 'Navigation menu' })).toBeInTheDocument();
+    expect(container.querySelector('[class*="min-[600px]:bg-transparent"]')).not.toBeNull();
 
     // Neither the desktop sidebar nor the small-device drawer renders Company or FY switchers.
     expect(screen.queryByRole('button', { name: /Year 2 · FY26/ })).toBeNull();

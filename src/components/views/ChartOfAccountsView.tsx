@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AiAssistPanel } from '../ai/AiAssistPanel';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -2379,6 +2380,20 @@ export const ChartOfAccountsView: React.FC = () => {
         entity={importExcelEntity}
         onImported={loadWorkspaceData}
       />
+      <div className="mt-4">
+        <AiAssistPanel
+          title="Prime Intelligence — General Ledger"
+          moduleName="accounting"
+          entityType={selectedAccountId ? 'account' : undefined}
+          entityId={selectedAccountId ?? undefined}
+          context={selectedAccountId ? `GL Account #${selectedAccountId}` : `Chart of Accounts & GL (${activeTab})`}
+          suggestions={[
+            'Investigate why printing profitability declined this month',
+            'Check for unusual journal movements or unposted entries',
+            'Summarize revenue vs direct production cost trends',
+          ]}
+        />
+      </div>
     </PageShell>
   );
 };

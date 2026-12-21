@@ -4,7 +4,7 @@ import { chatCompletion, sanitizePrompt, buildSystemPrompt, AiProviderConfig } f
 import { hasPermission } from '../permissions.ts';
 import { buildEvidenceSet, renderEvidenceForPrompt, type EvidenceSet } from './aiFinancialGrounding.ts';
 import { verifyClaims, type FinancialClaim } from './aiClaimVerifier.ts';
-import { getConfiguredWastageThresholdPct } from './settingsService.ts';
+import { getConfiguredAiSettings } from './settingsService.ts';
 
 export interface AiConversation {
   id: number;
@@ -33,6 +33,12 @@ export interface AiAnomalyAlert {
   severity: 'info' | 'warning' | 'alert' | 'critical';
   description: string;
   evidence: any | null;
+  entityType?: string | null;
+  entityId?: string | null;
+  impactSummary?: string | null;
+  recommendedAction?: string | null;
+  occurrenceCount?: number;
+  lastSeenAt?: string | null;
   status: 'open' | 'acknowledged' | 'resolved' | 'dismissed';
   createdAt: string;
   resolvedAt: string | null;
@@ -446,11 +452,15 @@ export async function prepareChat(
       /* memory recall is best-effort */
     }
   }
-  // Prior assistant answers are NOT authoritative evidence: only prior user
-  // messages are replayed as history.
+  // Replay prior user messages only (never prior assistant output — untrusted
+  // model replies must not be fed back as context; prompt-injection invariant).
+  // Filter out the current user message just inserted above to prevent duplication.
   const history = await getConversationMessages(tx, companyId, convId, userId);
-  for (const m of history.slice(-10)) {
-    if (m.role === 'user') messages.push({ role: 'user', content: m.content });
+  const prior = history
+    .filter((m) => Number(m.id) !== Number(userMessageRow.id) && m.role === 'user')
+    .slice(-8);
+  for (const m of prior) {
+    messages.push({ role: 'user', content: m.content });
   }
   messages.push({ role: 'user', content: sanitized });
 
@@ -522,7 +532,8 @@ export async function finalizeChat(
           prep.conversationId,
           pa.actionType,
           String(pa.description || 'AI-proposed action'),
-          pa.parameters || {}
+          pa.parameters || {},
+          { isAiGenerated: true }
         );
       } catch {
         /* a bad proposal must never break the chat response */
@@ -627,11 +638,31 @@ export async function reserveAttempt(
       ? Math.floor(opts.tokenOverride)
       : estimateRequestTokens(messages, maxOutputTokens);
   const limit = budget.monthlyTokenLimit;
+  const costLimit = budget.monthlyCostLimit;
+  const costPer1k = budget.costPer1kTokens;
   const period = utcPeriod();
 
-  const exists = await tx.query(`SELECT 1 FROM ai_budget_usage WHERE company_id = $1 AND period = $2`, [companyId, period]);
-  if (exists.rows.length === 0 && limit > 0 && tokens > limit) {
+  const curUsage = await tx.query<{ reserved_tokens: string; settled_tokens: string }>(
+    `SELECT reserved_tokens::text AS reserved_tokens, settled_tokens::text AS settled_tokens
+       FROM ai_budget_usage WHERE company_id = $1 AND period = $2`,
+    [companyId, period]
+  );
+  const existingReserved = Number(curUsage.rows[0]?.reserved_tokens ?? 0);
+  const existingSettled = Number(curUsage.rows[0]?.settled_tokens ?? 0);
+  const projectedTotal = existingReserved + existingSettled + tokens;
+
+  if (curUsage.rows.length === 0 && limit > 0 && tokens > limit) {
     throw new AccountingError(429, 'Monthly AI token budget exceeded', 'AI_TOKEN_BUDGET_EXCEEDED');
+  }
+  if (costLimit > 0 && costPer1k > 0) {
+    const projectedCost = (projectedTotal / 1000) * costPer1k;
+    if (projectedCost > costLimit) {
+      throw new AccountingError(
+        429,
+        `Monthly AI cost budget exceeded (projected $${projectedCost.toFixed(4)} > limit $${costLimit.toFixed(2)})`,
+        'AI_COST_BUDGET_EXCEEDED'
+      );
+    }
   }
   const ins = await tx.query<any>(
     `INSERT INTO ai_budget_usage (company_id, period, reserved_tokens, settled_tokens)
@@ -639,7 +670,7 @@ export async function reserveAttempt(
      ON CONFLICT (company_id, period) DO UPDATE
        SET reserved_tokens = ai_budget_usage.reserved_tokens + EXCLUDED.reserved_tokens,
            updated_at = NOW()
-     WHERE ai_budget_usage.reserved_tokens + ai_budget_usage.settled_tokens + EXCLUDED.reserved_tokens <= $4
+     WHERE ($4 <= 0 OR ai_budget_usage.reserved_tokens + ai_budget_usage.settled_tokens + EXCLUDED.reserved_tokens <= $4)
      RETURNING reserved_tokens, settled_tokens`,
     [companyId, period, tokens, limit]
   );
@@ -1079,12 +1110,13 @@ export const PROPOSABLE_ACTION_TYPES = new Set([
   'post_journal',
   'create_quote_draft',
   'create_invoice',
+  'create_bill_draft',
   'start_workflow',
   'propose_journal',
 ]);
 
 /** Action types that can be EXECUTED after approval (maker-checker enforced). */
-export const EXECUTABLE_ACTION_TYPES = new Set(['post_journal', 'create_quote_draft', 'create_invoice']);
+export const EXECUTABLE_ACTION_TYPES = new Set(['post_journal', 'create_quote_draft', 'create_invoice', 'create_bill_draft']);
 
 export interface ResolvedInvoiceLine {
   description: string;
@@ -1198,6 +1230,9 @@ export async function approveProposedAction(
   }
   if (action.action_type === 'create_invoice' && !hasPermission(actor.role, 'invoices:write')) {
     throw new AccountingError(403, "Role lacks required permission 'invoices:write'", 'PERMISSION_DENIED');
+  }
+  if (action.action_type === 'create_bill_draft' && !hasPermission(actor.role, 'bills:write')) {
+    throw new AccountingError(403, "Role lacks required permission 'bills:write'", 'PERMISSION_DENIED');
   }
   const upd = await tx.query<any>(
     `UPDATE ai_proposed_actions
@@ -1332,6 +1367,37 @@ export async function executeProposedAction(
       notes: params.notes ?? `Created from AI proposed action #${action.id}`,
       lines: resolved,
     } as any);
+  } else if (action.action_type === 'create_bill_draft') {
+    if (!hasPermission(actor.role, 'bills:write')) {
+      throw new AccountingError(403, "Role lacks required permission 'bills:write'", 'PERMISSION_DENIED');
+    }
+    const vendorId = Number(params.vendorId);
+    const rawLines = Array.isArray(params.lines) ? params.lines : [];
+    if (!vendorId || !Number.isFinite(vendorId) || rawLines.length === 0) {
+      throw new AccountingError(400, 'create_bill_draft requires vendorId and at least one line', 'INVALID_BILL');
+    }
+    const purchasingService = await import('./purchasingService.ts');
+    const mappedLines = rawLines
+      .map((l: any) => ({
+        description: String(l?.description ?? '').trim(),
+        quantity: Number(l?.quantity) || 1,
+        unitCost: Number(l?.unitCost ?? l?.rate ?? l?.amount ?? 0),
+        accountId: l?.accountId ? Number(l.accountId) : undefined,
+      }))
+      .filter((l: any) => l.description.length > 0 && l.unitCost >= 0 && l.quantity > 0);
+    if (mappedLines.length === 0) {
+      throw new AccountingError(400, 'create_bill_draft has no valid lines', 'INVALID_BILL');
+    }
+    await purchasingService.createBill(tx, companyId, actor, {
+      vendorId,
+      billNumber: params.billNumber ? String(params.billNumber) : undefined,
+      billDate: params.billDate ? String(params.billDate) : new Date().toISOString().slice(0, 10),
+      dueDate: params.dueDate ? String(params.dueDate) : undefined,
+      currencyCode: params.currencyCode ? String(params.currencyCode) : undefined,
+      memo: params.memo ? String(params.memo) : `Created from AI proposed action #${action.id}`,
+      idempotencyKey: `ai-action-${action.id}`,
+      lines: mappedLines as any,
+    });
   } else {
     throw new AccountingError(400, `AI action type '${action.action_type}' cannot be executed automatically`, 'AI_ACTION_UNSUPPORTED');
   }
@@ -1357,10 +1423,12 @@ export async function listAnomalyAlerts(
   status?: string
 ): Promise<AiAnomalyAlert[]> {
   const res = await tx.query<any>(
-    `SELECT id, company_id, anomaly_type, severity, description, evidence, status, created_at, resolved_at
+    `SELECT id, company_id, anomaly_type, severity, description, evidence,
+            entity_type, entity_id, impact_summary, recommended_action,
+            occurrence_count, last_seen_at, status, created_at, resolved_at
        FROM ai_anomaly_alerts
       WHERE company_id = $1 AND ($2::TEXT IS NULL OR status = $2)
-      ORDER BY created_at DESC`,
+      ORDER BY last_seen_at DESC NULLS LAST, created_at DESC`,
     [companyId, status || null]
   );
   return res.rows.map((r: any) => ({
@@ -1370,6 +1438,12 @@ export async function listAnomalyAlerts(
     severity: r.severity,
     description: r.description,
     evidence: r.evidence,
+    entityType: r.entity_type ?? null,
+    entityId: r.entity_id ?? null,
+    impactSummary: r.impact_summary ?? null,
+    recommendedAction: r.recommended_action ?? null,
+    occurrenceCount: r.occurrence_count != null ? Number(r.occurrence_count) : 1,
+    lastSeenAt: r.last_seen_at ?? null,
     status: r.status,
     createdAt: r.created_at,
     resolvedAt: r.resolved_at,
@@ -1377,12 +1451,14 @@ export async function listAnomalyAlerts(
 }
 
 export async function detectAnomalies(tx: Transaction, companyId: number): Promise<AiAnomalyAlert[]> {
+  const aiSettings = await getConfiguredAiSettings(tx, companyId);
+  const overdueDays = aiSettings.anomalyOverdueDaysThreshold;
   const overdue = await tx.query<{ count: number; balance: string }>(
     `SELECT COUNT(*)::int AS count, COALESCE(SUM(balance_due), 0)::text AS balance
        FROM invoices
       WHERE company_id = $1 AND balance_due > 0
-        AND (status = 'overdue' OR (status <> 'paid' AND due_date < CURRENT_DATE))`,
-    [companyId]
+        AND (status = 'overdue' OR (status <> 'paid' AND due_date < CURRENT_DATE - ($2 || ' days')::INTERVAL))`,
+    [companyId, String(overdueDays)]
   );
   const negativeStock = await tx.query<{ count: number }>(
     `SELECT COUNT(*)::int AS count FROM inventory_items WHERE company_id = $1 AND on_hand < 0`,
@@ -1394,7 +1470,7 @@ export async function detectAnomalies(tx: Transaction, companyId: number): Promi
     [companyId]
   );
   // Wastage: consumption rows where waste exceeds configured threshold % of issued quantity.
-  const wasteThresholdPct = await getConfiguredWastageThresholdPct(tx, companyId);
+  const wasteThresholdPct = aiSettings.anomalyWastageThresholdPct;
   const wasteMultiplier = wasteThresholdPct / 100;
   const wastage = await tx.query<{ count: number; wasteQty: string }>(
     `SELECT COUNT(*)::int AS count, COALESCE(SUM(waste_usage_qty), 0)::text AS wasteQty
@@ -1411,23 +1487,45 @@ export async function detectAnomalies(tx: Transaction, companyId: number): Promi
         AND status NOT IN ('completed', 'cancelled')`,
     [companyId]
   );
-  // Unprofitable jobs: realized margin below zero (authoritative profitability report).
+  // Unprofitable jobs: realized margin below zero (gated by anomalyNegativeMarginAlert setting).
   let unprofitableCount = 0;
-  try {
-    const { getPrintingJobProfitability } = await import('./operationalReports.ts');
-    const jp = await getPrintingJobProfitability(tx, companyId);
-    unprofitableCount = (jp.rows || []).filter((r: any) => Number(r.realizedMarginPct) < 0).length;
-  } catch {
-    unprofitableCount = 0;
+  let unprofitableJobs: Array<{ jobNumber?: string; title?: string; margin?: number }> = [];
+  if (aiSettings.anomalyNegativeMarginAlert) {
+    try {
+      const { getPrintingJobProfitability } = await import('./operationalReports.ts');
+      const jp = await getPrintingJobProfitability(tx, companyId);
+      const neg = (jp.rows || []).filter((r: any) => Number(r.realizedMarginPct) < 0);
+      unprofitableCount = neg.length;
+      unprofitableJobs = neg.slice(0, 10).map((r: any) => ({
+        jobNumber: r.jobNumber,
+        title: r.title,
+        margin: Number(r.realizedMarginPct),
+      }));
+    } catch {
+      unprofitableCount = 0;
+    }
   }
 
-  const candidates: Array<{ anomalyType: string; severity: AiAnomalyAlert['severity']; description: string; evidence: any }> = [];
+  const candidates: Array<{
+    anomalyType: string;
+    severity: AiAnomalyAlert['severity'];
+    description: string;
+    evidence: any;
+    impactSummary: string;
+    recommendedAction: string;
+    entityType?: string;
+    entityId?: string;
+  }> = [];
   if (Number(overdue.rows[0]?.count) > 0) {
     candidates.push({
       anomalyType: 'overdue_receivables',
-      severity: 'warning',
-      description: `${overdue.rows[0].count} overdue invoice(s) totalling ${overdue.rows[0].balance}`,
-      evidence: overdue.rows[0],
+      severity: Number(overdue.rows[0]?.balance) > 0 ? 'warning' : 'info',
+      description: `${overdue.rows[0].count} overdue invoice(s) (>${overdueDays}d grace) totalling ${overdue.rows[0].balance}`,
+      evidence: { ...overdue.rows[0], thresholdDays: overdueDays },
+      impactSummary: `Cash flow exposure of ${overdue.rows[0].balance} across ${overdue.rows[0].count} receivable(s).`,
+      recommendedAction: 'Launch the Overdue Customer Review workflow to prioritize collections and prepare follow-ups.',
+      entityType: 'portfolio',
+      entityId: 'ar_overdue',
     });
   }
   if (Number(negativeStock.rows[0]?.count) > 0) {
@@ -1436,6 +1534,10 @@ export async function detectAnomalies(tx: Transaction, companyId: number): Promi
       severity: 'critical',
       description: `${negativeStock.rows[0].count} inventory item(s) with negative stock`,
       evidence: negativeStock.rows[0],
+      impactSummary: 'Stock valuation and production availability figures may be understated or misposted.',
+      recommendedAction: 'Run a physical stock count and reconcile unposted goods receipts or over-issued job materials.',
+      entityType: 'portfolio',
+      entityId: 'inventory_negative',
     });
   }
   if (Number(lowStock.rows[0]?.count) > 0) {
@@ -1444,6 +1546,10 @@ export async function detectAnomalies(tx: Transaction, companyId: number): Promi
       severity: 'info',
       description: `${lowStock.rows[0].count} item(s) at or below reorder point`,
       evidence: lowStock.rows[0],
+      impactSummary: 'Upcoming production runs risk material delays without timely replenishment.',
+      recommendedAction: 'Ask Prime Intelligence for a 30-day material requirement plan and draft purchase requisitions.',
+      entityType: 'portfolio',
+      entityId: 'inventory_reorder',
     });
   }
   if (Number(wastage.rows[0]?.count) > 0) {
@@ -1451,7 +1557,11 @@ export async function detectAnomalies(tx: Transaction, companyId: number): Promi
       anomalyType: 'wastage_high',
       severity: 'warning',
       description: `${wastage.rows[0].count} material line(s) with waste above ${wasteThresholdPct}% of issued quantity`,
-      evidence: wastage.rows[0],
+      evidence: { ...wastage.rows[0], thresholdPct: wasteThresholdPct },
+      impactSummary: `Excess spoilage of ${wastage.rows[0].wasteQty} units directly erodes job gross margin.`,
+      recommendedAction: 'Investigate affected printing jobs, press makeready calibration, and sheet imposition efficiency.',
+      entityType: 'portfolio',
+      entityId: 'production_wastage',
     });
   }
   if (Number(delayed.rows[0]?.count) > 0) {
@@ -1460,6 +1570,10 @@ export async function detectAnomalies(tx: Transaction, companyId: number): Promi
       severity: 'warning',
       description: `${delayed.rows[0].count} production job(s) past their exam due date`,
       evidence: delayed.rows[0],
+      impactSummary: 'Contractual delivery SLAs and school/examination deadlines are at immediate risk.',
+      recommendedAction: 'Open Production Planning to re-sequence jobs and resolve press capacity bottlenecks.',
+      entityType: 'portfolio',
+      entityId: 'exam_delayed',
     });
   }
   if (unprofitableCount > 0) {
@@ -1467,19 +1581,64 @@ export async function detectAnomalies(tx: Transaction, companyId: number): Promi
       anomalyType: 'unprofitable_job',
       severity: 'warning',
       description: `${unprofitableCount} printing job(s) with negative realized margin`,
-      evidence: { count: unprofitableCount },
+      evidence: { count: unprofitableCount, examples: unprofitableJobs },
+      impactSummary: `${unprofitableCount} active or completed printing job(s) are losing money relative to invoiced revenue.`,
+      recommendedAction: 'Compare estimated vs actual material, waste, machine, and labour costs and review pricing templates.',
+      entityType: 'portfolio',
+      entityId: 'jobs_negative_margin',
     });
   }
 
+  // Upsert/refresh open alerts instead of creating duplicates or leaving stale figures.
   for (const c of candidates) {
-    await tx.query(
-      `INSERT INTO ai_anomaly_alerts (company_id, anomaly_type, severity, description, evidence, status)
-       SELECT $1, $2, $3, $4, $5::jsonb, 'open'
-        WHERE NOT EXISTS (
-          SELECT 1 FROM ai_anomaly_alerts WHERE company_id = $1 AND anomaly_type = $2 AND status = 'open'
-        )`,
-      [companyId, c.anomalyType, c.severity, c.description, JSON.stringify(c.evidence)]
+    const existing = await tx.query<{ id: number }>(
+      `SELECT id FROM ai_anomaly_alerts
+        WHERE company_id = $1 AND anomaly_type = $2
+          AND COALESCE(entity_type, '') = COALESCE($3, '')
+          AND COALESCE(entity_id, '') = COALESCE($4, '')
+          AND status = 'open'
+        LIMIT 1`,
+      [companyId, c.anomalyType, c.entityType ?? null, c.entityId ?? null]
     );
+    if (existing.rows.length > 0) {
+      await tx.query(
+        `UPDATE ai_anomaly_alerts
+            SET severity = $3,
+                description = $4,
+                evidence = $5::jsonb,
+                impact_summary = $6,
+                recommended_action = $7,
+                occurrence_count = COALESCE(occurrence_count, 1) + 1,
+                last_seen_at = NOW()
+          WHERE company_id = $1 AND id = $2`,
+        [
+          companyId,
+          existing.rows[0].id,
+          c.severity,
+          c.description,
+          JSON.stringify(c.evidence),
+          c.impactSummary,
+          c.recommendedAction,
+        ]
+      );
+    } else {
+      await tx.query(
+        `INSERT INTO ai_anomaly_alerts
+           (company_id, anomaly_type, severity, description, evidence, entity_type, entity_id, impact_summary, recommended_action, status)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, 'open')`,
+        [
+          companyId,
+          c.anomalyType,
+          c.severity,
+          c.description,
+          JSON.stringify(c.evidence),
+          c.entityType ?? null,
+          c.entityId ?? null,
+          c.impactSummary,
+          c.recommendedAction,
+        ]
+      );
+    }
   }
   return listAnomalyAlerts(tx, companyId, 'open');
 }
@@ -1499,7 +1658,9 @@ export async function setAnomalyStatus(
         SET status = $3,
             resolved_at = CASE WHEN $3 IN ('resolved','dismissed') THEN NOW() ELSE resolved_at END
       WHERE company_id = $1 AND id = $2
-      RETURNING id, company_id, anomaly_type, severity, description, evidence, status, created_at, resolved_at`,
+      RETURNING id, company_id, anomaly_type, severity, description, evidence,
+                entity_type, entity_id, impact_summary, recommended_action,
+                occurrence_count, last_seen_at, status, created_at, resolved_at`,
     [companyId, id, status]
   );
   if (res.rows.length === 0) {
@@ -1514,6 +1675,12 @@ export async function setAnomalyStatus(
     severity: r.severity,
     description: r.description,
     evidence: r.evidence,
+    entityType: r.entity_type ?? null,
+    entityId: r.entity_id ?? null,
+    impactSummary: r.impact_summary ?? null,
+    recommendedAction: r.recommended_action ?? null,
+    occurrenceCount: r.occurrence_count != null ? Number(r.occurrence_count) : 1,
+    lastSeenAt: r.last_seen_at ?? null,
     status: r.status,
     createdAt: r.created_at,
     resolvedAt: r.resolved_at,

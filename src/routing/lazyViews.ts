@@ -168,6 +168,9 @@ export const FinanceControlsView = lazyWithRetry(() =>
 export const TransportReserveView = lazyWithRetry(() =>
   import('../components/views/TransportReserveView').then(m => ({ default: m.TransportReserveView }))
 );
+export const SalesExchangeView = lazyWithRetry(() =>
+  import('../components/views/SalesExchangeView').then(m => ({ default: m.SalesExchangeView }))
+);
 export const SigRecoveryView = lazyWithRetry(() =>
   import('../components/views/SigRecoveryView').then(m => ({ default: m.SigRecoveryView }))
 );
@@ -252,6 +255,7 @@ const VIEW_PRELOAD_MAP: Record<string, Array<PreloadableComponent<any>>> = {
   reports: [ReportsView],
   'finance-controls': [FinanceControlsView],
   'transport-reserve': [TransportReserveView],
+  'sales-exchanges': [SalesExchangeView],
   'sig-recovery': [SigRecoveryView],
   'ai-agent': [AiAgentView],
   settings: [SettingsView],

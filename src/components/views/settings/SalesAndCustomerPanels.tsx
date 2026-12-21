@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Percent, Plus } from 'lucide-react';
 import { useAccounting } from '../../../context/AccountingContext';
 import { taxApi, ApiTaxCode } from '../../../services/taxApi';
+import { PAYMENT_TERMS_OPTIONS } from '../../../shared/settingsSchema';
 import { Button, StatusBadge } from '../../common/ui';
 import {
   FieldRow,
@@ -10,8 +11,6 @@ import {
   SettingsPanelProps,
   ToggleRow,
 } from './SettingsSectionShell';
-
-const TERMS = ['Due on Receipt', 'Net 7', 'Net 15', 'Net 30', 'Net 60'];
 
 export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
   destinationId,
@@ -254,7 +253,7 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
                 disabled={!canEdit}
                 onChange={e => setCustForm({ ...custForm, defaultCustomerTerms: e.target.value })}
               >
-                {TERMS.map(t => (
+                {PAYMENT_TERMS_OPTIONS.map(t => (
                   <option key={t} value={t}>{t}</option>
                 ))}
               </select>
@@ -286,7 +285,7 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
                 disabled={!canEdit}
                 onChange={e => setCustForm({ ...custForm, defaultSupplierTerms: e.target.value })}
               >
-                {TERMS.map(t => (
+                {PAYMENT_TERMS_OPTIONS.map(t => (
                   <option key={t} value={t}>{t}</option>
                 ))}
               </select>
@@ -303,11 +302,14 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
                   })
                 }
               >
+                <option value="individual">Individual</option>
                 <option value="retail">Retail Walk-In</option>
-                <option value="corporate">Corporate Account</option>
                 <option value="school">School / Institution</option>
+                <option value="corporate">Corporate Account</option>
+                <option value="wholesale">Wholesale</option>
                 <option value="government">Government Agency</option>
                 <option value="ngo">NGO / Non-Profit</option>
+                <option value="reseller">Reseller</option>
               </select>
             </FieldRow>
           </div>
@@ -370,6 +372,7 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
         setNewCode('');
         setNewName('');
         setNewRate('');
+        setNewJur('National');
         triggerShortcutNotice('Tax code registered');
         setTaxCodes(await taxApi.listCodes());
       } catch (err: any) {
@@ -456,7 +459,13 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
           dirty={dirty}
           saving={savingSection === 'discountsTax'}
           onReset={() => setDiscForm(s.discountsTax)}
-          onSave={() => void onSaveSection('discountsTax', discForm)}
+          onSave={() =>
+            void onSaveSection('discountsTax', {
+              salesTaxRate: discForm.salesTaxRate,
+              defaultTaxCode: discForm.defaultTaxCode,
+              taxCalculationMode: discForm.taxCalculationMode,
+            })
+          }
         />
 
         <SectionCard
@@ -464,7 +473,7 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
           subtitle="Reusable tax codes available across invoices, bills, and POS items."
         >
           {canEdit && (
-            <form onSubmit={createTaxCode} className="grid gap-3 sm:grid-cols-5 items-end">
+            <form onSubmit={createTaxCode} className="grid gap-3 sm:grid-cols-6 items-end">
               <FieldRow label="Code">
                 <input
                   type="text"
@@ -481,6 +490,15 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
                   className="app-input w-full"
                   value={newName}
                   onChange={e => setNewName(e.target.value)}
+                />
+              </FieldRow>
+              <FieldRow label="Jurisdiction">
+                <input
+                  type="text"
+                  placeholder="National"
+                  className="app-input w-full"
+                  value={newJur}
+                  onChange={e => setNewJur(e.target.value)}
                 />
               </FieldRow>
               <FieldRow label="Rate (%)">
@@ -621,6 +639,24 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
         onReset={() => setPolForm(s.transactionPolicies)}
         onSave={() => void onSaveSection('transactionPolicies', polForm)}
       />
+
+      <SectionCard
+        title="Defective Product Exchanges (Separate Policy)"
+        subtitle="Genuine product defects and supply errors follow a strict 14-day post-delivery replacement workflow — separate from refunds, credit notes, or commercial voids."
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setCurrentView('sales-exchanges')}
+          >
+            Open Sales Exchanges &amp; Reasons
+          </Button>
+        }
+      >
+        <p className="text-xs text-slate-600 dark:text-slate-300">
+          Exchange eligibility reasons, the 14-day delivery-based deadline, late exception approvals, and replacement job tracking are managed directly inside the Sales Exchanges module.
+        </p>
+      </SectionCard>
     </div>
   );
 };

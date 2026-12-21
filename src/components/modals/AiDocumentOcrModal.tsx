@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { ocrApi, OcrCapabilitiesResponse, OcrExtraction, OcrLine } from '../../services/ocrApi';
-import { commercialApi, ApiCustomer } from '../../services/commercialApi';
+import { commercialApi, ApiCustomer, ApiVendor } from '../../services/commercialApi';
 import { quoteApi } from '../../services/quoteApi';
+import { aiApi } from '../../services/v2Api';
 import { Loader2, Sparkles, Upload, X, AlertTriangle, Plus, Trash2, FileText, CheckCircle2, Camera } from 'lucide-react';
 
 type Kind = 'quote' | 'invoice' | 'receipt' | 'supplier_bill';
@@ -59,14 +60,19 @@ export const AiDocumentOcrModal: React.FC = () => {
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<OcrExtraction | null>(null);
+  const [extractionId, setExtractionId] = useState<string | null>(null);
   const [model, setModel] = useState('');
   const [duplicate, setDuplicate] = useState(false);
   const [needsReview, setNeedsReview] = useState(false);
   const [businessDuplicate, setBusinessDuplicate] = useState(false);
+  const [pageCount, setPageCount] = useState<number>(1);
 
   // Editable review state
   const [customerId, setCustomerId] = useState('');
+  const [vendorId, setVendorId] = useState('');
+  const [billNumber, setBillNumber] = useState('');
   const [customers, setCustomers] = useState<ApiCustomer[]>([]);
+  const [vendors, setVendors] = useState<ApiVendor[]>([]);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [counterpartyName, setCounterpartyName] = useState('');
   const [date, setDate] = useState('');
@@ -94,6 +100,9 @@ export const AiDocumentOcrModal: React.FC = () => {
     setDuplicate(false);
     setNeedsReview(false);
     setBusinessDuplicate(false);
+    setPageCount(1);
+    setVendorId('');
+    setBillNumber('');
     setError(null);
     setLines([]);
     setCounterpartyName('');
@@ -107,11 +116,13 @@ export const AiDocumentOcrModal: React.FC = () => {
 
   const loadLookups = async () => {
     try {
-      const [custs, inv] = await Promise.all([
+      const [custs, vends, inv] = await Promise.all([
         commercialApi.listCustomers(),
+        commercialApi.listVendors().catch(() => []),
         commercialApi.listInventory().catch(() => []),
       ]);
       setCustomers(custs);
+      setVendors(vends as ApiVendor[]);
       setCatalog((inv as CatalogItem[]) || []);
     } catch {
       // non-fatal
@@ -156,6 +167,7 @@ export const AiDocumentOcrModal: React.FC = () => {
       await loadLookups();
       const res = await ocrApi.extract(kind, dataUrl, 'image/jpeg');
       applyExtraction(res.extraction);
+      setExtractionId(res.id ?? null);
       setModel(res.model);
       setDuplicate(res.duplicate);
       setNeedsReview(res.needsReview);
@@ -170,14 +182,13 @@ export const AiDocumentOcrModal: React.FC = () => {
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!/^image\/(png|jpeg|jpg)$/.test(file.type)) {
-      setError('Please upload a PNG or JPG image of the document.');
+    if (!/^(image\/(png|jpeg|jpg)|application\/pdf)$/.test(file.type)) {
+      setError('Please upload a PNG, JPG, or PDF document.');
       return;
     }
     const maxBytes = ocrCaps?.capabilities.safeguards.maxPayloadBytes ?? 10 * 1024 * 1024;
-    // Base64 expands raw bytes by ~4/3; reject early if encoded payload would exceed limit.
     if (file.size * 1.35 > maxBytes) {
-      setError(`Image exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB encoded OCR limit. Resize or compress and retry.`);
+      setError(`File exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB encoded OCR limit. Resize or compress and retry.`);
       return;
     }
     setError(null);
@@ -187,20 +198,23 @@ export const AiDocumentOcrModal: React.FC = () => {
     try {
       const dataUrl = await readFileAsDataUrl(file);
       if (dataUrl.length > maxBytes) {
-        setError(`Encoded image exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB OCR limit.`);
+        setError(`Encoded document exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB OCR limit.`);
         return;
       }
       setImageBase64(dataUrl);
       await loadLookups();
       const res = await ocrApi.extract(kind, dataUrl, file.type);
       applyExtraction(res.extraction);
+      setExtractionId(res.id ?? null);
       setModel(res.model);
       setDuplicate(res.duplicate);
       setNeedsReview(res.needsReview);
       setBusinessDuplicate(res.businessDuplicate);
+      setPageCount(res.pageCount ?? 1);
+      if (res.extraction?.reference) setBillNumber(res.extraction.reference);
       if (res.duplicate) triggerShortcutNotice('This document was already scanned — showing the saved extraction');
     } catch (err: any) {
-      setError(err?.message || 'AI extraction failed. Please try a clearer image.');
+      setError(err?.message || 'AI extraction failed. Please try a clearer document.');
     } finally {
       setScanning(false);
     }
@@ -233,12 +247,60 @@ export const AiDocumentOcrModal: React.FC = () => {
   const tax = Math.round(subtotal * (Number(taxRate) || 0)) / 100;
   const total = subtotal + tax;
 
+  const handlePrepareBillDraft = async () => {
+    if (!extractionId) return;
+    setPosting(true);
+    setError(null);
+    try {
+      const res = await ocrApi.prepareBillDraft(extractionId, {
+        vendorId: vendorId ? Number(vendorId) : null,
+        counterpartyName,
+        billNumber: billNumber || undefined,
+        date,
+        total,
+      });
+      triggerShortcutNotice(`AP bill draft #${res.actionId} queued for approval (${res.matchedVendorName || counterpartyName})`);
+      close();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to prepare AP draft');
+    } finally {
+      setPosting(false);
+    }
+  };
+
   const handleConfirm = async () => {
     if (!result) return;
     if (kind === 'receipt' || kind === 'supplier_bill') {
-      // Receipts/supplier bills are captured for review only — never posted here.
-      triggerShortcutNotice(`${KIND_LABELS[kind]} saved for review`);
-      close();
+      if (!extractionId) {
+        triggerShortcutNotice(`${KIND_LABELS[kind]} saved for review`);
+        close();
+        return;
+      }
+      setPosting(true);
+      setError(null);
+      try {
+        const res = await aiApi.confirmOcr(extractionId, {
+          counterpartyName,
+          date,
+          total,
+          vendorId: vendorId ? Number(vendorId) : null,
+        });
+        if (res.duplicateBillNumber) {
+          triggerShortcutNotice(
+            `Confirmed for review — potential duplicate of bill ${res.duplicateBillNumber}`,
+            'error'
+          );
+        } else if (res.matchedVendorName) {
+          triggerShortcutNotice(`${KIND_LABELS[kind]} confirmed for review (matched vendor: ${res.matchedVendorName})`);
+        } else {
+          triggerShortcutNotice(`${KIND_LABELS[kind]} confirmed and logged for AP review`);
+        }
+        close();
+      } catch (err: any) {
+        setError(err?.message || 'Failed to confirm document for review');
+      } finally {
+        setPosting(false);
+      }
       return;
     }
     if (!customerId) {
@@ -377,7 +439,7 @@ export const AiDocumentOcrModal: React.FC = () => {
                 </button>
               ))}
             </div>
-            <input ref={fileRef} type="file" accept="image/png,image/jpeg" onChange={handleFile} className="hidden" />
+            <input ref={fileRef} type="file" accept="image/png,image/jpeg,application/pdf" onChange={handleFile} className="hidden" />
             <button type="button" onClick={() => fileRef.current?.click()} disabled={scanning} className="btn btn-secondary modal-btn-secondary">
               {scanning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
               {scanning ? 'Scanning…' : 'Upload document'}
@@ -406,7 +468,7 @@ export const AiDocumentOcrModal: React.FC = () => {
           {result && (
             <>
               <div className="flex items-center gap-2 text-emerald-600 font-semibold">
-                <CheckCircle2 className="w-4 h-4" /> Extracted {result.lines.length} line(s) · confidence {Math.round((result.confidence || 0) * 100)}%
+                <CheckCircle2 className="w-4 h-4" /> Extracted {result.lines.length} line(s) · confidence {Math.round((result.confidence || 0) * 100)}%{pageCount > 1 ? ` · ${pageCount} pages` : ''}
               </div>
 
               {needsReview && (
@@ -423,13 +485,29 @@ export const AiDocumentOcrModal: React.FC = () => {
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="font-semibold text-slate-600 dark:text-slate-300">Customer</span>
-                  <select value={customerId} onChange={e => setCustomerId(e.target.value)} className={inputCls}>
-                    <option value="">— Select customer —</option>
-                    {customers.map(c => <option key={c.id} value={c.id}>{c.companyName || c.name}</option>)}
-                  </select>
-                </label>
+                {kind === 'supplier_bill' || kind === 'receipt' ? (
+                  <>
+                    <label className="space-y-1">
+                      <span className="font-semibold text-slate-600 dark:text-slate-300">Supplier</span>
+                      <select value={vendorId} onChange={e => setVendorId(e.target.value)} className={inputCls}>
+                        <option value="">— Auto-match supplier —</option>
+                        {vendors.map(v => <option key={v.id} value={v.id}>{v.companyName || v.name}</option>)}
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-semibold text-slate-600 dark:text-slate-300">Bill Reference</span>
+                      <input value={billNumber} onChange={e => setBillNumber(e.target.value)} placeholder="Optional ref" className={inputCls} />
+                    </label>
+                  </>
+                ) : (
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="font-semibold text-slate-600 dark:text-slate-300">Customer</span>
+                    <select value={customerId} onChange={e => setCustomerId(e.target.value)} className={inputCls}>
+                      <option value="">— Select customer —</option>
+                      {customers.map(c => <option key={c.id} value={c.id}>{c.companyName || c.name}</option>)}
+                    </select>
+                  </label>
+                )}
                 <label className="space-y-1">
                   <span className="font-semibold text-slate-600 dark:text-slate-300">Date</span>
                   <input type="date" value={date} onChange={e => setDate(e.target.value)} className={inputCls} />
@@ -483,9 +561,9 @@ export const AiDocumentOcrModal: React.FC = () => {
           {!result && !scanning && (
             <div className="flex flex-col items-center gap-2 p-8 text-center text-slate-600 dark:text-slate-500">
               <Upload className="w-8 h-8" />
-              <span>Upload a PNG or JPG of a quote, invoice, receipt, or supplier bill to extract it with AI.</span>
+              <span>Upload a PNG, JPG, or PDF of a quote, invoice, receipt, or supplier bill to extract it with AI.</span>
               <span className="text-2xs text-slate-500">
-                Safeguards: PNG/JPEG · Max {Math.round((ocrCaps?.capabilities.safeguards.maxPayloadBytes ?? 10 * 1024 * 1024) / (1024 * 1024))} MB · Budget-reserved · Review required below{' '}
+                Safeguards: PNG/JPEG/PDF · Max {Math.round((ocrCaps?.capabilities.safeguards.maxPayloadBytes ?? 10 * 1024 * 1024) / (1024 * 1024))} MB · Budget-reserved · Review required below{' '}
                 {Math.round(((ocrCaps?.confidenceThreshold ?? 0.6)) * 100)}% confidence
               </span>
             </div>
@@ -498,9 +576,19 @@ export const AiDocumentOcrModal: React.FC = () => {
           </span>
           <div className="flex items-center gap-2.5">
             <button type="button" onClick={close} className="btn btn-secondary modal-btn-secondary">Cancel</button>
+            {(kind === 'supplier_bill' || kind === 'receipt') && result && extractionId && (
+              <button
+                type="button"
+                onClick={handlePrepareBillDraft}
+                disabled={posting}
+                className="btn btn-secondary modal-btn-secondary disabled:opacity-50"
+              >
+                <FileText className="w-3.5 h-3.5" /> Prepare AP Draft
+              </button>
+            )}
             <button type="button" onClick={handleConfirm} disabled={posting || !result} className="btn modal-btn-primary disabled:opacity-50">
               {posting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
-              {posting ? 'Posting…' : kind === 'receipt' || kind === 'supplier_bill' ? 'Post Document' : `Create ${KIND_LABELS[kind]}`}
+              {posting ? 'Saving…' : kind === 'receipt' || kind === 'supplier_bill' ? 'Confirm for Review' : `Create ${KIND_LABELS[kind]}`}
             </button>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, History, Percent, Plus, Power, ShieldCheck, Tag, Trash2 } from 'lucide-react';
+import { ArrowRight, History, Percent, Plus, ShieldCheck, Tag, Trash2 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { useAccounting } from '../../../context/AccountingContext';
 import { appDialog } from '../../../design-system';
@@ -286,13 +286,14 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
                     <th>Method</th>
                     <th>Markup %</th>
                     <th>Min Margin</th>
+                    <th>Status</th>
                     {canEdit && <th className="text-right">Action</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {payload.tables.profitMarkupRules.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-4 text-center text-slate-400">
+                      <td colSpan={canEdit ? 7 : 6} className="py-4 text-center text-slate-400">
                         No custom markup overrides added. Global markup applies.
                       </td>
                     </tr>
@@ -306,19 +307,58 @@ export const PricingProfitabilityPanels: React.FC<SettingsPanelProps> = ({
                         <td>{r.calculationMethod.replace('_', ' ')}</td>
                         <td className="font-mono tabular-nums">{r.markupPercent}%</td>
                         <td className="font-mono tabular-nums">{r.minMarginPercent}%</td>
+                        <td>
+                          <StatusBadge tone={r.isActive ? 'success' : 'neutral'}>
+                            {r.isActive ? 'Active' : 'Inactive'}
+                          </StatusBadge>
+                        </td>
                         {canEdit && (
-                          <td className="text-right">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={async () => {
-                                await settingsApi.deleteProfitMarkup(r.id);
-                                await onRefresh();
-                              }}
-                              icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
-                            >
-                              Delete
-                            </Button>
+                          <td className="text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={async () => {
+                                  try {
+                                    await settingsApi.updateProfitMarkup(r.id, { isActive: !r.isActive });
+                                    triggerShortcutNotice(
+                                      r.isActive
+                                        ? `Markup rule "${r.name}" deactivated`
+                                        : `Markup rule "${r.name}" reactivated`
+                                    );
+                                    await onRefresh();
+                                  } catch (err: any) {
+                                    triggerShortcutNotice(err?.message || 'Failed to update markup rule', 'error');
+                                  }
+                                }}
+                              >
+                                {r.isActive ? 'Deactivate' : 'Reactivate'}
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={async () => {
+                                  const ok = await appDialog.confirm({
+                                    title: `Delete "${r.name}"?`,
+                                    message: 'Remove this markup rule? Consider deactivating instead to keep configuration history.',
+                                    confirmLabel: 'Delete Rule',
+                                    cancelLabel: 'Cancel',
+                                    destructive: true,
+                                  });
+                                  if (!ok) return;
+                                  try {
+                                    await settingsApi.deleteProfitMarkup(r.id);
+                                    triggerShortcutNotice('Markup rule deleted');
+                                    await onRefresh();
+                                  } catch (err: any) {
+                                    triggerShortcutNotice(err?.message || 'Failed to delete markup rule', 'error');
+                                  }
+                                }}
+                                icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
+                              >
+                                Delete
+                              </Button>
+                            </div>
                           </td>
                         )}
                       </tr>

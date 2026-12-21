@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AiAssistPanel } from '../ai/AiAssistPanel';
 import { useAccounting } from '../../context/AccountingContext';
 import { downloadSafeCsv } from '../../utils/csv';
 import { useAuth } from '../../context/AuthContext';
@@ -862,6 +863,20 @@ export const QuotesView: React.FC = () => {
           void load();
         }}
       />
+      <div className="mt-4">
+        <AiAssistPanel
+          title="Prime Intelligence — Quotations"
+          moduleName="quotations"
+          entityType={detail?.quote?.id ? 'quote' : undefined}
+          entityId={detail?.quote?.id}
+          context={detail?.quote?.id ? `Quote ${detail.quote.quote_number || `#${detail.quote.id}`}` : 'Quotations Workspace'}
+          suggestions={[
+            'Analyze sales profitability by customer',
+            'Check paper inventory before quoting large print runs',
+            'Compare quotation conversion and margin trends',
+          ]}
+        />
+      </div>
     </PageShell>
   );
 };

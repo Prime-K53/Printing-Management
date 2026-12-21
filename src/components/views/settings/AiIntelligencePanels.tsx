@@ -135,8 +135,8 @@ export const AiIntelligencePanels: React.FC<SettingsPanelProps> = ({
   };
 
   const handleDiscoverModels = async () => {
-    if (!apiKey.trim() && provider !== 'gemini') {
-      triggerShortcutNotice('Enter a provider API key above to query available models', 'error');
+    if (!apiKey.trim() && !aiConfig?.hasApiKey) {
+      triggerShortcutNotice('Enter a provider API key above (or save one first) to query available models', 'error');
       return;
     }
     setDiscovering(true);

@@ -5438,18 +5438,7 @@ export const PrimeDocument = ({
 
   if (type === "RECEIPT") {
     const rc = data as ReceiptDoc;
-    // Boolean-only: a numeric 0 here would render as an orphan "0" text
-    // child outside <Text> (react-pdf warns and drops it).
-    const isPartial =
-      rc.paymentStatus === "PARTIALLY PAID" || Number(rc.balanceDue || 0) > 0;
-    const isOverpaid = rc.paymentStatus === "OVERPAID";
-    const overpaymentAmount = rc.overpaymentAmount || rc.walletDeposit || 0;
-
     const isCancelled = isCancelledStatus(rc.paymentStatus, rc);
-    // Payment-record semantics: the badge names the payment that was
-    // received (PAYMENT RECEIVED), never the invoice settlement state.
-    // The invoice balance remains separately visible in the
-    // Outstanding Balance row below.
     const receiptBadge = resolveReceiptPaymentBadge(
       rc as unknown as {
         paymentStatus?: string;
@@ -5458,11 +5447,7 @@ export const PrimeDocument = ({
         cancelled?: boolean;
       },
     );
-    // Allocation reference for the metadata row. The row is single-purpose
-    // and never lists identifiers: one allocation shows its reference,
-    // several collapse to "Multiple … (N)", none shows "—". The Payment
-    // Details table below keeps the complete list. Source precedence
-    // (orders first) matches the details table.
+
     const appliedOrderRefs = rc.appliedOrders || [];
     const appliedInvoiceRefs = rc.appliedInvoices || [];
     const allocationRef =
@@ -5473,144 +5458,177 @@ export const PrimeDocument = ({
           : appliedInvoiceRefs.length === 1
             ? String(appliedInvoiceRefs[0])
             : appliedInvoiceRefs.length > 1
-              ? `Multiple invoices (${appliedInvoiceRefs.length})`
-              : "—";
-    // Payment account display name, resolved from the stored accountId by
-    // the doc builder. '' when the payment carries no account.
+              ? `Invoices (${appliedInvoiceRefs.length})`
+              : "Unallocated";
     const receiptAccount = String(rc.account || "").trim();
-    // Payment Details table figures. The two money columns answer two
-    // different questions and must never print the same number:
-    //   Line Total → the invoice total being settled
-    //   Paid       → what this receipt settled against it
-    // The allocation total is derivable, and so is the invoice total
-    // (allocated + still outstanding), so a payload that omits either field
-    // (older records, the portal mapper) still resolves to the right figures.
+    const receiptReference = String(rc.paymentReference || "").trim();
+
+    // Authoritative money figures (no fabricated values).
     const receiptAmountReceived = Number(rc.amountReceived ?? 0) || 0;
-    const receiptAmountApplied = Number(rc.amountApplied ?? 0) || 0;
+    const structuredAllocations = Array.isArray(rc.allocations) ? rc.allocations : [];
+    const sumStructuredAllocated =
+      structuredAllocations.length > 0
+        ? structuredAllocations.reduce((s, a) => s + (Number(a.allocatedAmount) || 0), 0)
+        : null;
+    const hasExplicitApplied = rc.amountApplied !== undefined && rc.amountApplied !== null;
+    const receiptAmountApplied =
+      sumStructuredAllocated !== null
+        ? sumStructuredAllocated
+        : hasExplicitApplied
+          ? Number(rc.amountApplied) || 0
+          : 0;
+    const explicitUnallocated =
+      rc.unallocatedAmount !== undefined && rc.unallocatedAmount !== null
+        ? Math.max(0, Number(rc.unallocatedAmount) || 0)
+        : null;
+    const receiptUnallocated =
+      explicitUnallocated !== null
+        ? explicitUnallocated
+        : receiptAmountApplied > 0
+          ? Math.max(0, Math.round((receiptAmountReceived - receiptAmountApplied) * 100) / 100)
+          : Math.max(0, Number(rc.overpaymentAmount || rc.walletDeposit || 0) || 0);
     const receiptBalanceDue = Math.max(0, Number(rc.balanceDue ?? 0) || 0);
-    const receiptInvoiceTotal =
+    const hasOutstandingBalance = receiptBalanceDue > 0.005;
+    const isOverpaid =
+      rc.paymentStatus === "OVERPAID" || receiptUnallocated > 0.005;
+    const overpaymentAmount = Math.max(
+      receiptUnallocated,
+      Number(rc.overpaymentAmount || rc.walletDeposit || 0) || 0,
+    );
+
+    const legacyInvoiceTotal =
       Number(rc.invoiceTotal ?? 0) > 0
         ? Number(rc.invoiceTotal)
-        : receiptAmountApplied + receiptBalanceDue;
-    // No allocation recorded (unallocated/wallet payment): the whole tender
-    // is what was paid against the invoice(s).
-    const receiptPaid =
-      receiptAmountApplied > 0 ? receiptAmountApplied : receiptAmountReceived;
-    // Company name sized to MATCH the document title exactly
-    // (receiptTitleFontSize, 20 * fontScale) — no width-fit shrink: a
-    // shrink-to-fit cap silently kept long names (with a logo gutter)
-    // below the title size at every setting. The hard one-line clamp
-    // (maxLines + ellipsis) at the render site still guarantees the
-    // identity line never wraps; overlong names ellipsize instead of
-    // shrinking. The text block keeps symmetric gutters for the pinned
-    // logo, so the name stays page-centered without sliding under it.
-    // (The configured Company Name Font Size setting does not apply here.)
-    const receiptTitleFontSize = 20 * fontScale;
-    const receiptNameFontSize = receiptTitleFontSize;
-    const receiptNameGutter = !!logo ? templateSettings.logoWidth + 12 : 0;
-    // ONE type scale for the whole receipt body. The acknowledgment line set
-    // the reference size (12), so the company address, contact line, metadata
-    // block, section labels and every Payment Details cell all use it too —
-    // before this they each carried a different size (10 / 10.5 / 11 / 12) and
-    // the same document read as four different typefaces. The company name and
-    // the document title are deliberately OUTSIDE this scale: they are
-    // identity, not body.
-    const receiptBodyFontSize = 12;
-    // ── Customer name sizing ────────────────────────────────────────────────
-    // The customer name is the only metadata value that can be arbitrarily
-    // long — schools register names of 60+ characters — so it gets its OWN
-    // full-width row directly under the title instead of a slot in the
-    // two-column grid. That grid is the wrong home for it: the right column
-    // carries a RECEIPT_META_INDENT padding, which flexbox charges against the
-    // shared free space, so the left column is only ~(515 - gap - indent) / 2
-    // ≈ 214pt — and after the "Customer Name: " label that leaves ~114pt for
-    // the value. A 41-character school name cannot fit in 114pt at any
-    // readable size; it would have to drop to 5pt or wrap.
-    //
-    // With the full width the rule is simple and always satisfiable: keep the
-    // name at the body size and shrink only as far as needed to stay on ONE
-    // row. Two independent guarantees, because either alone is insufficient:
-    //   1. the computed size fits the name in the width left after the label,
-    //      measured with real Helvetica advance widths;
-    //   2. maxLines + ellipsis on the row, so a name long enough to hit the
-    //      minimum size still occupies exactly one row instead of wrapping and
-    //      breaking the header's rhythm.
-    // The estimate only ever SHRINKS the name, so a short name prints at the
-    // body size and looks identical to every other metadata row.
-    const customerNameLabel = "Customer Name: ";
+        : receiptAmountApplied > 0
+          ? receiptAmountApplied + receiptBalanceDue
+          : null;
+
+    // Neutral reference palette matching the Invoice font settings.
+    const ink = monoText(mode, "#0f172a");
+    const bodyInk = monoText(mode, "#334155");
+    const muted = monoText(mode, "#64748b");
+    const hairline = monoLine(mode, "#e2e8f0");
+    const strongRule = monoLine(mode, "#cbd5e1");
+    const softFill = monoFill(mode, "#f8fafc");
+    const statusGreen = monoText(mode, "#059669");
+
+    const rHeadingSize = scaledFont(20);
+    const rBodySize = scaledFont(10);
+    const rSmallSize = scaledFont(9);
+    const rMetaSize = scaledFont(10);
+    const rSectionSize = scaledFont(10.5);
+    const rLogoWidth = Math.min(templateSettings.logoWidth || 100, 108);
+
     const customerNameText = String(rc.customerName || "N/A");
-    const RECEIPT_MIN_META_FONT_SIZE = 7;
-    // Indent of the right-hand metadata column. Declared once because it also
-    // decides how much width the flexbox leaves the LEFT column (the padding
-    // is charged against the shared free space) — the reason the customer name
-    // gets its own full-width row instead of a grid slot.
-    const receiptMetaRightIndent = Math.min(
-      RECEIPT_META_INDENT * fontScale,
-      128,
-    );
-    const customerNameAvailWidth = Math.max(
-      24,
-      RECEIPT_CONTENT_WIDTH -
-        measureTextWidth(customerNameLabel, receiptBodyFontSize, true),
-    );
-    const receiptCustomerNameFontSize = fitFontSize(
-      customerNameText,
-      customerNameAvailWidth,
-      {
-        maxSize: receiptBodyFontSize,
-        minSize: RECEIPT_MIN_META_FONT_SIZE,
-      },
-    );
-    // Fallback note for a payload that reaches the renderer with no stored
-    // narrative. Composed by the same helper the doc builder uses, so the two
-    // paths cannot drift apart in wording or in the optional balance sentence.
-    const receiptNoteFallback = buildReceiptAcknowledgement({
-      amount: receiptAmountReceived,
-      customerName: rc.customerName,
-      currencySymbol: currency,
-      accountBalance: rc.currentBalance,
-    });
-    // Compact inline metadata row ("Label: value") used by the formal
-    // two-column receipt header. Values only — no new data sources.
-    const receiptMetaRow = (label: string, value: string, valueStyle?: any) => (
+    const receiptCustomerAddress = String(
+      rc.customerAddress || rc.address || "",
+    ).trim();
+    // Customer email is intentionally not printed on the receipt.
+    const contactDetailLine = [resolvedRecipientPhone].filter(Boolean).join("  ·  ");
+
+    const receiptCompanyAddressFull = String(
+      companyAddress || receiptCompanyAddress || "",
+    ).trim();
+    const receiptCompanyEmailPhone = [formattedPhone, companyEmail]
+      .filter(Boolean)
+      .join("  |  ") || companyContact;
+
+    const statusDisplayLabel = isCancelled
+      ? "CANCELLED"
+      : "PAYMENT RECEIVED";
+    const statusDisplayColor = isCancelled
+      ? monoText(mode, "#64748b")
+      : statusGreen;
+
+    const receiptAckBase = `Receipt acknowledgement for payment of ${currency} ${formatAmount(receiptAmountReceived)} received from ${customerNameText}.`;
+    const receiptAck = isCancelled
+      ? "This payment receipt has been voided/cancelled and is no longer valid."
+      : hasOutstandingBalance
+        ? `${receiptAckBase} Outstanding invoice balance is ${currency} ${formatAmount(receiptBalanceDue)}.`
+        : receiptAckBase;
+    const extraNarrative = String(rc.narrative || "").trim();
+    const showExtraNarrative =
+      Boolean(extraNarrative) &&
+      !isCancelled &&
+      !/outstanding invoice balance is\s+\S*\s*0\.00/i.test(extraNarrative) &&
+      extraNarrative.toLowerCase() !== receiptAck.toLowerCase();
+
+    const metaInlineRow = (label: string, value: string, opts?: { boldValue?: boolean; color?: string }) => (
       <Text
         style={{
-          fontSize: receiptBodyFontSize,
-          color: monoText(mode, "#111111"),
-          marginBottom: 4,
+          fontSize: rMetaSize,
+          color: ink,
+          marginBottom: 4.5,
+          lineHeight: 1.3,
         }}
       >
         <Text style={{ fontWeight: "bold" }}>{label}: </Text>
-        <Text style={valueStyle}>{value}</Text>
-      </Text>
-    );
-    // The customer name row: label at the body size, name shrunk to its column.
-    // maxLines + ellipsis on the ROW is the hard one-row guarantee for a name
-    // so long it hits the minimum size — it degrades to an ellipsized single
-    // line rather than breaking the header's four-row rhythm.
-    const receiptCustomerNameRow = () => (
-      <Text
-        style={{
-          fontSize: receiptBodyFontSize,
-          color: monoText(mode, "#111111"),
-          marginBottom: 4,
-          maxLines: 1,
-          textOverflow: "ellipsis",
-        }}
-      >
-        <Text style={{ fontWeight: "bold" }}>{customerNameLabel}</Text>
-        <Text style={{ fontSize: receiptCustomerNameFontSize }}>
-          {customerNameText}
+        <Text
+          style={{
+            fontWeight: opts?.boldValue ? "bold" : "normal",
+            color: opts?.color || bodyInk,
+          }}
+        >
+          {value}
         </Text>
       </Text>
     );
+
+    const allocationRows: Array<{
+      description: string;
+      invoiceTotal: number | null;
+      allocatedAmount: number;
+      isUnallocated?: boolean;
+    }> =
+      structuredAllocations.length > 0
+        ? [
+            ...structuredAllocations.map((a) => ({
+              description: (
+                a.description ||
+                `Invoice ${a.invoiceNumber}${a.invoiceDate ? ` (dated ${a.invoiceDate})` : ""}`
+              ).replace(/^Payment applied to\s+/i, ""),
+              invoiceTotal:
+                a.invoiceTotal !== undefined && a.invoiceTotal !== null && Number(a.invoiceTotal) > 0
+                  ? Number(a.invoiceTotal)
+                  : null,
+              allocatedAmount: Number(a.allocatedAmount) || 0,
+            })),
+            ...(receiptUnallocated > 0.005
+              ? [
+                  {
+                    description: "Unallocated credit held on customer account",
+                    invoiceTotal: null,
+                    allocatedAmount: receiptUnallocated,
+                    isUnallocated: true,
+                  },
+                ]
+              : []),
+          ]
+        : [
+            {
+              description:
+                appliedOrderRefs.length > 0
+                  ? `Payment for Orders: ${appliedOrderRefs.join(", ")}`
+                  : appliedInvoiceRefs.length > 0
+                    ? `Payment for Invoices: ${appliedInvoiceRefs.join(", ")}`
+                    : `Customer advance / unallocated payment (${rc.paymentMethod || "Payment"})`,
+              invoiceTotal:
+                appliedInvoiceRefs.length > 0 || appliedOrderRefs.length > 0
+                  ? legacyInvoiceTotal
+                  : null,
+              allocatedAmount:
+                receiptAmountApplied > 0 ? receiptAmountApplied : receiptAmountReceived,
+              isUnallocated:
+                appliedInvoiceRefs.length === 0 && appliedOrderRefs.length === 0,
+            },
+          ];
 
     return (
       <Document
         title={`Payment Receipt - ${rc.receiptNumber}`}
         author={companyName}
       >
-        <Page size="A4" style={[s.page, pageStyle]}>
+        <Page size="A4" style={[s.page, pageStyle, { paddingTop: 38, paddingBottom: 56, paddingHorizontal: 40 }]}>
           {channel === "portal" && <PortalCopyWatermark colorMode={mode} />}
           {isCancelled && <CancelledWatermark colorMode={mode} />}
           <PaginationFurniture
@@ -5623,74 +5641,54 @@ export const PrimeDocument = ({
             companyName={companyName}
           />
 
-          {/* Formal company header: real logo from settings pinned flush to
-              the left margin (absolute, out of flow, at the settings-driven
-              logoWidth so brand-asset sizing is preserved). The identity
-              block spans the full width with symmetric gutters, so the name
-              stays page-centered and can never slide under the logo. The
-              name is shrink-to-fit plus a hard one-line clamp — always a
-              single row. Address/contact lines below it. */}
+          {/* Header: Logo flush to left margin alongside company name & details */}
           <View
             style={{
-              position: "relative",
+              flexDirection: "row",
               alignItems: "center",
-              marginBottom: 6,
-              paddingTop: 2,
+              marginBottom: 14,
             }}
           >
             {!!logo && (
-              <Image
-                src={logo}
+              <View
                 style={{
-                  position: "absolute",
-                  left: 0,
-                  top: 0,
-                  width: templateSettings.logoWidth,
+                  maxWidth: rLogoWidth,
+                  marginRight: 14,
+                  alignItems: "flex-start",
+                  justifyContent: "center",
                 }}
-              />
+              >
+                <Image
+                  src={logo}
+                  style={{
+                    maxWidth: rLogoWidth,
+                    maxHeight: 54,
+                    objectFit: "contain",
+                  }}
+                />
+              </View>
             )}
-            <View
-              style={{
-                alignItems: "center",
-                width: "100%",
-                paddingLeft: receiptNameGutter,
-                paddingRight: receiptNameGutter,
-              }}
-            >
+            <View style={{ flex: 1, alignItems: "center" }}>
               <Text
                 style={{
-                  fontSize: receiptNameFontSize,
+                  fontSize: rHeadingSize,
                   fontWeight: "bold",
-                  color: monoText(mode, "#000"),
+                  color: ink,
+                  lineHeight: 1.15,
+                  marginBottom: 2,
                   textAlign: "center",
-                  maxLines: 1,
-                  textOverflow: "ellipsis",
                 }}
               >
                 {companyName}
               </Text>
-              {!!receiptCompanyAddress && (
-                <Text
-                  style={{
-                    fontSize: receiptBodyFontSize,
-                    color: monoText(mode, "#334155"),
-                    textAlign: "center",
-                    marginTop: 2,
-                  }}
-                >
-                  {receiptCompanyAddress}
+              {!!receiptCompanyAddressFull && (
+                <Text style={{ fontSize: rSmallSize, color: bodyInk, lineHeight: 1.3, textAlign: "center" }}>
+                  {receiptCompanyAddressFull}
                 </Text>
               )}
-              {!!companyContact && (
-                <Text
-                  style={{
-                    fontSize: receiptBodyFontSize,
-                    color: monoText(mode, "#334155"),
-                    textAlign: "center",
-                    marginTop: 2,
-                  }}
-                >
-                  {companyContact}
+              {!!receiptCompanyEmailPhone && (
+                <Text style={{ fontSize: rSmallSize, color: muted, lineHeight: 1.3, marginTop: 1, textAlign: "center" }}>
+                  {receiptCompanyEmailPhone}
                 </Text>
               )}
             </View>
@@ -5698,359 +5696,313 @@ export const PrimeDocument = ({
 
           <Text
             style={{
-              fontSize: receiptTitleFontSize,
+              fontSize: rHeadingSize,
               fontWeight: "bold",
-              color: monoText(mode, "#000"),
+              color: ink,
               textAlign: "center",
-              marginTop: 8,
-              marginBottom: 8,
+              marginTop: 2,
+              marginBottom: 12,
             }}
           >
             Payment Receipt
           </Text>
-          <View
-            style={{
-              height: 1,
-              backgroundColor: monoLine(mode, "#9ca3af"),
-              marginBottom: 10,
-            }}
-          />
 
-          {isOverpaid && (
-            <View
-              style={{
-                backgroundColor: monoFill(mode, "#fef2f2"),
-                padding: 10,
-                borderRadius: 4,
-                marginBottom: 15,
-                borderLeftWidth: 4,
-                borderLeftColor: monoLine(mode, "#ef4444"),
-              }}
-            >
-              <Text
-                style={{
-                  color: monoText(mode, "#991b1b"),
-                  fontSize: 12,
-                  fontWeight: "bold",
-                  lineHeight: 1.4,
-                }}
-              >
-                OVERPAYMENT NOTICE
-              </Text>
-              <Text
-                style={{
-                  color: monoText(mode, "#b91c1c"),
-                  fontSize: 12,
-                  lineHeight: 1.4,
-                }}
-              >
-                This payment exceeds the invoice total. The excess has been
-                credited to your wallet.
-              </Text>
-            </View>
-          )}
-
-          {/* Addressee row: when linked to a branch/department, display side-by-side
-              BILL TO (parent) and DEPARTMENT / BRANCH; otherwise keep full-width
-              single-row customer name. */}
-          {classicRecipientIdentity.hasBranchOrDepartment ? (
-            <View style={{ marginBottom: 8 }}>
-              <View style={{ flexDirection: "row", gap: RECEIPT_META_GAP, marginBottom: 4 }}>
-                <View style={{ flex: 1 }}>
-                  <Text
-                    style={{
-                      fontSize: 8.5 * fontScale,
-                      fontWeight: "bold",
-                      color: monoText(mode, "#64748b"),
-                      textTransform: "uppercase",
-                      marginBottom: 2,
-                    }}
-                  >
-                    BILL TO
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: receiptBodyFontSize,
-                      fontWeight: "bold",
-                      color: monoText(mode, "#111111"),
-                    }}
-                  >
-                    {classicRecipientIdentity.billToName}
-                  </Text>
-                  {!!classicRecipientIdentity.billToAddress && (
-                    <Text
-                      style={{
-                        fontSize: 9.5 * fontScale,
-                        color: monoText(mode, "#475569"),
-                        marginTop: 2,
-                      }}
-                    >
-                      {classicRecipientIdentity.billToAddress}
-                    </Text>
-                  )}
-                </View>
-                <View style={{ flex: 1, paddingLeft: receiptMetaRightIndent }}>
-                  <Text
-                    style={{
-                      fontSize: 8.5 * fontScale,
-                      fontWeight: "bold",
-                      color: monoText(mode, "#64748b"),
-                      textTransform: "uppercase",
-                      marginBottom: 2,
-                    }}
-                  >
-                    DEPARTMENT / BRANCH
-                  </Text>
-                  <Text
-                    style={{
-                      fontSize: receiptBodyFontSize,
-                      fontWeight: "bold",
-                      color: monoText(mode, "#111111"),
-                    }}
-                  >
+          {/* Customer Name row */}
+          <View style={{ marginBottom: 8 }}>
+            {classicRecipientIdentity.hasBranchOrDepartment ? (
+              <View>
+                <Text style={{ fontSize: rMetaSize, color: ink, lineHeight: 1.3 }}>
+                  <Text style={{ fontWeight: "bold" }}>Customer Name: </Text>
+                  <Text>{classicRecipientIdentity.billToName}</Text>
+                </Text>
+                <Text style={{ fontSize: rSmallSize, color: bodyInk, marginTop: 1.5 }}>
+                  <Text style={{ fontWeight: "bold" }}>Department / Branch: </Text>
+                  <Text>
                     {classicRecipientIdentity.branchDepartmentName}
+                    {classicRecipientIdentity.branchAccountCode
+                      ? ` (${classicRecipientIdentity.branchAccountCode})`
+                      : ""}
                   </Text>
-                  {!!classicRecipientIdentity.branchAccountCode && (
-                    <Text
-                      style={{
-                        fontSize: 9.5 * fontScale,
-                        color: monoText(mode, "#475569"),
-                        marginTop: 2,
-                      }}
-                    >
-                      Branch Account: {classicRecipientIdentity.branchAccountCode}
-                    </Text>
-                  )}
-                </View>
+                </Text>
+                {!!classicRecipientIdentity.billToAddress && (
+                  <Text style={{ fontSize: rSmallSize, color: muted, marginTop: 1 }}>
+                    {classicRecipientIdentity.billToAddress}
+                  </Text>
+                )}
               </View>
-              {resolvedRecipientPhone
-                ? receiptMetaRow("Contact No", resolvedRecipientPhone)
-                : null}
-            </View>
-          ) : (
-            <View style={{ marginBottom: 8 }}>
-              {receiptCustomerNameRow()}
-              {resolvedRecipientPhone
-                ? receiptMetaRow("Contact No", resolvedRecipientPhone)
-                : null}
-            </View>
-          )}
+            ) : (
+              <View>
+                <Text style={{ fontSize: rMetaSize, color: ink, lineHeight: 1.3 }}>
+                  <Text style={{ fontWeight: "bold" }}>Customer Name: </Text>
+                  <Text>{customerNameText}</Text>
+                </Text>
+                {(receiptCustomerAddress || contactDetailLine) ? (
+                  <Text style={{ fontSize: rSmallSize, color: muted, marginTop: 1.5 }}>
+                    {[receiptCustomerAddress, contactDetailLine].filter(Boolean).join("  ·  ")}
+                  </Text>
+                ) : null}
+              </View>
+            )}
+          </View>
 
-          {/* Formal two-column metadata block: Receipt No / Reference /
-              Currency at left; Date / Payment Method / Account / Status at
-              right. The right column is indented two tab stops so the payment
-              facts read as a distinct group. Account resolves from the stored
-              payment accountId and is omitted when there is none. */}
+          {/* Two-column receipt metadata matching the reference */}
           <View
             style={{
               flexDirection: "row",
-              gap: RECEIPT_META_GAP,
-              marginBottom: 10,
+              gap: 24,
+              paddingBottom: 10,
+              marginBottom: 14,
+              borderBottomWidth: 0.8,
+              borderBottomColor: hairline,
             }}
           >
             <View style={{ flex: 1 }}>
-              {receiptMetaRow("Receipt No", rc.receiptNumber)}
-              {receiptMetaRow("Reference", allocationRef)}
-              {receiptMetaRow(
-                "Currency",
-                resolveReceiptCurrencyLabel(currency),
-              )}
+              {metaInlineRow("Receipt No", rc.receiptNumber)}
+              {metaInlineRow("Reference", allocationRef)}
+              {metaInlineRow("Currency", resolveReceiptCurrencyLabel(currency))}
             </View>
-            <View style={{ flex: 1, paddingLeft: receiptMetaRightIndent }}>
-              {receiptMetaRow("Date", rc.date)}
-              {receiptMetaRow("Payment Method", rc.paymentMethod)}
-              {!!receiptAccount && receiptMetaRow("Account", receiptAccount)}
-              {receiptMetaRow("Status", receiptBadge.label, {
-                fontWeight: "bold",
-                color: monoText(mode, receiptBadge.tone),
+            <View style={{ flex: 1 }}>
+              {metaInlineRow("Date", formatIsoDate(rc.date) || rc.date)}
+              {metaInlineRow("Payment Method", rc.paymentMethod || "—")}
+              {receiptReference ? metaInlineRow("Txn Reference", receiptReference) : null}
+              {receiptAccount ? metaInlineRow("Account", receiptAccount) : null}
+              {metaInlineRow("Status", statusDisplayLabel, {
+                boldValue: true,
+                color: statusDisplayColor,
               })}
             </View>
           </View>
-          <View
-            style={{
-              height: 1,
-              backgroundColor: monoLine(mode, "#9ca3af"),
-              marginBottom: 10,
-            }}
-          />
 
+          {/* Payment Details Table */}
           <Text
             style={{
-              fontSize: receiptBodyFontSize,
+              fontSize: rSectionSize,
               fontWeight: "bold",
-              color: monoText(mode, "#111111"),
-              marginBottom: 6,
+              color: ink,
+              marginBottom: 7,
             }}
           >
-            Payment Details Table
+            Payment Details
           </Text>
           <View
             style={{
-              borderWidth: 0.5,
-              borderColor: monoLine(mode, "#9ca3af"),
-              marginBottom: 10,
+              borderWidth: 0.7,
+              borderColor: strongRule,
+              borderRadius: 2,
+              marginBottom: 16,
             }}
           >
             <View
               style={{
                 flexDirection: "row",
-                borderBottomWidth: 0.5,
-                borderColor: monoLine(mode, "#9ca3af"),
+                backgroundColor: softFill,
+                borderBottomWidth: 0.7,
+                borderBottomColor: strongRule,
               }}
             >
               <Text
                 style={{
-                  flex: 3,
-                  fontSize: receiptBodyFontSize,
+                  flex: 2.8,
+                  fontSize: rBodySize,
                   fontWeight: "bold",
-                  color: monoText(mode, "#111111"),
-                  padding: 5,
+                  color: ink,
+                  paddingVertical: 7,
+                  paddingHorizontal: 10,
                   borderRightWidth: 0.5,
-                  borderColor: monoLine(mode, "#9ca3af"),
+                  borderRightColor: hairline,
                 }}
               >
                 Description
               </Text>
               <Text
                 style={{
-                  flex: 1,
-                  fontSize: receiptBodyFontSize,
+                  flex: 1.1,
+                  fontSize: rBodySize,
                   fontWeight: "bold",
-                  color: monoText(mode, "#111111"),
-                  padding: 5,
+                  color: ink,
+                  paddingVertical: 7,
+                  paddingHorizontal: 10,
                   textAlign: "right",
                   borderRightWidth: 0.5,
-                  borderColor: monoLine(mode, "#9ca3af"),
+                  borderRightColor: hairline,
                 }}
               >
-                Line Total
+                Invoice Total
               </Text>
               <Text
                 style={{
-                  flex: 1,
-                  fontSize: receiptBodyFontSize,
+                  flex: 1.1,
+                  fontSize: rBodySize,
                   fontWeight: "bold",
-                  color: monoText(mode, "#111111"),
-                  padding: 5,
+                  color: ink,
+                  paddingVertical: 7,
+                  paddingHorizontal: 10,
                   textAlign: "right",
                 }}
               >
-                Paid
+                Amount Paid
               </Text>
             </View>
+
+            {allocationRows.map((row, idx) => (
+              <View
+                key={`alloc-${idx}`}
+                wrap={false}
+                style={{
+                  flexDirection: "row",
+                  borderBottomWidth: 0.5,
+                  borderBottomColor: hairline,
+                }}
+              >
+                <Text
+                  style={{
+                    flex: 2.8,
+                    fontSize: rBodySize,
+                    color: ink,
+                    paddingVertical: 8,
+                    paddingHorizontal: 10,
+                    borderRightWidth: 0.5,
+                    borderRightColor: hairline,
+                    lineHeight: 1.3,
+                  }}
+                >
+                  {row.description}
+                </Text>
+                <Text
+                  style={{
+                    flex: 1.1,
+                    fontSize: rBodySize,
+                    color: bodyInk,
+                    paddingVertical: 8,
+                    paddingHorizontal: 10,
+                    textAlign: "right",
+                    borderRightWidth: 0.5,
+                    borderRightColor: hairline,
+                  }}
+                >
+                  {row.invoiceTotal !== null ? `${currency} ${formatAmount(row.invoiceTotal)}` : "—"}
+                </Text>
+                <Text
+                  style={{
+                    flex: 1.1,
+                    fontSize: rBodySize,
+                    color: ink,
+                    paddingVertical: 8,
+                    paddingHorizontal: 10,
+                    textAlign: "right",
+                  }}
+                >
+                  {currency} {formatAmount(row.allocatedAmount)}
+                </Text>
+              </View>
+            ))}
+
+            {/* Amount Received total row */}
             <View
+              wrap={false}
               style={{
                 flexDirection: "row",
-                borderBottomWidth: 0.5,
-                borderColor: monoLine(mode, "#9ca3af"),
+                borderBottomWidth: hasOutstandingBalance || (isOverpaid && overpaymentAmount > 0.005) ? 0.5 : 0,
+                borderBottomColor: hairline,
               }}
             >
               <Text
                 style={{
-                  flex: 3,
-                  fontSize: receiptBodyFontSize,
-                  color: monoText(mode, "#111111"),
-                  padding: 5,
-                  borderRightWidth: 0.5,
-                  borderColor: monoLine(mode, "#9ca3af"),
-                }}
-              >
-                {(rc.appliedOrders || []).length > 0
-                  ? `Payment for Orders: ${(rc.appliedOrders || []).join(", ")}`
-                  : `Payment for Invoices: ${(rc.appliedInvoices || []).join(", ")}`}
-              </Text>
-              <Text
-                style={{
-                  flex: 1,
-                  fontSize: receiptBodyFontSize,
-                  color: monoText(mode, "#111111"),
-                  padding: 5,
-                  textAlign: "right",
-                  borderRightWidth: 0.5,
-                  borderColor: monoLine(mode, "#9ca3af"),
-                }}
-              >
-                {currency} {formatAmount(receiptInvoiceTotal)}
-              </Text>
-              <Text
-                style={{
-                  flex: 1,
-                  fontSize: receiptBodyFontSize,
-                  color: monoText(mode, "#111111"),
-                  padding: 5,
-                  textAlign: "right",
-                }}
-              >
-                {currency} {formatAmount(receiptPaid)}
-              </Text>
-            </View>
-            <View style={{ flexDirection: "row", padding: 5 }}>
-              <Text
-                style={{
-                  flex: 4,
-                  fontSize: receiptBodyFontSize,
+                  flex: 3.9,
+                  fontSize: rBodySize,
                   fontWeight: "bold",
-                  color: monoText(mode, "#111111"),
+                  color: ink,
+                  paddingVertical: 8,
+                  paddingHorizontal: 10,
                   textAlign: "right",
+                  borderRightWidth: 0.5,
+                  borderRightColor: hairline,
                 }}
               >
                 Amount Received
               </Text>
               <Text
                 style={{
-                  flex: 1,
-                  fontSize: receiptBodyFontSize,
+                  flex: 1.1,
+                  fontSize: rBodySize,
                   fontWeight: "bold",
-                  color: monoText(mode, "#111111"),
+                  color: ink,
+                  paddingVertical: 8,
+                  paddingHorizontal: 10,
                   textAlign: "right",
                 }}
               >
-                {currency} {formatAmount(rc.amountReceived)}
+                {currency} {formatAmount(receiptAmountReceived)}
               </Text>
             </View>
-            {isPartial && (
-              <View style={{ flexDirection: "row", padding: 5 }}>
+
+            {/* Outstanding Balance — hidden completely when K 0.00 */}
+            {hasOutstandingBalance && (
+              <View
+                wrap={false}
+                style={{
+                  flexDirection: "row",
+                  borderBottomWidth: isOverpaid && overpaymentAmount > 0.005 ? 0.5 : 0,
+                  borderBottomColor: hairline,
+                }}
+              >
                 <Text
                   style={{
-                    flex: 4,
-                    fontSize: receiptBodyFontSize,
-                    color: monoText(mode, "#ef4444"),
+                    flex: 3.9,
+                    fontSize: rBodySize,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#b91c1c"),
+                    paddingVertical: 7,
+                    paddingHorizontal: 10,
                     textAlign: "right",
+                    borderRightWidth: 0.5,
+                    borderRightColor: hairline,
                   }}
                 >
                   Outstanding Balance
                 </Text>
                 <Text
                   style={{
-                    flex: 1,
-                    fontSize: receiptBodyFontSize,
-                    color: monoText(mode, "#ef4444"),
+                    flex: 1.1,
+                    fontSize: rBodySize,
+                    fontWeight: "bold",
+                    color: monoText(mode, "#b91c1c"),
+                    paddingVertical: 7,
+                    paddingHorizontal: 10,
                     textAlign: "right",
                   }}
                 >
-                  {currency} {formatAmount(rc.balanceDue ?? 0)}
+                  {currency} {formatAmount(receiptBalanceDue)}
                 </Text>
               </View>
             )}
-            {isOverpaid && overpaymentAmount > 0 && (
-              <View style={{ flexDirection: "row", padding: 5 }}>
+
+            {/* Unallocated / Wallet Credit — shown only when > 0 */}
+            {isOverpaid && overpaymentAmount > 0.005 && (
+              <View wrap={false} style={{ flexDirection: "row" }}>
                 <Text
                   style={{
-                    flex: 4,
-                    fontSize: receiptBodyFontSize,
+                    flex: 3.9,
+                    fontSize: rBodySize,
                     fontWeight: "bold",
-                    color: monoText(mode, "#10b981"),
+                    color: statusGreen,
+                    paddingVertical: 7,
+                    paddingHorizontal: 10,
                     textAlign: "right",
+                    borderRightWidth: 0.5,
+                    borderRightColor: hairline,
                   }}
                 >
-                  Wallet Credit
+                  Unallocated Credit
                 </Text>
                 <Text
                   style={{
-                    flex: 1,
-                    fontSize: receiptBodyFontSize,
+                    flex: 1.1,
+                    fontSize: rBodySize,
                     fontWeight: "bold",
-                    color: monoText(mode, "#10b981"),
+                    color: statusGreen,
+                    paddingVertical: 7,
+                    paddingHorizontal: 10,
                     textAlign: "right",
                   }}
                 >
@@ -6059,77 +6011,69 @@ export const PrimeDocument = ({
               </View>
             )}
           </View>
-          <View
-            style={{
-              height: 1,
-              backgroundColor: monoLine(mode, "#9ca3af"),
-              marginBottom: 10,
-            }}
-          />
 
-          {/* Formal notes section — the single acknowledgment sentence, either the
-              stored narrative or receiptNoteFallback (same helper, so wording
-              and the optional balance sentence match). Nothing the table above
-              already prints is repeated: no date, no reference list, no
-              restated balance. No signature block: validity is carried by the
-              digital verification footer below. */}
-          <View style={{ marginTop: 4 }}>
+          {/* Payment Acknowledgement */}
+          <View wrap={false} style={{ marginBottom: 14 }}>
             <Text
               style={{
-                fontSize: receiptBodyFontSize,
+                fontSize: rSectionSize,
                 fontWeight: "bold",
-                color: monoText(mode, "#111111"),
+                color: ink,
                 marginBottom: 6,
               }}
             >
-              Notes Section
+              Payment Acknowledgement
             </Text>
             <View
               style={{
-                padding: 10,
-                backgroundColor: monoFill(mode, "#f8fafc"),
-                borderRadius: 8,
+                paddingVertical: 10,
+                paddingHorizontal: 12,
+                backgroundColor: softFill,
+                borderWidth: 0.6,
+                borderColor: hairline,
+                borderRadius: 3,
               }}
             >
-              <Text
-                style={{
-                  fontSize: receiptBodyFontSize,
-                  lineHeight: 1.6,
-                  color: monoText(mode, "#334155"),
-                }}
-              >
-                {rc.narrative || receiptNoteFallback}
+              <Text style={{ fontSize: rBodySize, color: bodyInk, lineHeight: 1.45 }}>
+                {receiptAck}
               </Text>
+              {showExtraNarrative && (
+                <Text style={{ fontSize: rSmallSize, color: muted, lineHeight: 1.4, marginTop: 4 }}>
+                  {extraNarrative}
+                </Text>
+              )}
             </View>
           </View>
-          <View
-            style={{
-              height: 1,
-              backgroundColor: monoLine(mode, "#9ca3af"),
-              marginTop: 10,
-              marginBottom: 10,
-            }}
-          />
 
-          {/* Receipt thank-you carries the company name only (the full
-                address block already appears in the header above). */}
-          <View wrap={false} style={{ marginTop: 10, alignItems: "center" }}>
-            <Text
-              style={{
-                fontSize: scaledFont(12),
-                color: monoText(mode, "#334155"),
-              }}
-            >
+          {/* Thank-you divider */}
+          <View
+            wrap={false}
+            style={{
+              borderTopWidth: 0.6,
+              borderBottomWidth: 0.6,
+              borderColor: hairline,
+              paddingVertical: 10,
+              marginBottom: 12,
+              alignItems: "center",
+            }}
+          >
+            <Text style={{ fontSize: rBodySize, color: bodyInk }}>
               Thank you for choosing{" "}
-              <Text style={{ fontWeight: "bold" }}>{companyName}</Text>
+              <Text style={{ fontWeight: "bold", color: ink }}>{companyName}</Text>
             </Text>
           </View>
 
-          <View wrap={false} style={{ marginTop: 10 }}>
+          <View wrap={false} style={{ marginTop: 2 }}>
             <VerificationLabel fontScale={fontScale} />
             <SecurityFooter
               colorMode={mode}
-              data={rc}
+              data={{
+                ...(rc as unknown as Record<string, unknown>),
+                documentHash:
+                  (rc as unknown as { documentHash?: string; contentHash?: string }).documentHash ||
+                  (rc as unknown as { contentHash?: string }).contentHash ||
+                  "",
+              }}
               companyName={companyName}
               legalFooterLine1={resolveFooterText(config, "", false)}
               legalFooterLine2={buildFooterContactLine(config)}
@@ -8958,88 +8902,77 @@ export const PrimeDocument = ({
             companyName={companyName}
           />
 
-          {/* ── 1. Company Letterhead & Document Title ────────────────────── */}
+          {/* ── 1. Company Letterhead (logo left + name/address/contact/email) & Document Title ── */}
           <View
             style={{
               flexDirection: "row",
               alignItems: "center",
-              marginBottom: 4,
+              marginBottom: 10,
               paddingTop: 0,
             }}
           >
             {!!logo && (
               <View
                 style={{
-                  width: crLogoWidth,
-                  marginRight: 10,
+                  maxWidth: crLogoWidth,
+                  marginRight: 12,
+                  alignItems: "flex-start",
                   justifyContent: "center",
                 }}
               >
                 <Image
                   src={logo}
                   style={{
-                    width: crLogoWidth,
+                    maxWidth: crLogoWidth,
                     maxHeight: 42,
                     objectFit: "contain",
                   }}
                 />
               </View>
             )}
-            <View
-              style={{
-                flex: 1,
-                alignItems: "center",
-                paddingHorizontal: !!logo ? 0 : crNameGutter,
-              }}
-            >
+            <View style={{ flex: 1 }}>
               <Text
                 style={{
                   fontSize: crNameFont,
                   fontWeight: "bold",
                   color: ink,
-                  textAlign: "center",
                   maxLines: 1,
                   textOverflow: "ellipsis",
                 }}
               >
                 {companyName}
               </Text>
-              {!!receiptCompanyAddress && (
+              {!!(companyAddress || receiptCompanyAddress) && (
                 <Text
                   style={{
                     fontSize: crSmallFont,
                     color: softInk,
-                    textAlign: "center",
                     marginTop: 1.5,
                   }}
                 >
-                  {receiptCompanyAddress}
+                  {companyAddress || receiptCompanyAddress}
                 </Text>
               )}
-              {!!companyContact && (
+              {!!([formattedPhone, companyEmail].filter(Boolean).join(" | ") || companyContact) && (
                 <Text
                   style={{
                     fontSize: crSmallFont,
-                    color: softInk,
-                    textAlign: "center",
+                    color: muted,
                     marginTop: 1,
                   }}
                 >
-                  {companyContact}
+                  {[formattedPhone, companyEmail].filter(Boolean).join(" | ") || companyContact}
                 </Text>
               )}
             </View>
-            {!!logo && <View style={{ width: crLogoWidth, marginLeft: 10 }} />}
           </View>
 
           <View
             style={{
-              borderTopWidth: 1.2,
-              borderBottomWidth: 0.6,
-              borderColor: accent,
               paddingVertical: 4,
-              marginTop: 2,
-              marginBottom: 6,
+              marginBottom: 8,
+              borderBottomWidth: 0.7,
+              borderBottomColor: hairline,
               alignItems: "center",
             }}
           >
@@ -9048,200 +8981,169 @@ export const PrimeDocument = ({
                 fontSize: crTitleFont,
                 fontWeight: "bold",
                 color: ink,
-                letterSpacing: 0.3,
               }}
             >
               Assessment Completion Receipt
             </Text>
           </View>
 
-          {/* ── 2. Status Strip & Metadata Bar ────────────────────────────── */}
-          <View
-            style={{
-              flexDirection: "row",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: 6,
-              marginBottom: 6,
-            }}
-          >
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-              {statusPill("Receipt Status", receiptBadgeLabel)}
-              {statusPill("Assessment", assessmentBadgeLabel)}
-              {statusPill("Contract", contractBadgeLabel)}
-            </View>
-            <Text style={{ fontSize: crSmallFont, color: muted, alignSelf: "center" }}>
-              Currency: {resolveReceiptCurrencyLabel(crCurrency)}
-            </Text>
-          </View>
-
-          <View
-            style={{
-              flexDirection: "row",
-              gap: 10,
-              marginBottom: 6,
-            }}
-          >
-            {/* Left Box: Customer / Branch Identity */}
-            <View
-              style={{
-                flex: 1.15,
-                borderWidth: 0.6,
-                borderColor: hairline,
-                borderRadius: 3,
-                padding: 8,
-                backgroundColor: softFill,
-              }}
-            >
-              {classicRecipientIdentity.hasBranchOrDepartment ? (
-                <>
-                  <Text
-                    style={{
-                      fontSize: crTinyFont,
-                      fontWeight: "bold",
-                      textTransform: "uppercase",
-                      letterSpacing: 0.8,
-                      color: muted,
-                      marginBottom: 2,
-                    }}
-                  >
-                    Bill To (Account Holder)
-                  </Text>
-                  <Text style={{ fontSize: crBodyFont, fontWeight: "bold", color: ink }}>
-                    {classicRecipientIdentity.billToName}
-                  </Text>
-                  {!!classicRecipientIdentity.billToAddress && (
-                    <Text style={{ fontSize: crSmallFont, color: softInk, marginTop: 1.5 }}>
-                      {classicRecipientIdentity.billToAddress}
-                    </Text>
-                  )}
-                  <View
-                    style={{
-                      marginTop: 5,
-                      paddingTop: 4,
-                      borderTopWidth: 0.5,
-                      borderColor: subtleRule,
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: crTinyFont,
-                        fontWeight: "bold",
-                        textTransform: "uppercase",
-                        letterSpacing: 0.8,
-                        color: muted,
-                        marginBottom: 1.5,
-                      }}
-                    >
-                      Department / Branch
-                    </Text>
-                    <Text style={{ fontSize: crBodyFont, fontWeight: "bold", color: ink }}>
-                      {classicRecipientIdentity.branchDepartmentName}
-                    </Text>
-                    {!!classicRecipientIdentity.branchAccountCode && (
-                      <Text style={{ fontSize: crTinyFont, color: muted, marginTop: 1 }}>
-                        Branch Code: {classicRecipientIdentity.branchAccountCode}
-                      </Text>
-                    )}
-                  </View>
-                </>
-              ) : (
-                <>
-                  <Text
-                    style={{
-                      fontSize: crTinyFont,
-                      fontWeight: "bold",
-                      textTransform: "uppercase",
-                      letterSpacing: 0.8,
-                      color: muted,
-                      marginBottom: 2,
-                    }}
-                  >
-                    Customer
-                  </Text>
-                  <Text style={{ fontSize: crBodyFont, fontWeight: "bold", color: ink }}>
-                    {crCustomerName}
-                  </Text>
-                  {!!crCustomerSubline && (
-                    <Text style={{ fontSize: crSmallFont, color: softInk, marginTop: 2 }}>
-                      {crCustomerSubline}
-                    </Text>
-                  )}
-                </>
-              )}
-            </View>
-
-            {/* Right Box: Document Identifiers & Date Audit */}
-            <View
-              style={{
-                flex: 1,
-                minWidth: 0,
-                overflow: "hidden",
-                borderWidth: 0.6,
-                borderColor: hairline,
-                borderRadius: 3,
-                padding: 6.5,
-                backgroundColor: "#ffffff",
-              }}
-            >
-              {kvRow("Receipt No", String(cr.receiptNumber || "Not issued"), {
-                boldValue: true,
-                divider: false,
-              })}
-              {kvRow("Contract No", String(cr.contractNumber || "Not stated"), {
-                boldValue: true,
-              })}
-              {kvRow(
-                "Assessment Sequence",
-                `${cr.sequence} of ${cr.totalAssessments}`,
-              )}
-              {kvRow("Academic Year", String(cr.academicYear || "Not stated"))}
-              {kvRow("Scheduled Date", scheduledDateStr)}
-              {kvRow("Actual Completion Date", completionDateStr)}
-              {kvRow("Financial Txn Date", txnDateStr)}
-              {kvRow("Receipt Issued Date", receiptIssueDateStr)}
-              {kvRow("Digital Seal Timestamp", sealTimestampStr)}
-            </View>
-          </View>
-
-          {/* ── 3. Section A: Assessment Charges ──────────────────────────── */}
+          {/* ── 2. Customer Name & Two-Column Metadata Grid (reference layout) ── */}
           <View style={{ marginBottom: 6 }}>
-            {sectionTitle("A. Assessment Charges")}
+            {classicRecipientIdentity.hasBranchOrDepartment ? (
+              <View>
+                <Text style={{ fontSize: crBodyFont, color: ink, lineHeight: 1.3 }}>
+                  <Text style={{ fontWeight: "bold" }}>Customer Name: </Text>
+                  <Text>{classicRecipientIdentity.billToName}</Text>
+                </Text>
+                <Text style={{ fontSize: crSmallFont, color: softInk, marginTop: 1.5 }}>
+                  <Text style={{ fontWeight: "bold" }}>Department / Branch: </Text>
+                  <Text>
+                    {classicRecipientIdentity.branchDepartmentName}
+                    {classicRecipientIdentity.branchAccountCode
+                      ? ` (${classicRecipientIdentity.branchAccountCode})`
+                      : ""}
+                  </Text>
+                </Text>
+                {!!classicRecipientIdentity.billToAddress && (
+                  <Text style={{ fontSize: crSmallFont, color: muted, marginTop: 1 }}>
+                    {classicRecipientIdentity.billToAddress}
+                  </Text>
+                )}
+              </View>
+            ) : (
+              <View>
+                <Text style={{ fontSize: crBodyFont, color: ink, lineHeight: 1.3 }}>
+                  <Text style={{ fontWeight: "bold" }}>Customer Name: </Text>
+                  <Text>{crCustomerName}</Text>
+                </Text>
+                {!!crCustomerSubline && (
+                  <Text style={{ fontSize: crSmallFont, color: muted, marginTop: 1.5 }}>
+                    {crCustomerSubline}
+                  </Text>
+                )}
+              </View>
+            )}
+          </View>
+
+          <View
+            style={{
+              flexDirection: "row",
+              gap: 20,
+              paddingBottom: 9,
+              marginBottom: 10,
+              borderBottomWidth: 0.7,
+              borderBottomColor: subtleRule,
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: crBodyFont, color: ink, marginBottom: 3.5, lineHeight: 1.25 }}>
+                <Text style={{ fontWeight: "bold" }}>Receipt No: </Text>
+                <Text style={{ color: softInk }}>{String(cr.receiptNumber || "Not issued")}</Text>
+              </Text>
+              <Text style={{ fontSize: crBodyFont, color: ink, marginBottom: 3.5, lineHeight: 1.25 }}>
+                <Text style={{ fontWeight: "bold" }}>Contract No: </Text>
+                <Text style={{ color: softInk }}>{String(cr.contractNumber || "Not stated")}</Text>
+              </Text>
+              <Text style={{ fontSize: crBodyFont, color: ink, marginBottom: 3.5, lineHeight: 1.25 }}>
+                <Text style={{ fontWeight: "bold" }}>Assessment: </Text>
+                <Text style={{ color: softInk }}>
+                  {`${cr.sequence} of ${cr.totalAssessments}${cr.academicYear ? ` (${cr.academicYear})` : ""}`}
+                </Text>
+              </Text>
+              <Text style={{ fontSize: crBodyFont, color: ink, marginBottom: 3.5, lineHeight: 1.25 }}>
+                <Text style={{ fontWeight: "bold" }}>Currency: </Text>
+                <Text style={{ color: softInk }}>{resolveReceiptCurrencyLabel(crCurrency)}</Text>
+              </Text>
+              <Text style={{ fontSize: crBodyFont, color: ink, lineHeight: 1.25 }}>
+                <Text style={{ fontWeight: "bold" }}>Status: </Text>
+                <Text
+                  style={{
+                    fontWeight: "bold",
+                    color: statusBadgeTone(receiptBadgeLabel).text,
+                  }}
+                >
+                  {receiptBadgeLabel.toUpperCase()}
+                </Text>
+                <Text style={{ color: muted }}>
+                  {` · ${assessmentBadgeLabel} · ${contractBadgeLabel}`}
+                </Text>
+              </Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: crBodyFont, color: ink, marginBottom: 3.5, lineHeight: 1.25 }}>
+                <Text style={{ fontWeight: "bold" }}>Scheduled Date: </Text>
+                <Text style={{ color: softInk }}>{scheduledDateStr}</Text>
+              </Text>
+              <Text style={{ fontSize: crBodyFont, color: ink, marginBottom: 3.5, lineHeight: 1.25 }}>
+                <Text style={{ fontWeight: "bold" }}>Actual Completion: </Text>
+                <Text style={{ color: softInk }}>{completionDateStr}</Text>
+              </Text>
+              <Text style={{ fontSize: crBodyFont, color: ink, marginBottom: 3.5, lineHeight: 1.25 }}>
+                <Text style={{ fontWeight: "bold" }}>Financial Txn Date: </Text>
+                <Text style={{ color: softInk }}>{txnDateStr}</Text>
+              </Text>
+              <Text style={{ fontSize: crBodyFont, color: ink, marginBottom: 3.5, lineHeight: 1.25 }}>
+                <Text style={{ fontWeight: "bold" }}>Issued Date: </Text>
+                <Text style={{ color: softInk }}>{receiptIssueDateStr}</Text>
+              </Text>
+              <Text style={{ fontSize: crBodyFont, color: ink, lineHeight: 1.25 }}>
+                <Text style={{ fontWeight: "bold" }}>Sealed: </Text>
+                <Text style={{ color: softInk }}>{sealTimestampStr}</Text>
+              </Text>
+            </View>
+          </View>
+
+          {/* ── 3. Assessment Details ─────────────────────────────────────── */}
+          <View style={{ marginBottom: 10 }}>
+            <Text
+              style={{
+                fontSize: crHeadingFont,
+                fontWeight: "bold",
+                color: ink,
+                marginBottom: 5,
+              }}
+            >
+              Assessment Details
+            </Text>
             <View
               style={{
-                borderWidth: 0.6,
+                borderWidth: 0.7,
                 borderColor: hairline,
-                borderRadius: 3,
+                borderRadius: 2,
               }}
             >
               <View
                 style={{
                   flexDirection: "row",
-                  backgroundColor: headerFill,
-                  borderBottomWidth: 0.6,
+                  backgroundColor: softFill,
+                  borderBottomWidth: 0.7,
                   borderColor: hairline,
-                  paddingVertical: 4,
-                  paddingHorizontal: 7,
                 }}
               >
                 <Text
                   style={{
                     flex: 2.6,
-                    fontSize: crTinyFont,
+                    fontSize: crBodyFont,
                     fontWeight: "bold",
-                    textTransform: "uppercase",
-                    color: accent,
+                    color: ink,
+                    paddingVertical: 5.5,
+                    paddingHorizontal: 8,
+                    borderRightWidth: 0.5,
+                    borderRightColor: subtleRule,
                   }}
                 >
-                  Completed Assessment &amp; Production Scope
+                  Description
                 </Text>
                 <Text
                   style={{
                     flex: 1.2,
-                    fontSize: crTinyFont,
+                    fontSize: crBodyFont,
                     fontWeight: "bold",
-                    textTransform: "uppercase",
-                    color: accent,
+                    color: ink,
+                    paddingVertical: 5.5,
+                    paddingHorizontal: 8,
+                    borderRightWidth: 0.5,
+                    borderRightColor: subtleRule,
                   }}
                 >
                   Pricing Basis
@@ -9249,10 +9151,11 @@ export const PrimeDocument = ({
                 <Text
                   style={{
                     flex: 1,
-                    fontSize: crTinyFont,
+                    fontSize: crBodyFont,
                     fontWeight: "bold",
-                    textTransform: "uppercase",
-                    color: accent,
+                    color: ink,
+                    paddingVertical: 5.5,
+                    paddingHorizontal: 8,
                     textAlign: "right",
                   }}
                 >
@@ -9263,12 +9166,18 @@ export const PrimeDocument = ({
               <View
                 style={{
                   flexDirection: "row",
-                  paddingVertical: 5,
-                  paddingHorizontal: 7,
                   alignItems: "flex-start",
                 }}
               >
-                <View style={{ flex: 2.6, paddingRight: 8 }}>
+                <View
+                  style={{
+                    flex: 2.6,
+                    paddingVertical: 7,
+                    paddingHorizontal: 8,
+                    borderRightWidth: 0.5,
+                    borderRightColor: subtleRule,
+                  }}
+                >
                   <Text style={{ fontSize: crBodyFont, fontWeight: "bold", color: ink }}>
                     {cr.item.assessmentName || `Assessment #${cr.sequence}`}
                   </Text>
@@ -9285,12 +9194,26 @@ export const PrimeDocument = ({
                     </Text>
                   )}
                 </View>
-                <View style={{ flex: 1.2, paddingRight: 6 }}>
+                <View
+                  style={{
+                    flex: 1.2,
+                    paddingVertical: 7,
+                    paddingHorizontal: 8,
+                    borderRightWidth: 0.5,
+                    borderRightColor: subtleRule,
+                  }}
+                >
                   <Text style={{ fontSize: crSmallFont, color: softInk }}>
                     {String(cr.pricingBasis || cr.item?.pricingBasis || "Agreed contract schedule")}
                   </Text>
                 </View>
-                <View style={{ flex: 1 }}>
+                <View
+                  style={{
+                    flex: 1,
+                    paddingVertical: 7,
+                    paddingHorizontal: 8,
+                  }}
+                >
                   <Text
                     style={{
                       fontSize: crBodyFont,
@@ -9307,33 +9230,51 @@ export const PrimeDocument = ({
               <View
                 style={{
                   flexDirection: "row",
-                  justifyContent: "space-between",
                   borderTopWidth: 0.6,
                   borderColor: hairline,
-                  backgroundColor: softFill,
-                  paddingVertical: 4,
-                  paddingHorizontal: 7,
                 }}
               >
-                <Text style={{ fontSize: crSmallFont, fontWeight: "bold", color: ink }}>
+                <Text
+                  style={{
+                    flex: 3.8,
+                    fontSize: crBodyFont,
+                    fontWeight: "bold",
+                    color: ink,
+                    textAlign: "right",
+                    paddingVertical: 6,
+                    paddingHorizontal: 8,
+                    borderRightWidth: 0.5,
+                    borderRightColor: subtleRule,
+                  }}
+                >
                   Total Assessment Charge Recognised
                 </Text>
-                <Text style={{ fontSize: crBodyFont, fontWeight: "bold", color: ink }}>
+                <Text
+                  style={{
+                    flex: 1,
+                    fontSize: crBodyFont,
+                    fontWeight: "bold",
+                    color: ink,
+                    textAlign: "right",
+                    paddingVertical: 6,
+                    paddingHorizontal: 8,
+                  }}
+                >
                   {crMoney(currentAssessmentCharge)}
                 </Text>
               </View>
             </View>
           </View>
 
-          {/* ── 4. Sections B & C: Funding Transaction & Contract Financial Position ── */}
+          {/* ── 4. Funding Transaction & Contract Financial Position ── */}
           <View
             style={{
               flexDirection: "row",
               gap: 10,
-              marginBottom: 6,
+              marginBottom: 10,
             }}
           >
-            {/* Section B: Funding Transaction */}
+            {/* Funding Transaction */}
             <View
               style={{
                 flex: 1,
@@ -9342,10 +9283,22 @@ export const PrimeDocument = ({
                 borderWidth: 0.6,
                 borderColor: hairline,
                 borderRadius: 3,
-                padding: 6.5,
+                padding: 8,
               }}
             >
-              {sectionTitle("B. Funding Transaction")}
+              <Text
+                style={{
+                  fontSize: crHeadingFont,
+                  fontWeight: "bold",
+                  color: ink,
+                  marginBottom: 5,
+                  paddingBottom: 3,
+                  borderBottomWidth: 0.5,
+                  borderBottomColor: subtleRule,
+                }}
+              >
+                Funding Transaction
+              </Text>
               {kvRow(
                 "Funding Source",
                 String(cr.fundingSource || "Prepaid Contract Retainer"),
@@ -9381,7 +9334,7 @@ export const PrimeDocument = ({
               )}
             </View>
 
-            {/* Section C: Contract Financial Position */}
+            {/* Contract Financial Position */}
             <View
               style={{
                 flex: 1,
@@ -9390,10 +9343,22 @@ export const PrimeDocument = ({
                 borderWidth: 0.6,
                 borderColor: hairline,
                 borderRadius: 3,
-                padding: 6.5,
+                padding: 8,
               }}
             >
-              {sectionTitle("C. Contract Financial Position")}
+              <Text
+                style={{
+                  fontSize: crHeadingFont,
+                  fontWeight: "bold",
+                  color: ink,
+                  marginBottom: 5,
+                  paddingBottom: 3,
+                  borderBottomWidth: 0.5,
+                  borderBottomColor: subtleRule,
+                }}
+              >
+                Contract Financial Position
+              </Text>
               {kvRow("Contract Value", crMoney(contractValue), {
                 boldValue: true,
                 divider: false,
@@ -9440,32 +9405,32 @@ export const PrimeDocument = ({
             </View>
           </View>
 
-          {/* ── 5. Completion Remarks ─────────────────────────────────────── */}
-          <View
-            style={{
-              borderWidth: 0.6,
-              borderColor: hairline,
-              borderRadius: 3,
-              backgroundColor: softFill,
-              padding: 6,
-              marginBottom: 6,
-            }}
-          >
+          {/* ── 5. Completion Acknowledgement ─────────────────────────────── */}
+          <View wrap={false} style={{ marginBottom: 10 }}>
             <Text
               style={{
-                fontSize: crTinyFont,
+                fontSize: crHeadingFont,
                 fontWeight: "bold",
-                textTransform: "uppercase",
-                letterSpacing: 0.7,
-                color: muted,
-                marginBottom: 2,
+                color: ink,
+                marginBottom: 5,
               }}
             >
-              Completion Remarks
+              Completion Acknowledgement
             </Text>
-            <Text style={{ fontSize: crSmallFont, color: softInk, lineHeight: 1.4 }}>
-              {cleanNotes}
-            </Text>
+            <View
+              style={{
+                borderWidth: 0.6,
+                borderColor: hairline,
+                borderRadius: 3,
+                backgroundColor: softFill,
+                paddingVertical: 8,
+                paddingHorizontal: 10,
+              }}
+            >
+              <Text style={{ fontSize: crSmallFont, color: softInk, lineHeight: 1.4 }}>
+                {cleanNotes}
+              </Text>
+            </View>
           </View>
 
           {/* ── 6. Unified Document Integrity & Verification Footer ───────── */}
@@ -9827,33 +9792,41 @@ export const PrimeDocument = ({
             companyName={companyName}
           />
 
-          {/* Formal company header — mirrors the payment receipt */}
+          {/* Formal company header — logo at left margin alongside company details */}
           <View
             style={{
-              position: "relative",
+              flexDirection: "row",
               alignItems: "center",
-              marginBottom: 6,
-              paddingTop: 2,
+              marginBottom: 12,
             }}
           >
             {!!logo && (
-              <Image
-                src={logo}
+              <View
                 style={{
-                  position: "absolute",
-                  left: 0,
-                  top: 0,
-                  width: templateSettings.logoWidth,
+                  maxWidth: Math.min(templateSettings.logoWidth || 100, 108),
+                  marginRight: 14,
+                  alignItems: "flex-start",
+                  justifyContent: "center",
                 }}
-              />
+              >
+                <Image
+                  src={logo}
+                  style={{
+                    maxWidth: Math.min(templateSettings.logoWidth || 100, 108),
+                    maxHeight: 54,
+                    objectFit: "contain",
+                  }}
+                />
+              </View>
             )}
-            <View style={{ alignItems: "center", width: "100%" }}>
+            <View style={{ flex: 1 }}>
               <Text
                 style={{
                   fontSize: contractPreambleNameFontSize,
                   fontWeight: "bold",
-                  color: monoText(mode, "#000"),
-                  textAlign: "center",
+                  color: monoText(mode, "#0f172a"),
+                  lineHeight: 1.15,
+                  marginBottom: 2,
                 }}
               >
                 {companyName}
@@ -9861,25 +9834,24 @@ export const PrimeDocument = ({
               {!!companyAddress && (
                 <Text
                   style={{
-                    fontSize: 12,
+                    fontSize: scaledFont(9),
                     color: monoText(mode, "#334155"),
-                    textAlign: "center",
-                    marginTop: 2,
+                    lineHeight: 1.3,
                   }}
                 >
                   {companyAddress}
                 </Text>
               )}
-              {!!companyContact && (
+              {!!([formattedPhone, companyEmail].filter(Boolean).join(" | ") || companyContact) && (
                 <Text
                   style={{
-                    fontSize: 12,
-                    color: monoText(mode, "#334155"),
-                    textAlign: "center",
-                    marginTop: 2,
+                    fontSize: scaledFont(9),
+                    color: monoText(mode, "#64748b"),
+                    lineHeight: 1.3,
+                    marginTop: 1,
                   }}
                 >
-                  {companyContact}
+                  {[formattedPhone, companyEmail].filter(Boolean).join(" | ") || companyContact}
                 </Text>
               )}
             </View>
@@ -9889,18 +9861,18 @@ export const PrimeDocument = ({
             style={{
               fontSize: contractPreambleTitleFontSize,
               fontWeight: "bold",
-              color: monoText(mode, "#000"),
+              color: monoText(mode, "#0f172a"),
               textAlign: "center",
-              marginTop: 8,
-              marginBottom: 8,
+              marginTop: 4,
+              marginBottom: 10,
             }}
           >
             Supplier Payment Receipt
           </Text>
           <View
             style={{
-              height: 1,
-              backgroundColor: monoLine(mode, "#9ca3af"),
+              height: 0.8,
+              backgroundColor: monoLine(mode, "#cbd5e1"),
               marginBottom: 10,
             }}
           />

@@ -5,47 +5,124 @@ import { aiApi, AiVerifiedClaim } from '../../services/v2Api';
 interface AiAssistPanelProps {
   /** Short description of the record in progress, e.g. "Customer: Acme · Invoice total: K5,000". */
   context?: string;
+  /** Optional structured ERP context for targeted cross-module investigation. */
+  moduleName?: string;
+  entityType?: string;
+  entityId?: number | string;
   /** Quick prompts shown as one-tap chips. */
   suggestions?: string[];
   title?: string;
 }
 
 /**
- * Reusable inline AI assistant for financial modals (invoice, payment, bill, POS…).
- * Answers are grounded in the tenant's authoritative records and show verified
- * claims/citations. It never posts anything — it only explains and advises.
+ * Reusable inline Prime Intelligence assistant for ERP modals & workspaces.
+ * Retains conversationId for multi-turn follow-ups and falls back to live
+ * deterministic cross-module investigation when no external LLM key is set.
  */
 export const AiAssistPanel: React.FC<AiAssistPanelProps> = ({
   context,
+  moduleName,
+  entityType,
+  entityId,
   suggestions = [],
-  title = 'AI assist',
+  title = 'Prime Intelligence assist',
 }) => {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [statusText, setStatusText] = useState<string | null>(null);
+  const [conversationId, setConversationId] = useState<number | undefined>(undefined);
   const [answer, setAnswer] = useState<string | null>(null);
   const [claims, setClaims] = useState<AiVerifiedClaim[]>([]);
+  const [citations, setCitations] = useState<Array<{ label: string }>>([]);
+  const [limitations, setLimitations] = useState<string[]>([]);
   const [abstained, setAbstained] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const runFallbackInvestigation = async (text: string) => {
+    setStatusText('Running cross-module investigation…');
+    try {
+      let completed = false;
+      try {
+        await aiApi.investigateStream(
+          { question: text, context: { moduleName, entityType, entityId, label: context } },
+          (ev) => {
+            if (ev.type === 'step_start') setStatusText(`Checking ${ev.toolName}…`);
+            if (ev.type === 'complete' && ev.result) {
+              completed = true;
+              setAnswer(ev.result.summary);
+              setCitations(ev.result.citations || []);
+              setLimitations(ev.result.evidenceLimitations || []);
+              setAbstained(ev.result.completeness === 'insufficient_evidence');
+            }
+          }
+        );
+      } catch {
+        /* fallback to standard POST */
+      }
+      if (!completed) {
+        const inv = await aiApi.investigate({
+          question: text,
+          context: { moduleName, entityType, entityId, label: context },
+        });
+        setAnswer(inv.summary);
+        setCitations(inv.citations || []);
+        setLimitations(inv.evidenceLimitations || []);
+        setAbstained(inv.completeness === 'insufficient_evidence');
+      }
+    } catch (invErr: any) {
+      setError(invErr?.message || 'Investigation failed');
+    }
+  };
 
   const ask = async (q: string) => {
     const text = q.trim();
     if (!text || loading) return;
     setLoading(true);
+    setStatusText('Starting…');
     setError(null);
     setAnswer(null);
     setClaims([]);
+    setCitations([]);
+    setLimitations([]);
     setAbstained(false);
     try {
       const message = context ? `${text}\n\nContext: ${context}` : text;
-      const res = await aiApi.chat({ message });
-      setAnswer(res.response.content);
-      setClaims(res.response.claims || []);
-      setAbstained(Boolean(res.response.abstained));
-    } catch (err: any) {
-      setError(err?.message || 'AI request failed');
+      let streamed = '';
+      let streamError: string | null = null;
+      let completed = false;
+      try {
+        await aiApi.chatStream({ message, conversationId }, (ev) => {
+          if (ev.type === 'status' && ev.text) setStatusText(ev.text);
+          else if (ev.type === 'delta' && ev.text) {
+            streamed += ev.text;
+            setAnswer(streamed);
+          } else if (ev.type === 'complete' && ev.result) {
+            completed = true;
+            setConversationId(ev.result.conversationId);
+            setAnswer(ev.result.response.content);
+            setClaims(ev.result.response.claims || []);
+            setAbstained(Boolean(ev.result.response.abstained));
+          } else if (ev.type === 'error') {
+            streamError = ev.message || 'AI request failed';
+          }
+        });
+      } catch (err: any) {
+        streamError = err?.message || 'AI request failed';
+      }
+
+      if (!completed) {
+        if (streamError && streamError.toLowerCase().includes('not configured')) {
+          await runFallbackInvestigation(text);
+        } else if (streamError) {
+          setError(streamError);
+        } else {
+          await runFallbackInvestigation(text);
+        }
+      }
     } finally {
       setLoading(false);
+      setStatusText(null);
       setInput('');
     }
   };
@@ -106,6 +183,10 @@ export const AiAssistPanel: React.FC<AiAssistPanelProps> = ({
             </button>
           </div>
 
+          {loading && statusText && (
+            <div className="text-2xs text-slate-500">{statusText}</div>
+          )}
+
           {error && (
             <div className="flex items-center gap-2 rounded-lg bg-rose-50 px-2.5 py-1.5 text-2xs text-rose-700 dark:bg-rose-950/40 dark:text-rose-200">
               <AlertTriangle className="h-3.5 w-3.5" />
@@ -127,6 +208,20 @@ export const AiAssistPanel: React.FC<AiAssistPanelProps> = ({
                       {c.metric} = {c.amount}
                     </span>
                   ))}
+                </div>
+              )}
+              {citations.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {citations.slice(0, 6).map((c, i) => (
+                    <span key={i} className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-2xs text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300">
+                      {c.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {limitations.length > 0 && (
+                <div className="mt-1.5 text-2xs text-amber-700 dark:text-amber-300">
+                  Limits: {limitations[0]}
                 </div>
               )}
               {abstained && claims.length === 0 && (

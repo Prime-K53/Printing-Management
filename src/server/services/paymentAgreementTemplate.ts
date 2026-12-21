@@ -27,14 +27,10 @@ export const PAYMENT_AGREEMENT_TEMPLATE_CODE = 'PAYMENT_AGREEMENT_SIG';
 export const PAYMENT_AGREEMENT_DEFAULT_TITLE = 'PAYMENT AGREEMENT CONTRACT';
 export const PAYMENT_AGREEMENT_DEFAULT_SUBTITLE =
   '(Use this form if you are not able to pay your full amount of an item after its delivery.)';
-export const PAYMENT_AGREEMENT_HEADER_TAGLINE =
-  'The right partner for your printing needs\nWhere quality meets Affordability';
-export const PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_ADDRESS =
-  'Along M5 road, Mtakataka\nP.O. Box 8, Mtakataka';
-export const PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_CONTACT =
-  'Tel: +265 992 528 222\nrchiwatu@yahoo.com';
-export const PAYMENT_AGREEMENT_FOOTER_CONTACT =
-  'If you have any questions about this form, please contact Rhonald Chiwatu  |  Phone: +265 884 528 222  |  E-mail: chiwaturhonald@gmail.com';
+export const PAYMENT_AGREEMENT_HEADER_TAGLINE = '';
+export const PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_ADDRESS = '';
+export const PAYMENT_AGREEMENT_DEFAULT_SUPPLIER_CONTACT = '';
+export const PAYMENT_AGREEMENT_FOOTER_CONTACT = '';
 export const PAYMENT_AGREEMENT_LEGAL_REVIEW_NOTE =
   'Section 4.4 retains the source late-payment fee wording (25% per month on the outstanding balance). This rate is configurable at template/version level and is flagged for legal review before production use.';
 
@@ -183,7 +179,7 @@ export const PAYMENT_AGREEMENT_SECTIONS: ContractTemplateSection[] = [
     number: 16,
     heading: 'Signatures',
     bodyParagraphs: [
-      'Executed by the authorised representatives of Prime Printing Service (Supplier), the School (Client), and Witness (where required). Digital signatures, verified timestamps, and integrity evidence are recorded electronically under this Contract.',
+      'Executed by the authorised representatives of {{supplier_name}} (Supplier), the School (Client), and Witness (where required). Digital signatures, verified timestamps, and integrity evidence are recorded electronically under this Contract.',
     ],
   },
 ];
@@ -275,11 +271,27 @@ export function renderAgreementDocument(
     termination_notice_days: String(params.terminationNoticeDays),
   };
 
+  const supplierAddrClean = String(params.supplierAddress || '').trim();
+  const supplierContactClean = String(params.supplierContact || '').trim();
+  const customerAddrClean = String(params.customerAddress || '').trim();
+  const customerContactClean = String(params.customerContact || '').trim();
+
+  const supplierLines = [
+    `${params.supplierName} (Hereinafter referred to as "Supplier")`,
+    ...(supplierAddrClean ? [`Address: ${supplierAddrClean}`] : []),
+    ...(supplierContactClean ? [`Contact: ${supplierContactClean}`] : []),
+  ];
+  const customerLines = [
+    `${params.customerName} (Hereinafter referred to as "School")`,
+    ...(customerAddrClean ? [`Address: ${customerAddrClean}`] : []),
+    ...(customerContactClean ? [`Contact: ${customerContactClean}`] : []),
+  ];
+
   const preamble =
     `This Payment Agreement Contract ("Contract") is made and entered into on this ${vars.day} day of ${vars.month}, ${vars.year}, by and between:\n\n` +
-    `${params.supplierName} (Hereinafter referred to as "Supplier")\nAddress: ${params.supplierAddress}\nContact: ${params.supplierContact}\n\n` +
+    `${supplierLines.join('\n')}\n\n` +
     `AND\n\n` +
-    `${params.customerName} (Hereinafter referred to as "School")\nAddress: ${params.customerAddress}\nContact: ${params.customerContact}`;
+    `${customerLines.join('\n')}`;
 
   const renderedSections: ContractTemplateSection[] = sections.map(sec => ({
     ...sec,

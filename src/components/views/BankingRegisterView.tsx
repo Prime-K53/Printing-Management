@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AiAssistPanel } from '../ai/AiAssistPanel';
 import { useAccounting } from '../../context/AccountingContext';
 import { downloadSafeCsv } from '../../utils/csv';
 import { useAuth } from '../../context/AuthContext';
@@ -2238,6 +2239,20 @@ export const BankingRegisterView: React.FC = () => {
           <Button variant="secondary" onClick={() => setModalKind(null)}>Close</Button>
         </div>
       </ModalShell>
+      <div className="mt-4">
+        <AiAssistPanel
+          title="Prime Intelligence — Banking & Cash"
+          moduleName="banking"
+          entityType={selectedGlAccountId > 0 ? 'bank_account' : undefined}
+          entityId={selectedGlAccountId > 0 ? selectedGlAccountId : undefined}
+          context={selectedGlAccountId > 0 ? `Bank GL Account #${selectedGlAccountId}` : 'Banking & Cash Management Workspace'}
+          suggestions={[
+            'Forecast short-term cash position from AR and AP',
+            'Compare bank balance against upcoming supplier obligations',
+            'Flag unreconciled cash movements and anomalies',
+          ]}
+        />
+      </div>
     </PageShell>
   );
 };

@@ -328,6 +328,14 @@ export const settingsApi = {
     emitAccountingUpdated();
     return res;
   },
+  async updateUom(id: number, payload: Partial<Omit<UnitOfMeasureRow, 'id'>>) {
+    const res = await requestJson<{ uom: any }>(`/api/settings/uoms/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    emitAccountingUpdated();
+    return res;
+  },
   async deleteUom(id: number) {
     const res = await requestJson<{ deleted: boolean }>(`/api/settings/uoms/${id}`, {
       method: 'DELETE',
@@ -358,6 +366,14 @@ export const settingsApi = {
   async createProfitMarkup(payload: Omit<ProfitMarkupRuleRow, 'id'>) {
     const res = await requestJson<{ markupRule: any }>('/api/settings/profit-markups', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    emitAccountingUpdated();
+    return res;
+  },
+  async updateProfitMarkup(id: number, payload: Partial<Omit<ProfitMarkupRuleRow, 'id'>>) {
+    const res = await requestJson<{ markupRule: any }>(`/api/settings/profit-markups/${id}`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     });
     emitAccountingUpdated();
@@ -482,7 +498,7 @@ export const settingsApi = {
     return res.priceList;
   },
 
-  // Transport cost rates
+  /** @deprecated Legacy transport cost rates superseded by transportReserveApi (#18 Transport Reserve Settings). */
   async createTransportRate(payload: Omit<TransportCostRateRow, 'id'>) {
     const res = await requestJson<{ transportRate: any }>('/api/settings/transport-rates', {
       method: 'POST',

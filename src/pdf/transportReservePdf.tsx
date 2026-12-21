@@ -3,6 +3,7 @@ import { Document, Page, StyleSheet, Text, View, pdf } from '@react-pdf/renderer
 import { downloadBlob } from '../services/http';
 import { formatCurrency } from '../utils/currency';
 import type { TransportReserveReportType } from '../services/transportReserveApi';
+import { getStoredCompanyConfig, resolvePrimeTemplateSettings } from './templateSettings';
 
 const styles = StyleSheet.create({
   page: {
@@ -170,13 +171,24 @@ export const TransportReserveReportDoc: React.FC<PdfExportOptions> = ({
     );
   }
 
+  const ts = resolvePrimeTemplateSettings(getStoredCompanyConfig());
+  const fontScale = ts.bodyFontSize / 12;
+  const boldFont =
+    ts.fontFamily === 'Courier'
+      ? 'Courier-Bold'
+      : ts.fontFamily === 'Times-Roman'
+        ? 'Times-Bold'
+        : ts.fontFamily === 'Comic Sans MS'
+          ? 'Comic Sans MS'
+          : 'Helvetica-Bold';
+
   return (
     <Document>
-      <Page size="A4" orientation="landscape" style={styles.page}>
+      <Page size="A4" orientation="landscape" style={[styles.page, { fontFamily: ts.fontFamily, fontSize: 8.5 * fontScale }]}>
         <View style={styles.header}>
           <View>
-            <Text style={styles.companyName}>{companyName}</Text>
-            <Text style={styles.reportTitle}>{REPORT_TITLES[reportType]}</Text>
+            <Text style={[styles.companyName, { fontFamily: boldFont, fontSize: 13 * fontScale }]}>{companyName}</Text>
+            <Text style={[styles.reportTitle, { fontFamily: boldFont, fontSize: 11 * fontScale }]}>{REPORT_TITLES[reportType]}</Text>
           </View>
           <View style={styles.metaRight}>
             <Text>Period: {periodLabel}</Text>

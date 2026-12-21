@@ -185,9 +185,27 @@ export function createSettingsRouter(db: ServerDatabase): Router {
         const id = parsePositiveIntParam(req.params.id, 'payment account id');
         const b = req.body ?? {};
         const row = await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
+          const existingRes = await tx.query<any>(
+            `SELECT * FROM payment_accounts_config WHERE company_id = $1 AND id = $2`,
+            [auth.companyId, id]
+          );
+          if (existingRes.rows.length === 0) throw new AccountingError(404, 'Payment account config not found');
+          const existing = existingRes.rows[0];
+
+          const nextIsActive = b.isActive !== undefined ? Boolean(b.isActive) : Boolean(existing.is_active);
+          const nextIsDefault = b.isDefault !== undefined ? Boolean(b.isDefault) : Boolean(existing.is_default);
+          if (nextIsDefault && !nextIsActive) {
+            throw new AccountingError(400, 'Cannot deactivate or set an inactive payment account as default');
+          }
+
           if (b.isDefault === true) {
             await tx.query(`UPDATE payment_accounts_config SET is_default = FALSE WHERE company_id = $1`, [auth.companyId]);
           }
+          const validKind =
+            b.accountKind !== undefined &&
+            ['bank', 'mobile_money', 'cash_desk', 'card_merchant'].includes(b.accountKind)
+              ? b.accountKind
+              : null;
           const r = await tx.query<any>(
             `UPDATE payment_accounts_config
                 SET account_kind = COALESCE($3, account_kind),
@@ -207,10 +225,10 @@ export function createSettingsRouter(db: ServerDatabase): Router {
             [
               auth.companyId,
               id,
-              b.accountKind ?? null,
-              b.providerName ?? null,
-              b.accountName ?? null,
-              b.accountNumber ?? null,
+              validKind,
+              b.providerName !== undefined ? String(b.providerName).trim() || null : null,
+              b.accountName !== undefined ? String(b.accountName).trim() || null : null,
+              b.accountNumber !== undefined ? String(b.accountNumber).trim() || null : null,
               b.branchOrCode !== undefined ? b.branchOrCode : null,
               b.currencyCode ? String(b.currencyCode).toUpperCase().slice(0, 3) : null,
               b.referencePrefix !== undefined ? b.referencePrefix : null,
@@ -221,7 +239,16 @@ export function createSettingsRouter(db: ServerDatabase): Router {
               b.isActive !== undefined ? Boolean(b.isActive) : null,
             ]
           );
-          if (r.rows.length === 0) throw new AccountingError(404, 'Payment account config not found');
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'PAYMENT_ACCOUNT_CONFIG_UPDATED',
+            tableName: 'payment_accounts_config',
+            recordId: id,
+            oldValues: existing,
+            newValues: r.rows[0],
+          });
           return r.rows[0];
         });
         return res.json({ paymentAccount: row });
@@ -239,7 +266,20 @@ export function createSettingsRouter(db: ServerDatabase): Router {
         const auth = req.auth!;
         const id = parsePositiveIntParam(req.params.id, 'payment account id');
         await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
-          await tx.query(`DELETE FROM payment_accounts_config WHERE company_id = $1 AND id = $2`, [auth.companyId, id]);
+          const r = await tx.query<any>(
+            `DELETE FROM payment_accounts_config WHERE company_id = $1 AND id = $2 RETURNING *`,
+            [auth.companyId, id]
+          );
+          if (r.rows.length === 0) throw new AccountingError(404, 'Payment account config not found');
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'PAYMENT_ACCOUNT_CONFIG_DELETED',
+            tableName: 'payment_accounts_config',
+            recordId: id,
+            oldValues: r.rows[0],
+          });
         });
         return res.json({ deleted: true });
       } catch (err) {
@@ -283,6 +323,15 @@ export function createSettingsRouter(db: ServerDatabase): Router {
               b.isActive !== false,
             ]
           );
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'WAREHOUSE_CREATED',
+            tableName: 'warehouses',
+            recordId: Number(r.rows[0].id),
+            newValues: r.rows[0],
+          });
           return r.rows[0];
         });
         return res.status(201).json({ warehouse: row });
@@ -301,9 +350,25 @@ export function createSettingsRouter(db: ServerDatabase): Router {
         const id = parsePositiveIntParam(req.params.id, 'warehouse id');
         const b = req.body ?? {};
         const row = await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
+          const existingRes = await tx.query<any>(
+            `SELECT * FROM warehouses WHERE company_id = $1 AND id = $2`,
+            [auth.companyId, id]
+          );
+          if (existingRes.rows.length === 0) throw new AccountingError(404, 'Warehouse not found');
+          const existing = existingRes.rows[0];
+          const nextIsActive = b.isActive !== undefined ? Boolean(b.isActive) : Boolean(existing.is_active);
+          const nextIsDefault = b.isDefault !== undefined ? Boolean(b.isDefault) : Boolean(existing.is_default);
+          if (nextIsDefault && !nextIsActive) {
+            throw new AccountingError(400, 'Cannot deactivate or set an inactive warehouse as default');
+          }
           if (b.isDefault === true) {
             await tx.query(`UPDATE warehouses SET is_default = FALSE WHERE company_id = $1`, [auth.companyId]);
           }
+          const validType =
+            b.locationType !== undefined &&
+            ['warehouse', 'press_floor', 'retail_counter', 'dispatch_bay', 'store_room'].includes(b.locationType)
+              ? b.locationType
+              : null;
           const r = await tx.query<any>(
             `UPDATE warehouses
                 SET name = COALESCE($3, name),
@@ -319,9 +384,9 @@ export function createSettingsRouter(db: ServerDatabase): Router {
             [
               auth.companyId,
               id,
-              b.name ?? null,
-              b.siteCode ?? null,
-              b.locationType ?? null,
+              b.name !== undefined ? String(b.name).trim() || null : null,
+              b.siteCode !== undefined ? String(b.siteCode).trim() || null : null,
+              validType,
               b.address !== undefined ? b.address : null,
               b.managerName !== undefined ? b.managerName : null,
               b.allowNegativeStock !== undefined ? Boolean(b.allowNegativeStock) : null,
@@ -329,7 +394,16 @@ export function createSettingsRouter(db: ServerDatabase): Router {
               b.isActive !== undefined ? Boolean(b.isActive) : null,
             ]
           );
-          if (r.rows.length === 0) throw new AccountingError(404, 'Warehouse not found');
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'WAREHOUSE_UPDATED',
+            tableName: 'warehouses',
+            recordId: id,
+            oldValues: existing,
+            newValues: r.rows[0],
+          });
           return r.rows[0];
         });
         return res.json({ warehouse: row });
@@ -370,9 +444,80 @@ export function createSettingsRouter(db: ServerDatabase): Router {
               b.isActive !== false,
             ]
           );
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'UOM_CREATED',
+            tableName: 'units_of_measure',
+            recordId: Number(r.rows[0].id),
+            newValues: r.rows[0],
+          });
           return r.rows[0];
         });
         return res.status(201).json({ uom: row });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.patch(
+    '/settings/uoms/:id',
+    requirePermission('companies:settings:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const id = parsePositiveIntParam(req.params.id, 'UOM id');
+        const b = req.body ?? {};
+        const row = await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
+          const existingRes = await tx.query<any>(
+            `SELECT * FROM units_of_measure WHERE company_id = $1 AND id = $2`,
+            [auth.companyId, id]
+          );
+          if (existingRes.rows.length === 0) throw new AccountingError(404, 'Unit of measure not found');
+          const existing = existingRes.rows[0];
+          const nextIsActive = b.isActive !== undefined ? Boolean(b.isActive) : Boolean(existing.is_active);
+          if (existing.is_default && !nextIsActive) {
+            throw new AccountingError(400, 'Cannot deactivate the default unit of measure');
+          }
+          const validCat =
+            b.category !== undefined &&
+            ['quantity', 'sheet', 'weight', 'length', 'area', 'volume', 'time'].includes(b.category)
+              ? b.category
+              : null;
+          const r = await tx.query<any>(
+            `UPDATE units_of_measure
+                SET name = COALESCE($3, name),
+                    category = COALESCE($4, category),
+                    base_unit_code = COALESCE($5, base_unit_code),
+                    conversion_factor = COALESCE($6, conversion_factor),
+                    is_active = COALESCE($7, is_active)
+              WHERE company_id = $1 AND id = $2
+              RETURNING *`,
+            [
+              auth.companyId,
+              id,
+              b.name !== undefined ? String(b.name).trim() || null : null,
+              validCat,
+              b.baseUnitCode !== undefined ? String(b.baseUnitCode).trim().toUpperCase() || null : null,
+              b.conversionFactor !== undefined ? Math.max(0.000001, Number(b.conversionFactor) || 1) : null,
+              b.isActive !== undefined ? Boolean(b.isActive) : null,
+            ]
+          );
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'UOM_UPDATED',
+            tableName: 'units_of_measure',
+            recordId: id,
+            oldValues: existing,
+            newValues: r.rows[0],
+          });
+          return r.rows[0];
+        });
+        return res.json({ uom: row });
       } catch (err) {
         return handleError(res, err);
       }
@@ -387,7 +532,39 @@ export function createSettingsRouter(db: ServerDatabase): Router {
         const auth = req.auth!;
         const id = parsePositiveIntParam(req.params.id, 'UOM id');
         await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
+          const existingRes = await tx.query<any>(
+            `SELECT * FROM units_of_measure WHERE company_id = $1 AND id = $2`,
+            [auth.companyId, id]
+          );
+          if (existingRes.rows.length === 0) throw new AccountingError(404, 'Unit of measure not found');
+          const existing = existingRes.rows[0];
+          if (existing.is_default) {
+            throw new AccountingError(409, 'Default unit of measure cannot be removed. Deactivate or reassign it first.');
+          }
+          const refRes = await tx.query<{ cnt: string }>(
+            `SELECT COUNT(*)::text AS cnt
+               FROM inventory_items
+              WHERE company_id = $1
+                AND (UPPER(purchase_unit) = UPPER($2) OR UPPER(usage_unit) = UPPER($2)
+                     OR UPPER(purchase_unit) = UPPER($3) OR UPPER(usage_unit) = UPPER($3))`,
+            [auth.companyId, existing.code, existing.name]
+          );
+          if (Number(refRes.rows[0]?.cnt || 0) > 0) {
+            throw new AccountingError(
+              409,
+              `Unit "${existing.code}" is referenced by existing inventory items. Deactivate it instead of deleting.`
+            );
+          }
           await tx.query(`DELETE FROM units_of_measure WHERE company_id = $1 AND id = $2`, [auth.companyId, id]);
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'UOM_DELETED',
+            tableName: 'units_of_measure',
+            recordId: id,
+            oldValues: existing,
+          });
         });
         return res.json({ deleted: true });
       } catch (err) {
@@ -432,6 +609,15 @@ export function createSettingsRouter(db: ServerDatabase): Router {
               b.isActive !== false,
             ]
           );
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'FINISHING_OPTION_CREATED',
+            tableName: 'finishing_options',
+            recordId: Number(r.rows[0].id),
+            newValues: r.rows[0],
+          });
           return r.rows[0];
         });
         return res.status(201).json({ finishingOption: row });
@@ -450,6 +636,21 @@ export function createSettingsRouter(db: ServerDatabase): Router {
         const id = parsePositiveIntParam(req.params.id, 'finishing option id');
         const b = req.body ?? {};
         const row = await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
+          const existingRes = await tx.query<any>(
+            `SELECT * FROM finishing_options WHERE company_id = $1 AND id = $2`,
+            [auth.companyId, id]
+          );
+          if (existingRes.rows.length === 0) throw new AccountingError(404, 'Finishing option not found');
+          const validCat =
+            b.category !== undefined &&
+            ['binding', 'cutting', 'laminating', 'folding', 'collating', 'stapling', 'packaging', 'other'].includes(b.category)
+              ? b.category
+              : null;
+          const validBasis =
+            b.pricingBasis !== undefined &&
+            ['per_unit', 'per_page', 'per_sheet', 'flat_job'].includes(b.pricingBasis)
+              ? b.pricingBasis
+              : null;
           const r = await tx.query<any>(
             `UPDATE finishing_options
                 SET name = COALESCE($3, name),
@@ -466,9 +667,9 @@ export function createSettingsRouter(db: ServerDatabase): Router {
             [
               auth.companyId,
               id,
-              b.name ?? null,
-              b.category ?? null,
-              b.pricingBasis ?? null,
+              b.name !== undefined ? String(b.name).trim() || null : null,
+              validCat,
+              validBasis,
               b.defaultPrice !== undefined ? Math.max(0, Number(b.defaultPrice) || 0) : null,
               b.minCharge !== undefined ? Math.max(0, Number(b.minCharge) || 0) : null,
               b.defaultWastePct !== undefined ? Math.min(100, Math.max(0, Number(b.defaultWastePct) || 0)) : null,
@@ -477,7 +678,16 @@ export function createSettingsRouter(db: ServerDatabase): Router {
               b.isActive !== undefined ? Boolean(b.isActive) : null,
             ]
           );
-          if (r.rows.length === 0) throw new AccountingError(404, 'Finishing option not found');
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'FINISHING_OPTION_UPDATED',
+            tableName: 'finishing_options',
+            recordId: id,
+            oldValues: existingRes.rows[0],
+            newValues: r.rows[0],
+          });
           return r.rows[0];
         });
         return res.json({ finishingOption: row });
@@ -519,9 +729,86 @@ export function createSettingsRouter(db: ServerDatabase): Router {
               b.isActive !== false,
             ]
           );
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'PROFIT_MARKUP_RULE_CREATED',
+            tableName: 'profit_markup_rules',
+            recordId: Number(r.rows[0].id),
+            newValues: r.rows[0],
+          });
           return r.rows[0];
         });
         return res.status(201).json({ markupRule: row });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.patch(
+    '/settings/profit-markups/:id',
+    requirePermission('companies:settings:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const id = parsePositiveIntParam(req.params.id, 'markup rule id');
+        const b = req.body ?? {};
+        const row = await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
+          const existingRes = await tx.query<any>(
+            `SELECT * FROM profit_markup_rules WHERE company_id = $1 AND id = $2`,
+            [auth.companyId, id]
+          );
+          if (existingRes.rows.length === 0) throw new AccountingError(404, 'Profit markup rule not found');
+          const validScope =
+            b.scope !== undefined && ['global', 'category', 'product', 'service'].includes(b.scope)
+              ? b.scope
+              : null;
+          const validMethod =
+            b.calculationMethod !== undefined && ['cost_plus', 'gross_margin'].includes(b.calculationMethod)
+              ? b.calculationMethod
+              : null;
+          const r = await tx.query<any>(
+            `UPDATE profit_markup_rules
+                SET name = COALESCE($3, name),
+                    scope = COALESCE($4, scope),
+                    category_name = COALESCE($5, category_name),
+                    calculation_method = COALESCE($6, calculation_method),
+                    markup_percent = COALESCE($7, markup_percent),
+                    min_margin_percent = COALESCE($8, min_margin_percent),
+                    allow_line_override = COALESCE($9, allow_line_override),
+                    priority = COALESCE($10, priority),
+                    is_active = COALESCE($11, is_active)
+              WHERE company_id = $1 AND id = $2
+              RETURNING *`,
+            [
+              auth.companyId,
+              id,
+              b.name !== undefined ? String(b.name).trim() || null : null,
+              validScope,
+              b.categoryName !== undefined ? b.categoryName : null,
+              validMethod,
+              b.markupPercent !== undefined ? Math.min(1000, Math.max(0, Number(b.markupPercent) || 0)) : null,
+              b.minMarginPercent !== undefined ? Math.min(100, Math.max(0, Number(b.minMarginPercent) || 0)) : null,
+              b.allowLineOverride !== undefined ? Boolean(b.allowLineOverride) : null,
+              b.priority !== undefined ? Math.trunc(Number(b.priority) || 100) : null,
+              b.isActive !== undefined ? Boolean(b.isActive) : null,
+            ]
+          );
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'PROFIT_MARKUP_RULE_UPDATED',
+            tableName: 'profit_markup_rules',
+            recordId: id,
+            oldValues: existingRes.rows[0],
+            newValues: r.rows[0],
+          });
+          return r.rows[0];
+        });
+        return res.json({ markupRule: row });
       } catch (err) {
         return handleError(res, err);
       }
@@ -536,7 +823,20 @@ export function createSettingsRouter(db: ServerDatabase): Router {
         const auth = req.auth!;
         const id = parsePositiveIntParam(req.params.id, 'markup rule id');
         await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
-          await tx.query(`DELETE FROM profit_markup_rules WHERE company_id = $1 AND id = $2`, [auth.companyId, id]);
+          const r = await tx.query<any>(
+            `DELETE FROM profit_markup_rules WHERE company_id = $1 AND id = $2 RETURNING *`,
+            [auth.companyId, id]
+          );
+          if (r.rows.length === 0) throw new AccountingError(404, 'Profit markup rule not found');
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'PROFIT_MARKUP_RULE_DELETED',
+            tableName: 'profit_markup_rules',
+            recordId: id,
+            oldValues: r.rows[0],
+          });
         });
         return res.json({ deleted: true });
       } catch (err) {
@@ -997,7 +1297,7 @@ export function createSettingsRouter(db: ServerDatabase): Router {
     }
   );
 
-  // ─── Transport & Cost Allocation Rates (05.18) ──────────────────────────
+  // ─── @deprecated Legacy Transport Cost Rates (superseded by /api/transport-reserve/*) ───
   router.post(
     '/settings/transport-rates',
     requirePermission('companies:settings:write'),
@@ -1047,7 +1347,11 @@ export function createSettingsRouter(db: ServerDatabase): Router {
         const auth = req.auth!;
         const id = parsePositiveIntParam(req.params.id, 'transport rate id');
         await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
-          await tx.query(`DELETE FROM transport_cost_rates WHERE company_id = $1 AND id = $2`, [auth.companyId, id]);
+          const r = await tx.query(
+            `DELETE FROM transport_cost_rates WHERE company_id = $1 AND id = $2 RETURNING id`,
+            [auth.companyId, id]
+          );
+          if (r.rows.length === 0) throw new AccountingError(404, 'Transport rate not found');
         });
         return res.json({ deleted: true });
       } catch (err) {

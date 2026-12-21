@@ -79,3 +79,43 @@ export function decodeOcrImage(dataUrl: string): DecodedOcrImage {
 
   return { format, width, height, dataUrl };
 }
+
+export interface DecodedOcrPdf {
+  format: 'pdf';
+  pageCount: number;
+  dataUrl: string;
+}
+
+export const OCR_MAX_PDF_PAGES = 50;
+
+/**
+ * Validate a base64 PDF data URL (%PDF- magic header, payload size limit) and
+ * estimate its page count safely without loading external PDF binaries.
+ */
+export function decodeOcrPdf(dataUrl: string): DecodedOcrPdf {
+  if (!dataUrl || !/^data:application\/pdf;base64,/s.test(dataUrl)) {
+    fail('OCR_PDF_REQUIRED', 'A valid PDF document is required');
+  }
+  if (dataUrl.length > OCR_MAX_PAYLOAD_BYTES) {
+    fail('OCR_PDF_TOO_LARGE', 'PDF document exceeds the 10 MB limit');
+  }
+  const m = /^data:application\/pdf;base64,(.*)$/s.exec(dataUrl);
+  if (!m) fail('OCR_PDF_MALFORMED', 'Malformed PDF data');
+  let buf: Buffer;
+  try {
+    buf = Buffer.from(m[1], 'base64');
+  } catch {
+    fail('OCR_PDF_MALFORMED', 'Malformed PDF data');
+  }
+  if (buf.length < 8 || buf.subarray(0, 5).toString('ascii') !== '%PDF-') {
+    fail('OCR_PDF_MALFORMED', 'Malformed PDF header');
+  }
+  // Scan ASCII representation for `/Type /Page` (excluding `/Pages`) bounded safely.
+  const latin = buf.toString('latin1');
+  const pageMatches = latin.match(/\/Type\s*\/Page\b(?!s)/g);
+  const pageCount = Math.max(1, pageMatches ? pageMatches.length : 1);
+  if (pageCount > OCR_MAX_PDF_PAGES) {
+    fail('OCR_PDF_TOO_MANY_PAGES', `PDF exceeds the maximum supported limit of ${OCR_MAX_PDF_PAGES} pages`);
+  }
+  return { format: 'pdf', pageCount, dataUrl };
+}

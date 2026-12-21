@@ -24,6 +24,8 @@ import {
 } from './redesignSchema.ts';
 import { renderExamHtml } from './redesignRender.ts';
 import { writeAuditLog } from '../audit.ts';
+import { loadCompanyFileBuffer } from './fileVault.ts';
+import { loadServerConfig } from '../config.ts';
 
 /**
  * Standalone exam/document layout & redesign service.
@@ -200,22 +202,23 @@ async function loadReferenceUpload(
   if (!Number.isInteger(uploadId) || uploadId <= 0) {
     throw new AccountingError(400, 'Invalid reference upload id', 'REFERENCE_UPLOAD_ID_INVALID');
   }
-  const res = await tx.query<{ storage_key: string }>(
-    `SELECT storage_key FROM stored_files WHERE company_id = $1 AND id = $2 LIMIT 1`,
+  const res = await tx.query<{ storage_key: string; storage_kind?: string | null }>(
+    `SELECT storage_key, storage_kind FROM stored_files WHERE company_id = $1 AND id = $2 LIMIT 1`,
     [companyId, uploadId]
   );
   if (res.rows.length === 0) {
     throw new AccountingError(404, 'Reference upload not found', 'UPLOAD_NOT_FOUND');
   }
-  const filePath = path.join(
-    attachmentsDir,
-    `company_${companyId}`,
-    path.basename(res.rows[0].storage_key)
-  );
-  if (!fs.existsSync(filePath)) {
+  const serverCfg = { ...loadServerConfig(), attachmentsDir };
+  const buffer = await loadCompanyFileBuffer({
+    config: serverCfg,
+    companyId,
+    storageKey: res.rows[0].storage_key,
+    storageKind: res.rows[0].storage_kind ?? null,
+  });
+  if (!buffer) {
     throw new AccountingError(404, 'Reference upload payload is missing', 'UPLOAD_FILE_MISSING');
   }
-  const buffer = fs.readFileSync(filePath);
   const detected = detectFormat(buffer);
   if (!detected) {
     throw new AccountingError(

@@ -877,16 +877,53 @@ async function buildDocumentPreviewPayload(
     if (pRes.rows.length === 0) throw new AccountingError(404, 'Payment receipt not found', 'NOT_FOUND');
     const p = pRes.rows[0];
     const allocRes = await tx.query<any>(
-      `SELECT pa.amount::text, inv.invoice_number, inv.invoice_date::text,
+      `SELECT pa.amount::text, inv.id AS invoice_id, inv.invoice_number, inv.invoice_date::text,
+              COALESCE(inv.total, 0)::text AS invoice_total,
+              COALESCE(inv.amount_paid, 0)::text AS invoice_amount_paid,
+              COALESCE(inv.balance_due, 0)::text AS invoice_balance_due,
+              inv.status AS invoice_status,
               inv.branch_id AS inv_branch_id, icb.branch_name AS inv_branch_name,
               icb.branch_code AS inv_branch_code, icb.address AS inv_branch_address, icb.phone AS inv_branch_phone
          FROM payment_allocations pa
          JOIN invoices inv ON inv.company_id = pa.company_id AND inv.id = pa.invoice_id
          LEFT JOIN customer_branches icb ON icb.company_id = inv.company_id AND icb.id = inv.branch_id
-        WHERE pa.company_id = $1 AND pa.payment_id = $2`,
+        WHERE pa.company_id = $1 AND pa.payment_id = $2
+        ORDER BY pa.id ASC`,
       [companyId, id]
     );
-    const totalAmt = toMoneyNumber(parseDecimal4(p.amount));
+    const amountReceived4 = parseDecimal4(p.amount);
+    const totalAmt = toMoneyNumber(amountReceived4);
+    let totalAllocated4 = 0n;
+    const seenInvIds = new Set<string>();
+    let totalInvoice4 = 0n;
+    let totalRemainingBalance4 = 0n;
+    const allocations = allocRes.rows.map(a => {
+      const allocAmt4 = parseDecimal4(a.amount);
+      totalAllocated4 += allocAmt4;
+      const invTotal4 = parseDecimal4(a.invoice_total);
+      const invBal4 = parseDecimal4(a.invoice_balance_due);
+      const invKey = String(a.invoice_id);
+      if (!seenInvIds.has(invKey)) {
+        seenInvIds.add(invKey);
+        totalInvoice4 += invTotal4;
+        if (invBal4 > 0n) totalRemainingBalance4 += invBal4;
+      }
+      return {
+        invoiceNumber: String(a.invoice_number),
+        invoiceDate: String(a.invoice_date || '').slice(0, 10),
+        description: `Invoice ${a.invoice_number}${a.invoice_date ? ` (dated ${String(a.invoice_date).slice(0, 10)})` : ''}`,
+        invoiceTotal: toMoneyNumber(invTotal4),
+        allocatedAmount: toMoneyNumber(allocAmt4),
+        invoiceBalanceDue: toMoneyNumber(invBal4 > 0n ? invBal4 : 0n),
+        invoiceStatus: String(a.invoice_status || ''),
+      };
+    });
+    const unallocated4 = amountReceived4 > totalAllocated4 ? amountReceived4 - totalAllocated4 : 0n;
+    const totalAllocatedNum = toMoneyNumber(totalAllocated4);
+    const unallocatedNum = toMoneyNumber(unallocated4);
+    const totalInvoiceNum = allocations.length > 0 ? toMoneyNumber(totalInvoice4) : undefined;
+    const totalRemainingBalanceNum = allocations.length > 0 ? toMoneyNumber(totalRemainingBalance4) : 0;
+
     const isDept = p.account_role === 'department' || p.account_role === 'legacy_sub';
     const allocBranchRows = allocRes.rows.filter(a => a.inv_branch_name);
     const allocSingleBranch =
@@ -932,30 +969,28 @@ async function buildDocumentPreviewPayload(
         address: p.billing_address || '',
       },
       lines: (() => {
-        const allocLines = allocRes.rows.map(a => ({
-          description: `Payment applied to Invoice ${a.invoice_number} (dated ${a.invoice_date})`,
+        const allocLines = allocations.map(a => ({
+          description: a.description,
           quantity: 1,
-          rate: toMoneyNumber(parseDecimal4(a.amount)),
-          amount: toMoneyNumber(parseDecimal4(a.amount)),
+          rate: a.allocatedAmount,
+          amount: a.allocatedAmount,
         }));
         if (allocLines.length === 0) {
           return [
             {
-              description: `Customer Payment (${p.payment_method}) deposited to ${p.deposit_account_name || 'Bank'}`,
+              description: `Customer advance / unallocated payment (${p.payment_method})${p.deposit_account_name ? ` — ${p.deposit_account_name}` : ''}`,
               quantity: 1,
               rate: totalAmt,
               amount: totalAmt,
             },
           ];
         }
-        const allocated = allocRes.rows.reduce((s, a) => s + toMoneyNumber(parseDecimal4(a.amount)), 0);
-        const unapplied = Math.round((totalAmt - allocated) * 100) / 100;
-        if (unapplied > 0.005) {
+        if (unallocated4 > 0n) {
           allocLines.push({
             description: 'Unapplied credit held on customer account',
             quantity: 1,
-            rate: unapplied,
-            amount: unapplied,
+            rate: unallocatedNum,
+            amount: unallocatedNum,
           });
         }
         return allocLines;
@@ -964,11 +999,22 @@ async function buildDocumentPreviewPayload(
         subtotal: totalAmt,
         taxAmount: 0,
         total: totalAmt,
-        amountPaid: totalAmt,
-        balanceDue: 0,
+        amountPaid: allocations.length > 0 ? totalAllocatedNum : totalAmt,
+        balanceDue: totalRemainingBalanceNum,
+      },
+      receiptMeta: {
+        paymentMethod: String(p.payment_method || ''),
+        paymentReference: String(p.reference_number || ''),
+        depositAccountName: String(p.deposit_account_name || ''),
+        amountReceived: totalAmt,
+        amountApplied: totalAllocatedNum,
+        unallocatedAmount: unallocatedNum,
+        invoiceTotal: totalInvoiceNum,
+        remainingBalance: allocations.length > 0 ? totalRemainingBalanceNum : undefined,
+        allocations,
       },
       journalEntryNumber: await fetchJournalNumber(p.journal_txn_id),
-      appliedInvoices: allocRes.rows.map(a => a.invoice_number),
+      appliedInvoices: allocations.map(a => a.invoiceNumber),
       notes: p.memo || '',
       attachments: await fetchAttachmentsFor(['payment'], id),
     };

@@ -560,13 +560,26 @@ export interface CustomersSuppliersSettings {
   sigDefaultAnnualInterestPct: number;
 }
 
+export const PAYMENT_TERMS_OPTIONS = [
+  'Due on Receipt',
+  'Net 7',
+  'Net 15',
+  'Net 30',
+  'Net 45',
+  'Net 60',
+] as const;
+
 export interface DiscountTaxRulesSettings {
   salesTaxRate: number;
   defaultTaxCode: string;
   taxCalculationMode: 'exclusive' | 'inclusive';
+  /** @deprecated Governed centrally under #17 Pricing Policies (pricingRules). Retained only for backward-compatible reads. */
   allowLineDiscounts: boolean;
+  /** @deprecated Governed centrally under #17 Pricing Policies (pricingRules). Retained only for backward-compatible reads. */
   maxCashierDiscountPercent: number;
+  /** @deprecated Governed centrally under #17 Pricing Policies (pricingRules). Retained only for backward-compatible reads. */
   maxManagerDiscountPercent: number;
+  /** @deprecated Governed centrally under #17 Pricing Policies (pricingRules). Retained only for backward-compatible reads. */
   stackPromotionsWithReferral: boolean;
 }
 
@@ -998,7 +1011,7 @@ export const DEFAULT_MASTER_SETTINGS: Omit<MasterSettingsBundle, 'organization' 
     requireReasonOnReversal: true,
   },
   inventory: {
-    valuationMethod: 'weighted_average',
+    valuationMethod: 'fifo',
     allowNegativeStock: false,
     defaultLowStockThreshold: 10,
     defaultReorderPoint: 20,

@@ -1067,7 +1067,7 @@ export const SidebarNavigator: React.FC = () => {
       {isMobileDrawerOpen && (
         <div className="no-print fixed inset-0 z-50 flex min-[1200px]:hidden">
           <div
-            className="fixed inset-0 bg-slate-950/40 backdrop-blur-sm"
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm min-[600px]:bg-transparent min-[600px]:backdrop-blur-none"
             aria-hidden="true"
             onClick={() => setIsMobileDrawerOpen(false)}
           />

@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AiAssistPanel } from '../ai/AiAssistPanel';
 import {
-  CheckCircle2,
   ChevronDown,
   ExternalLink,
+  MessageCircle,
   Minus,
+  Phone,
   Plus,
   Printer,
   RotateCcw,
   ShoppingCart,
+  Sparkles,
+  User,
+  Wallet,
   X,
 } from 'lucide-react';
 import { ApiPosCatalog, smartOpsApi } from '../../services/smartOpsApi';
@@ -82,6 +86,30 @@ function deriveTenderMethodFromAccount(
   if (cat === 'bank') return 'Bank Transfer';
   return 'Cash';
 }
+
+/** Micro-confetti for the premium sale-completed hero (mirrors the
+ *  transaction-success modal treatment in modals.css). */
+const POS_CONFETTI_SPECS: Array<{
+  tx: number;
+  ty: number;
+  w: number;
+  h: number;
+  rot: number;
+  delay: number;
+  colorClass: string;
+  round?: boolean;
+}> = [
+  { tx: -76, ty: -42, w: 6, h: 6, rot: -140, delay: 90, colorClass: 'bg-emerald-500', round: true },
+  { tx: -52, ty: -64, w: 7, h: 3, rot: -210, delay: 110, colorClass: 'bg-brand-600' },
+  { tx: -28, ty: -74, w: 5, h: 5, rot: 120, delay: 80, colorClass: 'bg-amber-400', round: true },
+  { tx: 18, ty: -76, w: 5, h: 5, rot: 165, delay: 95, colorClass: 'bg-brand-500', round: true },
+  { tx: 48, ty: -62, w: 7, h: 3, rot: 220, delay: 120, colorClass: 'bg-emerald-500' },
+  { tx: 72, ty: -36, w: 6, h: 6, rot: 145, delay: 85, colorClass: 'bg-sky-400', round: true },
+  { tx: -84, ty: -10, w: 7, h: 3, rot: -175, delay: 135, colorClass: 'bg-sky-400' },
+  { tx: -64, ty: 24, w: 5, h: 5, rot: -110, delay: 150, colorClass: 'bg-brand-500', round: true },
+  { tx: 70, ty: 16, w: 5, h: 5, rot: 135, delay: 145, colorClass: 'bg-emerald-400', round: true },
+  { tx: 0, ty: -66, w: 4, h: 4, rot: 90, delay: 105, colorClass: 'bg-sky-500', round: true },
+];
 
 export const PosModal: React.FC = () => {
   const {
@@ -828,9 +856,13 @@ export const PosModal: React.FC = () => {
     <ModalShell
       open={isPosModalOpen}
       onClose={() => setIsPosModalOpen(false)}
-      size="5xl"
+      size={completedOrder ? '3xl' : '5xl'}
       titleId="pos-modal-title"
-      className="min-[600px]:!max-w-[1120px]"
+      className={
+        completedOrder
+          ? 'transition-[max-width] duration-200 ease-out'
+          : 'min-[600px]:!max-w-[1120px] transition-[max-width] duration-200 ease-out'
+      }
     >
       <ModalHeader
         titleId="pos-modal-title"
@@ -843,45 +875,131 @@ export const PosModal: React.FC = () => {
 
       {completedOrder ? (
         <>
-          <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6">
-            <div className="mx-auto max-w-2xl space-y-4">
-              <div className="surface p-5">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-400 dark:ring-emerald-500/30">
-                      <CheckCircle2 className="h-5 w-5" />
-                    </span>
-                    <div>
-                      <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                        Sale Completed — {completedOrder.receiptNumber}
-                      </h3>
-                      <p className="mt-0.5 text-caption text-slate-500 dark:text-slate-400">
-                        Invoice {completedOrder.invoiceNumber} · GL Journal #
-                        {completedOrder.journalTxnId} · Inventory &amp; Bank Register updated
-                      </p>
-                    </div>
-                  </div>
-                  <span className="font-mono text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                    {formatCurrency(completedOrder.total, currency)}
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {/* Premium celebratory hero (shared transaction-success treatment) */}
+            <div className="txn-success-hero border-b border-slate-200/80 dark:border-white/[0.08]">
+              <div className="txn-success-bar" aria-hidden="true" />
+              <div className="flex flex-col items-center px-6 pb-6 pt-7 text-center">
+                <div className="txn-success-emblem mb-3.5">
+                  <span className="txn-success-ring txn-success-ring-1" aria-hidden="true" />
+                  <span className="txn-success-ring txn-success-ring-2" aria-hidden="true" />
+                  {POS_CONFETTI_SPECS.map((p, i) => (
+                    <span
+                      key={i}
+                      aria-hidden="true"
+                      className={`txn-confetti ${p.round ? 'txn-confetti-round' : ''} ${p.colorClass}`}
+                      style={
+                        {
+                          width: `${p.w}px`,
+                          height: `${p.h}px`,
+                          '--tx': `${p.tx}px`,
+                          '--ty': `${p.ty}px`,
+                          '--rot': `${p.rot}deg`,
+                          '--c-delay': `${p.delay}ms`,
+                        } as React.CSSProperties
+                      }
+                    />
+                  ))}
+                  <span className="txn-success-circle-bg" aria-hidden="true">
+                    <svg
+                      viewBox="0 0 48 48"
+                      className="h-7 w-7"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                    >
+                      <circle
+                        cx="24"
+                        cy="24"
+                        r="20"
+                        stroke="currentColor"
+                        strokeOpacity="0.35"
+                        strokeWidth="2.5"
+                        className="txn-success-svg-ring"
+                      />
+                      <path
+                        d="M15.5 24.5L21.5 30.5L33.5 18"
+                        stroke="currentColor"
+                        strokeWidth="3.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="txn-success-svg-check"
+                      />
+                    </svg>
                   </span>
                 </div>
+
+                <div
+                  className="txn-fade-up mb-1.5 flex flex-wrap items-center justify-center gap-1.5"
+                  style={{ '--t-delay': '120ms' } as React.CSSProperties}
+                >
+                  <span className="inline-flex items-center gap-1 text-2xs font-bold uppercase tracking-[0.1em] text-emerald-700 dark:text-emerald-300">
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
+                    Point of Sale
+                  </span>
+                  <span className="rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
+                    Completed
+                  </span>
+                </div>
+
+                <h3
+                  className="txn-fade-up text-lg font-bold leading-tight tracking-tight text-slate-900 dark:text-white"
+                  style={{ '--t-delay': '170ms' } as React.CSSProperties}
+                >
+                  Sale Completed — {completedOrder.receiptNumber}
+                </h3>
+                <p
+                  className="txn-fade-up mt-1 max-w-md text-caption text-slate-600 dark:text-slate-400"
+                  style={{ '--t-delay': '220ms' } as React.CSSProperties}
+                >
+                  Invoice {completedOrder.invoiceNumber} · GL Journal #
+                  {completedOrder.journalTxnId} · Inventory &amp; Bank Register updated
+                </p>
+
+                <div
+                  className="txn-amount-pop mt-4"
+                  style={{ '--t-delay': '240ms' } as React.CSSProperties}
+                >
+                  <div className="text-2xs font-semibold uppercase tracking-[0.08em] text-slate-400">
+                    Sale Total
+                  </div>
+                  <div className="mt-0.5 font-mono text-2xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                    {formatCurrency(completedOrder.total, currency)}
+                  </div>
+                </div>
               </div>
+            </div>
+
+            <div className="p-5 sm:p-6">
+            <div className="mx-auto max-w-2xl space-y-4">
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="modal-paper space-y-2 p-4 text-caption">
-                  <div className="modal-section-title">Customer</div>
+                <div
+                  className="modal-paper txn-paper-shimmer txn-fade-up space-y-2.5 p-4 text-caption"
+                  style={{ '--t-delay': '260ms' } as React.CSSProperties}
+                >
+                  <div className="modal-section-title">
+                    <User className="h-3.5 w-3.5" aria-hidden="true" />
+                    Customer
+                  </div>
                   <div className="text-body font-semibold text-slate-900 dark:text-white">
                     {completedOrder.customerName}
                   </div>
                   {completedOrder.customerPhone && (
-                    <div className="font-mono text-slate-500 dark:text-slate-400">
+                    <div className="inline-flex items-center gap-1.5 font-mono text-slate-500 dark:text-slate-400">
+                      <Phone className="h-3 w-3" aria-hidden="true" />
                       {completedOrder.customerPhone}
                     </div>
                   )}
                 </div>
 
-                <div className="modal-paper space-y-2 p-4 text-caption">
-                  <div className="modal-section-title">Tenders</div>
+                <div
+                  className="modal-paper txn-paper-shimmer txn-fade-up space-y-2.5 p-4 text-caption"
+                  style={{ '--t-delay': '310ms' } as React.CSSProperties}
+                >
+                  <div className="modal-section-title">
+                    <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+                    Tenders
+                  </div>
                   <div className="space-y-1.5">
                     {completedOrder.tenders.map(t => (
                       <div key={t.id} className="flex justify-between gap-2 font-mono tabular-nums">
@@ -903,8 +1021,14 @@ export const PosModal: React.FC = () => {
                 </div>
               </div>
 
-              <div className="surface space-y-2.5 p-4">
-                <div className="modal-section-title">Send Receipt via WhatsApp</div>
+              <div
+                className="surface txn-fade-up space-y-2.5 p-4"
+                style={{ '--t-delay': '360ms' } as React.CSSProperties}
+              >
+                <div className="modal-section-title">
+                  <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  Send Receipt via WhatsApp
+                </div>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <label
                     className="text-2xs font-medium text-slate-600 dark:text-slate-300"
@@ -968,6 +1092,7 @@ export const PosModal: React.FC = () => {
                 )}
               </div>
             </div>
+            </div>
           </div>
 
           <footer className="modal-foot">
@@ -996,7 +1121,7 @@ export const PosModal: React.FC = () => {
                 onClick={() => void handleSendReceiptViaWhatsApp(completedOrder, receiptPhoneInput)}
                 className="btn btn-secondary modal-btn-secondary"
               >
-                <ExternalLink className="h-3.5 w-3.5" />
+                <MessageCircle className="h-3.5 w-3.5" />
                 {receiptDeliveryBusy ? 'Preparing…' : 'Send via WhatsApp'}
               </button>
               <button

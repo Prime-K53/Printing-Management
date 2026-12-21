@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AiAssistPanel } from '../ai/AiAssistPanel';
 import { createPortal } from 'react-dom';
 import { useAccounting } from '../../context/AccountingContext';
 import { downloadSafeCsv } from '../../utils/csv';
@@ -3311,6 +3312,20 @@ export const CustomersView: React.FC = () => {
         onClose={() => setSendStatementDoc(null)}
         document={sendStatementDoc}
       />
+      <div className="mt-4">
+        <AiAssistPanel
+          title="Prime Intelligence — Customers & AR"
+          moduleName="customers"
+          entityType={selectedCustomerId ? 'customer' : undefined}
+          entityId={selectedCustomerId ?? undefined}
+          context={selectedCustomerId ? `Customer ID #${selectedCustomerId}` : 'Customers & Receivables Workspace'}
+          suggestions={[
+            'Who are our highest overdue customers?',
+            'Summarize customer ageing and collection risks',
+            'Check receivable exposure trends',
+          ]}
+        />
+      </div>
     </PageShell>
   );
 };

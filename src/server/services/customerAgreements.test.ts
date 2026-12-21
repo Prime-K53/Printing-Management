@@ -145,7 +145,8 @@ describe('Customer Contract Management & Secure Digital Signing — PGlite integ
       expect(v2!.interestRateAnnualPct).toBe(20);
 
       const policies = await listPolicies(tx, companyId);
-      expect(policies.some(p => p.customerType === 'school' && p.supplyArrangement === 'pay_forward_sig' && p.requiresExecutedContract)).toBe(true);
+      expect(policies.some(p => p.customerType === 'school' && p.supplyArrangement === 'pay_forward_sig' && !p.requiresExecutedContract)).toBe(true);
+      expect(policies.some(p => p.customerType === 'school' && p.supplyArrangement === 'deferred_credit' && p.requiresExecutedContract)).toBe(true);
       expect(policies.some(p => p.supplyArrangement === 'cash' && !p.requiresExecutedContract)).toBe(true);
     });
   });
@@ -160,14 +161,21 @@ describe('Customer Contract Management & Secure Digital Signing — PGlite integ
     expect(hasPermission('Read-Only', 'contracts:read')).toBe(true);
   });
 
-  it('blocks uncontracted school credit supply while allowing ordinary cash sales', async () => {
+  it('allows uncontracted school Pay Forward (SIG) supply and cash sales while blocking uncontracted deferred credit supply', async () => {
     await db.withCompanyDb(companyId, async tx => {
-      const schoolBlocked = await checkCustomerContractCompliance(tx, companyId, schoolId, {
+      const schoolSigAllowed = await checkCustomerContractCompliance(tx, companyId, schoolId, {
         actionType: 'invoice',
         supplyArrangement: 'pay_forward_sig',
       });
-      expect(schoolBlocked.allowed).toBe(false);
-      expect(schoolBlocked.complianceStatus).toBe('missing_contract');
+      expect(schoolSigAllowed.allowed).toBe(true);
+      expect(schoolSigAllowed.complianceStatus).toBe('not_required');
+
+      const schoolDeferredBlocked = await checkCustomerContractCompliance(tx, companyId, schoolId, {
+        actionType: 'invoice',
+        supplyArrangement: 'deferred_credit',
+      });
+      expect(schoolDeferredBlocked.allowed).toBe(false);
+      expect(schoolDeferredBlocked.complianceStatus).toBe('missing_contract');
 
       const cashAllowed = await checkCustomerContractCompliance(tx, companyId, cashCustomerId, {
         actionType: 'cash_sale',
@@ -414,9 +422,16 @@ describe('Customer Contract Management & Secure Digital Signing — PGlite integ
       expect((pub as any).ipAddress).toBeUndefined();
       expect((pub as any).executedPdfUrl).toBeUndefined();
 
-      // Supply compliance: parent school Branch A now allowed; separate department STILL blocked!
+      // Supply compliance: pay_forward_sig is unrestricted; deferred_credit requires executed contract per customer account
+      const schoolSigAllowed = await checkCustomerContractCompliance(tx, companyId, schoolId, {
+        actionType: 'invoice',
+        branchId: branchAId,
+      });
+      expect(schoolSigAllowed.allowed).toBe(true);
+
       const schoolCompliant = await checkCustomerContractCompliance(tx, companyId, schoolId, {
         actionType: 'invoice',
+        supplyArrangement: 'deferred_credit',
         branchId: branchAId,
       });
       expect(schoolCompliant.allowed).toBe(true);
@@ -424,6 +439,7 @@ describe('Customer Contract Management & Secure Digital Signing — PGlite integ
 
       const deptStillBlocked = await checkCustomerContractCompliance(tx, companyId, deptId, {
         actionType: 'invoice',
+        supplyArrangement: 'deferred_credit',
       });
       expect(deptStillBlocked.allowed).toBe(false);
       expect(deptStillBlocked.complianceStatus).toBe('missing_contract');
@@ -437,6 +453,7 @@ describe('Customer Contract Management & Secure Digital Signing — PGlite integ
       // Authorized override succeeds & records audit row
       const overridden = await checkCustomerContractCompliance(tx, companyId, deptId, {
         actionType: 'invoice',
+        supplyArrangement: 'deferred_credit',
         overrideReason: 'Emergency mock exam papers approved by Director',
         actor: adminActor,
         canOverride: true,

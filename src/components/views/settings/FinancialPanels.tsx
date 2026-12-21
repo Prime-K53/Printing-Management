@@ -19,6 +19,7 @@ import type { ApiFinancialYear, FinancialYearStatus } from '../../../services/ac
 import { financeControlsApi } from '../../../services/financeControlsApi';
 import { commercialApi } from '../../../services/commercialApi';
 import { PaymentAccountConfigRow, settingsApi } from '../../../services/settingsApi';
+import { PAYMENT_TERMS_OPTIONS } from '../../../shared/settingsSchema';
 import { formatCurrency } from '../../../utils/currency';
 import {
   Button,
@@ -42,8 +43,6 @@ const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
-
-const PAYMENT_TERMS_OPTIONS = ['Due on Receipt', 'Net 7', 'Net 15', 'Net 30', 'Net 45', 'Net 60'];
 
 export const FinancialPanels: React.FC<SettingsPanelProps> = ({
   destinationId,
@@ -1380,26 +1379,65 @@ export const FinancialPanels: React.FC<SettingsPanelProps> = ({
                         </div>
                       </td>
                       {canEdit && (
-                        <td className="text-right">
+                        <td className="text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
+                            {!pa.isDefault && pa.isActive && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={async () => {
+                                  try {
+                                    await settingsApi.updatePaymentAccount(pa.id, { isDefault: true });
+                                    triggerShortcutNotice(`${pa.providerName} set as default payment account`);
+                                    await onRefresh();
+                                  } catch (err: any) {
+                                    triggerShortcutNotice(err?.message || 'Failed to update default payment account', 'error');
+                                  }
+                                }}
+                              >
+                                Set Default
+                              </Button>
+                            )}
                             {!pa.isDefault && (
                               <Button
                                 variant="ghost"
                                 size="sm"
                                 onClick={async () => {
-                                  await settingsApi.updatePaymentAccount(pa.id, { isDefault: true });
-                                  await onRefresh();
+                                  try {
+                                    await settingsApi.updatePaymentAccount(pa.id, { isActive: !pa.isActive });
+                                    triggerShortcutNotice(
+                                      pa.isActive
+                                        ? `${pa.providerName} deactivated (historical references preserved)`
+                                        : `${pa.providerName} reactivated`
+                                    );
+                                    await onRefresh();
+                                  } catch (err: any) {
+                                    triggerShortcutNotice(err?.message || 'Failed to update account status', 'error');
+                                  }
                                 }}
                               >
-                                Set Default
+                                {pa.isActive ? 'Deactivate' : 'Reactivate'}
                               </Button>
                             )}
                             <Button
                               variant="ghost"
                               size="sm"
                               onClick={async () => {
-                                await settingsApi.deletePaymentAccount(pa.id);
-                                await onRefresh();
+                                const ok = await appDialog.confirm({
+                                  title: 'Remove Payment Account?',
+                                  message: `Remove "${pa.providerName} (${pa.accountNumber})"? Prefer deactivating if historical invoices reference these instructions.`,
+                                  confirmLabel: 'Remove Account',
+                                  cancelLabel: 'Cancel',
+                                  destructive: true,
+                                });
+                                if (!ok) return;
+                                try {
+                                  await settingsApi.deletePaymentAccount(pa.id);
+                                  triggerShortcutNotice('Payment account removed');
+                                  await onRefresh();
+                                } catch (err: any) {
+                                  triggerShortcutNotice(err?.message || 'Failed to remove payment account', 'error');
+                                }
                               }}
                               icon={<Trash2 className="h-3.5 w-3.5 text-rose-500" />}
                             >

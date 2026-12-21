@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AiAssistPanel } from '../ai/AiAssistPanel';
 import { useAccounting } from '../../context/AccountingContext';
 import { downloadSafeCsv } from '../../utils/csv';
 import { excelApi } from '../../services/excelApi';
@@ -4291,6 +4292,26 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
           }}
         />
       )}
+      <div className="mt-4">
+        <AiAssistPanel
+          title={`Prime Intelligence — ${activeTab === 'purchaseOrders' ? 'Purchase Orders' : activeTab === 'payments' ? 'Bill Payments' : 'Supplier Bills & AP'}`}
+          moduleName={activeTab === 'purchaseOrders' ? 'purchase_orders' : activeTab === 'payments' ? 'bill_payments' : 'bills'}
+          entityType={detailBill?.id ? 'bill' : detailPo?.id ? 'purchase_order' : undefined}
+          entityId={detailBill?.id ?? detailPo?.id}
+          context={
+            detailBill?.id
+              ? `Bill ${detailBill.billNumber || `#${detailBill.id}`}`
+              : detailPo?.id
+                ? `Purchase Order ${detailPo.poNumber || `#${detailPo.id}`}`
+                : `Purchasing workspace (${activeTab})`
+          }
+          suggestions={[
+            'Summarize supplier bills due and AP ageing',
+            'Check cash balance before paying overdue bills',
+            'Highlight raw material price increases or shortages',
+          ]}
+        />
+      </div>
     </PageShell>
   );
 };

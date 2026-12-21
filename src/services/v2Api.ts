@@ -4,7 +4,7 @@
  * Everything funnels through `requestJson` from `http.ts` so cookie session,
  * CSRF headers, error shaping and session-expiry handling stay in one place.
  */
-import { requestJson, requestBlob, downloadBlob, buildQuery } from './http';
+import { buildQuery, downloadBlob, getAuthHeaders, requestBlob, requestJson } from './http';
 
 // ─── WS-8 Business intelligence ────────────────────────────────────────────
 
@@ -1293,7 +1293,13 @@ export interface AiAnomaly {
   anomalyType: string;
   severity: string;
   description: string;
-  evidence: string | null;
+  evidence: string | Record<string, unknown> | null;
+  entityType?: string | null;
+  entityId?: string | null;
+  impactSummary?: string | null;
+  recommendedAction?: string | null;
+  occurrenceCount?: number;
+  lastSeenAt?: string | null;
   status: string;
   createdAt: string;
   resolvedAt: string | null;
@@ -1460,4 +1466,224 @@ export const aiApi = {
       method: 'POST',
       body: JSON.stringify({ olderThanDays }),
     }),
+
+  // Prime Intelligence endpoints
+  tools: () =>
+    requestJson<{ tools: Array<{ id: string; name: string; domain: string; authorityLevel: string; description: string }> }>('/api/ai/tools'),
+  specialists: () =>
+    requestJson<{
+      specialists: Array<{
+        id: string;
+        name: string;
+        domain: string;
+        description: string;
+        toolIds: string[];
+        authorizedToolIds: string[];
+        workflowTypes: string[];
+        samplePrompts: string[];
+        available: boolean;
+      }>;
+    }>('/api/ai/specialists'),
+  investigate: (payload: {
+    question: string;
+    toolIds?: string[];
+    context?: { moduleName?: string; entityType?: string; entityId?: number | string; label?: string };
+  }) =>
+    requestJson<{
+      question: string;
+      specialistIds: string[];
+      asOf: string;
+      summary: string;
+      kpis: Array<{ label: string; value: string; detail?: string; tone?: 'default' | 'success' | 'warning' | 'danger' }>;
+      tables: Array<{ title: string; columns: string[]; rows: Array<Array<string | number>> }>;
+      citations: Array<{ kind: string; id: number | string; label: string; routeViewId?: string }>;
+      suggestedActions: Array<{ label: string; kind: 'workflow' | 'navigate'; target: string }>;
+      warnings: string[];
+      completeness?: 'complete' | 'partial' | 'insufficient_evidence';
+      modelTier?: 'fast' | 'balanced' | 'deep';
+      verifiedFacts?: string[];
+      calculatedResults?: string[];
+      interpretations?: string[];
+      hypotheses?: string[];
+      recommendations?: string[];
+      evidenceLimitations?: string[];
+      specialistFindings?: Array<{
+        specialistId: string;
+        specialistName: string;
+        domain: string;
+        toolIds: string[];
+        summary: string;
+        keySignals: string[];
+        confidence: 'high' | 'medium' | 'low';
+      }>;
+      conflicts?: Array<{
+        id: string;
+        specialists: string[];
+        topic: string;
+        tension: string;
+        resolution: string;
+        priority: 'high' | 'medium' | 'low';
+      }>;
+      trace?: Array<{
+        phase: number;
+        toolId: string;
+        toolName: string;
+        specialistId: string | null;
+        status: string;
+        durationMs: number;
+        detail?: string;
+      }>;
+      evidenceHash?: string;
+    }>('/api/ai/intelligence/investigate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  investigateStream: async (
+    payload: {
+      question: string;
+      toolIds?: string[];
+      context?: { moduleName?: string; entityType?: string; entityId?: number | string; label?: string };
+      bypassCache?: boolean;
+    },
+    onEvent: (event: any) => void
+  ): Promise<void> => {
+    const res = await fetch('/api/ai/intelligence/stream', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders('POST'),
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok || !res.body) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody?.error || `Stream request failed (${res.status})`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop() || '';
+      for (const chunk of parts) {
+        const line = chunk.split('\n').find((l) => l.startsWith('data:'));
+        if (!line) continue;
+        try {
+          onEvent(JSON.parse(line.slice(5).trim()));
+        } catch {
+          /* ignore malformed SSE chunk */
+        }
+      }
+    }
+  },
+  chatStream: async (
+    payload: { message: string; conversationId?: number },
+    onEvent: (event: any) => void
+  ): Promise<void> => {
+    const res = await fetch('/api/ai/chat/stream', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders('POST'),
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok || !res.body) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody?.error || `Chat stream failed (${res.status})`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop() || '';
+      for (const chunk of parts) {
+        const line = chunk.split('\n').find((l) => l.startsWith('data:'));
+        if (!line) continue;
+        try {
+          onEvent(JSON.parse(line.slice(5).trim()));
+        } catch {
+          /* ignore malformed SSE chunk */
+        }
+      }
+    }
+  },
+  forecastSummary: () =>
+    requestJson<{
+      toolId: string;
+      title: string;
+      summary: string;
+      kpis: Array<{ label: string; value: string; detail?: string; tone?: 'default' | 'success' | 'warning' | 'danger' }>;
+      tables: Array<{ title: string; columns: string[]; rows: Array<Array<string | number>> }>;
+      data: {
+        assumptions?: string[];
+        limitations?: string[];
+        forecastPeriod?: { horizonDays: number; startDate: string; endDate: string };
+        historicalCoverage?: { daysCovered: number; invoiceRecords: number; upcomingScheduledItems: number };
+        sufficientData?: boolean;
+        uncertainty?: 'low' | 'medium' | 'high';
+        cash?: any;
+        demand?: any;
+        machines?: any;
+      };
+      warnings: string[];
+    }>('/api/ai/forecasts/summary'),
+  workflowCatalog: () =>
+    requestJson<{
+      workflows: Array<{
+        type: string;
+        title: string;
+        description: string;
+        defaultAuthority: string;
+        steps: Array<{ stepKey: string; title: string; agentName: string; authorityLevel: string; requiresApproval: boolean }>;
+      }>;
+    }>('/api/ai/workflows/catalog'),
+  workflows: () => requestJson<{ runs: any[] }>('/api/ai/workflows'),
+  workflowDetail: (id: number) => requestJson<{ run: any }>(`/api/ai/workflows/${id}`),
+  startWorkflow: (payload: { workflowType: string; instruction?: string; idempotencyKey?: string }) =>
+    requestJson<{ run: any }>('/api/ai/workflows', { method: 'POST', body: JSON.stringify(payload) }),
+  approveWorkflowStep: (runId: number, stepId: number) =>
+    requestJson<{ run: any }>(`/api/ai/workflows/${runId}/steps/${stepId}/approve`, { method: 'POST' }),
+  rejectWorkflowStep: (runId: number, stepId: number, reason?: string) =>
+    requestJson<{ run: any }>(`/api/ai/workflows/${runId}/steps/${stepId}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  retryWorkflow: (runId: number) =>
+    requestJson<{ run: any }>(`/api/ai/workflows/${runId}/retry`, { method: 'POST' }),
+  recoverWorkflow: (runId: number) =>
+    requestJson<{ run: any }>(`/api/ai/workflows/${runId}/recover`, { method: 'POST' }),
+  cancelWorkflow: (runId: number) =>
+    requestJson<{ run: any }>(`/api/ai/workflows/${runId}/cancel`, { method: 'POST' }),
+  automationCatalog: () =>
+    requestJson<{ catalog: Array<{ type: string; label: string; description: string; defaultFrequency: string; defaultTriggerEvent?: string }>; events?: string[] }>('/api/ai/automations/catalog'),
+  automations: () => requestJson<{ automations: any[] }>('/api/ai/automations'),
+  automationRuns: () => requestJson<{ runs: any[] }>('/api/ai/automations/runs'),
+  createAutomation: (payload: { automationType: string; name?: string; frequency?: string; triggerEvent?: string | null; dedupWindowMinutes?: number }) =>
+    requestJson<{ automation: any }>('/api/ai/automations', { method: 'POST', body: JSON.stringify(payload) }),
+  updateAutomation: (id: number, patch: { enabled?: boolean; paused?: boolean; frequency?: string; triggerEvent?: string | null; dedupWindowMinutes?: number; name?: string }) =>
+    requestJson<{ automation: any }>(`/api/ai/automations/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteAutomation: (id: number) =>
+    requestJson<{ deleted: boolean }>(`/api/ai/automations/${id}`, { method: 'DELETE' }),
+  runAutomation: (id: number) =>
+    requestJson<{ runId: number; status: string; summary?: string; error?: string }>(`/api/ai/automations/${id}/run`, { method: 'POST' }),
+  triggerAutomationEvent: (eventName: string, payload: Record<string, unknown> = {}) =>
+    requestJson<{ eventName: string; matched: number; executed: number; suppressed: number; results: any[] }>('/api/ai/automations/events', {
+      method: 'POST',
+      body: JSON.stringify({ eventName, payload }),
+    }),
+  confirmOcr: (id: string, payload: { counterpartyName?: string; date?: string; total?: number; vendorId?: number | null }) =>
+    requestJson<{ id: string; status: string; matchedVendorId: number | null; matchedVendorName: string | null; duplicateBillNumber: string | null; autoCreateDraftEnabled: boolean }>(
+      `/api/ai/ocr/${encodeURIComponent(id)}/confirm`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
 };

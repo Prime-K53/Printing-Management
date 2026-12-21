@@ -190,6 +190,115 @@ describe('payment receipt preview mapping', () => {
     );
     expect((mapped?.data as any).appliedInvoices).toEqual(['INV-9', 'INV-10']);
   });
+
+  it('forwards structured receiptMeta (single full, partial, multi-invoice, unallocated) and verification fields without fabricating K0.00 totals', () => {
+    const full = mapPreviewModelToPrimeDoc(
+      makeReceiptPreviewModel({
+        verificationToken: 'tok-abc',
+        documentHash: 'hash-123',
+        sealedAt: '2026-06-01T10:00:00Z',
+        receiptMeta: {
+          paymentMethod: 'Bank Transfer',
+          paymentReference: 'TXN-9988',
+          depositAccountName: 'Main Bank Account',
+          amountReceived: 46,
+          amountApplied: 46,
+          unallocatedAmount: 0,
+          invoiceTotal: 46,
+          remainingBalance: 0,
+          allocations: [
+            {
+              invoiceNumber: 'INV-1002',
+              invoiceDate: '2026-06-01',
+              invoiceTotal: 46,
+              allocatedAmount: 46,
+              invoiceBalanceDue: 0,
+              invoiceStatus: 'paid',
+            },
+          ],
+        },
+      }),
+    );
+    const fullData = full?.data as any;
+    expect(fullData.amountReceived).toBe(46);
+    expect(fullData.amountApplied).toBe(46);
+    expect(fullData.invoiceTotal).toBe(46);
+    expect(fullData.balanceDue).toBe(0);
+    expect(fullData.account).toBe('Main Bank Account');
+    expect(fullData.paymentReference).toBe('TXN-9988');
+    expect(fullData.allocations).toHaveLength(1);
+    expect(fullData.allocations[0].invoiceTotal).toBe(46);
+    expect(fullData.verificationToken).toBe('tok-abc');
+    expect(fullData.documentHash).toBe('hash-123');
+    expect(fullData.sealedAt).toBe('2026-06-01T10:00:00Z');
+    expect(validateDocumentData('RECEIPT', fullData)).toEqual({ valid: true });
+
+    const partial = mapPreviewModelToPrimeDoc(
+      makeReceiptPreviewModel({
+        totals: { subtotal: 500, taxAmount: 0, total: 500, amountPaid: 500, balanceDue: 750 },
+        receiptMeta: {
+          paymentMethod: 'Mobile Money',
+          amountReceived: 500,
+          amountApplied: 500,
+          unallocatedAmount: 0,
+          invoiceTotal: 1250,
+          remainingBalance: 750,
+          allocations: [
+            {
+              invoiceNumber: 'INV-201',
+              invoiceDate: '2026-06-02',
+              invoiceTotal: 1250,
+              allocatedAmount: 500,
+              invoiceBalanceDue: 750,
+              invoiceStatus: 'partially_paid',
+            },
+          ],
+        },
+      }),
+    );
+    const partialData = partial?.data as any;
+    expect(partialData.balanceDue).toBe(750);
+    expect(partialData.invoiceTotal).toBe(1250);
+    expect(partialData.paymentStatus).toBe('PARTIALLY PAID');
+
+    const multi = mapPreviewModelToPrimeDoc(
+      makeReceiptPreviewModel({
+        receiptMeta: {
+          paymentMethod: 'Cash',
+          amountReceived: 1500,
+          amountApplied: 1200,
+          unallocatedAmount: 300,
+          invoiceTotal: 1800,
+          remainingBalance: 600,
+          allocations: [
+            { invoiceNumber: 'INV-1', invoiceTotal: 800, allocatedAmount: 800, invoiceBalanceDue: 0 },
+            { invoiceNumber: 'INV-2', invoiceTotal: 1000, allocatedAmount: 400, invoiceBalanceDue: 600 },
+          ],
+        },
+      }),
+    );
+    const multiData = multi?.data as any;
+    expect(multiData.allocations).toHaveLength(2);
+    expect(multiData.unallocatedAmount).toBe(300);
+    expect(multiData.paymentStatus).toBe('OVERPAID');
+
+    const unallocated = mapPreviewModelToPrimeDoc(
+      makeReceiptPreviewModel({
+        receiptMeta: {
+          paymentMethod: 'Bank Transfer',
+          amountReceived: 250,
+          amountApplied: 0,
+          unallocatedAmount: 250,
+          allocations: [],
+        },
+      }),
+    );
+    const unallocData = unallocated?.data as any;
+    expect(unallocData.amountReceived).toBe(250);
+    expect(unallocData.amountApplied).toBe(0);
+    expect(unallocData.unallocatedAmount).toBe(250);
+    expect(unallocData.invoiceTotal).toBeUndefined();
+  });
 });
 
 describe('branch and department identity passthrough', () => {

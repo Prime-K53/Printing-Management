@@ -8,6 +8,10 @@ import { Transaction } from '@electric-sql/pglite';
 import * as aiService from '../services/aiService.ts';
 import * as aiProvider from '../services/aiProvider.ts';
 import * as aiMemoryService from '../services/aiMemoryService.ts';
+import * as aiToolRegistry from '../services/aiToolRegistry.ts';
+import * as aiSpecialistAgents from '../services/aiSpecialistAgents.ts';
+import * as aiWorkflowEngine from '../services/aiWorkflowEngine.ts';
+import * as aiAutomationService from '../services/aiAutomationService.ts';
 import { encryptSecret, decryptSecret } from '../services/secretCrypto.ts';
 import { parsePositiveIntParam } from '../lib/params.ts';
 
@@ -40,8 +44,8 @@ export function createAiRoutes(db: ServerDatabase): Router {
     }
   });
 
-  // POST /ai/config — save AI configuration
-  router.post('/ai/config', async (req: Request, res: Response) => {
+  // POST /ai/config — save AI configuration (admin-only)
+  router.post('/ai/config', requirePermission('ai:admin'), async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
       const { provider, apiKey, modelName, enabled, fallbackProvider, fallbackApiKey, fallbackModel } = req.body || {};
@@ -81,15 +85,31 @@ export function createAiRoutes(db: ServerDatabase): Router {
     }
   });
 
-  // POST /ai/models — list available models from provider
-  router.post('/ai/models', async (req: Request, res: Response) => {
+  // POST /ai/models — list available models from provider (admin-only)
+  router.post('/ai/models', requirePermission('ai:admin'), async (req: Request, res: Response) => {
     try {
+      const auth = req.auth!;
       const { provider, apiKey } = req.body || {};
-      if (!provider || !apiKey) {
-        return res.status(400).json({ error: 'provider and apiKey are required' });
+      if (!provider) {
+        return res.status(400).json({ error: 'provider is required' });
+      }
+      let effectiveKey = String(apiKey || '').trim();
+      if (!effectiveKey) {
+        const stored = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+          tx.query<{ provider: string; api_key_encrypted: string }>(
+            `SELECT provider, api_key_encrypted FROM ai_config WHERE company_id = $1 LIMIT 1`,
+            [auth.companyId]
+          )
+        );
+        if (stored.rows[0]?.provider === provider && stored.rows[0]?.api_key_encrypted) {
+          effectiveKey = decryptSecret(stored.rows[0].api_key_encrypted);
+        }
+      }
+      if (!effectiveKey) {
+        return res.status(400).json({ error: 'Enter an API key (or save one first) to list models' });
       }
 
-      const models = await aiProvider.listModels({ provider, apiKey, modelName: '' });
+      const models = await aiProvider.listModels({ provider, apiKey: effectiveKey, modelName: '' });
       return res.json({ models });
     } catch (err) {
       return handleError(res, err);
@@ -248,6 +268,130 @@ export function createAiRoutes(db: ServerDatabase): Router {
     }
   });
 
+  // POST /ai/chat/stream — SSE streaming chat with verified claims before delta emission
+  router.post('/ai/chat/stream', async (req: Request, res: Response) => {
+    const { conversationId, message } = req.body || {};
+    if (!message || typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ error: 'message is required' });
+    }
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let closed = false;
+    res.on('close', () => {
+      if (!res.writableEnded) closed = true;
+    });
+    const send = (payload: Record<string, unknown>) => {
+      if (closed || res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      const auth = req.auth!;
+      const config = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiService.getAiConfig(tx, auth.companyId)
+      );
+      if (!config || !config.enabled || !config.hasApiKey || !config.provider || !config.modelName) {
+        send({ type: 'error', message: 'AI is not configured. Please set up an API key in settings.' });
+        return res.end();
+      }
+      send({ type: 'status', text: 'Gathering company evidence…' });
+
+      const configRow = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        tx.query<any>(
+          `SELECT api_key_encrypted, fallback_provider, fallback_model, fallback_api_key_encrypted
+             FROM ai_config WHERE company_id = $1 LIMIT 1`,
+          [auth.companyId]
+        )
+      );
+      const row = configRow.rows[0];
+      const apiKey = decryptSecret(row?.api_key_encrypted || '');
+      const providerConfig: aiProvider.AiProviderConfig = {
+        provider: config.provider as aiProvider.AiProvider,
+        apiKey,
+        modelName: config.modelName,
+      };
+      let fallbackConfig: aiProvider.AiProviderConfig | null = null;
+      if (row?.fallback_provider && row?.fallback_model && row?.fallback_api_key_encrypted) {
+        fallbackConfig = {
+          provider: row.fallback_provider as aiProvider.AiProvider,
+          apiKey: decryptSecret(row.fallback_api_key_encrypted),
+          modelName: row.fallback_model,
+        };
+      }
+      const companyRes = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        tx.query<any>(`SELECT name FROM companies WHERE id = $1 LIMIT 1`, [auth.companyId])
+      );
+      const companyName = companyRes.rows[0]?.name || 'Company';
+      const requestId = randomUUID();
+
+      let queryEmbedding: number[] | undefined;
+      if (providerConfig.provider === 'openai' || providerConfig.provider === 'gemini') {
+        try {
+          const emb = await aiProvider.embedContent(providerConfig, [message]);
+          queryEmbedding = emb.vectors[0];
+        } catch {
+          /* recall is best-effort */
+        }
+      }
+
+      const prep = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiService.prepareChat(tx, auth.companyId, auth.userId, auth.role || 'user', companyName, conversationId || null, message, queryEmbedding)
+      );
+      if (closed) return res.end();
+
+      send({ type: 'status', text: 'Analysing verified records…' });
+      let usedAttempt = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiService.reserveAttempt(tx, auth.companyId, requestId, 1, providerConfig.provider, providerConfig.modelName, prep.messages)
+      );
+
+      let raw;
+      try {
+        raw = await aiProvider.chatCompletion(providerConfig, prep.messages as any);
+      } catch (err: any) {
+        const code = err?.code;
+        await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+          aiService.recordProviderFailure(tx, auth.companyId, usedAttempt.attemptId, true, String(err?.message || 'provider error'))
+        );
+        if (fallbackConfig && (code === 'AI_PROVIDER_ERROR' || code === 'AI_PROVIDER_CIRCUIT_OPEN')) {
+          usedAttempt = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+            aiService.reserveAttempt(tx, auth.companyId, requestId, 2, fallbackConfig!.provider, fallbackConfig!.modelName, prep.messages)
+          );
+          raw = await aiProvider.chatCompletion(fallbackConfig, prep.messages as any);
+        } else {
+          throw err;
+        }
+      }
+
+      await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiService.settleAttempt(tx, auth.companyId, usedAttempt.attemptId, raw.usage, raw.requestId)
+      );
+
+      // Verify claims BEFORE emitting any response text deltas to the client.
+      const result = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiService.finalizeChat(tx, auth.companyId, prep, { content: raw.content, usage: raw.usage })
+      );
+      await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiService.writeAiAuditLog(tx, auth.companyId, auth.userId, 'AI_CHAT_STREAM', message, result.response.content.slice(0, 200))
+      );
+
+      const fullText = String(result.response.content || '');
+      const chunks = fullText.match(/[\s\S]{1,120}/g) || [];
+      for (const chunk of chunks) {
+        if (closed) break;
+        send({ type: 'delta', text: chunk });
+      }
+      send({ type: 'complete', result });
+      return res.end();
+    } catch (err: any) {
+      send({ type: 'error', message: err instanceof AccountingError ? err.message : 'Streaming request failed' });
+      return res.end();
+    }
+  });
+
   // GET /ai/anomalies — list anomaly alerts
   router.get('/ai/anomalies', async (req: Request, res: Response) => {
     try {
@@ -346,8 +490,8 @@ export function createAiRoutes(db: ServerDatabase): Router {
     }
   });
 
-  // GET /ai/audit — get AI audit logs
-  router.get('/ai/audit', async (req: Request, res: Response) => {
+  // GET /ai/audit — get AI audit logs (admin/audit-only)
+  router.get('/ai/audit', requirePermission('ai:admin'), async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
       const limit = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
@@ -372,9 +516,8 @@ export function createAiRoutes(db: ServerDatabase): Router {
   });
 
   // ─── Budgets, retention, execution ───────────────────────────────────────
-  // GET /ai/attempts/unresolved — operator visibility for controlled reconciliation.
-  // Read-only: reconciliation remains fail-closed (no client-supplied settlement).
-  router.get('/ai/attempts/unresolved', async (req: Request, res: Response) => {
+  // GET /ai/attempts/unresolved — operator visibility (admin-only)
+  router.get('/ai/attempts/unresolved', requirePermission('ai:admin'), async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
       const rows = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
@@ -404,7 +547,7 @@ export function createAiRoutes(db: ServerDatabase): Router {
     }
   });
 
-  router.put('/ai/budget', async (req: Request, res: Response) => {
+  router.put('/ai/budget', requirePermission('ai:admin'), async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
       const budget = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
@@ -432,7 +575,7 @@ export function createAiRoutes(db: ServerDatabase): Router {
     }
   });
 
-  router.post('/ai/retention/purge', async (req: Request, res: Response) => {
+  router.post('/ai/retention/purge', requirePermission('ai:admin'), async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
       const days = Number(req.body?.olderThanDays ?? 90);
@@ -489,13 +632,39 @@ export function createAiRoutes(db: ServerDatabase): Router {
       const chunks = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
         aiMemoryService.buildMemoryChunks(tx, auth.companyId)
       );
-      // Phase 2 (OUTSIDE tx, D-04): compute embeddings.
+      // Phase 2 (budgeted, OUTSIDE tx, D-04): reserve tokens per embedding batch & settle.
       const vectors: number[][] = [];
       const batchSize = 64;
+      const providerName = config.provider;
+      const modelName = config.modelName;
       for (let i = 0; i < chunks.length; i += batchSize) {
         const batch = chunks.slice(i, i + batchSize).map((c) => c.content);
-        const emb = await aiProvider.embedContent(providerConfig, batch);
-        vectors.push(...emb.vectors);
+        const estTokens = Math.max(1, batch.reduce((s, t) => s + Math.ceil(Buffer.byteLength(t, 'utf8') / 3), 0));
+        const attempt = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+          aiService.reserveAttempt(
+            tx,
+            auth.companyId,
+            randomUUID(),
+            1,
+            providerName,
+            modelName,
+            [],
+            0,
+            { tokenOverride: estTokens }
+          )
+        );
+        try {
+          const emb = await aiProvider.embedContent(providerConfig, batch);
+          await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+            aiService.settleAttempt(tx, auth.companyId, attempt.attemptId, { totalTokens: estTokens })
+          );
+          vectors.push(...emb.vectors);
+        } catch (err: any) {
+          await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+            aiService.recordProviderFailure(tx, auth.companyId, attempt.attemptId, true, String(err?.message || 'embedding error'))
+          );
+          throw err;
+        }
       }
       // Phase 3 (tx): persist + prune.
       const result = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
@@ -612,6 +781,374 @@ export function createAiRoutes(db: ServerDatabase): Router {
 
       if ((result as any).error) return res.status(422).json(result);
       return res.status(201).json(result);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  // ─── Prime Intelligence: Tools, Specialists, Investigations, Forecasts ──
+
+  router.get('/ai/tools', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const tools = aiToolRegistry.listAuthorizedTools(auth.role).map(({ execute: _exec, ...meta }) => meta);
+      return res.json({ tools });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.get('/ai/specialists', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      return res.json({ specialists: aiSpecialistAgents.listSpecialistsForRole(auth.role) });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/ai/intelligence/investigate', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const { question, toolIds, context } = req.body || {};
+      if (!question || typeof question !== 'string' || !question.trim()) {
+        return res.status(400).json({ error: 'question is required' });
+      }
+      const cleanQuestion = question.trim().slice(0, 2000);
+      const result = await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
+        const inv = await aiToolRegistry.runCrossModuleInvestigation(
+          tx,
+          auth.companyId,
+          auth.role,
+          cleanQuestion,
+          {
+            toolIds: Array.isArray(toolIds) ? toolIds.map(String) : undefined,
+            context: context && typeof context === 'object' ? context : undefined,
+          }
+        );
+        await aiService.writeAiAuditLog(
+          tx,
+          auth.companyId,
+          auth.userId,
+          'AI_INTELLIGENCE_INVESTIGATE',
+          cleanQuestion.slice(0, 300),
+          `tools=${inv.specialistIds.join(',')}`
+        );
+        return inv;
+      });
+      return res.json(result);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  // POST /ai/intelligence/stream — SSE streaming for dynamic multi-tool investigation
+  router.post('/ai/intelligence/stream', async (req: Request, res: Response) => {
+    const { question, toolIds, context, bypassCache } = req.body || {};
+    if (!question || typeof question !== 'string' || !question.trim()) {
+      return res.status(400).json({ error: 'question is required' });
+    }
+    const cleanQuestion = question.trim().slice(0, 2000);
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let closed = false;
+    res.on('close', () => {
+      if (!res.writableEnded) closed = true;
+    });
+    const send = (payload: Record<string, unknown>) => {
+      if (closed || res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      const auth = req.auth!;
+      await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
+        const inv = await aiToolRegistry.runCoordinatedInvestigation(
+          tx,
+          auth.companyId,
+          auth.role,
+          cleanQuestion,
+          {
+            toolIds: Array.isArray(toolIds) ? toolIds.map(String) : undefined,
+            context: context && typeof context === 'object' ? context : undefined,
+            bypassCache: Boolean(bypassCache),
+            onEvent: (ev) => send(ev as unknown as Record<string, unknown>),
+          }
+        );
+        await aiService.writeAiAuditLog(
+          tx,
+          auth.companyId,
+          auth.userId,
+          'AI_INTELLIGENCE_STREAM',
+          cleanQuestion.slice(0, 300),
+          `tools=${inv.specialistIds.join(',')}, completeness=${inv.completeness}`
+        );
+      });
+      return res.end();
+    } catch (err: any) {
+      send({ type: 'error', message: err instanceof AccountingError ? err.message : 'Investigation stream failed' });
+      return res.end();
+    }
+  });
+
+  router.get('/ai/forecasts/summary', requirePermission('bi:read'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const tool = aiToolRegistry.getToolById('forecast_bundle');
+      if (!tool) return res.status(404).json({ error: 'Forecast tool unavailable' });
+      const result = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        tool.execute(tx, auth.companyId, {})
+      );
+      return res.json(result);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  // ─── Prime Intelligence: Multi-step Workflows ────────────────────────────
+
+  router.get('/ai/workflows/catalog', async (_req: Request, res: Response) => {
+    const workflows = Object.values(aiWorkflowEngine.WORKFLOW_DEFINITIONS).map((w) => ({
+      type: w.type,
+      title: w.title,
+      description: w.description,
+      defaultAuthority: w.defaultAuthority,
+      steps: w.steps.map((s) => ({
+        stepKey: s.stepKey,
+        title: s.title,
+        agentName: s.agentName,
+        authorityLevel: s.authorityLevel,
+        requiresApproval: s.requiresApproval,
+      })),
+    }));
+    return res.json({ workflows });
+  });
+
+  router.get('/ai/workflows', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const runs = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiWorkflowEngine.listWorkflowRuns(tx, auth.companyId, Number(req.query.limit || 30))
+      );
+      return res.json({ runs });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/ai/workflows', requirePermission('ai:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const { workflowType, instruction, idempotencyKey, context } = req.body || {};
+      if (!workflowType) return res.status(400).json({ error: 'workflowType is required' });
+      const headerKey = req.header('idempotency-key') || undefined;
+      const actor = { userId: auth.userId, username: auth.username, role: auth.role };
+      const run = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiWorkflowEngine.startWorkflowRun(tx, auth.companyId, actor, {
+          workflowType: String(workflowType),
+          instruction: instruction ? String(instruction) : undefined,
+          idempotencyKey: idempotencyKey ? String(idempotencyKey) : headerKey,
+          context: context && typeof context === 'object' ? context : undefined,
+        })
+      );
+      return res.status(201).json({ run });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.get('/ai/workflows/:id', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const runId = parsePositiveIntParam(req.params.id, 'workflow id');
+      const run = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiWorkflowEngine.getWorkflowRun(tx, auth.companyId, runId)
+      );
+      return res.json({ run });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/ai/workflows/:id/steps/:stepId/approve', requirePermission('ai:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const runId = parsePositiveIntParam(req.params.id, 'workflow id');
+      const stepId = parsePositiveIntParam(req.params.stepId, 'step id');
+      const actor = { userId: auth.userId, username: auth.username, role: auth.role };
+      const run = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiWorkflowEngine.approveWorkflowStep(tx, auth.companyId, actor, runId, stepId)
+      );
+      return res.json({ run });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/ai/workflows/:id/steps/:stepId/reject', requirePermission('ai:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const runId = parsePositiveIntParam(req.params.id, 'workflow id');
+      const stepId = parsePositiveIntParam(req.params.stepId, 'step id');
+      const reason = req.body?.reason ? String(req.body.reason) : undefined;
+      const actor = { userId: auth.userId, username: auth.username, role: auth.role };
+      const run = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiWorkflowEngine.rejectWorkflowStep(tx, auth.companyId, actor, runId, stepId, reason)
+      );
+      return res.json({ run });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/ai/workflows/:id/recover', requirePermission('ai:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const runId = parsePositiveIntParam(req.params.id, 'workflow id');
+      const actor = { userId: auth.userId, username: auth.username, role: auth.role };
+      const run = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiWorkflowEngine.recoverWorkflowRun(tx, auth.companyId, actor, runId)
+      );
+      return res.json({ run });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/ai/workflows/:id/retry', requirePermission('ai:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const runId = parsePositiveIntParam(req.params.id, 'workflow id');
+      const actor = { userId: auth.userId, username: auth.username, role: auth.role };
+      const run = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiWorkflowEngine.retryWorkflowRun(tx, auth.companyId, actor, runId)
+      );
+      return res.json({ run });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/ai/workflows/:id/cancel', requirePermission('ai:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const runId = parsePositiveIntParam(req.params.id, 'workflow id');
+      const actor = { userId: auth.userId, username: auth.username, role: auth.role };
+      const run = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiWorkflowEngine.cancelWorkflowRun(tx, auth.companyId, actor, runId)
+      );
+      return res.json({ run });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  // ─── Prime Intelligence: Recurring Automations ───────────────────────────
+
+  router.get('/ai/automations/catalog', async (_req: Request, res: Response) => {
+    return res.json({ catalog: aiAutomationService.AUTOMATION_CATALOG, events: aiAutomationService.AUTOMATION_EVENTS });
+  });
+
+  router.post('/ai/automations/events', requirePermission('ai:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const { eventName, payload } = req.body || {};
+      if (!eventName || typeof eventName !== 'string') {
+        return res.status(400).json({ error: 'eventName is required' });
+      }
+      const result = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiAutomationService.triggerAutomationsByEvent(
+          tx,
+          auth.companyId,
+          eventName,
+          payload && typeof payload === 'object' ? payload : {}
+        )
+      );
+      return res.json(result);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.get('/ai/automations/runs', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const autoId = req.query.automationId ? Number(req.query.automationId) : undefined;
+      const runs = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiAutomationService.listAutomationRuns(tx, auth.companyId, autoId, Number(req.query.limit || 30))
+      );
+      return res.json({ runs });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.get('/ai/automations', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const automations = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiAutomationService.listAutomations(tx, auth.companyId)
+      );
+      return res.json({ automations });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/ai/automations', requirePermission('ai:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const actor = { userId: auth.userId, username: auth.username, role: auth.role };
+      const automation = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiAutomationService.createAutomation(tx, auth.companyId, actor, req.body || {})
+      );
+      return res.status(201).json({ automation });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.patch('/ai/automations/:id', requirePermission('ai:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const id = parsePositiveIntParam(req.params.id, 'automation id');
+      const actor = { userId: auth.userId, username: auth.username, role: auth.role };
+      const automation = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiAutomationService.updateAutomation(tx, auth.companyId, actor, id, req.body || {})
+      );
+      return res.json({ automation });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.delete('/ai/automations/:id', requirePermission('ai:admin'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const id = parsePositiveIntParam(req.params.id, 'automation id');
+      const actor = { userId: auth.userId, username: auth.username, role: auth.role };
+      await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiAutomationService.deleteAutomation(tx, auth.companyId, actor, id)
+      );
+      return res.json({ deleted: true });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/ai/automations/:id/run', requirePermission('ai:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const id = parsePositiveIntParam(req.params.id, 'automation id');
+      const result = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        aiAutomationService.runAutomationNow(tx, auth.companyId, id, 'manual')
+      );
+      return res.json(result);
     } catch (err) {
       return handleError(res, err);
     }

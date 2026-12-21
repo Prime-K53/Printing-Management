@@ -5,6 +5,7 @@ import { getNextDueReportAt, runDueReportSchedules } from './services/reportSche
 import { writeAuditLog } from './audit.ts';
 import { recoverAllUnresolved, detectAnomalies } from './services/aiService.ts';
 import { runPredictiveChecks } from './services/predictiveService.ts';
+import { runDueAutomationsForCompany } from './services/aiAutomationService.ts';
 import {
   getNextDueNotificationAt,
   NotificationTickSummary,
@@ -341,7 +342,18 @@ export async function getTenantNextWorkAt(
     const recurringAt = recurringValue
       ? new Date(`${String(recurringValue).slice(0, 10)}T00:00:00.000Z`)
       : null;
-    const candidates = [reportAt, emailAt, notifAt, recurringAt].filter(
+    const autoRes = await tx.query(
+      `SELECT MIN(next_run_at)::text AS next_run_at
+         FROM ai_automations
+        WHERE company_id = $1 AND enabled = TRUE AND paused_at IS NULL AND next_run_at IS NOT NULL`,
+      [companyId]
+    ).catch(() => ({ rows: [] as any[] }));
+    const autoValue = autoRes.rows[0]?.next_run_at;
+    const autoAt = autoValue ? new Date(autoValue) : null;
+    // Always keep proactive anomaly & predictive checks alive on a 6-hour cadence
+    // even when a tenant has no reports, emails, notifications, or recurring invoices.
+    const proactiveAt = new Date(Date.now() + 6 * 60 * 60 * 1000);
+    const candidates = [reportAt, emailAt, notifAt, recurringAt, autoAt, proactiveAt].filter(
       (value): value is Date => value instanceof Date && !Number.isNaN(value.getTime())
     );
     if (candidates.length === 0) return null;
@@ -450,6 +462,12 @@ export async function runTenantTick(
       await db.withCompanyDb(companyId, (tx: any) => runPredictiveChecks(tx, companyId));
     } catch (err) {
       console.error('[Scheduler] predictive checks failed for company', companyId, err);
+    }
+    // Recurring Prime Intelligence automations.
+    try {
+      await db.withCompanyDb(companyId, (tx: any) => runDueAutomationsForCompany(tx, companyId, now));
+    } catch (err) {
+      console.error('[Scheduler] AI automations failed for company', companyId, err);
     }
     // Centralized notification engine (reconcile 14-day assessment reminders + deliver due notifications).
     try {

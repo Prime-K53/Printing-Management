@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AiAssistPanel } from '../ai/AiAssistPanel';
 import { CreditCard, Plus } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
@@ -246,6 +247,18 @@ export const PaymentsView: React.FC = () => {
           notify={(m, t) => triggerShortcutNotice(m, t)}
         />
       </ContentReveal>
+      <div className="mt-4">
+        <AiAssistPanel
+          title="Prime Intelligence — Payments & Cash"
+          moduleName="payments"
+          context="Customer Payments Workspace"
+          suggestions={[
+            'Summarize recent cash collections and AR ageing',
+            'Which overdue invoices should we follow up first?',
+            'Compare cash inflows against upcoming supplier bills',
+          ]}
+        />
+      </div>
     </PageShell>
   );
 };

@@ -210,6 +210,15 @@ export const BUSINESS_HUBS: BusinessHubDefinition[] = [
         aliases: ['credit notes', 'credit memo', 'adjustments'],
       },
       {
+        id: 'sales-exchanges',
+        hubId: 'hub-customers-sales',
+        label: 'Sales Exchanges',
+        description: 'Manage defect and supply-error exchanges for printed books and stationery with no additional charge.',
+        icon: ArrowLeftRight,
+        routeViewId: 'sales-exchanges',
+        aliases: ['exchanges', 'returns', 'defects', 'replacements', 'sales exchange'],
+      },
+      {
         id: 'payments',
         hubId: 'hub-customers-sales',
         label: 'Payments',
