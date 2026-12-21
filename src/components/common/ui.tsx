@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Check,
@@ -738,7 +739,8 @@ export const MetricTile: React.FC<{
           </div>
         )}
         <div style={{ minWidth: 0, flex: 1 }}>
-          <p style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-fg-subtle)', textTransform: 'uppercase', letterSpacing: -0.01, margin: '0 0 4px' }}>
+          {/* Reserve two label lines so values align across tiles when a label wraps */}
+          <p style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-fg-subtle)', textTransform: 'uppercase', letterSpacing: -0.01, lineHeight: 1.3, minHeight: '2.6em', margin: '0 0 4px' }}>
             {label}
           </p>
           <p style={{ fontSize: compact ? 16 : 18, fontWeight: 600, color: 'var(--color-fg)', margin: 0 }}>
@@ -947,7 +949,8 @@ export const StatCard: React.FC<{
           </div>
         )}
         <div style={{ minWidth: 0, flex: 1 }}>
-          <p style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-fg-subtle)', textTransform: 'uppercase', letterSpacing: -0.01, margin: '0 0 4px' }}>
+          {/* Reserve two label lines so values align across tiles when a label wraps */}
+          <p style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-fg-subtle)', textTransform: 'uppercase', letterSpacing: -0.01, lineHeight: 1.3, minHeight: '2.6em', margin: '0 0 4px' }}>
             {label}
           </p>
           <ContentReveal
@@ -1301,7 +1304,10 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       ? 'h-[100dvh] max-h-[100dvh] rounded-none min-[600px]:h-auto min-[600px]:max-h-[92dvh] min-[600px]:rounded-2xl'
       : 'modal-fullscreen-mobile h-[100dvh] max-h-[100dvh] rounded-none border-0 min-[600px]:h-auto min-[600px]:max-h-[92dvh] min-[600px]:rounded-2xl min-[600px]:border';
 
-  return (
+  // Portal to body: transformed/will-change ancestors (e.g. PageTransition)
+  // would otherwise become the containing block for the fixed backdrop,
+  // clipping it to the page box instead of the viewport.
+  return createPortal(
     <div
       data-modal-variant={variant}
       style={overlayZIndex !== undefined ? { zIndex: overlayZIndex } : undefined}
@@ -1320,7 +1326,8 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       >
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 

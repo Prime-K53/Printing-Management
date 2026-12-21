@@ -37,6 +37,7 @@ import { createReportSchedulingRouter } from './routes/reportSchedulingRoutes.ts
 import { createPrintingRouter } from './routes/printingRoutes.ts';
 import { createProductionOpsRouter } from './routes/productionOpsRoutes.ts';
 import { createWalletRouter } from './routes/walletRoutes.ts';
+import { createCustomerAdvanceRouter } from './routes/customerAdvanceRoutes.ts';
 import { createMigrationRouter } from './routes/migrationRoutes.ts';
 import { createDocumentsRouter } from './routes/documentsRoutes.ts';
 import { createUploadRouter } from './routes/uploadRoutes.ts';
@@ -344,6 +345,7 @@ export function createApiExpressApp(db: ServerDatabase): Express {
   app.use('/api', createPrintingRouter(db));
   app.use('/api', createProductionOpsRouter(db));
   app.use('/api', createWalletRouter(db));
+  app.use('/api', createCustomerAdvanceRouter(db));
   app.use('/api', createMigrationRouter(db));
   app.use('/api', createTransportReserveRouter(db));
   app.use('/api', createSalesExchangeRouter(db));

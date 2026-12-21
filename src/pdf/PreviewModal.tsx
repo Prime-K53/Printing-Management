@@ -168,6 +168,8 @@ export const PreviewModal = ({
       return docMeta.number ? `Completion Receipt ${docMeta.number}` : 'Completion Receipt Preview';
     if (type === 'RECEIPT')
       return docMeta.number ? `Receipt ${docMeta.number}` : 'Receipt Preview';
+    if (type === 'ADVANCE_PAYMENT_RECEIPT')
+      return docMeta.number ? `Advance Payment Receipt ${docMeta.number}` : 'Advance Payment Receipt Preview';
     if (docMeta.number)
       return docMeta.customer ? `${docMeta.number} - ${docMeta.customer}` : docMeta.number;
     return 'Document Preview';

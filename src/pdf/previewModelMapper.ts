@@ -20,6 +20,8 @@ export function mapKindToDocType(kind: DocumentPreviewKind): DocType | null {
       return 'CREDIT_MEMO';
     case 'payment_receipt':
       return 'RECEIPT';
+    case 'advance_payment_receipt':
+      return 'ADVANCE_PAYMENT_RECEIPT';
     case 'bill':
       return 'BILL';
     case 'purchase_order':
@@ -240,6 +242,25 @@ export function mapPreviewModelToPrimeDoc(rawDoc: DocumentPreviewModel): {
             (doc.receiptMeta.unallocatedAmount ?? 0) > 0.005
               ? doc.receiptMeta.unallocatedAmount
               : 0,
+        }
+      : {}),
+    ...(type === 'ADVANCE_PAYMENT_RECEIPT' && doc.advanceMeta
+      ? {
+          advanceNumber: doc.advanceMeta.advanceNumber || doc.documentNumber,
+          paymentMethod: doc.advanceMeta.paymentMethod || doc.terms || 'Cash',
+          paymentReference: doc.advanceMeta.paymentReference || undefined,
+          account: doc.advanceMeta.depositAccountName || undefined,
+          liabilityAccountCode: doc.advanceMeta.liabilityAccountCode || undefined,
+          liabilityAccountName: doc.advanceMeta.liabilityAccountName || undefined,
+          sourceType: doc.advanceMeta.sourceType || 'unallocated',
+          sourceNumber: doc.advanceMeta.sourceNumber ?? null,
+          sourceDocTotal: doc.advanceMeta.sourceDocTotal ?? null,
+          amountReceived: doc.advanceMeta.amountReceived,
+          allocatedAmount: doc.advanceMeta.allocatedAmount,
+          refundedAmount: doc.advanceMeta.refundedAmount,
+          availableBalance: doc.advanceMeta.availableBalance,
+          supportingEvidenceNote: doc.advanceMeta.supportingEvidenceNote ?? null,
+          advanceAllocations: doc.advanceMeta.allocations ?? [],
         }
       : {}),
     appliedInvoices:

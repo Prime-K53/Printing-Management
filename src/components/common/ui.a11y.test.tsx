@@ -7,6 +7,7 @@ import {
   ErrorState,
   FormField,
   LoadingState,
+  MetricTile,
   ModalHeader,
   ModalShell,
   StatusBadge,
@@ -147,6 +148,15 @@ describe('composite FormField controls', () => {
     expect(symbol.id).not.toBe(input.id);
   });
 });
+describe('MetricTile label alignment', () => {
+  it('reserves two lines for the label so values align when a label wraps', () => {
+    render(<MetricTile label="Short" value="K0.00" />);
+    const label = screen.getByText('Short');
+    expect(label.style.lineHeight).toBe('1.3');
+    expect(label.style.minHeight).toBe('2.6em');
+  });
+});
+
 describe('dialog accessible names (composition level)', () => {
   it('A. POS composition exposes a unique labelled heading', () => {
     render(
@@ -184,6 +194,19 @@ describe('dialog accessible names (composition level)', () => {
       </ModalShell>
     );
     expect(screen.getByRole('dialog')).not.toHaveAttribute('aria-labelledby');
+  });
+
+  it('D. dialog is portalled to document.body, outside the host subtree', () => {
+    render(
+      <div data-testid="modal-host">
+        <ModalShell open onClose={() => {}}>
+          <ModalHeader title="Portalled" onClose={() => {}} />
+        </ModalShell>
+      </div>
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(screen.getByTestId('modal-host')).not.toContainElement(dialog);
+    expect(document.body.contains(dialog)).toBe(true);
   });
 });
 

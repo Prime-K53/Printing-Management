@@ -836,6 +836,7 @@ export async function getCustomerCreditExposure(
          SELECT payment_id, SUM(amount) AS alloc_sum
            FROM payment_allocations
           WHERE company_id = $1
+            AND reversed_at IS NULL
           GROUP BY payment_id
        ) alloc ON alloc.payment_id = p.id
       WHERE p.company_id = $1 AND p.customer_id = $2 AND p.is_voided = FALSE`,

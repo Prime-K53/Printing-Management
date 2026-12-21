@@ -40,6 +40,7 @@ export const PAGINATED_DOCUMENT_TYPES: ReadonlySet<string> = new Set([
   'EXAMINATION_INVOICE',
   'DELIVERY_NOTE',
   'RECEIPT',
+  'ADVANCE_PAYMENT_RECEIPT',
   'SUPPLIER_PAYMENT',
   'SALES_EXCHANGE',
   'ACCOUNT_STATEMENT',
@@ -157,6 +158,12 @@ export function paginationIdentity(
       return {
         title: 'Receipt',
         number: firstText(data.receiptNumber, data.number, 'RC'),
+        customer: customer || firstText(data.customerName),
+      };
+    case 'ADVANCE_PAYMENT_RECEIPT':
+      return {
+        title: 'Advance Payment Receipt',
+        number: firstText((data as any).advanceNumber, data.receiptNumber, data.number, 'ADV'),
         customer: customer || firstText(data.customerName),
       };
     case 'SUPPLIER_PAYMENT':

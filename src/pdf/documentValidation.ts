@@ -102,7 +102,7 @@ export const validateDocumentData = (
     "SALES_RECEIPT",
   ];
 
-  if (type === "RECEIPT") {
+  if (type === "RECEIPT" || type === "ADVANCE_PAYMENT_RECEIPT") {
     const r1 = requireFields(
       data,
       ["receiptNumber", "customerName", "paymentMethod"],

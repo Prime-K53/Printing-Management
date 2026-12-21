@@ -158,6 +158,7 @@ export const CONTROL_ACCOUNTS: Record<string, { name: string; accountType: Accou
   '2000': { name: 'Accounts Payable', accountType: 'AccountsPayable', purpose: 'vendor bills and bill payments' },
   '2200': { name: 'Sales Tax Payable', accountType: 'OtherCurrentLiability', purpose: 'collected sales tax' },
   '2300': { name: 'Unearned Contract Retainers', accountType: 'OtherCurrentLiability', purpose: 'prepaid printing contracts' },
+  '2320': { name: 'Customer Advances Liability', accountType: 'OtherCurrentLiability', purpose: 'verified customer advances and deposits prior to invoicing' },
   '3200': { name: 'Retained Earnings', accountType: 'Equity', purpose: 'accumulated earnings & period closing' },
   '3900': { name: 'Opening Balance Equity', accountType: 'Equity', purpose: 'opening balance offset' },
   '4000': { name: 'Printing & Sales Revenue', accountType: 'Income', purpose: 'default printing and sales revenue' },
@@ -171,6 +172,7 @@ export type JournalSourceType =
   | 'pos_sale'
   | 'pos_refund'
   | 'payment'
+  | 'customer_advance'
   | 'credit_memo'
   | 'bill'
   | 'bill_payment'

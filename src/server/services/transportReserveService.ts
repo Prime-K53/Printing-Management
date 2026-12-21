@@ -641,6 +641,8 @@ export async function recordSalesInvoiceContribution(
     invoiceDate: string;
     subtotalExclTax: string | number | bigint;
     customerName?: string | null;
+    sourceType?: 'invoice' | 'pos_sale' | 'sales_receipt';
+    sourceLabel?: string;
   }
 ): Promise<TransportReserveLedgerRecord | null> {
   const settings = await lockCompanyReserveSettings(tx, companyId);
@@ -668,13 +670,21 @@ export async function recordSalesInvoiceContribution(
     return getLedgerEntryById(tx, companyId, Number(existing.rows[0].id));
   }
 
-  // Contribution = Sales Invoice Subtotal Excluding Tax * Configured Percentage / 100
+  // Contribution = Sales Subtotal Excluding Tax * Configured Percentage / 100
   const rawContribution4 = divRoundBigInt(subtotal4 * pct4, 1000000n, 'HALF_EVEN');
   const contribution4 = roundMoney4(rawContribution4);
   if (contribution4 <= 0n) {
     return null;
   }
 
+  const sourceType = input.sourceType ?? 'invoice';
+  const sourceLabel =
+    input.sourceLabel ??
+    (sourceType === 'pos_sale'
+      ? 'POS Sale'
+      : sourceType === 'sales_receipt'
+      ? 'Sales Receipt'
+      : 'Sales Invoice');
   const pctDisplay = Number(formatDecimal4(pct4));
   const custSuffix = input.customerName ? ` (${input.customerName})` : '';
   const entry = await appendLedgerEntry(tx, companyId, actor, {
@@ -682,11 +692,11 @@ export async function recordSalesInvoiceContribution(
     txnType: 'sales_contribution',
     direction: 'credit',
     amount4: contribution4,
-    description: `Transport reserve (${pctDisplay}%) from Sales Invoice ${input.invoiceNumber}${custSuffix}`,
+    description: `Transport reserve (${pctDisplay}%) from ${sourceLabel} ${input.invoiceNumber}${custSuffix}`,
     ratePercent4: pct4,
     invoiceSubtotalExclTax4: subtotal4,
     invoiceId: input.invoiceId,
-    sourceType: 'invoice',
+    sourceType,
     sourceId: input.invoiceId,
     sourceReference: input.invoiceNumber,
   });
@@ -908,6 +918,130 @@ export async function reverseContributionForCreditApplication(
       creditMemoId: input.creditMemoId,
       creditNumber: input.creditNumber,
       reversedAmount: formatDecimal4(reversal4),
+    },
+  });
+
+  return entry;
+}
+
+export async function reverseContributionForPosRefund(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext | null,
+  input: {
+    invoiceId: number;
+    receiptNumber: string;
+    refundId: number;
+    orderSubtotal4: bigint;
+    orderTotal4: bigint;
+    refundAmount4: bigint;
+    isFullyRefunded?: boolean;
+    refundDate?: string | null;
+    reason?: string | null;
+  }
+): Promise<TransportReserveLedgerRecord | null> {
+  await lockCompanyReserveSettings(tx, companyId);
+
+  const origRes = await tx.query<{
+    id: number;
+    amount: string;
+    rate_percent: string | null;
+    invoice_subtotal_excl_tax: string | null;
+  }>(
+    `SELECT id, amount::text, rate_percent::text, invoice_subtotal_excl_tax::text
+       FROM transport_reserve_ledger
+      WHERE company_id = $1 AND invoice_id = $2 AND txn_type = 'sales_contribution'
+      LIMIT 1`,
+    [companyId, input.invoiceId]
+  );
+  if (origRes.rows.length === 0) {
+    return null;
+  }
+  const orig = origRes.rows[0];
+  const origAmount4 = parseDecimal4(orig.amount);
+  const origRate4 = orig.rate_percent != null ? parseDecimal4(orig.rate_percent) : 0n;
+  if (origAmount4 <= 0n || origRate4 <= 0n || input.orderTotal4 <= 0n || input.refundAmount4 <= 0n) {
+    return null;
+  }
+
+  // Prevent duplicate reversal for the same POS refund
+  const dupRes = await tx.query<{ id: number }>(
+    `SELECT id FROM transport_reserve_ledger
+      WHERE company_id = $1
+        AND source_type = 'pos_refund'
+        AND source_id = $2
+      LIMIT 1`,
+    [companyId, input.refundId]
+  );
+  if (dupRes.rows.length > 0) {
+    return getLedgerEntryById(tx, companyId, Number(dupRes.rows[0].id));
+  }
+
+  const revSumRes = await tx.query<{ total_rev: string }>(
+    `SELECT COALESCE(SUM(amount), 0)::text AS total_rev
+       FROM transport_reserve_ledger
+      WHERE company_id = $1 AND invoice_id = $2 AND txn_type IN ('invoice_reversal', 'credit_memo_reversal')`,
+    [companyId, input.invoiceId]
+  );
+  const alreadyReversed4 = parseDecimal4(revSumRes.rows[0]?.total_rev ?? '0');
+  const maxReversible4 = origAmount4 > alreadyReversed4 ? origAmount4 - alreadyReversed4 : 0n;
+  if (maxReversible4 <= 0n) {
+    return null;
+  }
+
+  let proportionalSubtotal4: bigint;
+  let reversal4: bigint;
+  if (input.isFullyRefunded || input.refundAmount4 >= input.orderTotal4) {
+    proportionalSubtotal4 = input.orderSubtotal4;
+    reversal4 = maxReversible4;
+  } else {
+    proportionalSubtotal4 = roundMoney4(
+      divRoundBigInt(input.refundAmount4 * input.orderSubtotal4, input.orderTotal4, 'HALF_EVEN')
+    );
+    reversal4 = roundMoney4(divRoundBigInt(proportionalSubtotal4 * origRate4, 1000000n, 'HALF_EVEN'));
+    if (reversal4 > maxReversible4) {
+      reversal4 = maxReversible4;
+    }
+  }
+  if (reversal4 <= 0n) {
+    return null;
+  }
+
+  const revDate = input.refundDate
+    ? assertValidIsoDate(toIsoDateStr(input.refundDate), 'refundDate')
+    : todayIsoDate();
+  const reasonText = input.reason?.trim() || `POS Refund #${input.refundId} on ${input.receiptNumber}`;
+
+  const entry = await appendLedgerEntry(tx, companyId, actor, {
+    txnDate: revDate,
+    txnType: 'credit_memo_reversal',
+    direction: 'debit',
+    amount4: reversal4,
+    description: `Proportional transport reserve reversal for POS Refund #${input.refundId} (${input.receiptNumber})`,
+    ratePercent4: origRate4,
+    invoiceSubtotalExclTax4: proportionalSubtotal4,
+    invoiceId: input.invoiceId,
+    reversedLedgerId: Number(orig.id),
+    sourceType: 'pos_refund',
+    sourceId: input.refundId,
+    sourceReference: input.receiptNumber,
+    reason: reasonText,
+  });
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor?.userId ?? null,
+    actorUsername: actor?.username ?? 'system',
+    action: 'TRANSPORT_RESERVE_POS_REFUND_REVERSAL',
+    tableName: 'transport_reserve_ledger',
+    recordId: entry.id,
+    newValues: {
+      txnReference: entry.txnReference,
+      invoiceId: input.invoiceId,
+      refundId: input.refundId,
+      receiptNumber: input.receiptNumber,
+      reversedAmount: formatDecimal4(reversal4),
+      reason: reasonText,
     },
   });
 
@@ -2797,7 +2931,7 @@ export async function getTransportReserveReconciliation(
   const missingExpCount = Number(expRow?.missing_count ?? 0);
   const expVariance4 = approvedExp4 - ledgerExp4;
 
-  const conds: string[] = ['i.company_id = $1', 'COALESCE(i.is_sales_receipt, FALSE) = FALSE'];
+  const conds: string[] = ['i.company_id = $1'];
   const params: unknown[] = [companyId];
   let idx = 2;
 

@@ -460,7 +460,7 @@ describe('ProductionScheduleView', () => {
     });
 
     openJobRecord({ recordId: 1 });
-    const { container } = render(<ProductionScheduleView />);
+    render(<ProductionScheduleView />);
 
     await waitFor(() => {
       expect(screen.getByText('Actual costs')).toBeInTheDocument();
@@ -470,10 +470,11 @@ describe('ProductionScheduleView', () => {
     expect(screen.getByText('Approved budget')).toBeInTheDocument();
     expect(screen.getByText('JOB-109')).toBeInTheDocument();
     expect(screen.getByText(/Misprint/)).toBeInTheDocument();
-    expect(container.textContent).toContain('K420.00');
+    // Breakdown renders in a portalled ModalShell (document.body), not the host container
+    expect(document.body.textContent).toContain('K420.00');
     // Margin is a percentage, not currency
     expect(screen.getByText('82.1%')).toBeInTheDocument();
-    expect(container.textContent).not.toContain('K82.14');
+    expect(document.body.textContent).not.toContain('K82.14');
     // Dedicated operation capture (incl. spoilage sheets) is present
     expect(screen.getByText('Record Production Operation')).toBeInTheDocument();
     expect(screen.getByLabelText(/Spoilage sheets/i)).toBeInTheDocument();

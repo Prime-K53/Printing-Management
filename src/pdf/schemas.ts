@@ -200,6 +200,33 @@ export const ReceiptSchema = z.object({
   calculationVersion: z.number().optional(),
 });
 
+// 3.1 Advance Payment Receipt Schema
+export const AdvancePaymentReceiptSchema = ReceiptSchema.extend({
+  number: z.string().optional(),
+  status: z.string().optional(),
+  notes: z.string().optional(),
+  advanceNumber: z.string().optional(),
+  liabilityAccountCode: z.string().optional(),
+  liabilityAccountName: z.string().optional(),
+  sourceType: z.enum(['quote', 'sales_order', 'unallocated']).optional(),
+  sourceNumber: z.string().nullable().optional(),
+  sourceDocTotal: z.number().nullable().optional(),
+  allocatedAmount: z.number().optional(),
+  refundedAmount: z.number().optional(),
+  availableBalance: z.number().optional(),
+  supportingEvidenceNote: z.string().nullable().optional(),
+  advanceAllocations: z
+    .array(
+      z.object({
+        invoiceNumber: z.string(),
+        allocatedAmount: z.number(),
+        entryType: z.enum(['allocation', 'reversal']),
+        createdAt: z.string().optional(),
+      })
+    )
+    .optional(),
+});
+
 // 3.5 Supplier Payment Schema
 // paymentNumber is the official public voucher number (defaults to the
 // payment record id — the ERP treats the id as the official number).
@@ -727,6 +754,7 @@ export const ContractCompletionReceiptSchema = z.object({
 
 export type FinancialDoc = z.infer<typeof FinancialDocSchema>;export type LogisticsDoc = z.infer<typeof LogisticsDocSchema>;
 export type ReceiptDoc = z.infer<typeof ReceiptSchema>;
+export type AdvancePaymentReceiptDoc = z.infer<typeof AdvancePaymentReceiptSchema>;
 export type SupplierPaymentDoc = z.infer<typeof SupplierPaymentSchema>;
 export type PosReceiptDoc = z.infer<typeof PosReceiptSchema>;
 export type StatementDoc = z.infer<typeof StatementSchema>;
@@ -737,7 +765,7 @@ export type ExaminationInvoiceDoc = z.infer<typeof ExaminationInvoiceSchema>;
 export type PrintingContractDoc = z.infer<typeof PrintingContractSchema>;
 export type ContractScheduleDoc = z.infer<typeof ContractScheduleSchema>;
 export type ContractCompletionReceiptDoc = z.infer<typeof ContractCompletionReceiptSchema>;
-export type PrimeDocData = FinancialDoc | LogisticsDoc | ReceiptDoc | SupplierPaymentDoc | PosReceiptDoc | StatementDoc | FiscalReportDoc | SalesExchangeDoc | SubscriptionDoc | ExaminationInvoiceDoc | PrintingContractDoc | ContractScheduleDoc | ContractCompletionReceiptDoc;
+export type PrimeDocData = FinancialDoc | LogisticsDoc | ReceiptDoc | AdvancePaymentReceiptDoc | SupplierPaymentDoc | PosReceiptDoc | StatementDoc | FiscalReportDoc | SalesExchangeDoc | SubscriptionDoc | ExaminationInvoiceDoc | PrintingContractDoc | ContractScheduleDoc | ContractCompletionReceiptDoc;
 
 type UnionKeys<T> = T extends T ? keyof T : never;
 type PickType<T, K extends PropertyKey> = T extends Record<K, infer V> ? V : never;

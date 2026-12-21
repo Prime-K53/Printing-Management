@@ -69,6 +69,7 @@ const KIND_LABELS: Record<DocumentPreviewKind, string> = {
   quote: 'Quote',
   credit_memo: 'Credit Memo',
   payment_receipt: 'Payment Receipt',
+  advance_payment_receipt: 'Advance Receipt',
   bill: 'Vendor Bill',
   purchase_order: 'Purchase Order',
   contract: 'Printing Contract',

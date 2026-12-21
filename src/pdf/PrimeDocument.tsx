@@ -11,6 +11,7 @@ import {
   StatementDoc,
   FiscalReportDoc,
   ReceiptDoc,
+  AdvancePaymentReceiptDoc,
   SupplierPaymentDoc,
   PosReceiptDoc,
   ExaminationInvoiceDoc,
@@ -713,6 +714,7 @@ interface DocProps {
     | "DELIVERY_NOTE"
     | "QUOTATION"
     | "RECEIPT"
+    | "ADVANCE_PAYMENT_RECEIPT"
     | "SUPPLIER_PAYMENT"
     | "POS_RECEIPT"
     | "ACCOUNT_STATEMENT"
@@ -6072,6 +6074,679 @@ export const PrimeDocument = ({
                 documentHash:
                   (rc as unknown as { documentHash?: string; contentHash?: string }).documentHash ||
                   (rc as unknown as { contentHash?: string }).contentHash ||
+                  "",
+              }}
+              companyName={companyName}
+              legalFooterLine1={resolveFooterText(config, "", false)}
+              legalFooterLine2={buildFooterContactLine(config)}
+              fontScale={fontScale}
+              flowing
+            />
+          </View>
+        </Page>
+      </Document>
+    );
+  }
+
+  if (type === "ADVANCE_PAYMENT_RECEIPT") {
+    const adv = data as AdvancePaymentReceiptDoc;
+    const rawStatus = String(adv.status || "posted").trim().toLowerCase();
+    const isCancelled = isCancelledStatus(rawStatus, adv) || rawStatus === "reversed";
+
+    const advNumber = String(adv.advanceNumber || adv.receiptNumber || adv.number || "ADV").trim();
+    const advAccount = String(adv.account || "").trim();
+    const advReference = String(adv.paymentReference || "").trim();
+    const liabilityLabel = [adv.liabilityAccountCode, adv.liabilityAccountName]
+      .filter(Boolean)
+      .join(" — ");
+
+    const sourceTypeLabel =
+      adv.sourceType === "quote"
+        ? "Quotation"
+        : adv.sourceType === "sales_order"
+          ? "Sales Order"
+          : "Unallocated";
+    const sourceRefText = adv.sourceNumber
+      ? `${sourceTypeLabel} ${adv.sourceNumber}`
+      : "Unallocated (Departmental)";
+
+    const amountReceived = Number(adv.amountReceived ?? 0) || 0;
+    const allocatedAmount = Math.max(0, Number(adv.allocatedAmount ?? 0) || 0);
+    const refundedAmount = Math.max(0, Number(adv.refundedAmount ?? 0) || 0);
+    const availableBalance = Math.max(
+      0,
+      adv.availableBalance !== undefined && adv.availableBalance !== null
+        ? Number(adv.availableBalance) || 0
+        : Math.round((amountReceived - allocatedAmount - refundedAmount) * 100) / 100,
+    );
+    const sourceDocTotal =
+      adv.sourceDocTotal !== undefined && adv.sourceDocTotal !== null && Number(adv.sourceDocTotal) > 0
+        ? Number(adv.sourceDocTotal)
+        : null;
+
+    const ink = monoText(mode, "#0f172a");
+    const bodyInk = monoText(mode, "#334155");
+    const muted = monoText(mode, "#64748b");
+    const hairline = monoLine(mode, "#e2e8f0");
+    const strongRule = monoLine(mode, "#cbd5e1");
+    const softFill = monoFill(mode, "#f8fafc");
+    const statusGreen = monoText(mode, "#059669");
+    const statusAmber = monoText(mode, "#b45309");
+
+    const rHeadingSize = scaledFont(20);
+    const rBodySize = scaledFont(10);
+    const rSmallSize = scaledFont(9);
+    const rMetaSize = scaledFont(10);
+    const rSectionSize = scaledFont(10.5);
+    const rLogoWidth = Math.min(templateSettings.logoWidth || 100, 108);
+
+    const customerNameText = String(adv.customerName || "N/A");
+    const receiptCustomerAddress = String(adv.customerAddress || adv.address || "").trim();
+    const contactDetailLine = [resolvedRecipientPhone].filter(Boolean).join("  ·  ");
+
+    const receiptCompanyAddressFull = String(
+      companyAddress || receiptCompanyAddress || "",
+    ).trim();
+    const receiptCompanyEmailPhone =
+      [formattedPhone, companyEmail].filter(Boolean).join("  |  ") || companyContact;
+
+    const statusDisplayLabel = isCancelled
+      ? "REVERSED"
+      : rawStatus === "allocated"
+        ? "FULLY ALLOCATED"
+        : rawStatus === "partially_allocated"
+          ? "PARTIALLY ALLOCATED"
+          : rawStatus === "refunded"
+            ? "REFUNDED"
+            : rawStatus === "partially_refunded"
+              ? "PARTIALLY REFUNDED"
+              : "ADVANCE RECEIVED";
+    const statusDisplayColor = isCancelled
+      ? monoText(mode, "#64748b")
+      : rawStatus === "partially_allocated" || rawStatus === "partially_refunded"
+        ? statusAmber
+        : statusGreen;
+
+    const advAckBase = `Receipt acknowledgement for advance payment of ${currency} ${formatAmount(amountReceived)} received from ${customerNameText}${
+      adv.sourceNumber ? ` against ${sourceRefText}` : ""
+    }.`;
+    const advAck = isCancelled
+      ? "This advance payment receipt has been reversed and is no longer valid."
+      : availableBalance > 0.005
+        ? `${advAckBase} Remaining unallocated advance balance held on account is ${currency} ${formatAmount(availableBalance)}.`
+        : `${advAckBase} This advance has been fully applied/settled.`;
+    const extraNotes = [adv.supportingEvidenceNote, adv.notes]
+      .map((s) => String(s || "").trim())
+      .filter(Boolean)
+      .join(" · ");
+
+    const metaInlineRow = (label: string, value: string, opts?: { boldValue?: boolean; color?: string }) => (
+      <Text
+        style={{
+          fontSize: rMetaSize,
+          color: ink,
+          marginBottom: 4.5,
+          lineHeight: 1.3,
+        }}
+      >
+        <Text style={{ fontWeight: "bold" }}>{label}: </Text>
+        <Text
+          style={{
+            fontWeight: opts?.boldValue ? "bold" : "normal",
+            color: opts?.color || bodyInk,
+          }}
+        >
+          {value}
+        </Text>
+      </Text>
+    );
+
+    const allocList = Array.isArray(adv.advanceAllocations) ? adv.advanceAllocations : [];
+
+    return (
+      <Document
+        title={`Advance Payment Receipt - ${advNumber}`}
+        author={companyName}
+      >
+        <Page size="A4" style={[s.page, pageStyle, { paddingTop: 38, paddingBottom: 56, paddingHorizontal: 40 }]}>
+          {channel === "portal" && <PortalCopyWatermark colorMode={mode} />}
+          {isCancelled && <CancelledWatermark colorMode={mode} />}
+          <PaginationFurniture
+            colorMode={mode}
+            identity={paginationIdentity(
+              type,
+              adv as unknown as Record<string, unknown>,
+              resolvedRecipientName || "",
+            )}
+            companyName={companyName}
+          />
+
+          {/* Header: Logo flush to left margin alongside company name & details */}
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              marginBottom: 14,
+            }}
+          >
+            {!!logo && (
+              <View
+                style={{
+                  maxWidth: rLogoWidth,
+                  marginRight: 14,
+                  alignItems: "flex-start",
+                  justifyContent: "center",
+                }}
+              >
+                <Image
+                  src={logo}
+                  style={{
+                    maxWidth: rLogoWidth,
+                    maxHeight: 54,
+                    objectFit: "contain",
+                  }}
+                />
+              </View>
+            )}
+            <View style={{ flex: 1, alignItems: "center" }}>
+              <Text
+                style={{
+                  fontSize: rHeadingSize,
+                  fontWeight: "bold",
+                  color: ink,
+                  lineHeight: 1.15,
+                  marginBottom: 2,
+                  textAlign: "center",
+                }}
+              >
+                {companyName}
+              </Text>
+              {!!receiptCompanyAddressFull && (
+                <Text style={{ fontSize: rSmallSize, color: bodyInk, lineHeight: 1.3, textAlign: "center" }}>
+                  {receiptCompanyAddressFull}
+                </Text>
+              )}
+              {!!receiptCompanyEmailPhone && (
+                <Text style={{ fontSize: rSmallSize, color: muted, lineHeight: 1.3, marginTop: 1, textAlign: "center" }}>
+                  {receiptCompanyEmailPhone}
+                </Text>
+              )}
+            </View>
+          </View>
+
+          <Text
+            style={{
+              fontSize: rHeadingSize,
+              fontWeight: "bold",
+              color: ink,
+              textAlign: "center",
+              marginTop: 2,
+              marginBottom: 12,
+            }}
+          >
+            Advance Payment Receipt
+          </Text>
+
+          {/* Customer Name row */}
+          <View style={{ marginBottom: 8 }}>
+            {classicRecipientIdentity.hasBranchOrDepartment ? (
+              <View>
+                <Text style={{ fontSize: rMetaSize, color: ink, lineHeight: 1.3 }}>
+                  <Text style={{ fontWeight: "bold" }}>Customer Name: </Text>
+                  <Text>{classicRecipientIdentity.billToName}</Text>
+                </Text>
+                <Text style={{ fontSize: rSmallSize, color: bodyInk, marginTop: 1.5 }}>
+                  <Text style={{ fontWeight: "bold" }}>Department / Branch: </Text>
+                  <Text>
+                    {classicRecipientIdentity.branchDepartmentName}
+                    {classicRecipientIdentity.branchAccountCode
+                      ? ` (${classicRecipientIdentity.branchAccountCode})`
+                      : ""}
+                  </Text>
+                </Text>
+                {!!classicRecipientIdentity.billToAddress && (
+                  <Text style={{ fontSize: rSmallSize, color: muted, marginTop: 1 }}>
+                    {classicRecipientIdentity.billToAddress}
+                  </Text>
+                )}
+              </View>
+            ) : (
+              <View>
+                <Text style={{ fontSize: rMetaSize, color: ink, lineHeight: 1.3 }}>
+                  <Text style={{ fontWeight: "bold" }}>Customer Name: </Text>
+                  <Text>{customerNameText}</Text>
+                </Text>
+                {(receiptCustomerAddress || contactDetailLine) ? (
+                  <Text style={{ fontSize: rSmallSize, color: muted, marginTop: 1.5 }}>
+                    {[receiptCustomerAddress, contactDetailLine].filter(Boolean).join("  ·  ")}
+                  </Text>
+                ) : null}
+              </View>
+            )}
+          </View>
+
+          {/* Two-column receipt metadata matching Payment Receipt */}
+          <View
+            style={{
+              flexDirection: "row",
+              gap: 24,
+              paddingBottom: 10,
+              marginBottom: 14,
+              borderBottomWidth: 0.8,
+              borderBottomColor: hairline,
+            }}
+          >
+            <View style={{ flex: 1 }}>
+              {metaInlineRow("Advance Receipt No", advNumber)}
+              {metaInlineRow("Linked Document", sourceRefText)}
+              {metaInlineRow("Currency", resolveReceiptCurrencyLabel(currency))}
+              {liabilityLabel ? metaInlineRow("Liability Account", liabilityLabel) : null}
+            </View>
+            <View style={{ flex: 1 }}>
+              {metaInlineRow("Date", formatIsoDate(adv.date) || adv.date)}
+              {metaInlineRow("Payment Method", adv.paymentMethod || "—")}
+              {advReference ? metaInlineRow("Txn Reference", advReference) : null}
+              {advAccount ? metaInlineRow("Deposit Account", advAccount) : null}
+              {metaInlineRow("Status", statusDisplayLabel, {
+                boldValue: true,
+                color: statusDisplayColor,
+              })}
+            </View>
+          </View>
+
+          {/* Advance Payment Details Table */}
+          <Text
+            style={{
+              fontSize: rSectionSize,
+              fontWeight: "bold",
+              color: ink,
+              marginBottom: 7,
+            }}
+          >
+            Advance Payment Details
+          </Text>
+          <View
+            style={{
+              borderWidth: 0.7,
+              borderColor: strongRule,
+              borderRadius: 2,
+              marginBottom: 16,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: "row",
+                backgroundColor: softFill,
+                borderBottomWidth: 0.7,
+                borderBottomColor: strongRule,
+              }}
+            >
+              <Text
+                style={{
+                  flex: 2.8,
+                  fontSize: rBodySize,
+                  fontWeight: "bold",
+                  color: ink,
+                  paddingVertical: 7,
+                  paddingHorizontal: 10,
+                  borderRightWidth: 0.5,
+                  borderRightColor: hairline,
+                }}
+              >
+                Description
+              </Text>
+              <Text
+                style={{
+                  flex: 1.1,
+                  fontSize: rBodySize,
+                  fontWeight: "bold",
+                  color: ink,
+                  paddingVertical: 7,
+                  paddingHorizontal: 10,
+                  textAlign: "right",
+                  borderRightWidth: 0.5,
+                  borderRightColor: hairline,
+                }}
+              >
+                Document Total
+              </Text>
+              <Text
+                style={{
+                  flex: 1.1,
+                  fontSize: rBodySize,
+                  fontWeight: "bold",
+                  color: ink,
+                  paddingVertical: 7,
+                  paddingHorizontal: 10,
+                  textAlign: "right",
+                }}
+              >
+                Amount
+              </Text>
+            </View>
+
+            {/* Primary Advance Receipt Line */}
+            <View
+              wrap={false}
+              style={{
+                flexDirection: "row",
+                borderBottomWidth: 0.5,
+                borderBottomColor: hairline,
+              }}
+            >
+              <Text
+                style={{
+                  flex: 2.8,
+                  fontSize: rBodySize,
+                  color: ink,
+                  paddingVertical: 8,
+                  paddingHorizontal: 10,
+                  borderRightWidth: 0.5,
+                  borderRightColor: hairline,
+                  lineHeight: 1.3,
+                }}
+              >
+                {adv.sourceNumber
+                  ? `Customer Advance Deposit — ${sourceRefText}`
+                  : `Unallocated Customer Advance (${adv.paymentMethod || "Payment"})`}
+              </Text>
+              <Text
+                style={{
+                  flex: 1.1,
+                  fontSize: rBodySize,
+                  color: bodyInk,
+                  paddingVertical: 8,
+                  paddingHorizontal: 10,
+                  textAlign: "right",
+                  borderRightWidth: 0.5,
+                  borderRightColor: hairline,
+                }}
+              >
+                {sourceDocTotal !== null ? `${currency} ${formatAmount(sourceDocTotal)}` : "—"}
+              </Text>
+              <Text
+                style={{
+                  flex: 1.1,
+                  fontSize: rBodySize,
+                  color: ink,
+                  paddingVertical: 8,
+                  paddingHorizontal: 10,
+                  textAlign: "right",
+                }}
+              >
+                {currency} {formatAmount(amountReceived)}
+              </Text>
+            </View>
+
+            {/* Optional invoice allocations applied from this advance */}
+            {allocList.map((al, idx) => (
+              <View
+                key={`adv-alloc-${idx}`}
+                wrap={false}
+                style={{
+                  flexDirection: "row",
+                  borderBottomWidth: 0.5,
+                  borderBottomColor: hairline,
+                }}
+              >
+                <Text
+                  style={{
+                    flex: 2.8,
+                    fontSize: rSmallSize,
+                    color: bodyInk,
+                    paddingVertical: 6,
+                    paddingHorizontal: 10,
+                    borderRightWidth: 0.5,
+                    borderRightColor: hairline,
+                  }}
+                >
+                  {al.entryType === "reversal"
+                    ? `Allocation Reversal — Invoice ${al.invoiceNumber}`
+                    : `Applied to Invoice ${al.invoiceNumber}`}
+                </Text>
+                <Text
+                  style={{
+                    flex: 1.1,
+                    fontSize: rSmallSize,
+                    color: muted,
+                    paddingVertical: 6,
+                    paddingHorizontal: 10,
+                    textAlign: "right",
+                    borderRightWidth: 0.5,
+                    borderRightColor: hairline,
+                  }}
+                >
+                  —
+                </Text>
+                <Text
+                  style={{
+                    flex: 1.1,
+                    fontSize: rSmallSize,
+                    color: bodyInk,
+                    paddingVertical: 6,
+                    paddingHorizontal: 10,
+                    textAlign: "right",
+                  }}
+                >
+                  {al.entryType === "reversal" ? "-" : ""}
+                  {currency} {formatAmount(Math.abs(Number(al.allocatedAmount) || 0))}
+                </Text>
+              </View>
+            ))}
+
+            {/* Advance Amount Received */}
+            <View
+              wrap={false}
+              style={{
+                flexDirection: "row",
+                borderBottomWidth: allocatedAmount > 0.005 || refundedAmount > 0.005 || availableBalance > 0.005 ? 0.5 : 0,
+                borderBottomColor: hairline,
+              }}
+            >
+              <Text
+                style={{
+                  flex: 3.9,
+                  fontSize: rBodySize,
+                  fontWeight: "bold",
+                  color: ink,
+                  paddingVertical: 8,
+                  paddingHorizontal: 10,
+                  textAlign: "right",
+                  borderRightWidth: 0.5,
+                  borderRightColor: hairline,
+                }}
+              >
+                Advance Received
+              </Text>
+              <Text
+                style={{
+                  flex: 1.1,
+                  fontSize: rBodySize,
+                  fontWeight: "bold",
+                  color: ink,
+                  paddingVertical: 8,
+                  paddingHorizontal: 10,
+                  textAlign: "right",
+                }}
+              >
+                {currency} {formatAmount(amountReceived)}
+              </Text>
+            </View>
+
+            {allocatedAmount > 0.005 && (
+              <View
+                wrap={false}
+                style={{
+                  flexDirection: "row",
+                  borderBottomWidth: refundedAmount > 0.005 || availableBalance > 0.005 ? 0.5 : 0,
+                  borderBottomColor: hairline,
+                }}
+              >
+                <Text
+                  style={{
+                    flex: 3.9,
+                    fontSize: rBodySize,
+                    fontWeight: "bold",
+                    color: bodyInk,
+                    paddingVertical: 7,
+                    paddingHorizontal: 10,
+                    textAlign: "right",
+                    borderRightWidth: 0.5,
+                    borderRightColor: hairline,
+                  }}
+                >
+                  Allocated to Invoices
+                </Text>
+                <Text
+                  style={{
+                    flex: 1.1,
+                    fontSize: rBodySize,
+                    fontWeight: "bold",
+                    color: bodyInk,
+                    paddingVertical: 7,
+                    paddingHorizontal: 10,
+                    textAlign: "right",
+                  }}
+                >
+                  {currency} {formatAmount(allocatedAmount)}
+                </Text>
+              </View>
+            )}
+
+            {refundedAmount > 0.005 && (
+              <View
+                wrap={false}
+                style={{
+                  flexDirection: "row",
+                  borderBottomWidth: availableBalance > 0.005 ? 0.5 : 0,
+                  borderBottomColor: hairline,
+                }}
+              >
+                <Text
+                  style={{
+                    flex: 3.9,
+                    fontSize: rBodySize,
+                    fontWeight: "bold",
+                    color: bodyInk,
+                    paddingVertical: 7,
+                    paddingHorizontal: 10,
+                    textAlign: "right",
+                    borderRightWidth: 0.5,
+                    borderRightColor: hairline,
+                  }}
+                >
+                  Refunded
+                </Text>
+                <Text
+                  style={{
+                    flex: 1.1,
+                    fontSize: rBodySize,
+                    fontWeight: "bold",
+                    color: bodyInk,
+                    paddingVertical: 7,
+                    paddingHorizontal: 10,
+                    textAlign: "right",
+                  }}
+                >
+                  {currency} {formatAmount(refundedAmount)}
+                </Text>
+              </View>
+            )}
+
+            {!isCancelled && availableBalance > 0.005 && (
+              <View wrap={false} style={{ flexDirection: "row" }}>
+                <Text
+                  style={{
+                    flex: 3.9,
+                    fontSize: rBodySize,
+                    fontWeight: "bold",
+                    color: statusGreen,
+                    paddingVertical: 7,
+                    paddingHorizontal: 10,
+                    textAlign: "right",
+                    borderRightWidth: 0.5,
+                    borderRightColor: hairline,
+                  }}
+                >
+                  Available Unallocated Balance
+                </Text>
+                <Text
+                  style={{
+                    flex: 1.1,
+                    fontSize: rBodySize,
+                    fontWeight: "bold",
+                    color: statusGreen,
+                    paddingVertical: 7,
+                    paddingHorizontal: 10,
+                    textAlign: "right",
+                  }}
+                >
+                  {currency} {formatAmount(availableBalance)}
+                </Text>
+              </View>
+            )}
+          </View>
+
+          {/* Payment Acknowledgement */}
+          <View wrap={false} style={{ marginBottom: 14 }}>
+            <Text
+              style={{
+                fontSize: rSectionSize,
+                fontWeight: "bold",
+                color: ink,
+                marginBottom: 6,
+              }}
+            >
+              Advance Payment Acknowledgement
+            </Text>
+            <View
+              style={{
+                paddingVertical: 10,
+                paddingHorizontal: 12,
+                backgroundColor: softFill,
+                borderWidth: 0.6,
+                borderColor: hairline,
+                borderRadius: 3,
+              }}
+            >
+              <Text style={{ fontSize: rBodySize, color: bodyInk, lineHeight: 1.45 }}>
+                {advAck}
+              </Text>
+              {Boolean(extraNotes) && (
+                <Text style={{ fontSize: rSmallSize, color: muted, lineHeight: 1.4, marginTop: 4 }}>
+                  {extraNotes}
+                </Text>
+              )}
+            </View>
+          </View>
+
+          {/* Thank-you divider */}
+          <View
+            wrap={false}
+            style={{
+              borderTopWidth: 0.6,
+              borderBottomWidth: 0.6,
+              borderColor: hairline,
+              paddingVertical: 10,
+              marginBottom: 12,
+              alignItems: "center",
+            }}
+          >
+            <Text style={{ fontSize: rBodySize, color: bodyInk }}>
+              Thank you for choosing{" "}
+              <Text style={{ fontWeight: "bold", color: ink }}>{companyName}</Text>
+            </Text>
+          </View>
+
+          <View wrap={false} style={{ marginTop: 2 }}>
+            <VerificationLabel fontScale={fontScale} />
+            <SecurityFooter
+              colorMode={mode}
+              data={{
+                ...(adv as unknown as Record<string, unknown>),
+                documentHash:
+                  (adv as unknown as { documentHash?: string; contentHash?: string }).documentHash ||
+                  (adv as unknown as { contentHash?: string }).contentHash ||
                   "",
               }}
               companyName={companyName}

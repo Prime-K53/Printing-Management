@@ -24,6 +24,28 @@ export interface AuthContext {
   role: CompanyRole;
   userSessionVersion: number;
   membershipVersion: number;
+  allowedBranchIds: number[] | null;
+}
+
+function normalizeAllowedBranchIds(raw: unknown): number[] | null {
+  if (raw === null || raw === undefined) return null;
+  if (Array.isArray(raw)) {
+    return raw
+      .map(v => Number(v))
+      .filter(n => Number.isInteger(n) && n > 0);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed === '{}') return [];
+    const inner = trimmed.startsWith('{') && trimmed.endsWith('}') ? trimmed.slice(1, -1) : trimmed;
+    if (!inner.trim()) return [];
+    return inner
+      .split(',')
+      .map(v => Number(v.trim()))
+      .filter(n => Number.isInteger(n) && n > 0);
+  }
+  return null;
 }
 
 declare global {
@@ -110,6 +132,7 @@ interface SessionLookupRow {
   membership_revoked_at: string | null;
   current_membership_version: number;
   session_recorded_membership_version: number;
+  allowed_branch_ids: unknown;
   session_expires_at: string;
   last_seen_at: string;
   session_revoked_at: string | null;
@@ -159,6 +182,7 @@ export function createAuthMiddleware(db: ServerDatabase) {
            m.revoked_at::text AS membership_revoked_at,
            m.membership_version AS current_membership_version,
            s.membership_version AS session_recorded_membership_version,
+           m.allowed_branch_ids,
            s.expires_at::text AS session_expires_at,
            s.last_seen_at::text AS last_seen_at,
            s.revoked_at::text AS session_revoked_at
@@ -227,6 +251,7 @@ export function createAuthMiddleware(db: ServerDatabase) {
       let resolvedMembershipId = Number(row.membership_id);
       let resolvedRole = row.role;
       let resolvedMembershipVersion = Number(row.current_membership_version);
+      let resolvedAllowedBranchIds = normalizeAllowedBranchIds(row.allowed_branch_ids);
 
       if (requestedHeader.provided) {
         if (!requestedHeader.valid) {
@@ -265,6 +290,7 @@ export function createAuthMiddleware(db: ServerDatabase) {
             expires_on: string | null;
             revoked_at: string | null;
             membership_version: number;
+            allowed_branch_ids: unknown;
           }>(
             `SELECT
                m.id AS membership_id,
@@ -276,7 +302,8 @@ export function createAuthMiddleware(db: ServerDatabase) {
                m.is_active,
                m.expires_on::text AS expires_on,
                m.revoked_at::text AS revoked_at,
-               m.membership_version
+               m.membership_version,
+               m.allowed_branch_ids
              FROM company_memberships m
              JOIN companies c ON c.id = m.company_id
              WHERE m.user_id = $1 AND m.company_id = $2
@@ -322,6 +349,7 @@ export function createAuthMiddleware(db: ServerDatabase) {
           resolvedMembershipId = Number(tm.membership_id);
           resolvedRole = tm.role;
           resolvedMembershipVersion = Number(tm.membership_version);
+          resolvedAllowedBranchIds = normalizeAllowedBranchIds(tm.allowed_branch_ids);
         } else {
           if (!row.company_active) {
             return { ok: false as const, status: 403, clearCookie: false, error: 'Active company is disabled' };
@@ -392,6 +420,7 @@ export function createAuthMiddleware(db: ServerDatabase) {
           role: resolvedRole,
           userSessionVersion: Number(row.current_user_session_version),
           membershipVersion: resolvedMembershipVersion,
+          allowedBranchIds: resolvedAllowedBranchIds,
         },
       };
     });
@@ -495,6 +524,7 @@ export function createAuthMiddleware(db: ServerDatabase) {
             expires_on: string | null;
             revoked_at: string | null;
             membership_version: number;
+            allowed_branch_ids: unknown;
           }>(
             `SELECT
                m.id AS membership_id,
@@ -506,7 +536,8 @@ export function createAuthMiddleware(db: ServerDatabase) {
                m.is_active,
                m.expires_on::text,
                m.revoked_at::text,
-               m.membership_version
+               m.membership_version,
+               m.allowed_branch_ids
              FROM company_memberships m
              JOIN companies c ON c.id = m.company_id
              WHERE m.user_id = $1
@@ -567,6 +598,7 @@ export function createAuthMiddleware(db: ServerDatabase) {
               role: m.role,
               userSessionVersion: Number(u.session_version),
               membershipVersion: Number(m.membership_version),
+              allowedBranchIds: normalizeAllowedBranchIds(m.allowed_branch_ids),
             },
           };
         });

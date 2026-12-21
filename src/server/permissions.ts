@@ -193,7 +193,16 @@ export type Permission =
   | 'contracts:audit:read'
   | 'contracts:sig:manage'
   | 'contracts:interest:post'
-  | 'contracts:legal:approve';
+  | 'contracts:legal:approve'
+  | 'customer_advances:view'
+  | 'customer_advances:create'
+  | 'customer_advances:allocate'
+  | 'customer_advances:request_transfers'
+  | 'customer_advances:approve_transfers'
+  | 'customer_advances:request_refunds'
+  | 'customer_advances:approve_refunds'
+  | 'customer_advances:disburse_refunds'
+  | 'customer_advances:reconcile';
 
 export interface RoleDefinition {
   role: CompanyRole;
@@ -385,6 +394,15 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'contracts:sig:manage',
       'contracts:interest:post',
       'contracts:legal:approve',
+      'customer_advances:view',
+      'customer_advances:create',
+      'customer_advances:allocate',
+      'customer_advances:request_transfers',
+      'customer_advances:approve_transfers',
+      'customer_advances:request_refunds',
+      'customer_advances:approve_refunds',
+      'customer_advances:disburse_refunds',
+      'customer_advances:reconcile',
     ],
   },
   Bookkeeper: {
@@ -475,6 +493,11 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'contracts:sig:manage',
       'ai:read',
       'ai:write',
+      'customer_advances:view',
+      'customer_advances:create',
+      'customer_advances:allocate',
+      'customer_advances:request_transfers',
+      'customer_advances:request_refunds',
     ],
   },
   Accountant: {
@@ -576,6 +599,14 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'contracts:interest:post',
       'ai:read',
       'ai:write',
+      'customer_advances:view',
+      'customer_advances:allocate',
+      'customer_advances:request_transfers',
+      'customer_advances:approve_transfers',
+      'customer_advances:request_refunds',
+      'customer_advances:approve_refunds',
+      'customer_advances:disburse_refunds',
+      'customer_advances:reconcile',
     ],
   },
   ProductionManager: {
@@ -686,6 +717,7 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'pricing:read',
       'contracts:read',
       'ai:read',
+      'customer_advances:view',
     ],
   },
 };

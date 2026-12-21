@@ -89,6 +89,7 @@ export type UnifiedDocumentKind =
   | 'delivery_note'
   | 'credit_memo'
   | 'payment_receipt'
+  | 'advance_payment_receipt'
   | 'bill'
   | 'purchase_order'
   | 'purchase_requisition'
@@ -1017,6 +1018,136 @@ async function buildDocumentPreviewPayload(
       appliedInvoices: allocations.map(a => a.invoiceNumber),
       notes: p.memo || '',
       attachments: await fetchAttachmentsFor(['payment'], id),
+    };
+  }
+
+  if (kind === 'advance_payment_receipt') {
+    const advRes = await tx.query<any>(
+      `SELECT ca.*,
+              c.company_name AS customer_name, c.email, c.phone, c.billing_address,
+              c.customer_code, c.account_role, c.department_code,
+              parent_c.company_name AS parent_school_name,
+              parent_c.billing_address AS parent_billing_address, parent_c.phone AS parent_phone,
+              cb.branch_name, cb.branch_code, cb.address AS branch_address, cb.phone AS branch_phone,
+              da.name AS deposit_account_name,
+              la.code AS liability_account_code, la.name AS liability_account_name,
+              q.quote_number, qv.total::text AS quote_total,
+              so.sales_order_number, so.total::text AS sales_order_total
+         FROM customer_advances ca
+         JOIN customers c ON c.company_id = ca.company_id AND c.id = ca.customer_id
+         LEFT JOIN customers parent_c ON parent_c.company_id = c.company_id AND parent_c.id = COALESCE(c.school_parent_customer_id, c.parent_customer_id)
+         LEFT JOIN customer_branches cb ON cb.company_id = ca.company_id AND cb.id = ca.receiving_branch_id
+         LEFT JOIN accounts da ON da.company_id = ca.company_id AND da.id = ca.deposit_to_account_id
+         LEFT JOIN accounts la ON la.company_id = ca.company_id AND la.id = ca.liability_account_id
+         LEFT JOIN quotes q ON ca.source_type = 'quote' AND q.company_id = ca.company_id AND q.id = ca.source_id
+         LEFT JOIN quote_versions qv ON q.id IS NOT NULL AND qv.company_id = q.company_id AND qv.quote_id = q.id AND qv.version_no = q.current_version
+         LEFT JOIN sales_orders so ON ca.source_type = 'sales_order' AND so.company_id = ca.company_id AND so.id = ca.source_id
+        WHERE ca.company_id = $1 AND ca.id = $2 LIMIT 1`,
+      [companyId, id]
+    );
+    if (advRes.rows.length === 0) throw new AccountingError(404, 'Customer advance receipt not found', 'NOT_FOUND');
+    const ca = advRes.rows[0];
+    const allocRes = await tx.query<any>(
+      `SELECT caa.entry_type, caa.amount::text, caa.created_at::text, inv.invoice_number
+         FROM customer_advance_allocations caa
+         JOIN invoices inv ON inv.company_id = caa.company_id AND inv.id = caa.invoice_id
+        WHERE caa.company_id = $1 AND caa.advance_id = $2
+        ORDER BY caa.id ASC`,
+      [companyId, id]
+    );
+
+    const amountReceived = toMoneyNumber(parseDecimal4(ca.amount));
+    const allocatedAmount = toMoneyNumber(parseDecimal4(ca.allocated_amount));
+    const refundedAmount = toMoneyNumber(parseDecimal4(ca.refunded_amount));
+    const availableBalance = toMoneyNumber(parseDecimal4(ca.available_balance));
+    const sourceNumber = ca.quote_number || ca.sales_order_number || null;
+    const sourceDocTotalRaw = ca.quote_total ?? ca.sales_order_total ?? null;
+    const sourceDocTotal = sourceDocTotalRaw != null ? toMoneyNumber(parseDecimal4(sourceDocTotalRaw)) : null;
+
+    const isDept = ca.account_role === 'department' || ca.account_role === 'legacy_sub';
+    const branch = await resolveFallbackBranch(
+      tx,
+      companyId,
+      Number(ca.customer_id),
+      ca.branch_name,
+      ca.branch_code,
+      ca.branch_address,
+      ca.branch_phone,
+      ca.receiving_branch_id != null ? Number(ca.receiving_branch_id) : null,
+      ca.memo
+    );
+
+    const allocations = allocRes.rows.map((r: any) => ({
+      invoiceNumber: String(r.invoice_number),
+      allocatedAmount: toMoneyNumber(parseDecimal4(r.amount)),
+      entryType: (r.entry_type === 'reversal' ? 'reversal' : 'allocation') as 'allocation' | 'reversal',
+      createdAt: String(r.created_at || ''),
+    }));
+
+    return {
+      kind: 'advance_payment_receipt' as const,
+      id: Number(ca.id),
+      documentNumber: ca.advance_number,
+      title: 'ADVANCE PAYMENT RECEIPT',
+      status: String(ca.status || 'posted'),
+      documentDate: String(ca.payment_date).slice(0, 10),
+      terms: `${ca.payment_method}${ca.reference_number ? ` · Ref: ${ca.reference_number}` : ''}`,
+      currencyCode: ca.currency_code || baseCurrency,
+      company: companyMeta,
+      counterparty: {
+        roleLabel: 'Received From',
+        id: Number(ca.customer_id),
+        name: ca.customer_name,
+        accountRole: ca.account_role || undefined,
+        departmentName: isDept ? ca.customer_name : undefined,
+        departmentCode: ca.department_code || undefined,
+        parentSchoolName: ca.parent_school_name || undefined,
+        parentAddress: ca.parent_billing_address || undefined,
+        parentPhone: ca.parent_phone || undefined,
+        ...branch,
+        branchAccountCode: branch.branchCode || ca.department_code || undefined,
+        accountCode: ca.customer_code || undefined,
+        email: ca.email || '',
+        phone: ca.phone || '',
+        address: ca.billing_address || '',
+      },
+      lines: [
+        {
+          description: sourceNumber
+            ? `Customer Advance Deposit — ${ca.source_type === 'quote' ? 'Quotation' : 'Sales Order'} ${sourceNumber}`
+            : `Unallocated Customer Advance (${ca.payment_method})`,
+          quantity: 1,
+          rate: amountReceived,
+          amount: amountReceived,
+        },
+      ],
+      totals: {
+        subtotal: amountReceived,
+        taxAmount: 0,
+        total: amountReceived,
+        amountPaid: amountReceived,
+        balanceDue: availableBalance,
+      },
+      advanceMeta: {
+        advanceNumber: ca.advance_number,
+        paymentMethod: String(ca.payment_method || ''),
+        paymentReference: String(ca.reference_number || ''),
+        depositAccountName: String(ca.deposit_account_name || ''),
+        liabilityAccountCode: ca.liability_account_code || '2320',
+        liabilityAccountName: ca.liability_account_name || 'Customer Advances',
+        sourceType: (ca.source_type || 'unallocated') as 'quote' | 'sales_order' | 'unallocated',
+        sourceNumber,
+        sourceDocTotal,
+        amountReceived,
+        allocatedAmount,
+        refundedAmount,
+        availableBalance,
+        supportingEvidenceNote: ca.supporting_evidence_note || null,
+        allocations,
+      },
+      journalEntryNumber: await fetchJournalNumber(ca.journal_txn_id),
+      notes: ca.memo || '',
+      attachments: await fetchAttachmentsFor(['customer_advance'], id),
     };
   }
 

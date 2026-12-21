@@ -3,6 +3,7 @@ import { writeAuditLog } from '../audit.ts';
 import { queueMessage } from './communicationsService.ts';
 import { extractBranchNameFromNotes, resolveCustomerBranchId } from './customerService.ts';
 import { recordLocationAudit, validateSchoolLocation } from './schoolLocationService.ts';
+import { reverseAdvanceAllocationsForInvoiceVoid } from './customerAdvanceService.ts';
 import {
   AccountingError,
   ActorContext,
@@ -2721,15 +2722,15 @@ export async function createInvoiceOrSalesReceipt(
     });
   }
 
-  if (!isSalesReceipt) {
-    await recordSalesInvoiceContribution(tx, companyId, actor, {
-      invoiceId,
-      invoiceNumber,
-      invoiceDate,
-      subtotalExclTax: baseSubtotal4,
-      customerName: customer.company_name,
-    });
-  }
+  await recordSalesInvoiceContribution(tx, companyId, actor, {
+    invoiceId,
+    invoiceNumber,
+    invoiceDate,
+    subtotalExclTax: baseSubtotal4,
+    customerName: customer.company_name,
+    sourceType: isSalesReceipt ? 'sales_receipt' : 'invoice',
+    sourceLabel: isSalesReceipt ? 'Sales Receipt' : 'Sales Invoice',
+  });
 
   await writeAuditLog(tx, {
     companyId,
@@ -2790,12 +2791,40 @@ export async function voidInvoice(
   if (inv.status === 'voided') {
     throw new AccountingError(409, `Invoice ${inv.invoice_number} is already voided`, 'ALREADY_VOIDED');
   }
+  const invTotal4Res = await tx.query<{ total: string; foreign_total: string }>(
+    `SELECT total::text, foreign_total::text FROM invoices WHERE company_id = $1 AND id = $2`,
+    [companyId, invoiceId]
+  );
+  const invTotal4 = parseDecimal4(invTotal4Res.rows[0]?.total ?? '0');
+  const invForeignTotal4 = parseDecimal4(invTotal4Res.rows[0]?.foreign_total ?? '0');
+
+  let activeAdvAlloc4 = 0n;
+  let activePmtAlloc4 = 0n;
   if (!inv.is_sales_receipt && parseDecimal4(inv.amount_paid) > 0n) {
-    throw new AccountingError(
-      409,
-      `Cannot void invoice ${inv.invoice_number} with applied payments or credits. Void the payment first.`,
-      'HAS_APPLIED_PAYMENTS'
+    const advSumRes = await tx.query<{ s: string }>(
+      `SELECT COALESCE(SUM(CASE WHEN entry_type = 'allocation' THEN amount ELSE -amount END), 0)::NUMERIC(19,4)::text AS s
+         FROM customer_advance_allocations
+        WHERE company_id = $1 AND invoice_id = $2`,
+      [companyId, invoiceId]
     );
+    const pmtSumRes = await tx.query<{ s: string }>(
+      `SELECT COALESCE(SUM(pa.amount), 0)::NUMERIC(19,4)::text AS s
+         FROM payment_allocations pa
+         JOIN payments p ON p.company_id = pa.company_id AND p.id = pa.payment_id
+        WHERE pa.company_id = $1 AND pa.invoice_id = $2
+          AND pa.reversed_at IS NULL AND p.is_voided = FALSE`,
+      [companyId, invoiceId]
+    );
+    activeAdvAlloc4 = parseDecimal4(advSumRes.rows[0]?.s ?? '0');
+    activePmtAlloc4 = parseDecimal4(pmtSumRes.rows[0]?.s ?? '0');
+    const explained4 = activeAdvAlloc4 + activePmtAlloc4;
+    if (explained4 !== parseDecimal4(inv.amount_paid)) {
+      throw new AccountingError(
+        409,
+        `Cannot void invoice ${inv.invoice_number} with applied payments or credits. Void the payment or credit application first.`,
+        'HAS_APPLIED_PAYMENTS'
+      );
+    }
   }
 
   // F2 fix: Block voiding of legacy/unlinked invoices whose GL entry is missing
@@ -2854,6 +2883,70 @@ export async function voidInvoice(
       409,
       `Cannot void ${inv.invoice_number} because goods have already been delivered. Reverse/return the delivery or issue a Credit Memo with customer returns instead.`,
       'INVOICE_HAS_DELIVERIES'
+    );
+  }
+
+  let reversedAdvanceAllocations: Array<{ allocationId: number; reversalId: number; advanceId: number; amount4: string; journalTxnId: number }> = [];
+  let unappliedPaymentCount = 0;
+  if (!inv.is_sales_receipt && activeAdvAlloc4 > 0n) {
+    reversedAdvanceAllocations = await reverseAdvanceAllocationsForInvoiceVoid(
+      tx,
+      companyId,
+      actor,
+      invoiceId,
+      reason || `Void Invoice ${inv.invoice_number}`
+    );
+  }
+  if (!inv.is_sales_receipt && activePmtAlloc4 > 0n) {
+    // Preserve original payment receipt and allocation history while restoring
+    // the separate invoice payment back to unapplied customer payment liability.
+    const unappRes = await tx.query<{ payment_id: number; amount: string }>(
+      `UPDATE payment_allocations pa
+          SET reversed_at = NOW(),
+              reversed_by_user_id = $3,
+              reversal_reason = $4
+         FROM payments p
+        WHERE pa.company_id = $1
+          AND pa.invoice_id = $2
+          AND pa.reversed_at IS NULL
+          AND p.company_id = pa.company_id
+          AND p.id = pa.payment_id
+          AND p.is_voided = FALSE
+        RETURNING pa.payment_id, pa.amount::text`,
+      [companyId, invoiceId, actor.userId, reason || `Invoice ${inv.invoice_number} cancelled`]
+    );
+    unappliedPaymentCount = unappRes.rows.length;
+    for (const u of unappRes.rows) {
+      await writeAuditLog(tx, {
+        companyId,
+        actorUserId: actor.userId,
+        actorUsername: actor.username,
+        action: 'PAYMENT_ALLOCATION_RESTORED_UNAPPLIED',
+        tableName: 'payment_allocations',
+        recordId: Number(u.payment_id),
+        newValues: {
+          invoiceId,
+          invoiceNumber: inv.invoice_number,
+          paymentId: Number(u.payment_id),
+          amount: u.amount,
+          reason: reason || `Invoice ${inv.invoice_number} cancelled`,
+        },
+      });
+    }
+    await tx.query(
+      `UPDATE invoices
+          SET amount_paid = 0.0000,
+              balance_due = $3::NUMERIC(19,4),
+              foreign_balance_due = $4::NUMERIC(19,4)
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, invoiceId, formatDecimal4(invTotal4), formatDecimal4(invForeignTotal4)]
+    );
+  } else if (!inv.is_sales_receipt && activeAdvAlloc4 > 0n) {
+    await tx.query(
+      `UPDATE invoices
+          SET foreign_balance_due = $3::NUMERIC(19,4)
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, invoiceId, formatDecimal4(invForeignTotal4)]
     );
   }
 
@@ -3091,13 +3184,11 @@ export async function voidInvoice(
     `UPDATE invoices SET status = 'voided' WHERE company_id = $1 AND id = $2`,
     [companyId, invoiceId]
   );
-  if (!inv.is_sales_receipt) {
-    await reverseSalesInvoiceContribution(tx, companyId, actor, {
-      invoiceId,
-      invoiceNumber: inv.invoice_number,
-      reason,
-    });
-  }
+  await reverseSalesInvoiceContribution(tx, companyId, actor, {
+    invoiceId,
+    invoiceNumber: inv.invoice_number,
+    reason,
+  });
   await voidPendingInvoiceReferral(tx, companyId, invoiceId, reason);
   await recalculateCustomerBalance(tx, companyId, Number(inv.customer_id));
 
@@ -3109,11 +3200,17 @@ export async function voidInvoice(
     tableName: 'invoices',
     recordId: invoiceId,
     oldValues: { status: inv.status },
-    newValues: { status: 'voided', reason: reason || null, reversalJournalId },
+    newValues: {
+      status: 'voided',
+      reason: reason || null,
+      reversalJournalId,
+      reversedAdvanceAllocationCount: reversedAdvanceAllocations.length,
+      unappliedPaymentCount,
+    },
   });
 
   const updated = await getInvoiceById(tx, companyId, invoiceId);
-  return { invoice: updated, reversalJournalId };
+  return { invoice: updated, reversalJournalId, reversedAdvanceAllocations, unappliedPaymentCount };
 }
 
 // ============================================================================
@@ -3162,7 +3259,8 @@ export async function listPayments(tx: Transaction, companyId: number, customerI
        LEFT JOIN customer_branches pcb ON pcb.company_id = pa.company_id AND pcb.id = pa.payer_branch_id
        LEFT JOIN customer_branches tcb ON tcb.company_id = pa.company_id AND tcb.id = COALESCE(pa.target_branch_id, i.branch_id)
        LEFT JOIN users cu ON cu.id = pa.confirmed_by_user_id
-      WHERE pa.company_id = $1 AND pa.payment_id = ANY($2::BIGINT[])`,
+      WHERE pa.company_id = $1 AND pa.payment_id = ANY($2::BIGINT[])
+        AND pa.reversed_at IS NULL`,
     [companyId, pmtIds]
   );
   const allocMap = new Map<number, any[]>();
@@ -3748,6 +3846,7 @@ export async function listUnappliedPayments(
          SELECT payment_id, SUM(amount) AS alloc_sum
            FROM payment_allocations
           WHERE company_id = $1
+            AND reversed_at IS NULL
           GROUP BY payment_id
        ) alloc ON alloc.payment_id = p.id
       WHERE p.company_id = $1 AND p.customer_id = $2 AND p.is_voided = FALSE
@@ -3820,7 +3919,7 @@ export async function applyUnappliedPaymentToInvoice(
 
   const allocatedRes = await tx.query<{ allocated: string }>(
     `SELECT COALESCE(SUM(amount), 0)::NUMERIC(19,4)::text AS allocated
-       FROM payment_allocations WHERE company_id = $1 AND payment_id = $2`,
+       FROM payment_allocations WHERE company_id = $1 AND payment_id = $2 AND reversed_at IS NULL`,
     [companyId, paymentId]
   );
   const unapplied4 = parseDecimal4(payment.amount) - parseDecimal4(allocatedRes.rows[0].allocated);
@@ -4059,7 +4158,7 @@ export async function voidCustomerPayment(
 
   // Restore allocated invoice balances
   const allocs = await tx.query<{ invoice_id: number; amount: string }>(
-    `SELECT invoice_id, amount::text FROM payment_allocations WHERE company_id = $1 AND payment_id = $2`,
+    `SELECT invoice_id, amount::text FROM payment_allocations WHERE company_id = $1 AND payment_id = $2 AND reversed_at IS NULL`,
     [companyId, paymentId]
   );
   for (const a of allocs.rows) {
@@ -6074,7 +6173,7 @@ export async function getCustomerAgingBuckets(
        FROM payments p
        LEFT JOIN (
          SELECT payment_id, SUM(amount) AS alloc_sum
-           FROM payment_allocations WHERE company_id = $1 GROUP BY payment_id
+           FROM payment_allocations WHERE company_id = $1 AND reversed_at IS NULL GROUP BY payment_id
        ) alloc ON alloc.payment_id = p.id
       WHERE p.company_id = $1 AND p.customer_id = $2 AND p.is_voided = FALSE
         AND p.payment_date <= $3::DATE
@@ -6124,7 +6223,7 @@ export async function getArAgingReport(tx: Transaction, companyId: number, asOfD
        FROM payments p
        LEFT JOIN (
          SELECT payment_id, SUM(amount) AS alloc_sum
-           FROM payment_allocations WHERE company_id = $1 GROUP BY payment_id
+           FROM payment_allocations WHERE company_id = $1 AND reversed_at IS NULL GROUP BY payment_id
        ) alloc ON alloc.payment_id = p.id
       WHERE p.company_id = $1 AND p.is_voided = FALSE
         AND p.payment_date <= $2::DATE
@@ -6277,6 +6376,7 @@ async function computeSingleBillingAccountStatement(
         WHERE pa.company_id = $1 AND p.customer_id = $2
           AND p.is_voided = FALSE
           AND p.payment_date < $3::DATE
+          AND pa.reversed_at IS NULL
           ${branchClausePmtAlloc}`,
       priorParams
     ),
@@ -6285,7 +6385,7 @@ async function computeSingleBillingAccountStatement(
          FROM payments p
          LEFT JOIN (
            SELECT payment_id, SUM(amount) AS alloc_sum
-             FROM payment_allocations WHERE company_id = $1 GROUP BY payment_id
+             FROM payment_allocations WHERE company_id = $1 AND reversed_at IS NULL GROUP BY payment_id
          ) alloc ON alloc.payment_id = p.id
         WHERE p.company_id = $1 AND p.customer_id = $2
           AND p.is_voided = FALSE
@@ -6399,6 +6499,7 @@ async function computeSingleBillingAccountStatement(
          JOIN invoices inv ON inv.company_id = pa.company_id AND inv.id = pa.invoice_id
          LEFT JOIN users cu ON cu.id = pa.confirmed_by_user_id
         WHERE pa.company_id = $1 AND pa.payment_id = ANY($2::BIGINT[])
+          AND pa.reversed_at IS NULL
         ORDER BY pa.id ASC`,
       [companyId, pmtIds]
     );
@@ -8149,14 +8250,16 @@ export async function applyDepositToInvoice(
       WHERE company_id = $1
         AND is_active = TRUE
         AND account_type IN ('OtherCurrentLiability', 'CurrentLiability')
+        AND COALESCE(code, '') NOT IN ('2050', '2310', '2320')
         AND (
-          code IN ('2300', '2050')
+          code = '2300'
+          OR LOWER(COALESCE(name, '')) LIKE '%customer advance%'
           OR LOWER(COALESCE(name, '')) LIKE '%unearned%'
           OR LOWER(COALESCE(name, '')) LIKE '%customer deposit%'
           OR LOWER(COALESCE(name, '')) LIKE '%prepayment%'
           OR LOWER(COALESCE(name, '')) LIKE '%retainer%'
         )
-      ORDER BY CASE WHEN code = '2300' THEN 0 WHEN code = '2050' THEN 1 ELSE 2 END, code ASC
+      ORDER BY CASE WHEN code = '2300' THEN 0 ELSE 1 END, code ASC
       LIMIT 1`,
     [companyId]
   );
@@ -8164,7 +8267,7 @@ export async function applyDepositToInvoice(
   if (!depositAccountId) {
     throw new AccountingError(
       400,
-      'No customer deposit/unearned revenue liability account found (expected 2300/2050 or named unearned/deposit/prepayment account)',
+      'No customer deposit/unearned revenue liability account found (expected 2300 or named customer advance/unearned/deposit/prepayment account)',
       'MISSING_DEPOSIT_LIABILITY_ACCOUNT'
     );
   }

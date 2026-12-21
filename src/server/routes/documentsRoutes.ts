@@ -52,6 +52,7 @@ const VALID_KINDS: UnifiedDocumentKind[] = [
   'delivery_note',
   'credit_memo',
   'payment_receipt',
+  'advance_payment_receipt',
   'bill',
   'purchase_order',
   'purchase_requisition',

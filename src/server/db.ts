@@ -98,6 +98,7 @@ async function seedDefaultCoa(tx: SqlExecutor, companyId: number): Promise<Recor
        ($1, '2100', 'Payroll Liabilities', 'PayrollLiability', 'payroll_liabilities', NULL, 'credit', true, false, false, 0.0000),
        ($1, '2200', 'Sales Tax Payable', 'OtherCurrentLiability', 'other_current_liability', NULL, 'credit', true, true, false, 0.0000),
        ($1, '2300', 'Unearned Contract Retainers', 'OtherCurrentLiability', 'other_current_liability', NULL, 'credit', true, true, false, 0.0000),
+       ($1, '2320', 'Customer Advances Liability', 'OtherCurrentLiability', 'other_current_liability', NULL, 'credit', true, false, false, 0.0000),
        ($1, '2500', 'Equipment Financing Loan', 'LongTermLiability', 'long_term_liability', NULL, 'credit', true, false, false, 0.0000),
        ($1, '3000', 'Owner Capital & Equity', 'Equity', 'equity', NULL, 'credit', true, false, false, 0.0000),
        ($1, '3200', 'Retained Earnings', 'Equity', 'equity', NULL, 'credit', true, true, false, 0.0000),

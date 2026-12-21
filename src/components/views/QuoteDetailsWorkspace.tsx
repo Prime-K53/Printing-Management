@@ -5,10 +5,12 @@ import { formatCurrency } from '../../utils/currency';
 import { quoteApi, ApiQuoteDetail, ApiQuoteVersion } from '../../services/quoteApi';
 import { requestJson } from '../../services/http';
 import {
+  openAdvanceRecord,
   openCustomerRecord,
   openInvoiceRecord,
   openSalesOrderRecord,
 } from '../../services/recordNavigation';
+import { RecordCustomerAdvanceModal } from '../modals/RecordCustomerAdvanceModal';
 import { appDialog } from '../../design-system';
 import { MobileRecordCard, Panel } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
@@ -52,6 +54,7 @@ import {
   ShoppingCart,
   Trash2,
   User,
+  Wallet,
 } from 'lucide-react';
 
 /**
@@ -135,8 +138,10 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
   const q = detail.quote;
   const canWrite = hasPermission('estimates:write');
   const canConvertInvoice = hasPermission('invoices:write');
+  const canCreateAdvance = hasPermission('customer_advances:create');
   const canReadAudit = hasPermission('audit:read');
   const canReadTransportReserve = hasPermission('transport_reserve:read');
+  const [advanceModalOpen, setAdvanceModalOpen] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -535,8 +540,22 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
     setCurrentView('invoices');
   };
 
+  const handlePrintAdvanceReceipt = (advanceId: number, advanceNumber: string) =>
+    run(async () => {
+      const raw = await documentsApi.getDocumentPreview('advance_payment_receipt', advanceId);
+      const model = mapApiPreviewToModel(raw);
+      const mapped = mapPreviewModelToPrimeDoc(model);
+      if (!mapped) {
+        triggerShortcutNotice('Advance receipt template could not be mapped.', 'error');
+        return;
+      }
+      openPrimePreview(mapped.type, mapped.data, `Advance Payment Receipt ${advanceNumber}`);
+    });
+
   const customer = q.customer;
   const customerName = customer?.name || q.customer_name || '—';
+  const customerAdvances = detail.customerAdvances || [];
+  const isAdvanceEligible = ['accepted', 'converted_to_sales_order'].includes(q.status);
 
   const statusActions = (
     <div className="flex min-w-0 flex-wrap items-center justify-start gap-2 min-[768px]:justify-end">
@@ -618,6 +637,11 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
       {canWrite && DELETEABLE_STATUSES.includes(q.status) && (
         <button type="button" onClick={() => onDelete(q.id)} disabled={busy} className="btn btn-danger">
           <Trash2 className="w-4 h-4" /> Delete
+        </button>
+      )}
+      {canCreateAdvance && isAdvanceEligible && (
+        <button type="button" onClick={() => setAdvanceModalOpen(true)} disabled={busy} className="btn btn-secondary">
+          <Wallet className="w-4 h-4" /> Record Advance Payment
         </button>
       )}
       <button type="button" onClick={handlePrint} disabled={busy} className="btn btn-secondary">
@@ -1299,6 +1323,79 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
             )}
           </Panel>
 
+          <Panel title="Advance payments" icon={<Wallet className="h-4 w-4" />}>
+            {customerAdvances.length === 0 ? (
+              <div className="space-y-2 text-xs">
+                <p className="text-slate-500 dark:text-slate-400">
+                  No advance payments recorded against this quotation yet.
+                </p>
+                {canCreateAdvance && isAdvanceEligible && (
+                  <button
+                    type="button"
+                    onClick={() => setAdvanceModalOpen(true)}
+                    className="btn btn-secondary"
+                  >
+                    <Wallet className="h-3.5 w-3.5" /> Record Advance Payment
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 dark:bg-white/[0.03]">
+                  <span className="text-slate-500 dark:text-slate-400">Total Advance Received</span>
+                  <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                    {formatCurrency(
+                      customerAdvances
+                        .filter(a => a.status !== 'reversed')
+                        .reduce((sum, a) => sum + Number(a.amount || 0), 0),
+                      currency
+                    )}
+                  </span>
+                </div>
+                {customerAdvances.map(adv => (
+                  <div
+                    key={adv.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 dark:border-white/10"
+                  >
+                    <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          openAdvanceRecord({ recordId: adv.id, recordNumber: adv.advanceNumber });
+                          setCurrentView('customer-advances');
+                        }}
+                        className="font-mono font-semibold text-brand-700 hover:underline dark:text-brand-300"
+                      >
+                        {adv.advanceNumber}
+                      </button>
+                      <div className="text-2xs text-slate-500 dark:text-slate-400">
+                        {adv.paymentDate} · {adv.paymentMethod} · {statusLabel(adv.status)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="text-right">
+                        <div className="font-mono font-semibold text-slate-900 dark:text-white">
+                          {formatCurrency(adv.amount, adv.currencyCode || currency)}
+                        </div>
+                        <div className="text-2xs font-mono text-slate-500">
+                          Avail: {formatCurrency(adv.availableBalance, adv.currencyCode || currency)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        title="Print Advance Payment Receipt PDF"
+                        onClick={() => handlePrintAdvanceReceipt(adv.id, adv.advanceNumber)}
+                        className="btn btn-secondary px-2 py-1"
+                      >
+                        <Printer className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Panel>
+
           <Panel title="Linked documents" icon={<Link2 className="h-4 w-4" />}>
             <div className="space-y-2 text-xs">
               {q.invoice_id != null ? (
@@ -1380,6 +1477,24 @@ export const QuoteDetailsWorkspace: React.FC<QuoteDetailsWorkspaceProps> = ({
               }
             : null
         }
+      />
+
+      <RecordCustomerAdvanceModal
+        open={advanceModalOpen}
+        onClose={() => setAdvanceModalOpen(false)}
+        customerId={Number(customer?.id ?? q.customer_id)}
+        customerName={customerName}
+        sourceType="quote"
+        sourceId={q.id}
+        sourceNumber={q.quote_number}
+        sourceTotal={selectedVersion ? Number(selectedVersion.total || 0) : q.total ? Number(q.total) : null}
+        currencyCode={currency}
+        onSuccess={async (adv) => {
+          const fresh = await quoteApi.get(q.id);
+          await onUpdated(fresh);
+          await reloadList();
+          triggerShortcutNotice(`Recorded advance payment ${adv.advanceNumber}`);
+        }}
       />
     </div>
   );

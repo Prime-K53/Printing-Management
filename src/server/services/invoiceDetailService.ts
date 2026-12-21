@@ -254,7 +254,7 @@ export async function getInvoiceWorkspace(
             COALESCE((SELECT SUM(ca.amount) FROM credit_applications ca WHERE ca.company_id = i.company_id AND ca.invoice_id = i.id), 0)::text AS credit_total,
             COALESCE((SELECT SUM(cda.amount) FROM customer_deposit_allocations cda WHERE cda.company_id = i.company_id AND cda.invoice_id = i.id AND cda.source_type IN ('prepayment','deposit')), 0)::text AS deposit_total,
             COALESCE((SELECT SUM(cda.amount) FROM customer_deposit_allocations cda WHERE cda.company_id = i.company_id AND cda.invoice_id = i.id AND cda.source_type = 'wallet'), 0)::text AS wallet_total,
-            COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa JOIN payments pm ON pm.company_id = pa.company_id AND pm.id = pa.payment_id WHERE pa.company_id = i.company_id AND pa.invoice_id = i.id AND pm.is_voided = FALSE), 0)::text AS posted_payments,
+            COALESCE((SELECT SUM(pa.amount) FROM payment_allocations pa JOIN payments pm ON pm.company_id = pa.company_id AND pm.id = pa.payment_id WHERE pa.company_id = i.company_id AND pa.invoice_id = i.id AND pa.reversed_at IS NULL AND pm.is_voided = FALSE), 0)::text AS posted_payments,
             CASE WHEN EXISTS (SELECT 1 FROM printing_jobs pj WHERE pj.company_id = i.company_id AND pj.invoice_id = i.id) THEN 'in_production' ELSE 'none' END AS production_status,
             CASE WHEN EXISTS (SELECT 1 FROM delivery_notes dn WHERE dn.company_id = i.company_id AND dn.invoice_id = i.id AND dn.status <> 'cancelled') THEN 'has_delivery' ELSE 'none' END AS delivery_status,
             CASE
@@ -290,7 +290,7 @@ export async function getInvoiceWorkspace(
     `SELECT p.id, p.payment_number, p.payment_date::text, p.payment_method, p.reference_number,
             p.amount::text, p.is_voided, p.journal_txn_id, p.created_at::text,
             pa.amount::text AS allocated_amount,
-            (p.amount - COALESCE((SELECT SUM(pa2.amount) FROM payment_allocations pa2 WHERE pa2.company_id = p.company_id AND pa2.payment_id = p.id), 0))::text AS unallocated_amount,
+            (p.amount - COALESCE((SELECT SUM(pa2.amount) FROM payment_allocations pa2 WHERE pa2.company_id = p.company_id AND pa2.payment_id = p.id AND pa2.reversed_at IS NULL), 0))::text AS unallocated_amount,
             jt.created_by AS created_by_id, ju.username AS created_by_username,
             (SELECT jt2.created_at::text FROM journal_transactions jt2 WHERE jt2.company_id = p.company_id AND jt2.reverses_transaction_id = p.journal_txn_id LIMIT 1) AS reversed_at,
             (SELECT jt2.memo FROM journal_transactions jt2 WHERE jt2.company_id = p.company_id AND jt2.reverses_transaction_id = p.journal_txn_id LIMIT 1) AS reversal_memo
@@ -299,6 +299,7 @@ export async function getInvoiceWorkspace(
        LEFT JOIN journal_transactions jt ON jt.company_id = p.company_id AND jt.id = p.journal_txn_id
        LEFT JOIN users ju ON ju.id = jt.created_by
       WHERE pa.company_id = $1 AND pa.invoice_id = $2
+        AND pa.reversed_at IS NULL
       ORDER BY p.payment_date DESC, p.id DESC`,
     [companyId, invoiceId]
   );

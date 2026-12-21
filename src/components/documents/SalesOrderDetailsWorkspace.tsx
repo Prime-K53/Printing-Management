@@ -13,18 +13,22 @@ import {
   RefreshCw,
   Send,
   Truck,
+  Wallet,
   XCircle,
 } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
 import { formatCurrency } from '../../utils/currency';
 import {
   navigateByRecordReference,
+  openAdvanceRecord,
   openCustomerRecord,
   openInventoryRecord,
   openInvoiceRecord,
 } from '../../services/recordNavigation';
 import { RecordNumberLink } from '../common/RecordNumberLink';
 import { SendDocumentModal } from '../modals/SendDocumentModal';
+import { RecordCustomerAdvanceModal } from '../modals/RecordCustomerAdvanceModal';
 import { TransactionAuditTimeline } from '../../transaction-interaction';
 import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import {
@@ -91,12 +95,14 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
   onPrint,
   moreActionsNode,
 }) => {
-  const { companyProfile, setCurrentView } = useAccounting();
+  const { companyProfile, setCurrentView, triggerShortcutNotice } = useAccounting();
+  const { hasPermission } = useAuth();
   const openDocumentPreviewFor = useBackendDocumentPreview();
   const { width: viewportWidth } = useResponsiveHeader();
   const isMobileView = viewportWidth < 768;
   const [activeTab, setActiveTab] = useState<SoTabId>('items');
   const [sendOpen, setSendOpen] = useState(false);
+  const [advanceModalOpen, setAdvanceModalOpen] = useState(false);
 
   const so = workspace?.salesOrder ?? null;
   const customer = workspace?.customer ?? null;
@@ -107,10 +113,15 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
   const deliveryNotes: any[] = workspace?.deliveryNotes ?? [];
   const invoices: any[] = workspace?.invoices ?? [];
   const receipts: any[] = workspace?.receipts ?? [];
+  const customerAdvances: any[] = workspace?.customerAdvances ?? [];
   const attachments: any[] = workspace?.attachments ?? [];
   const approvals: any[] = workspace?.approvals ?? [];
   const auditEntries: any[] = workspace?.auditEntries ?? [];
   const permissions = workspace?.permissions ?? {};
+  const canCreateAdvance = hasPermission('customer_advances:create');
+  const isAdvanceEligible = ['confirmed', 'partially_fulfilled'].includes(
+    String(so?.status || '').toLowerCase()
+  );
 
   const currencyCode = so?.currencyCode || companyProfile.currency || 'MWK';
   const fmtMoney = useCallback(
@@ -247,7 +258,7 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
 
   const tabs = useMemo<TabOption<SoTabId>[]>(() => {
     const fulfilmentCount = workOrders.length + reservations.length + deliveryNotes.length;
-    const billingCount = invoices.length + receipts.length;
+    const billingCount = invoices.length + receipts.length + customerAdvances.length;
     return [
       { id: 'items', label: 'Order Items', badge: lines.length },
       { id: 'fulfilment', label: 'Fulfilment & Production', badge: fulfilmentCount },
@@ -350,6 +361,12 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
             <Button size="sm" variant="emerald" onClick={onCreateInvoice}>
               <FileText className="h-3.5 w-3.5" />
               Convert to Invoice
+            </Button>
+          )}
+          {canCreateAdvance && isAdvanceEligible && (
+            <Button size="sm" variant="secondary" onClick={() => setAdvanceModalOpen(true)}>
+              <Wallet className="h-3.5 w-3.5" />
+              Record Advance Payment
             </Button>
           )}
           <Button size="sm" variant="secondary" onClick={() => setSendOpen(true)}>
@@ -1044,6 +1061,85 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
                   </div>
                 )}
               </div>
+
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Customer Advance Payments ({customerAdvances.length})
+                  </h3>
+                  {canCreateAdvance && isAdvanceEligible && (
+                    <Button size="sm" variant="secondary" onClick={() => setAdvanceModalOpen(true)}>
+                      <Wallet className="h-3.5 w-3.5" />
+                      Record Advance Payment
+                    </Button>
+                  )}
+                </div>
+                {customerAdvances.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No customer advance payments are linked to this sales order yet.
+                  </p>
+                ) : (
+                  <div className="surface overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>Advance #</th>
+                            <th>Source</th>
+                            <th>Date</th>
+                            <th>Method</th>
+                            <th className="text-right">Received</th>
+                            <th className="text-right">Available</th>
+                            <th>Status</th>
+                            <th className="text-right">Receipt PDF</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {customerAdvances.map((adv: any) => (
+                            <tr key={adv.id}>
+                              <td>
+                                <RecordNumberLink
+                                  number={adv.advanceNumber}
+                                  onClick={() => {
+                                    openAdvanceRecord({ recordId: adv.id, recordNumber: adv.advanceNumber });
+                                    setCurrentView('customer-advances');
+                                  }}
+                                />
+                              </td>
+                              <td className="text-xs text-slate-600 dark:text-slate-300">
+                                {adv.sourceType === 'quote' ? `Quote ${adv.sourceNumber || ''}` : `SO ${adv.sourceNumber || so.salesOrderNumber}`}
+                              </td>
+                              <td>{fmtDate(adv.paymentDate)}</td>
+                              <td>{humanizeStatus(adv.paymentMethod)}</td>
+                              <td className="text-right font-mono font-semibold tabular-nums">
+                                {fmtMoney(adv.amount)}
+                              </td>
+                              <td className="text-right font-mono tabular-nums">
+                                {fmtMoney(adv.availableBalance)}
+                              </td>
+                              <td>
+                                <StatusBadge tone={docStatusTone(adv.status)}>
+                                  {humanizeStatus(adv.status)}
+                                </StatusBadge>
+                              </td>
+                              <td className="text-right">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => void openDocumentPreviewFor('advance_payment_receipt', Number(adv.id))}
+                                >
+                                  <Printer className="h-3.5 w-3.5" />
+                                  Print
+                                </Button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -1118,6 +1214,25 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
           ].join('\n'),
         }}
       />
+
+      {so && customer && (
+        <RecordCustomerAdvanceModal
+          open={advanceModalOpen}
+          onClose={() => setAdvanceModalOpen(false)}
+          customerId={Number(customer.id)}
+          customerName={customer.name || 'Customer'}
+          receivingBranchId={so.branchId != null ? Number(so.branchId) : null}
+          sourceType="sales_order"
+          sourceId={Number(so.id)}
+          sourceNumber={so.salesOrderNumber}
+          sourceTotal={totals?.total != null ? Number(totals.total) : null}
+          currencyCode={currencyCode}
+          onSuccess={(adv) => {
+            triggerShortcutNotice(`Recorded advance payment ${adv.advanceNumber}`);
+            onRefresh();
+          }}
+        />
+      )}
     </div>
   );
 };

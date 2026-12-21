@@ -660,6 +660,16 @@ export const BUSINESS_HUBS: BusinessHubDefinition[] = [
         aliases: ['transport reserve', 'transport fund', 'transport allocation', 'delivery expenses', 'fuel reserve'],
       },
       {
+        id: 'customer-advances',
+        hubId: 'hub-finance-accounting',
+        label: 'Customer Advances',
+        description: 'Record verified pre-invoice advances, allocate to invoices, manage same-department transfers, and process refunds.',
+        icon: Wallet,
+        routeViewId: 'customer-advances',
+        requiredPermission: 'customer_advances:view',
+        aliases: ['advances', 'deposits', 'customer deposits', 'prepayments', 'retainers', 'advance transfers', 'advance refunds'],
+      },
+      {
         id: 'sig-recovery',
         hubId: 'hub-finance-accounting',
         label: 'SIG & Recovery',

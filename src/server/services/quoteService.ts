@@ -619,8 +619,34 @@ export async function getQuote(
   const v1 = vs.find((v: any) => Number(v.version_no) === 1) || vs[0] || null;
   q.created_by = v1?.created_by_username || null;
 
+  const advRes = await tx.query<any>(
+    `SELECT ca.id, ca.advance_number, ca.payment_date::text AS payment_date,
+            ca.payment_method, ca.reference_number, ca.status,
+            ca.amount::text AS amount, ca.allocated_amount::text AS allocated_amount,
+            ca.refunded_amount::text AS refunded_amount, ca.available_balance::text AS available_balance,
+            ca.currency_code, ca.memo
+       FROM customer_advances ca
+      WHERE ca.company_id = $1 AND ca.source_type = 'quote' AND ca.source_id = $2
+      ORDER BY ca.payment_date DESC, ca.id DESC`,
+    [companyId, Number(quote.id)]
+  );
+  const customerAdvances = advRes.rows.map((r: any) => ({
+    id: Number(r.id),
+    advanceNumber: r.advance_number,
+    paymentDate: String(r.payment_date || '').slice(0, 10),
+    paymentMethod: r.payment_method,
+    referenceNumber: r.reference_number || null,
+    status: r.status,
+    amount: Number(r.amount || 0),
+    allocatedAmount: Number(r.allocated_amount || 0),
+    refundedAmount: Number(r.refunded_amount || 0),
+    availableBalance: Number(r.available_balance || 0),
+    currencyCode: r.currency_code || q.currency_code || 'MWK',
+    memo: r.memo || null,
+  }));
+
   if (!includeTransportReserve) {
-    return { quote: q, versions: vs };
+    return { quote: q, versions: vs, customerAdvances };
   }
 
   const versionEstimates: Record<number, TransportReserveEstimateResult> = {};
@@ -643,6 +669,7 @@ export async function getQuote(
   return {
     quote: q,
     versions: vs,
+    customerAdvances,
     transportReserveEstimate: {
       ...currentEstimate,
       versionEstimates,

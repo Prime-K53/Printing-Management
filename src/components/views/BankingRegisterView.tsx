@@ -1359,11 +1359,35 @@ export const BankingRegisterView: React.FC = () => {
       </div>
 
       {/* Financial Account Cards Grid */}
-      <div className="grid grid-cols-1 min-[600px]:grid-cols-2 min-[900px]:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 min-[600px]:grid-cols-2 min-[900px]:grid-cols-3 gap-3.5">
         {visibleBankAccounts.map(b => {
           const isSelected = b.glAccountId === selectedGlAccountId;
           const badge = categoryBadge(b);
           const CatIcon = badge.Icon;
+          const balanceNum = Number(b.glBalance || 0);
+          const iconTileClass =
+            b.accountCategory === 'cash'
+              ? 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+              : b.accountCategory === 'mobile_money'
+                ? 'bg-sky-500/10 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'
+                : b.accountCategory === 'credit_card'
+                  ? 'bg-amber-500/10 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+                  : b.accountCategory === 'clearing'
+                    ? 'bg-slate-500/10 text-slate-600 dark:bg-slate-500/15 dark:text-slate-300'
+                    : 'bg-brand-500/10 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300';
+          const rawDesc = String(b.description || '').trim();
+          const categoryLabel = FINANCIAL_CATEGORY_LABELS[b.accountCategory] || badge.label;
+          const hasDistinctDesc =
+            Boolean(rawDesc) && rawDesc.toLowerCase() !== categoryLabel.toLowerCase();
+          const footerLeft =
+            b.accountCategory === 'bank' && b.nextCheckNumber != null
+              ? `Next Check #${b.nextCheckNumber}`
+              : hasDistinctDesc
+                ? rawDesc
+                : isSelected
+                  ? 'Viewing register'
+                  : 'Click to open register';
+
           return (
             <div
               key={b.id}
@@ -1376,21 +1400,41 @@ export const BankingRegisterView: React.FC = () => {
                   setSelectedGlAccountId(b.glAccountId);
                 }
               }}
-              className={`surface p-4 text-left transition-all cursor-pointer ${
+              className={`surface group relative flex flex-col justify-between p-4 text-left transition-all cursor-pointer ${
                 isSelected
-                  ? 'border-brand-600 bg-brand-50/50 dark:border-brand-500 dark:bg-brand-500/10 ring-1 ring-brand-600/40'
-                  : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
+                  ? 'border-brand-600 bg-brand-50/45 dark:border-brand-500 dark:bg-brand-500/10 ring-1 ring-brand-600/35 shadow-sm'
+                  : 'hover:border-slate-300 hover:bg-slate-50/70 dark:hover:border-white/15 dark:hover:bg-white/[0.03]'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">
-                  {b.accountCode} · {b.institutionName}{b.accountMask ? ` (${b.accountMask})` : ''}
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <StatusBadge tone={badge.tone}>
-                    <CatIcon className="w-3 h-3 inline mr-1" />
-                    {badge.label}
-                  </StatusBadge>
+              {/* Top row: Icon + Account Name & Institution + Category Badge + Edit */}
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${iconTileClass}`}
+                  >
+                    <CatIcon className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold text-slate-900 dark:text-white leading-tight">
+                      {b.accountName}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="font-mono font-medium text-slate-600 dark:text-slate-300">
+                        {b.accountCode}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">{b.institutionName}</span>
+                      {b.accountMask && (
+                        <span className="rounded bg-slate-100 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-slate-600 dark:bg-white/[0.07] dark:text-slate-300">
+                          {b.accountMask}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
                   {canWrite && (
                     <button
                       type="button"
@@ -1400,19 +1444,43 @@ export const BankingRegisterView: React.FC = () => {
                       }}
                       title={`Edit ${b.accountName}`}
                       aria-label={`Edit ${b.accountName}`}
-                      className="p-1 rounded hover:bg-slate-200/70 dark:hover:bg-white/10 text-slate-500"
+                      className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-slate-200"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
               </div>
-              <div className="font-semibold text-sm text-slate-900 dark:text-white mt-1.5">{b.accountName}</div>
-              <div className="font-mono text-lg font-bold text-slate-900 dark:text-slate-100 mt-2 tabular-nums">
-                {formatCurrency(b.glBalance, currency)}
+
+              {/* Balance */}
+              <div className="mt-3.5 flex items-baseline justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    GL Balance
+                  </div>
+                  <div
+                    className={`mt-0.5 font-mono text-xl font-bold tabular-nums tracking-tight ${
+                      balanceNum < 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : balanceNum === 0
+                          ? 'text-slate-500 dark:text-slate-400'
+                          : 'text-slate-900 dark:text-white'
+                    }`}
+                  >
+                    {formatCurrency(b.glBalance, currency)}
+                  </div>
+                </div>
+                {isSelected && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-brand-600/10 px-2 py-0.5 text-[10px] font-semibold text-brand-700 dark:bg-brand-400/15 dark:text-brand-300">
+                    <span className="h-1.5 w-1.5 rounded-full bg-brand-600 dark:bg-brand-400" />
+                    Active
+                  </span>
+                )}
               </div>
-              <div className="flex items-center justify-between text-2xs text-slate-500 dark:text-slate-400 mt-1">
-                <span>{b.accountCategory === 'bank' ? `Next Check #: ${b.nextCheckNumber}` : (b.description || FINANCIAL_CATEGORY_LABELS[b.accountCategory])}</span>
+
+              {/* Footer metadata */}
+              <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500 dark:border-white/[0.06] dark:text-slate-400">
+                <span className="truncate font-medium">{footerLeft}</span>
                 {b.pendingImportCount > 0 && (
                   <StatusBadge tone="warning">
                     {b.pendingImportCount} Pending

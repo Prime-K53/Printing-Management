@@ -809,6 +809,167 @@ async function main() {
       }
     );
 
+    await runTest(
+      '16b. POS Sales, Refunds, Sales Receipts & Reconciliation',
+      'Immediate POS sales & standalone Sales Receipts contribute 5% excl. tax, voids/refunds reverse accurately, and reconciliation includes them',
+      async () => {
+        // Admin is still on Company 1 with reservePercentage = 5%
+        const beforeLedger = await admin.request('GET', '/api/transport-reserve/ledger');
+        assert.equal(beforeLedger.status, 200);
+        const startBal = Number(beforeLedger.json.summary.availableBalance);
+
+        // 1. Immediate Cash POS sale (is_sales_receipt = true): subtotal 100,000, tax 16.5% = 16,500, total = 116,500 -> 5% = 5,000
+        const posCashRes = await admin.request('POST', '/api/pos/checkout', {
+          body: {
+            customerId,
+            orderDate: '2026-11-23',
+            tenderMode: 'cash',
+            amountTendered: '120000.00',
+            taxRate: 16.5,
+            isTaxExempt: false,
+            lines: [
+              {
+                description: 'POS Counter Poster Pack',
+                quantity: 100,
+                rate: '1000.0000',
+                manualOverride: true,
+                taxable: true,
+              },
+            ],
+          },
+        });
+        assert.equal(posCashRes.status, 201, `POS cash checkout failed: ${posCashRes.text}`);
+        const posCashOrder = posCashRes.json.order;
+        const posCashInvId = Number(posCashOrder.invoiceId);
+        const posCashOrderId = Number(posCashOrder.id);
+
+        // Confirm POS checkout response leaks zero Transport Reserve tokens
+        assert.equal(posCashRes.text.toLowerCase().includes('transportreserve'), false);
+        assert.equal(posCashRes.text.toLowerCase().includes('transport_reserve'), false);
+
+        const afterCash = await admin.request('GET', '/api/transport-reserve/ledger');
+        const cashEntry = afterCash.json.entries.find(
+          (e: any) => e.invoiceId === posCashInvId && e.txnType === 'sales_contribution'
+        );
+        assert.ok(cashEntry, 'Immediate Cash POS sale must create a sales_contribution entry');
+        assert.equal(cashEntry.sourceType, 'pos_sale');
+        assert.equal(cashEntry.amount, 5000);
+        assert.equal(cashEntry.ratePercent, 5);
+        assert.equal(cashEntry.invoiceSubtotalExclTax, 100000);
+        assert.equal(afterCash.json.summary.availableBalance, startBal + 5000);
+
+        // 2. Partial refund (40% = 46,600 of 116,500) -> reverses 2,000; remaining 69,900 refund -> reverses remaining 3,000 (net 0)
+        const ref1 = await admin.request('POST', `/api/pos/orders/${posCashOrderId}/refund`, {
+          body: { amount: '46600.00', reason: 'Damaged posters (40%)' },
+        });
+        assert.equal(ref1.status, 201, `POS partial refund failed: ${ref1.text}`);
+
+        const afterRef1 = await admin.request('GET', '/api/transport-reserve/ledger');
+        const ref1Entry = afterRef1.json.entries.find(
+          (e: any) => e.invoiceId === posCashInvId && e.sourceType === 'pos_refund'
+        );
+        assert.ok(ref1Entry, 'Partial POS refund must create a proportional reversal entry');
+        assert.equal(ref1Entry.amount, 2000);
+        assert.equal(afterRef1.json.summary.availableBalance, startBal + 3000);
+
+        const ref2 = await admin.request('POST', `/api/pos/orders/${posCashOrderId}/refund`, {
+          body: { amount: '69900.00', reason: 'Remaining posters returned (60%)' },
+        });
+        assert.equal(ref2.status, 201, `POS final refund failed: ${ref2.text}`);
+
+        const afterRef2 = await admin.request('GET', '/api/transport-reserve/ledger');
+        assert.equal(afterRef2.json.summary.availableBalance, startBal);
+
+        // 3. Immediate Card POS sale: subtotal 40,000 tax-exempt -> 5% = 2,000; then VOID -> reverses 2,000
+        const posCardRes = await admin.request('POST', '/api/pos/checkout', {
+          body: {
+            customerId,
+            orderDate: '2026-11-23',
+            tenderMode: 'card',
+            isTaxExempt: true,
+            lines: [
+              {
+                description: 'POS Walk-in Lamination',
+                quantity: 40,
+                rate: '1000.0000',
+                manualOverride: true,
+                taxable: false,
+              },
+            ],
+          },
+        });
+        assert.equal(posCardRes.status, 201, `POS card checkout failed: ${posCardRes.text}`);
+        const posCardOrderId = Number(posCardRes.json.order.id);
+        const posCardInvId = Number(posCardRes.json.order.invoiceId);
+
+        const afterCard = await admin.request('GET', '/api/transport-reserve/ledger');
+        const cardEntry = afterCard.json.entries.find(
+          (e: any) => e.invoiceId === posCardInvId && e.txnType === 'sales_contribution'
+        );
+        assert.ok(cardEntry, 'Immediate Card POS sale must create a sales_contribution entry');
+        assert.equal(cardEntry.amount, 2000);
+        assert.equal(afterCard.json.summary.availableBalance, startBal + 2000);
+
+        const voidPosRes = await admin.request('POST', `/api/pos/orders/${posCardOrderId}/void`, {
+          body: { reason: 'Card terminal duplicate' },
+        });
+        assert.equal(voidPosRes.status, 200, `POS void failed: ${voidPosRes.text}`);
+        const afterVoidPos = await admin.request('GET', '/api/transport-reserve/ledger');
+        const cardRev = afterVoidPos.json.entries.find(
+          (e: any) => e.invoiceId === posCardInvId && e.txnType === 'invoice_reversal'
+        );
+        assert.ok(cardRev, 'Voiding POS order must reverse its transport reserve contribution');
+        assert.equal(cardRev.amount, 2000);
+        assert.equal(afterVoidPos.json.summary.availableBalance, startBal);
+
+        // 4. Standalone Sales Receipt (isSalesReceipt: true): subtotal 60,000 -> 5% = 3,000
+        const srRes = await admin.request('POST', '/api/invoices', {
+          body: {
+            customerId,
+            invoiceDate: '2026-11-23',
+            dueDate: '2026-11-23',
+            isSalesReceipt: true,
+            isTaxExempt: true,
+            lines: [
+              {
+                description: 'Direct Counter Sales Receipt',
+                quantity: 60,
+                rate: '1000.0000',
+                taxable: false,
+              },
+            ],
+          },
+        });
+        assert.equal(srRes.status, 201, `Sales receipt create failed: ${srRes.text}`);
+        const srInvId = Number(srRes.json.invoice.id);
+        const afterSr = await admin.request('GET', '/api/transport-reserve/ledger');
+        const srEntry = afterSr.json.entries.find(
+          (e: any) => e.invoiceId === srInvId && e.txnType === 'sales_contribution'
+        );
+        assert.ok(srEntry, 'Standalone Sales Receipt must create a sales_contribution entry');
+        assert.equal(srEntry.sourceType, 'sales_receipt');
+        assert.equal(srEntry.amount, 3000);
+        assert.equal(afterSr.json.summary.availableBalance, startBal + 3000);
+
+        // 5. Reconciliation includes POS sales & Sales Receipt with 0 discrepancies
+        const recRes = await accountant.request('GET', '/api/transport-reserve/reconciliation');
+        assert.equal(recRes.status, 200, recRes.text);
+        const rec = recRes.json;
+        assert.equal(rec.ledgerIntegrity.isBalanced, true);
+        assert.equal(rec.ledgerIntegrity.variance, 0);
+        assert.equal(rec.salesSummary.discrepancyCount, 0);
+
+        const cashRow = rec.rows.find((r: any) => r.invoiceId === posCashInvId);
+        const cardRow = rec.rows.find((r: any) => r.invoiceId === posCardInvId);
+        const srRow = rec.rows.find((r: any) => r.invoiceId === srInvId);
+        assert.ok(cashRow && cashRow.postedContribution === 5000 && cashRow.netContribution === 0 && cashRow.status === 'matched');
+        assert.ok(cardRow && cardRow.postedContribution === 2000 && cardRow.netContribution === 0 && cardRow.status === 'reversed');
+        assert.ok(srRow && srRow.postedContribution === 3000 && srRow.netContribution === 3000 && srRow.status === 'matched');
+
+        return `POS cash (5k contrib, 2k+3k refund), POS card (2k contrib, 2k void), SR (3k contrib) tracked & reconciled`;
+      }
+    );
+
     await runTest('17. Cross-Company Isolation', 'Company 2 cannot see Company 1 settings, expenses, or ledger entries', async () => {
       // Switch admin active company to Company 2 (Copperbelt Printers)
       const compRes = await admin.request('GET', '/api/companies');

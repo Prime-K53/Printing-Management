@@ -556,6 +556,40 @@ export async function getSalesOrderWorkspace(
     }));
   }
 
+  const advRes = await tx.query<any>(
+    `SELECT ca.id, ca.advance_number, ca.source_type, ca.source_id,
+            ca.payment_date::text AS payment_date, ca.payment_method, ca.reference_number,
+            ca.status, ca.amount::text AS amount, ca.allocated_amount::text AS allocated_amount,
+            ca.refunded_amount::text AS refunded_amount, ca.available_balance::text AS available_balance,
+            ca.currency_code, ca.memo, q.quote_number
+       FROM customer_advances ca
+       LEFT JOIN quotes q ON ca.source_type = 'quote' AND q.company_id = ca.company_id AND q.id = ca.source_id
+      WHERE ca.company_id = $1
+        AND (
+          (ca.source_type = 'sales_order' AND ca.source_id = $2)
+          OR ($3::bigint IS NOT NULL AND ca.source_type = 'quote' AND ca.source_id = $3)
+        )
+      ORDER BY ca.payment_date DESC, ca.id DESC`,
+    [companyId, id, so.estimate_id != null ? Number(so.estimate_id) : null]
+  );
+  const customerAdvances = advRes.rows.map((r: any) => ({
+    id: Number(r.id),
+    advanceNumber: r.advance_number,
+    sourceType: r.source_type,
+    sourceId: r.source_id != null ? Number(r.source_id) : null,
+    sourceNumber: r.source_type === 'quote' ? (r.quote_number || so.estimate_number || null) : so.sales_order_number,
+    paymentDate: String(r.payment_date || '').slice(0, 10),
+    paymentMethod: r.payment_method,
+    referenceNumber: r.reference_number || null,
+    status: r.status,
+    amount: formatDecimal4(parseDecimal4(r.amount)),
+    allocatedAmount: formatDecimal4(parseDecimal4(r.allocated_amount)),
+    refundedAmount: formatDecimal4(parseDecimal4(r.refunded_amount)),
+    availableBalance: formatDecimal4(parseDecimal4(r.available_balance)),
+    currencyCode: r.currency_code || so.currency_code || 'MWK',
+    memo: r.memo || null,
+  }));
+
   const itemIds = Array.from(
     new Set(
       linesRes.rows
@@ -926,6 +960,7 @@ export async function getSalesOrderWorkspace(
     })),
     invoices,
     receipts: relatedReceipts,
+    customerAdvances,
     attachments,
     approvals,
     auditEntries,

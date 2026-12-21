@@ -15,6 +15,7 @@ export type DocumentPreviewKind =
   | 'quote'
   | 'credit_memo'
   | 'payment_receipt'
+  | 'advance_payment_receipt'
   | 'bill'
   | 'purchase_order'
   | 'contract'
@@ -208,6 +209,28 @@ export interface DocumentPreviewModel {
       allocatedAmount: number;
       invoiceBalanceDue?: number;
       invoiceStatus?: string;
+    }>;
+  };
+  advanceMeta?: {
+    advanceNumber: string;
+    paymentMethod?: string;
+    paymentReference?: string;
+    depositAccountName?: string;
+    liabilityAccountCode?: string;
+    liabilityAccountName?: string;
+    sourceType?: 'quote' | 'sales_order' | 'unallocated';
+    sourceNumber?: string | null;
+    sourceDocTotal?: number | null;
+    amountReceived: number;
+    allocatedAmount: number;
+    refundedAmount: number;
+    availableBalance: number;
+    supportingEvidenceNote?: string | null;
+    allocations?: Array<{
+      invoiceNumber: string;
+      allocatedAmount: number;
+      entryType: 'allocation' | 'reversal';
+      createdAt?: string;
     }>;
   };
   verificationToken?: string;
@@ -462,6 +485,7 @@ export function mapApiPreviewToModel(raw: any, fallbackCurrency = 'K'): Document
     journalEntryNumber: raw.journalEntryNumber || null,
     appliedInvoices: Array.isArray(raw.appliedInvoices) ? raw.appliedInvoices : undefined,
     receiptMeta: raw.receiptMeta,
+    advanceMeta: raw.advanceMeta,
     notes: raw.notes || '',
     contractMeta: raw.contractMeta,
     examMeta: raw.examMeta,

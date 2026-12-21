@@ -17,6 +17,7 @@ export const OPEN_EXAM_EVENT = 'pms:open-exam';
 export const OPEN_JOURNAL_EVENT = 'pms:open-journal';
 export const OPEN_JOB_EVENT = 'pms:open-job';
 export const OPEN_SALES_ORDER_EVENT = 'pms:open-sales-order';
+export const OPEN_ADVANCE_EVENT = 'pms:open-advance';
 export const OPEN_VIEW_TAB_EVENT = 'pms:open-view-tab';
 export const OPEN_CUSTOMER_STATEMENT_EVENT = 'pms:open-customer-statement';
 
@@ -260,6 +261,26 @@ export function openQuoteRecord(target: number | GenericRecordOpenTarget): void 
 export function consumePendingQuoteTarget(): GenericRecordOpenTarget | null {
   const next = pendingQuoteTarget;
   pendingQuoteTarget = null;
+  return next;
+}
+
+let pendingAdvanceTarget: GenericRecordOpenTarget | null = null;
+
+export function openAdvanceRecord(target: number | GenericRecordOpenTarget): void {
+  const normalized: GenericRecordOpenTarget =
+    typeof target === 'number'
+      ? { recordId: toPositiveInt(target) ?? undefined }
+      : { recordId: toPositiveInt(target.recordId) ?? undefined, recordNumber: target.recordNumber };
+  if (!normalized.recordId && !normalized.recordNumber) return;
+  pendingAdvanceTarget = normalized;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OPEN_ADVANCE_EVENT, { detail: normalized }));
+  }
+}
+
+export function consumePendingAdvanceTarget(): GenericRecordOpenTarget | null {
+  const next = pendingAdvanceTarget;
+  pendingAdvanceTarget = null;
   return next;
 }
 
@@ -519,6 +540,9 @@ export function navigateByRecordReference(params: {
   } else if (/^(EXP|EC)[-#]/.test(upper)) {
     openViewTabTarget({ view: 'finance-controls', tab: 'expenses' });
     params.setCurrentView('finance-controls');
+  } else if (/^ADV[-#]/.test(upper)) {
+    openAdvanceRecord({ recordId: id, recordNumber: num });
+    params.setCurrentView('customer-advances');
   } else if (/^(RCP|PMT)/.test(upper)) {
     openInvoiceRecord({ paymentId: id, paymentNumber: num, tab: 'payments', mode: 'highlight' });
     params.setCurrentView('payments');

@@ -123,9 +123,25 @@ export interface ApiTransportReserveEstimate {
   versionEstimates?: Record<number, ApiTransportReserveEstimate>;
 }
 
+export interface ApiQuoteAdvanceSummary {
+  id: number;
+  advanceNumber: string;
+  paymentDate: string;
+  paymentMethod: string;
+  referenceNumber: string | null;
+  status: string;
+  amount: number;
+  allocatedAmount: number;
+  refundedAmount: number;
+  availableBalance: number;
+  currencyCode: string;
+  memo: string | null;
+}
+
 export interface ApiQuoteDetail {
   quote: ApiQuote;
   versions: ApiQuoteVersion[];
+  customerAdvances?: ApiQuoteAdvanceSummary[];
   transportReserveEstimate?: ApiTransportReserveEstimate | null;
 }
 

@@ -55,6 +55,7 @@ import {
 } from './pricingEngineService.ts';
 import {
   recordSalesInvoiceContribution,
+  reverseContributionForPosRefund,
   reverseSalesInvoiceContribution,
 } from './transportReserveService.ts';
 
@@ -1335,15 +1336,15 @@ export async function checkoutPosOrder(
 
   await recalculateCustomerBalance(tx, companyId, customerId);
 
-  if (!isSalesReceipt) {
-    await recordSalesInvoiceContribution(tx, companyId, actor, {
-      invoiceId,
-      invoiceNumber,
-      invoiceDate: orderDate,
-      subtotalExclTax: pricing.netSubtotal4,
-      customerName: customer.company_name,
-    });
-  }
+  await recordSalesInvoiceContribution(tx, companyId, actor, {
+    invoiceId,
+    invoiceNumber,
+    invoiceDate: orderDate,
+    subtotalExclTax: pricing.netSubtotal4,
+    customerName: customer.company_name,
+    sourceType: 'pos_sale',
+    sourceLabel: 'POS Sale',
+  });
 
   // Auto-trigger post_pos_receipt WhatsApp automation if enabled (or requested)
   if (input.sendWhatsAppReceipt || customer.phone) {
@@ -2556,6 +2557,7 @@ export async function createPosRefund(
 
   const poRes = await tx.query<any>(
     `SELECT id, receipt_number, customer_id, order_date::text AS order_date,
+            net_subtotal::text AS net_subtotal,
             total::text AS total, tax_amount::text AS tax_amount,
             status, refunded_amount::text AS refunded_amount,
             deposit_to_account_id, journal_txn_id, invoice_id
@@ -2920,6 +2922,21 @@ export async function createPosRefund(
       WHERE company_id = $1 AND source_type = 'pos_refund_restock' AND source_id = $2`,
     [companyId, refundId, refundJournalTxnId]
   );
+
+  if (po.invoice_id) {
+    const orderSubtotal4 = parseDecimal4(po.net_subtotal ?? 0);
+    await reverseContributionForPosRefund(tx, companyId, actor, {
+      invoiceId: Number(po.invoice_id),
+      receiptNumber: po.receipt_number || `POS-${po.id}`,
+      refundId,
+      orderSubtotal4: orderSubtotal4 > 0n ? orderSubtotal4 : revRefund4,
+      orderTotal4,
+      refundAmount4: amount4,
+      isFullyRefunded: fullyRefunded,
+      refundDate,
+      reason: input.reason,
+    });
+  }
 
   return {
     id: refundId,

@@ -914,7 +914,7 @@ export const TransportReserveView: React.FC = () => {
         </InlineAlert>
       )}
 
-      <Tabs tabs={tabs} value={activeTab} onChange={setActiveTab} ariaLabel="Transport Reserve Sections" />
+      <Tabs tabs={tabs} value={activeTab} onChange={setActiveTab} ariaLabel="Transport Reserve Sections" className="mt-4 mb-4" />
 
       {/* =================================================================== */}
       {/* TAB 1: DASHBOARD OVERVIEW                                           */}
