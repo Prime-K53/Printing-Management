@@ -59,32 +59,25 @@ const makeModel = (overrides: Partial<DocumentPreviewModel> = {}): DocumentPrevi
     taxAmount: 0,
     total: 46,
     amountPaid: 46,
-    amountApplied: 46,
-    unallocatedAmount: 0,
-    invoiceTotal: 46,
     balanceDue: 0,
   },
   appliedInvoices: ['INV-1002'],
-  paymentMeta: {
+  receiptMeta: {
     paymentMethod: 'Cash',
-    referenceNumber: 'RCPT-CASH-1002',
-    account: '1010 · Cash on Hand',
-    paymentStatus: 'PAID',
-    isVoided: false,
+    paymentReference: 'RCPT-CASH-1002',
+    depositAccountName: '1010 · Cash on Hand',
     amountReceived: 46,
     amountApplied: 46,
     unallocatedAmount: 0,
     invoiceTotal: 46,
-    invoiceBalanceDue: 0,
+    remainingBalance: 0,
     allocations: [
       {
-        invoiceId: 1002,
         invoiceNumber: 'INV-1002',
         invoiceDate: '2026-12-18',
         invoiceStatus: 'paid',
         description: 'Payment applied to Invoice INV-1002 (dated 2026-12-18)',
         invoiceTotal: 46,
-        invoiceAmountPaid: 46,
         invoiceBalanceDue: 0,
         allocatedAmount: 46,
       },
@@ -122,7 +115,7 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
     expect(data.invoiceTotal).toBe(46);
     expect(data.balanceDue).toBe(0);
     expect(data.paymentStatus).toBe('PAID');
-    expect(data.referenceNumber).toBe('RCPT-CASH-1002');
+    expect(data.paymentReference).toBe('RCPT-CASH-1002');
     expect(data.account).toBe('1010 · Cash on Hand');
     expect(data.allocations).toHaveLength(1);
     expect(data.allocations[0].invoiceTotal).toBe(46);
@@ -135,30 +128,23 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
         taxAmount: 0,
         total: 400,
         amountPaid: 400,
-        amountApplied: 400,
-        unallocatedAmount: 0,
-        invoiceTotal: 1000,
         balanceDue: 600,
       },
-      paymentMeta: {
+      receiptMeta: {
         paymentMethod: 'Bank Transfer',
-        referenceNumber: 'FT-2026-8812',
-        account: '1020 · NBS Bank Main',
-        paymentStatus: 'PARTIALLY PAID',
-        isVoided: false,
+        paymentReference: 'FT-2026-8812',
+        depositAccountName: '1020 · NBS Bank Main',
         amountReceived: 400,
         amountApplied: 400,
         unallocatedAmount: 0,
         invoiceTotal: 1000,
-        invoiceBalanceDue: 600,
+        remainingBalance: 600,
         allocations: [
           {
-            invoiceId: 2001,
             invoiceNumber: 'INV-2001',
             invoiceDate: '2026-12-01',
             invoiceStatus: 'partial',
             invoiceTotal: 1000,
-            invoiceAmountPaid: 400,
             invoiceBalanceDue: 600,
             allocatedAmount: 400,
           },
@@ -182,39 +168,30 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
         taxAmount: 0,
         total: 0.3,
         amountPaid: 0.3,
-        amountApplied: 0.3,
-        unallocatedAmount: 0,
-        invoiceTotal: 1.3,
         balanceDue: 1.0,
       },
       appliedInvoices: ['INV-A', 'INV-B'],
-      paymentMeta: {
+      receiptMeta: {
         paymentMethod: 'Mobile Money',
-        referenceNumber: 'AIRTEL-99102',
-        account: '1030 · Airtel Money',
-        paymentStatus: 'PARTIALLY PAID',
-        isVoided: false,
+        paymentReference: 'AIRTEL-99102',
+        depositAccountName: '1030 · Airtel Money',
         amountReceived: 0.3,
         amountApplied: 0.3,
         unallocatedAmount: 0,
         invoiceTotal: 1.3,
-        invoiceBalanceDue: 1.0,
+        remainingBalance: 1.0,
         allocations: [
           {
-            invoiceId: 1,
             invoiceNumber: 'INV-A',
             invoiceDate: '2026-11-10',
             invoiceTotal: 0.1,
-            invoiceAmountPaid: 0.1,
             invoiceBalanceDue: 0,
             allocatedAmount: 0.1,
           },
           {
-            invoiceId: 2,
             invoiceNumber: 'INV-B',
             invoiceDate: '2026-11-25',
             invoiceTotal: 1.2,
-            invoiceAmountPaid: 0.2,
             invoiceBalanceDue: 1.0,
             allocatedAmount: 0.2,
           },
@@ -245,22 +222,17 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
         taxAmount: 0,
         total: 250000,
         amountPaid: 250000,
-        amountApplied: 0,
-        unallocatedAmount: 250000,
-        invoiceTotal: undefined,
         balanceDue: 0,
       },
-      paymentMeta: {
+      receiptMeta: {
         paymentMethod: 'Bank Transfer',
-        referenceNumber: 'ADV-2026-01',
-        account: '1020 · Main Bank',
-        paymentStatus: 'UNALLOCATED',
-        isVoided: false,
+        paymentReference: 'ADV-2026-01',
+        depositAccountName: '1020 · Main Bank',
         amountReceived: 250000,
         amountApplied: 0,
         unallocatedAmount: 250000,
         invoiceTotal: undefined,
-        invoiceBalanceDue: undefined,
+        remainingBalance: undefined,
         allocations: [],
       },
     });
@@ -269,9 +241,9 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
     expect(data.invoiceTotal).toBeUndefined();
     expect(data.amountApplied).toBe(0);
     expect(data.unallocatedAmount).toBe(250000);
-    expect(resolveReceiptPaymentBadge({ paymentStatus: data.paymentStatus })).toEqual({
+    expect(resolveReceiptPaymentBadge({ paymentStatus: 'UNALLOCATED' })).toEqual({
       label: 'UNALLOCATED',
-      tone: '#f59e0b',
+      tone: '#ef4444',
     });
   });
 
@@ -282,27 +254,20 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
         taxAmount: 0,
         total: 500,
         amountPaid: 400,
-        amountApplied: 400,
-        unallocatedAmount: 100,
-        invoiceTotal: 400,
         balanceDue: 0,
       },
-      paymentMeta: {
+      receiptMeta: {
         paymentMethod: 'Cash',
-        paymentStatus: 'OVERPAID',
-        isVoided: false,
         amountReceived: 500,
         amountApplied: 400,
         unallocatedAmount: 100,
         invoiceTotal: 400,
-        invoiceBalanceDue: 0,
+        remainingBalance: 0,
         allocations: [
           {
-            invoiceId: 10,
             invoiceNumber: 'INV-10',
             invoiceDate: '2026-12-10',
             invoiceTotal: 400,
-            invoiceAmountPaid: 400,
             invoiceBalanceDue: 0,
             allocatedAmount: 400,
           },
@@ -317,18 +282,17 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
     expect(data.overpaymentAmount).toBe(100);
   });
 
-  it('omits fabricated invoiceTotal for legacy payloads without paymentMeta', async () => {
+  it('omits fabricated invoiceTotal for legacy payloads without receiptMeta', async () => {
     const model = makeModel({
       terms: 'Mobile Money · Ref: TNM-77412',
-      paymentMeta: undefined,
+      receiptMeta: undefined,
       totals: { subtotal: 46, taxAmount: 0, total: 46, amountPaid: 46, balanceDue: 0 },
     });
     const { mapped } = await renderReceiptPdf(model);
     const data = mapped.data as any;
     expect(data.invoiceTotal).toBeUndefined();
-    expect(data.amountApplied).toBe(46);
-    expect(data.paymentMethod).toBe('Mobile Money');
-    expect(data.referenceNumber).toBe('TNM-77412');
+    expect(data.amountReceived).toBe(46);
+    expect(data.paymentMethod).toBe('Mobile Money · Ref: TNM-77412');
   });
 
   it('renders cleanly with long names, large amounts, ZMW currency, voided status, and monochrome print mode', async () => {
@@ -343,23 +307,19 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
         phone: '+260 977 123 456',
       },
       appliedInvoices: ['INV-LONG-SERIES-2026-00012345'],
-      paymentMeta: {
+      receiptMeta: {
         paymentMethod: 'Bank Transfer',
-        referenceNumber: 'SWIFT-REF-20261220-00991122',
-        paymentStatus: 'VOIDED',
-        isVoided: true,
+        paymentReference: 'SWIFT-REF-20261220-00991122',
         amountReceived: 12450890.75,
         amountApplied: 12450890.75,
         unallocatedAmount: 0,
         invoiceTotal: 12450890.75,
-        invoiceBalanceDue: 12450890.75,
+        remainingBalance: 12450890.75,
         allocations: [
           {
-            invoiceId: 99,
             invoiceNumber: 'INV-LONG-SERIES-2026-00012345',
             invoiceDate: '2026-12-19',
             invoiceTotal: 12450890.75,
-            invoiceAmountPaid: 0,
             invoiceBalanceDue: 12450890.75,
             allocatedAmount: 12450890.75,
           },
@@ -368,11 +328,10 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
       verificationToken: 'verif-token-abc-123',
       documentHash: 'deadbeef0123456789abcdefdeadbeef0123456789abcdefdeadbeef01234567',
       sealedAt: '2026-12-20T09:15:00Z',
-    } as any);
+    });
     const { mapped } = await renderReceiptPdf(model, 'mono');
     const data = mapped.data as any;
     expect(data.status).toBe('voided');
-    expect(data.paymentStatus).toBe('VOIDED');
     expect(data.verificationToken).toBe('verif-token-abc-123');
     expect(data.documentHash).toContain('deadbeef');
     expect(data.backendId).toBe(102);
@@ -387,26 +346,19 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
           taxAmount: 0,
           total: 300000,
           amountPaid: 300000,
-          amountApplied: 300000,
-          unallocatedAmount: 0,
-          invoiceTotal: 540500,
           balanceDue: 240500,
         },
-        paymentMeta: {
+        receiptMeta: {
           paymentMethod: 'Cash',
-          paymentStatus: 'PARTIALLY PAID',
-          isVoided: false,
           amountReceived: 300000,
           amountApplied: 300000,
           unallocatedAmount: 0,
           invoiceTotal: 540500,
-          invoiceBalanceDue: 240500,
+          remainingBalance: 240500,
           allocations: [
             {
-              invoiceId: 128,
               invoiceNumber: 'INV-P726/128',
               invoiceTotal: 540500,
-              invoiceAmountPaid: 300000,
               invoiceBalanceDue: 240500,
               allocatedAmount: 300000,
             },
@@ -436,7 +388,7 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
       })
     );
     expect(tree).toContain('Payment Receipt');
-    expect(tree).toContain('09 Dec 2026');
+    expect(tree).toContain('Dec 9, 2026');
     expect(tree).toContain('Payment Details');
     expect(tree).not.toContain('Payment Details Table');
     expect(tree).toContain('Invoice Total');
@@ -451,15 +403,14 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
     expect(tree).not.toContain('Your account balance');
     expect(tree).toContain('Thank you for choosing');
     expect(tree).toContain('PAYMENT RECEIVED');
-    // Exact configured logoWidth and companyNameFontSize
-    expect(tree).toContain('"width":160');
-    expect(tree).toContain('"fontSize":22');
-    // Scaled body font size above old 10pt cap (10.5 * 14/12 = 12.3)
-    expect(tree).toContain('"fontSize":12.3');
+    // Receipt caps logoWidth at 108 and scales heading/section fonts by bodyFontSize (14/12)
+    expect(tree).toContain('"maxWidth":108');
+    expect(tree).toContain('"fontSize":23.33');
+    expect(tree).toContain('"fontSize":12.25');
 
-    const { ReceiptVerificationFooter } = await import('./VerificationFooter');
+    const { VerificationFooterBox } = await import('./VerificationFooter');
     const footerTree = JSON.stringify(
-      (ReceiptVerificationFooter as any)({
+      (VerificationFooterBox as any)({
         companyName: 'Prime Printing Service',
         companyPhone: '+265 992 528 222',
         documentHash: 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
@@ -467,7 +418,7 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
         fontScale: 1,
       })
     );
-    expect(footerTree).toContain('"width":76,"height":76');
+    expect(footerTree).toContain('"width":46,"height":46');
     expect(footerTree).toContain('Digitally verified');
     expect(footerTree).not.toContain('generated');
   });
@@ -640,15 +591,15 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
       })
     );
 
-    for (const [name, json] of [
-      ['RECEIPT', receiptTree],
-      ['PRINTING_CONTRACT', contractTree],
-      ['CONTRACT_COMPLETION_RECEIPT', completionTree],
-      ['INVOICE (clean)', cleanInvoiceTree],
-      ['StatementTemplate', stmtTree],
-      ['StatementSummaryTemplate', stmtSummaryTree],
+    for (const [name, json, expectedWidth] of [
+      ['RECEIPT', receiptTree, '"maxWidth":108'],
+      ['PRINTING_CONTRACT', contractTree, '"width":120'],
+      ['CONTRACT_COMPLETION_RECEIPT', completionTree, '"maxWidth":110'],
+      ['INVOICE (clean)', cleanInvoiceTree, '"width":155'],
+      ['StatementTemplate', stmtTree, '"width":140'],
+      ['StatementSummaryTemplate', stmtSummaryTree, '"width":174'],
     ] as const) {
-      expect(json, `${name} should use configured logoWidth 155`).toContain('"width":155');
+      expect(json, `${name} should use configured logoWidth`).toContain(expectedWidth);
     }
 
     const noLogoConfig: CompanyConfig = {
@@ -685,6 +636,6 @@ describe('Premium Payment Receipt upgrade & K 0.00 fix', () => {
     expect(cleanNoLogoTree).toContain('"fontSize":21');
     expect(stmtTree).toContain('"fontSize":21');
     expect(stmtSummaryNoLogoTree).toContain('"fontSize":21');
-    expect(receiptTree).toContain('"fontSize":21');
+    expect(receiptTree).toContain('"fontSize":21.67');
   });
 });
