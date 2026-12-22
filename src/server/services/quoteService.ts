@@ -623,7 +623,11 @@ export async function getQuote(
     `SELECT ca.id, ca.advance_number, ca.payment_date::text AS payment_date,
             ca.payment_method, ca.reference_number, ca.status,
             ca.amount::text AS amount, ca.allocated_amount::text AS allocated_amount,
-            ca.refunded_amount::text AS refunded_amount, ca.available_balance::text AS available_balance,
+            ca.refunded_amount::text AS refunded_amount,
+            CASE
+              WHEN ca.status = 'reversed' THEN 0::numeric(19,4)
+              ELSE GREATEST(ca.amount - ca.allocated_amount - ca.refunded_amount, 0::numeric(19,4))
+            END::text AS available_balance,
             ca.currency_code, ca.memo
        FROM customer_advances ca
       WHERE ca.company_id = $1 AND ca.source_type = 'quote' AND ca.source_id = $2

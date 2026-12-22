@@ -332,8 +332,48 @@ export interface PrintingContract {
   liabilityAccountId?: number;
   /** Sum of agreed assessment amounts not yet spent (G-18). */
   unallocatedAmount?: number;
-  /** Funds already allocated from the customer wallet. */
+  /** Funds already allocated from Customer Advances or legacy wallet. */
   allocatedAmount?: number;
+  topUpAmount?: number;
+  releasedToAdvanceAmount?: number;
+  forfeitedAmount?: number;
+  /** Funding mechanism: new contracts use 'customer_advance'; historical ones remain 'legacy_wallet'. */
+  fundingSource?: 'customer_advance' | 'legacy_wallet';
+  branchId?: number | null;
+  depositJournalTxnId?: number | null;
+  cancelledAt?: string | null;
+  cancellationReason?: string | null;
+  settlementMode?: 'refund' | 'forfeit' | null;
+  settledAmount?: number | null;
+  settlementJournalTxnId?: number | null;
+  voidedAt?: string | null;
+  voidReason?: string | null;
+  advanceAllocations?: Array<{
+    id: number;
+    advanceId: number;
+    advanceNumber: string;
+    printingContractId: number;
+    contractNumber: string;
+    entryType: 'allocation' | 'reversal';
+    reversesAllocationId: number | null;
+    amount: number;
+    amount4: string;
+    sourceDocType: string;
+    sourceDocId: number | null;
+    journalTxnId: number | null;
+    journalEntryNumber: string | null;
+    reason: string | null;
+    createdByUsername: string | null;
+    createdAt: string;
+  }>;
+  advanceFundingSummary?: {
+    fundedTotal: number;
+    fundedTotal4: string;
+    remainingFundingRequired: number;
+    remainingFundingRequired4: string;
+    allocationCount: number;
+    reversalCount: number;
+  };
   /** All assessments complete but retainer cash remains (G-21). */
   creditBalance?: boolean;
   updatedAt?: string;

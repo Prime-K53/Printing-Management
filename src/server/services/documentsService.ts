@@ -1059,7 +1059,11 @@ async function buildDocumentPreviewPayload(
     const amountReceived = toMoneyNumber(parseDecimal4(ca.amount));
     const allocatedAmount = toMoneyNumber(parseDecimal4(ca.allocated_amount));
     const refundedAmount = toMoneyNumber(parseDecimal4(ca.refunded_amount));
-    const availableBalance = toMoneyNumber(parseDecimal4(ca.available_balance));
+    const avail4 =
+      ca.status === 'reversed'
+        ? 0n
+        : parseDecimal4(ca.amount) - parseDecimal4(ca.allocated_amount) - parseDecimal4(ca.refunded_amount);
+    const availableBalance = toMoneyNumber(avail4 > 0n ? avail4 : 0n);
     const sourceNumber = ca.quote_number || ca.sales_order_number || null;
     const sourceDocTotalRaw = ca.quote_total ?? ca.sales_order_total ?? null;
     const sourceDocTotal = sourceDocTotalRaw != null ? toMoneyNumber(parseDecimal4(sourceDocTotalRaw)) : null;

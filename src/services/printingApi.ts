@@ -328,6 +328,7 @@ export const printingApi = {
     totalPrepaidAmount: string | number;
     totalAssessments: number;
     depositBankAccountId: number;
+    branchId?: number | null;
     notes?: string | null;
     expectedCandidates?: number | null;
     assessmentTypeId?: string | null;
@@ -362,15 +363,51 @@ export const printingApi = {
     return d.contract;
   },
 
-  /** Allocate customer-wallet funds to a draft contract (D-1 funding path). */
-  async fundContract(id: number, idempotencyKey?: string | null): Promise<any> {
+  /** Fund a draft contract from an eligible Customer Advance (or legacy wallet). */
+  async fundContract(
+    id: number,
+    optionsOrKey?:
+      | string
+      | null
+      | {
+          advanceId?: number;
+          amount?: string | number;
+          sourceDocType?: string | null;
+          sourceDocId?: number | null;
+          notes?: string | null;
+          idempotencyKey?: string | null;
+        }
+  ): Promise<any> {
+    const opts =
+      typeof optionsOrKey === 'string' || optionsOrKey == null
+        ? { idempotencyKey: optionsOrKey ?? undefined }
+        : optionsOrKey;
     const d = await requestJson<{ funding: any }>(`/api/printing/contracts/${id}/fund`, {
       method: 'POST',
-      headers: idempotencyHeaders(idempotencyKey),
-      body: JSON.stringify({}),
+      headers: idempotencyHeaders(opts.idempotencyKey),
+      body: JSON.stringify({
+        advanceId: opts.advanceId,
+        amount: opts.amount,
+        sourceDocType: opts.sourceDocType ?? undefined,
+        sourceDocId: opts.sourceDocId ?? undefined,
+        notes: opts.notes ?? undefined,
+      }),
     });
     emitAccountingUpdated();
     return d.funding;
+  },
+
+  /** Fetch eligible & ineligible customer advances for funding or topping up a contract. */
+  async getEligibleAdvancesForContract(id: number): Promise<any> {
+    return requestJson<any>(`/api/printing/contracts/${id}/eligible-advances`);
+  },
+
+  /** List append-only customer advance allocations & reversals tied to a contract. */
+  async listContractAdvanceAllocations(id: number): Promise<any[]> {
+    const d = await requestJson<{ allocations: any[] }>(
+      `/api/printing/contracts/${id}/advance-allocations`
+    );
+    return d.allocations || [];
   },
 
   /** Record a pending contract-activation approval request (G-03). */
@@ -411,13 +448,16 @@ export const printingApi = {
     return d.acceptance;
   },
 
-  /** Add a real new deposit to an active contract's retainer (G-18). */
+  /** Add a retainer top-up to an active contract (from a Customer Advance or legacy wallet). */
   async topUpContract(
     id: number,
     payload: {
       amount: string | number;
-      bankAccountId: number;
-      depositDate: string;
+      advanceId?: number;
+      sourceDocType?: string | null;
+      sourceDocId?: number | null;
+      bankAccountId?: number;
+      depositDate?: string;
       notes?: string | null;
       idempotencyKey?: string | null;
     }

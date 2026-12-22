@@ -1,7 +1,8 @@
 import { buildQuery, requestJson } from './http';
 
-export type AdvanceSourceType = 'quote' | 'sales_order' | 'unallocated';
-export type AdvanceDestType = 'quote' | 'sales_order';
+export type AdvanceSourceType = 'quote' | 'sales_order' | 'printing_contract' | 'unallocated';
+export type AdvanceDestType = 'quote' | 'sales_order' | 'printing_contract';
+export type AdvanceAllocationDestinationType = 'invoice' | 'printing_contract';
 
 export interface AdvanceOverview {
   totalAdvancesReceived: number;
@@ -94,16 +95,22 @@ export interface AdvanceAllocationRecord {
   advanceNumber?: string;
   customerId?: number;
   customerName?: string;
-  invoiceId: number;
+  destinationType?: AdvanceAllocationDestinationType;
+  invoiceId: number | null;
   invoiceNumber: string;
   invoiceStatus: string;
   invoiceBalanceDue: number;
+  printingContractId?: number | null;
+  contractNumber?: string | null;
+  contractStatus?: string | null;
+  contractRemainingBalance?: number | null;
   entryType: 'allocation' | 'reversal';
   reversesAllocationId: number | null;
   amount: number;
   sourceDocType: AdvanceSourceType;
   sourceDocId: number | null;
   journalTxnId: number | null;
+  journalEntryNumber?: string | null;
   reason: string | null;
   createdByUsername: string | null;
   createdAt: string;
@@ -207,6 +214,10 @@ export interface AdvanceReconciliationResponse {
     grossAllocations: number;
     allocationReversals: number;
     netAllocations: number;
+    invoiceAllocations?: number;
+    contractGrossAllocations?: number;
+    contractAllocationReversals?: number;
+    contractNetAllocations?: number;
     approvedTransfersCount: number;
     approvedTransfersTotal: number;
     disbursedRefunds: number;
@@ -223,6 +234,14 @@ export interface AdvanceReconciliationResponse {
     unreclassifiedLegacyBalance: number;
     unreclassifiedLegacyBalance4: string;
     otherLiabilityActivity: number;
+    contractLiabilityBalance2300?: number;
+    customerWalletBalance2310?: number;
+  };
+  discrepancies?: {
+    missingAllocationJournalCount: number;
+    missingAllocationJournals?: Array<{ allocationId: number; advanceNumber: string; destinationType: string; amount: number }>;
+    overAllocatedAdvancesCount: number;
+    contractReclassParityOk: boolean;
   };
   variance: number;
   variance4: string;
@@ -261,6 +280,16 @@ export interface AdvanceOptionsResponse {
     branchId: number | null;
     status: string;
     total: number;
+  }>;
+  eligibleContracts?: Array<{
+    id: number;
+    contractNumber: string;
+    customerId: number;
+    customerName: string;
+    branchId: number | null;
+    status: string;
+    fundingSource: string;
+    totalPrepaidAmount: number;
   }>;
   openInvoices: Array<{
     id: number;
@@ -345,7 +374,13 @@ export const customerAdvancesApi = {
     });
   },
 
-  listAllocations(params: { customerId?: number; invoiceId?: number; advanceId?: number } = {}): Promise<{
+  listAllocations(params: {
+    customerId?: number;
+    invoiceId?: number;
+    contractId?: number;
+    destinationType?: AdvanceAllocationDestinationType;
+    advanceId?: number;
+  } = {}): Promise<{
     allocations: AdvanceAllocationRecord[];
   }> {
     return requestJson(`/api/customer-advances/allocations${buildQuery(params)}`);
@@ -385,6 +420,25 @@ export const customerAdvancesApi = {
     return requestJson(`/api/customer-advances/${advanceId}/allocate`, {
       method: 'POST',
       headers: { 'idempotency-key': makeIdempotencyKey('adv-alloc') },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  allocateToContract(
+    advanceId: number,
+    payload: {
+      contractId: number;
+      amount: string | number;
+      purpose?: 'funding' | 'topup';
+      sourceDocType?: AdvanceSourceType | null;
+      sourceDocId?: number | null;
+      reason?: string | null;
+      idempotencyKey?: string | null;
+    }
+  ): Promise<any> {
+    return requestJson(`/api/customer-advances/${advanceId}/allocate-contract`, {
+      method: 'POST',
+      headers: { 'idempotency-key': payload.idempotencyKey?.trim() || makeIdempotencyKey('adv-contract-alloc') },
       body: JSON.stringify(payload),
     });
   },

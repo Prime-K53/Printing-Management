@@ -37,6 +37,49 @@ export interface InvoiceWorkspaceDeposit {
   allocatedAt: string | null;
 }
 
+export interface InvoiceWorkspaceOriginDoc {
+  id: number;
+  number: string;
+  date: string | null;
+}
+
+export interface InvoiceWorkspaceAllocatedAdvance {
+  allocationId: number;
+  advanceId: number;
+  advanceNumber: string;
+  paymentDate: string;
+  paymentMethod: string;
+  referenceNumber: string | null;
+  sourceDocType: string;
+  sourceDocId: number | null;
+  sourceDocNumber: string | null;
+  advanceAmount: string;
+  appliedAmount: string;
+  availableBalance: string;
+  status: string;
+  allocatedAt: string | null;
+  journalTxnId: number | null;
+}
+
+export interface InvoiceWorkspaceLinkedAdvance {
+  advanceId: number;
+  advanceNumber: string;
+  paymentDate: string;
+  paymentMethod: string;
+  referenceNumber: string | null;
+  sourceType: string;
+  sourceId: number | null;
+  sourceNumber: string | null;
+  transferredIn: boolean;
+  amount: string;
+  allocatedAmount: string;
+  refundedAmount: string;
+  availableBalance: string;
+  status: string;
+  currencyCode: string;
+  memo: string | null;
+}
+
 export interface InvoiceWorkspaceDeliveryLine {
   id: number;
   description: string;
@@ -186,15 +229,23 @@ export interface InvoiceWorkspace {
     postedPayments: string;
     allocatedDeposits: string;
     allocatedWalletCredits: string;
+    allocatedAdvances: string;
+    availableLinkedAdvances: string;
     creditNotes: string;
     adjustments: string;
     outstandingBalance: string;
+  };
+  origin: {
+    quotes: InvoiceWorkspaceOriginDoc[];
+    salesOrders: InvoiceWorkspaceOriginDoc[];
   };
   customer: InvoiceWorkspaceCustomer;
   lines: InvoiceWorkspaceLine[];
   payments: InvoiceWorkspacePayment[];
   credits: InvoiceWorkspaceCredit[];
   deposits: InvoiceWorkspaceDeposit[];
+  allocatedAdvances: InvoiceWorkspaceAllocatedAdvance[];
+  linkedAdvances: InvoiceWorkspaceLinkedAdvance[];
   deliveryNotes: InvoiceWorkspaceDeliveryNote[];
   production: InvoiceWorkspaceProductionJob[];
   permissions: {
@@ -322,6 +373,164 @@ export async function getInvoiceWorkspace(
       ORDER BY allocated_at DESC, id DESC`,
     [companyId, invoiceId]
   );
+
+  // Originating Sales Orders (via invoice_lines.sales_order_line_id)
+  const originSoRes = await tx.query<any>(
+    `SELECT DISTINCT so.id, so.sales_order_number, so.order_date::text AS order_date, so.estimate_id
+       FROM invoice_lines il
+       JOIN sales_order_lines sol ON sol.company_id = il.company_id AND sol.id = il.sales_order_line_id
+       JOIN sales_orders so ON so.company_id = sol.company_id AND so.id = sol.sales_order_id
+      WHERE il.company_id = $1 AND il.invoice_id = $2
+      ORDER BY so.id ASC`,
+    [companyId, invoiceId]
+  );
+  const originSalesOrders: InvoiceWorkspaceOriginDoc[] = originSoRes.rows.map((s: any) => ({
+    id: Number(s.id),
+    number: s.sales_order_number,
+    date: s.order_date || null,
+  }));
+  const linkedSoIds = originSalesOrders.map((s) => s.id);
+  const soEstimateIds = originSoRes.rows
+    .map((s: any) => (s.estimate_id != null ? Number(s.estimate_id) : null))
+    .filter((n: number | null): n is number => n != null && n > 0);
+
+  // Originating Quotes (direct quotes.invoice_id, quotes.sales_order_id, or legacy sales_orders.estimate_id pointing at a quote)
+  const originQuoteRes = await tx.query<any>(
+    `SELECT DISTINCT q.id, q.quote_number, q.created_at::date::text AS quote_date
+       FROM quotes q
+      WHERE q.company_id = $1
+        AND (
+          q.invoice_id = $2
+          OR ($3::bigint[] IS NOT NULL AND cardinality($3::bigint[]) > 0 AND q.sales_order_id = ANY($3::bigint[]))
+          OR ($4::bigint[] IS NOT NULL AND cardinality($4::bigint[]) > 0 AND q.id = ANY($4::bigint[]) AND q.customer_id = $5)
+        )
+      ORDER BY q.id ASC`,
+    [companyId, invoiceId, linkedSoIds, soEstimateIds, Number(r.customer_id)]
+  );
+  const originQuotes: InvoiceWorkspaceOriginDoc[] = originQuoteRes.rows.map((q: any) => ({
+    id: Number(q.id),
+    number: q.quote_number,
+    date: q.quote_date || null,
+  }));
+  const linkedQuoteIds = originQuotes.map((q) => q.id);
+
+  // Active (non-reversed) customer advance allocations already applied to this invoice
+  const allocAdvRes = await tx.query<any>(
+    `SELECT caa.id AS allocation_id, caa.advance_id, caa.amount::text AS applied_amount,
+            caa.source_doc_type, caa.source_doc_id, caa.journal_txn_id, caa.created_at::text AS allocated_at,
+            ca.advance_number, ca.payment_date::text AS payment_date, ca.payment_method,
+            ca.reference_number, ca.amount::text AS advance_amount, ca.status,
+            CASE
+              WHEN ca.status = 'reversed' THEN 0::numeric(19,4)
+              ELSE GREATEST(ca.amount - ca.allocated_amount - ca.refunded_amount, 0::numeric(19,4))
+            END::text AS available_balance,
+            q.quote_number AS src_quote_number,
+            so.sales_order_number AS src_so_number,
+            ca.source_number AS adv_source_number
+       FROM customer_advance_allocations caa
+       JOIN customer_advances ca ON ca.company_id = caa.company_id AND ca.id = caa.advance_id
+       LEFT JOIN quotes q ON caa.source_doc_type = 'quote' AND q.company_id = caa.company_id AND q.id = caa.source_doc_id
+       LEFT JOIN sales_orders so ON caa.source_doc_type = 'sales_order' AND so.company_id = caa.company_id AND so.id = caa.source_doc_id
+      WHERE caa.company_id = $1
+        AND caa.invoice_id = $2
+        AND caa.entry_type = 'allocation'
+        AND NOT EXISTS (
+          SELECT 1 FROM customer_advance_allocations rev
+           WHERE rev.company_id = caa.company_id
+             AND rev.reverses_allocation_id = caa.id
+             AND rev.entry_type = 'reversal'
+        )
+      ORDER BY caa.created_at DESC, caa.id DESC`,
+    [companyId, invoiceId]
+  );
+
+  const allocatedAdvances: InvoiceWorkspaceAllocatedAdvance[] = allocAdvRes.rows.map((a: any) => ({
+    allocationId: Number(a.allocation_id),
+    advanceId: Number(a.advance_id),
+    advanceNumber: a.advance_number,
+    paymentDate: String(a.payment_date || '').slice(0, 10),
+    paymentMethod: a.payment_method,
+    referenceNumber: a.reference_number || null,
+    sourceDocType: a.source_doc_type,
+    sourceDocId: a.source_doc_id != null ? Number(a.source_doc_id) : null,
+    sourceDocNumber: a.src_quote_number || a.src_so_number || a.adv_source_number || null,
+    advanceAmount: moneyStr(a.advance_amount),
+    appliedAmount: moneyStr(a.applied_amount),
+    availableBalance: moneyStr(a.available_balance),
+    status: a.status,
+    allocatedAt: a.allocated_at || null,
+    journalTxnId: a.journal_txn_id != null ? Number(a.journal_txn_id) : null,
+  }));
+
+  const allocatedAdvancesSum = allocatedAdvances.reduce((s, a) => s + Number(a.appliedAmount || 0), 0);
+
+  // Advances tied to the originating Quote(s) / Sales Order(s) that still have unallocated balance available
+  let linkedAdvances: InvoiceWorkspaceLinkedAdvance[] = [];
+  if (linkedSoIds.length > 0 || linkedQuoteIds.length > 0) {
+    const invBranchId = r.branch_id != null ? Number(r.branch_id) : null;
+    const linkedAdvRes = await tx.query<any>(
+      `SELECT ca.id, ca.advance_number, ca.source_type, ca.source_id, ca.source_number,
+              ca.payment_date::text AS payment_date, ca.payment_method, ca.reference_number,
+              ca.status, ca.amount::text AS amount, ca.allocated_amount::text AS allocated_amount,
+              ca.refunded_amount::text AS refunded_amount,
+              GREATEST(ca.amount - ca.allocated_amount - ca.refunded_amount, 0::numeric(19,4))::text AS available_balance,
+              ca.currency_code, ca.memo,
+              q.quote_number, so.sales_order_number,
+              EXISTS (
+                SELECT 1 FROM customer_advance_transfers cat
+                 WHERE cat.company_id = ca.company_id
+                   AND cat.advance_id = ca.id
+                   AND cat.status = 'approved'
+                   AND (
+                     (cardinality($2::bigint[]) > 0 AND cat.dest_doc_type = 'sales_order' AND cat.dest_doc_id = ANY($2::bigint[]))
+                     OR (cardinality($3::bigint[]) > 0 AND cat.dest_doc_type = 'quote' AND cat.dest_doc_id = ANY($3::bigint[]))
+                   )
+              ) AS is_transferred_in
+         FROM customer_advances ca
+         LEFT JOIN quotes q ON ca.source_type = 'quote' AND q.company_id = ca.company_id AND q.id = ca.source_id
+         LEFT JOIN sales_orders so ON ca.source_type = 'sales_order' AND so.company_id = ca.company_id AND so.id = ca.source_id
+        WHERE ca.company_id = $1
+          AND ca.status <> 'reversed'
+          AND (ca.amount - ca.allocated_amount - ca.refunded_amount) > 0
+          AND ($4::bigint IS NULL OR ca.receiving_branch_id IS NULL OR ca.receiving_branch_id = $4)
+          AND (
+            (cardinality($2::bigint[]) > 0 AND ca.source_type = 'sales_order' AND ca.source_id = ANY($2::bigint[]))
+            OR (cardinality($3::bigint[]) > 0 AND ca.source_type = 'quote' AND ca.source_id = ANY($3::bigint[]))
+            OR EXISTS (
+              SELECT 1 FROM customer_advance_transfers cat
+               WHERE cat.company_id = ca.company_id
+                 AND cat.advance_id = ca.id
+                 AND cat.status = 'approved'
+                 AND (
+                   (cardinality($2::bigint[]) > 0 AND cat.dest_doc_type = 'sales_order' AND cat.dest_doc_id = ANY($2::bigint[]))
+                   OR (cardinality($3::bigint[]) > 0 AND cat.dest_doc_type = 'quote' AND cat.dest_doc_id = ANY($3::bigint[]))
+                 )
+            )
+          )
+        ORDER BY ca.payment_date ASC, ca.id ASC`,
+      [companyId, linkedSoIds, linkedQuoteIds, invBranchId]
+    );
+    linkedAdvances = linkedAdvRes.rows.map((a: any) => ({
+      advanceId: Number(a.id),
+      advanceNumber: a.advance_number,
+      paymentDate: String(a.payment_date || '').slice(0, 10),
+      paymentMethod: a.payment_method,
+      referenceNumber: a.reference_number || null,
+      sourceType: a.source_type,
+      sourceId: a.source_id != null ? Number(a.source_id) : null,
+      sourceNumber: a.quote_number || a.sales_order_number || a.source_number || null,
+      transferredIn: Boolean(a.is_transferred_in),
+      amount: moneyStr(a.amount),
+      allocatedAmount: moneyStr(a.allocated_amount),
+      refundedAmount: moneyStr(a.refunded_amount),
+      availableBalance: moneyStr(a.available_balance),
+      status: a.status,
+      currencyCode: a.currency_code || r.currency_code || 'MWK',
+      memo: a.memo || null,
+    }));
+  }
+
+  const availableLinkedAdvancesSum = linkedAdvances.reduce((s, a) => s + Number(a.availableBalance || 0), 0);
   let deliveryNotes: InvoiceWorkspaceDeliveryNote[] = [];
   if (includeDelivery) {
     const dnRes = await tx.query<any>(
@@ -559,6 +768,8 @@ export async function getInvoiceWorkspace(
     postedPayments: postedPayments,
     allocatedDeposits: depositTotal,
     allocatedWalletCredits: walletTotal,
+    allocatedAdvances: allocatedAdvancesSum.toFixed(4),
+    availableLinkedAdvances: availableLinkedAdvancesSum.toFixed(4),
     creditNotes: creditTotal,
     adjustments: writeOff,
     outstandingBalance: moneyStr(r.balance_due),
@@ -567,11 +778,17 @@ export async function getInvoiceWorkspace(
   return stripTransportReserveFields({
     invoice,
     totals,
+    origin: {
+      quotes: originQuotes,
+      salesOrders: originSalesOrders,
+    },
     customer,
     lines,
     payments,
     credits,
     deposits,
+    allocatedAdvances,
+    linkedAdvances,
     deliveryNotes,
     production,
     permissions: {

@@ -900,6 +900,26 @@ export const smartOpsApi = {
       method: 'POST',
       body: JSON.stringify({ barcode }),
     }),
+
+  // POS Reports (X Current Shift, Z End of Day, Y Periodic)
+  getPosXReport: (shiftId?: number) => {
+    const q = shiftId ? `?shiftId=${encodeURIComponent(String(shiftId))}` : '';
+    return requestJson<ApiPosXReport>(`/api/pos/reports/x${q}`);
+  },
+
+  getPosZReport: (opts: { date?: string; shiftId?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.date) params.set('date', opts.date);
+    if (opts.shiftId) params.set('shiftId', String(opts.shiftId));
+    return requestJson<ApiPosZReport>(`/api/pos/reports/z${params.size > 0 ? `?${params.toString()}` : ''}`);
+  },
+
+  getPosYReport: (opts: { startDate?: string; endDate?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.startDate) params.set('startDate', opts.startDate);
+    if (opts.endDate) params.set('endDate', opts.endDate);
+    return requestJson<ApiPosYReport>(`/api/pos/reports/y${params.size > 0 ? `?${params.toString()}` : ''}`);
+  },
 };
 
 // ============================================================================
@@ -979,4 +999,164 @@ export interface ApiPosCatalogItem {
     salesPrice: number;
     onHand: number;
   }>;
+}
+
+// ============================================================================
+// POS REPORTS TYPES (X, Z, Y)
+// ============================================================================
+
+export interface ApiPosReportSalesSummary {
+  completedCount: number;
+  voidedCount: number;
+  refundedCount: number;
+  grossSales: number;
+  promoDiscounts: number;
+  referralDiscounts: number;
+  totalDiscounts: number;
+  netSales: number;
+  taxCollected: number;
+  totalSales: number;
+  voidedTotal: number;
+  refundedTotal: number;
+  netRevenue: number;
+  averageBasketSize: number;
+}
+
+export interface ApiPosReportCashDrawer {
+  openingFloat: number;
+  cashSales: number;
+  cashIn: number;
+  cashRefunds: number;
+  cashOut: number;
+  cashDeposits: number;
+  expectedCash: number;
+  actualCash: number | null;
+  variance: number | null;
+  varianceStatus: 'balanced' | 'over' | 'short' | 'open';
+}
+
+export interface ApiPosReportTenderRow {
+  method: string;
+  amount: number;
+  count: number;
+  sharePct: number;
+}
+
+export interface ApiPosReportShiftRow {
+  id: number;
+  cashierId: number;
+  cashierName: string;
+  status: 'open' | 'closed';
+  openedAt: string;
+  closedAt: string | null;
+  openingFloat: number;
+  cashSales: number;
+  cashIn: number;
+  cashOut: number;
+  cashRefunds: number;
+  cashDeposits: number;
+  expectedCash: number;
+  actualCash: number | null;
+  variance: number | null;
+  varianceStatus: 'balanced' | 'over' | 'short' | 'open';
+  transactionCount: number;
+  totalSales: number;
+}
+
+export interface ApiPosReportCashierRow {
+  cashierId: number | null;
+  cashierName: string;
+  transactionCount: number;
+  voidedCount: number;
+  totalSales: number;
+  totalDiscounts: number;
+  netSales: number;
+  averageBasketSize: number;
+}
+
+export interface ApiPosReportTopItemRow {
+  description: string;
+  quantity: number;
+  revenue: number;
+}
+
+export interface ApiPosReportDailyRow {
+  date: string;
+  completedCount: number;
+  voidedCount: number;
+  grossSales: number;
+  totalDiscounts: number;
+  netSales: number;
+  taxCollected: number;
+  totalSales: number;
+  refundedTotal: number;
+  netRevenue: number;
+}
+
+export interface ApiPosXReport {
+  reportType: 'X';
+  reportNumber: string;
+  generatedAt: string;
+  companyName: string;
+  currencyCode: string;
+  shift: ApiPosReportShiftRow | null;
+  availableShifts: Array<{
+    id: number;
+    cashierName: string;
+    status: 'open' | 'closed';
+    openedAt: string;
+    closedAt: string | null;
+  }>;
+  suspendedCount: number;
+  summary: ApiPosReportSalesSummary;
+  tenders: ApiPosReportTenderRow[];
+  cashDrawer: ApiPosReportCashDrawer;
+  movements: Array<{
+    id: number;
+    movementType: string;
+    amount: number;
+    reason: string | null;
+    createdAt: string;
+  }>;
+  topItems: ApiPosReportTopItemRow[];
+}
+
+export interface ApiPosZReport {
+  reportType: 'Z';
+  reportNumber: string;
+  generatedAt: string;
+  companyName: string;
+  currencyCode: string;
+  reportDate: string;
+  shiftId: number | null;
+  isFullyClosed: boolean;
+  openShiftCount: number;
+  closedShiftCount: number;
+  suspendedCount: number;
+  summary: ApiPosReportSalesSummary;
+  tenders: ApiPosReportTenderRow[];
+  cashDrawer: ApiPosReportCashDrawer;
+  shifts: ApiPosReportShiftRow[];
+  cashiers: ApiPosReportCashierRow[];
+  topItems: ApiPosReportTopItemRow[];
+}
+
+export interface ApiPosYReport {
+  reportType: 'Y';
+  reportNumber: string;
+  generatedAt: string;
+  companyName: string;
+  currencyCode: string;
+  startDate: string;
+  endDate: string;
+  daysInRange: number;
+  shiftCount: number;
+  openShiftCount: number;
+  summary: ApiPosReportSalesSummary;
+  tenders: ApiPosReportTenderRow[];
+  cashDrawer: ApiPosReportCashDrawer;
+  dailyBreakdown: ApiPosReportDailyRow[];
+  cashiers: ApiPosReportCashierRow[];
+  shifts: ApiPosReportShiftRow[];
+  topItems: ApiPosReportTopItemRow[];
 }

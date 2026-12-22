@@ -429,11 +429,25 @@ export async function getSalesOrderWorkspace(
             c.terms_label, c.credit_limit::text AS credit_limit, c.balance::text AS customer_balance,
             c.parent_customer_id, c.customer_type,
             pc.company_name AS parent_company_name, pc.name AS parent_contact_name,
-            e.estimate_number, e.estimate_date::text AS estimate_date
+            e.estimate_number AS legacy_estimate_number, e.estimate_date::text AS legacy_estimate_date,
+            q_src.id AS source_quote_id,
+            COALESCE(q_src.quote_number, e.estimate_number) AS estimate_number,
+            COALESCE(q_src.quote_date, e.estimate_date::text) AS estimate_date
        FROM sales_orders so
        JOIN customers c ON c.company_id = so.company_id AND c.id = so.customer_id
        LEFT JOIN customers pc ON pc.company_id = c.company_id AND pc.id = c.parent_customer_id
        LEFT JOIN estimates e ON e.company_id = so.company_id AND e.id = so.estimate_id
+       LEFT JOIN LATERAL (
+         SELECT q.id, q.quote_number, q.created_at::date::text AS quote_date
+           FROM quotes q
+          WHERE q.company_id = so.company_id
+            AND (
+              q.sales_order_id = so.id
+              OR (so.estimate_id IS NOT NULL AND e.id IS NULL AND q.id = so.estimate_id AND q.customer_id = so.customer_id)
+            )
+          ORDER BY CASE WHEN q.sales_order_id = so.id THEN 0 ELSE 1 END, q.id DESC
+          LIMIT 1
+       ) q_src ON TRUE
        LEFT JOIN users cu ON cu.id = so.created_by
        LEFT JOIN users confu ON confu.id = so.confirmed_by
        LEFT JOIN users cancu ON cancu.id = so.cancelled_by
@@ -556,28 +570,70 @@ export async function getSalesOrderWorkspace(
     }));
   }
 
+  const sourceQuoteId = so.source_quote_id != null ? Number(so.source_quote_id) : null;
   const advRes = await tx.query<any>(
-    `SELECT ca.id, ca.advance_number, ca.source_type, ca.source_id,
+    `SELECT ca.id, ca.advance_number, ca.source_type, ca.source_id, ca.source_number,
             ca.payment_date::text AS payment_date, ca.payment_method, ca.reference_number,
             ca.status, ca.amount::text AS amount, ca.allocated_amount::text AS allocated_amount,
-            ca.refunded_amount::text AS refunded_amount, ca.available_balance::text AS available_balance,
-            ca.currency_code, ca.memo, q.quote_number
+            ca.refunded_amount::text AS refunded_amount,
+            CASE
+              WHEN ca.status = 'reversed' THEN 0::numeric(19,4)
+              ELSE GREATEST(ca.amount - ca.allocated_amount - ca.refunded_amount, 0::numeric(19,4))
+            END::text AS available_balance,
+            ca.currency_code, ca.memo, q.quote_number,
+            so_src.sales_order_number AS direct_so_number,
+            EXISTS (
+              SELECT 1 FROM customer_advance_transfers cat
+               WHERE cat.company_id = ca.company_id
+                 AND cat.advance_id = ca.id
+                 AND cat.status = 'approved'
+                 AND (
+                   (cat.dest_doc_type = 'sales_order' AND cat.dest_doc_id = $2)
+                   OR ($3::bigint IS NOT NULL AND cat.dest_doc_type = 'quote' AND cat.dest_doc_id = $3)
+                   OR (cat.dest_doc_type = 'quote' AND cat.dest_doc_id IN (
+                     SELECT q2.id FROM quotes q2 WHERE q2.company_id = $1 AND q2.sales_order_id = $2
+                   ))
+                 )
+            ) AS is_transferred_in
        FROM customer_advances ca
        LEFT JOIN quotes q ON ca.source_type = 'quote' AND q.company_id = ca.company_id AND q.id = ca.source_id
+       LEFT JOIN sales_orders so_src ON ca.source_type = 'sales_order' AND so_src.company_id = ca.company_id AND so_src.id = ca.source_id
       WHERE ca.company_id = $1
         AND (
           (ca.source_type = 'sales_order' AND ca.source_id = $2)
           OR ($3::bigint IS NOT NULL AND ca.source_type = 'quote' AND ca.source_id = $3)
+          OR (ca.source_type = 'quote' AND ca.source_id IN (
+            SELECT q2.id FROM quotes q2 WHERE q2.company_id = $1 AND q2.sales_order_id = $2
+          ))
+          OR EXISTS (
+            SELECT 1 FROM customer_advance_transfers cat
+             WHERE cat.company_id = ca.company_id
+               AND cat.advance_id = ca.id
+               AND cat.status = 'approved'
+               AND (
+                 (cat.dest_doc_type = 'sales_order' AND cat.dest_doc_id = $2)
+                 OR ($3::bigint IS NOT NULL AND cat.dest_doc_type = 'quote' AND cat.dest_doc_id = $3)
+                 OR (cat.dest_doc_type = 'quote' AND cat.dest_doc_id IN (
+                   SELECT q2.id FROM quotes q2 WHERE q2.company_id = $1 AND q2.sales_order_id = $2
+                 ))
+               )
+          )
         )
       ORDER BY ca.payment_date DESC, ca.id DESC`,
-    [companyId, id, so.estimate_id != null ? Number(so.estimate_id) : null]
+    [companyId, id, sourceQuoteId]
   );
   const customerAdvances = advRes.rows.map((r: any) => ({
     id: Number(r.id),
     advanceNumber: r.advance_number,
     sourceType: r.source_type,
     sourceId: r.source_id != null ? Number(r.source_id) : null,
-    sourceNumber: r.source_type === 'quote' ? (r.quote_number || so.estimate_number || null) : so.sales_order_number,
+    sourceNumber:
+      r.source_type === 'quote'
+        ? (r.quote_number || r.source_number || so.estimate_number || null)
+        : r.source_type === 'sales_order'
+          ? (r.direct_so_number || r.source_number || so.sales_order_number)
+          : (r.source_number || null),
+    transferredIn: Boolean(r.is_transferred_in),
     paymentDate: String(r.payment_date || '').slice(0, 10),
     paymentMethod: r.payment_method,
     referenceNumber: r.reference_number || null,
@@ -589,6 +645,20 @@ export async function getSalesOrderWorkspace(
     currencyCode: r.currency_code || so.currency_code || 'MWK',
     memo: r.memo || null,
   }));
+
+  let advanceReceived4 = 0n;
+  let advanceAllocated4 = 0n;
+  let advanceRefunded4 = 0n;
+  let advanceAvailable4 = 0n;
+  let activeAdvanceCount = 0;
+  for (const adv of customerAdvances) {
+    if (adv.status === 'reversed') continue;
+    activeAdvanceCount += 1;
+    advanceReceived4 += parseDecimal4(adv.amount);
+    advanceAllocated4 += parseDecimal4(adv.allocatedAmount);
+    advanceRefunded4 += parseDecimal4(adv.refundedAmount);
+    advanceAvailable4 += parseDecimal4(adv.availableBalance);
+  }
 
   const itemIds = Array.from(
     new Set(
@@ -883,6 +953,8 @@ export async function getSalesOrderWorkspace(
       estimateId: so.estimate_id ? Number(so.estimate_id) : null,
       estimateNumber: so.estimate_number || null,
       estimateDate: so.estimate_date || null,
+      sourceQuoteId,
+      sourceQuoteNumber: sourceQuoteId ? (so.estimate_number || null) : null,
     },
     customer: {
       id: Number(so.customer_id),
@@ -920,6 +992,11 @@ export async function getSalesOrderWorkspace(
       deliveredQty: formatDecimal4(totalDelivered4),
       outstandingQty: formatDecimal4(totalOutstanding4),
       pendingDeliveryQty: formatDecimal4(totalPendingDn4),
+      advanceReceived: formatDecimal4(advanceReceived4),
+      advanceAllocated: formatDecimal4(advanceAllocated4),
+      advanceRefunded: formatDecimal4(advanceRefunded4),
+      advanceAvailable: formatDecimal4(advanceAvailable4),
+      advanceCount: activeAdvanceCount,
     },
     lines,
     workOrders: woRes.rows.map((w: any) => ({

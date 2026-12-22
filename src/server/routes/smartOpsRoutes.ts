@@ -48,6 +48,11 @@ import {
   suspendPosOrder,
   voidPosOrder,
 } from '../services/posService.ts';
+import {
+  getPosXReport,
+  getPosYReport,
+  getPosZReport,
+} from '../services/posReportService.ts';
 import { hasPermission } from '../permissions.ts';
 import {
   activateCampaign,
@@ -868,6 +873,63 @@ export function createSmartOpsRouter(db: ServerDatabase): Router {
         getPosShiftTransactions(tx, req.auth!.companyId, shiftId)
       );
       return res.json(result);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  // =========================================================================
+  // POS REPORTS (X Current Shift, Z End of Day, Y Periodic)
+  // =========================================================================
+  router.get('/pos/reports/x', requirePermission('pos:read'), async (req: Request, res: Response) => {
+    try {
+      const shiftIdRaw = req.query.shiftId;
+      let shiftId: number | undefined;
+      if (shiftIdRaw !== undefined && String(shiftIdRaw).trim() !== '') {
+        shiftId = Number(shiftIdRaw);
+        if (!Number.isInteger(shiftId) || shiftId <= 0) {
+          return res.status(400).json({ error: 'Invalid shiftId' });
+        }
+      }
+      const report = await db.withCompanyDb(req.auth!.companyId, (tx) =>
+        getPosXReport(tx, req.auth!.companyId, { userId: req.auth!.userId, shiftId })
+      );
+      return res.json(report);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.get('/pos/reports/z', requirePermission('pos:read'), async (req: Request, res: Response) => {
+    try {
+      const date = typeof req.query.date === 'string' && req.query.date.trim() ? req.query.date.trim() : undefined;
+      const shiftIdRaw = req.query.shiftId;
+      let shiftId: number | undefined;
+      if (shiftIdRaw !== undefined && String(shiftIdRaw).trim() !== '') {
+        shiftId = Number(shiftIdRaw);
+        if (!Number.isInteger(shiftId) || shiftId <= 0) {
+          return res.status(400).json({ error: 'Invalid shiftId' });
+        }
+      }
+      const report = await db.withCompanyDb(req.auth!.companyId, (tx) =>
+        getPosZReport(tx, req.auth!.companyId, { date, shiftId })
+      );
+      return res.json(report);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.get('/pos/reports/y', requirePermission('pos:read'), async (req: Request, res: Response) => {
+    try {
+      const startDate =
+        typeof req.query.startDate === 'string' && req.query.startDate.trim() ? req.query.startDate.trim() : undefined;
+      const endDate =
+        typeof req.query.endDate === 'string' && req.query.endDate.trim() ? req.query.endDate.trim() : undefined;
+      const report = await db.withCompanyDb(req.auth!.companyId, (tx) =>
+        getPosYReport(tx, req.auth!.companyId, { startDate, endDate })
+      );
+      return res.json(report);
     } catch (err) {
       return handleError(res, err);
     }

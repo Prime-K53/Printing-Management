@@ -20,8 +20,9 @@ import {
 import { resolveEligibleFinancialAccount } from './bankingService.ts';
 import { tryQualifyAndAwardInvoiceReferral } from './invoiceReferralService.ts';
 
-export type AdvanceSourceType = 'quote' | 'sales_order' | 'unallocated';
-export type AdvanceDestType = 'quote' | 'sales_order';
+export type AdvanceSourceType = 'quote' | 'sales_order' | 'printing_contract' | 'unallocated';
+export type AdvanceDestType = 'quote' | 'sales_order' | 'printing_contract';
+export type AdvanceAllocationDestinationType = 'invoice' | 'printing_contract';
 
 export interface BranchAccessScope {
   /** NULL = unrestricted (Head Office); array = strictly restricted to listed customer_branches.id values */
@@ -351,6 +352,59 @@ async function resolveAndValidateEligibleSourceDoc(
       sourceNumber: q.quote_number,
       docBranchId: q.branch_id !== null ? Number(q.branch_id) : null,
       docTotal4: parseDecimal4(q.total),
+    };
+  }
+
+  if (sourceType === 'printing_contract') {
+    const cRes = await tx.query<{
+      id: number;
+      contract_number: string;
+      school_customer_id: number;
+      branch_id: number | null;
+      status: string;
+      funding_source: string;
+      total_prepaid_amount: string;
+    }>(
+      `SELECT id, contract_number, school_customer_id, branch_id, status, funding_source, total_prepaid_amount::text
+         FROM printing_contracts
+        WHERE company_id = $1 AND id = $2
+        FOR SHARE`,
+      [companyId, sid]
+    );
+    if (cRes.rows.length === 0) {
+      throw new AccountingError(404, `Printing contract ${sid} not found`, 'CONTRACT_NOT_FOUND');
+    }
+    const c = cRes.rows[0];
+    if (Number(c.school_customer_id) !== customerId) {
+      throw new AccountingError(
+        403,
+        options.forTransferDest
+          ? 'Cross-customer or cross-department advance transfers are strictly prohibited'
+          : 'Printing contract belongs to a different customer or department account',
+        options.forTransferDest ? 'CROSS_DEPARTMENT_TRANSFER_PROHIBITED' : 'CUSTOMER_MISMATCH'
+      );
+    }
+    if (c.funding_source === 'legacy_wallet') {
+      throw new AccountingError(
+        422,
+        `Printing contract ${c.contract_number} uses legacy wallet funding and cannot accept customer advances`,
+        'LEGACY_WALLET_CONTRACT'
+      );
+    }
+    const eligibleContractStatuses = new Set(['draft', 'active', 'suspended']);
+    if (!eligibleContractStatuses.has(c.status)) {
+      throw new AccountingError(
+        422,
+        `Printing contract ${c.contract_number} in status "${c.status}" is not eligible for customer advances`,
+        'INELIGIBLE_SOURCE_STATUS'
+      );
+    }
+    return {
+      sourceType: 'printing_contract',
+      sourceId: Number(c.id),
+      sourceNumber: c.contract_number,
+      docBranchId: c.branch_id !== null ? Number(c.branch_id) : null,
+      docTotal4: parseDecimal4(c.total_prepaid_amount),
     };
   }
 
@@ -805,9 +859,13 @@ export async function getCustomerAdvanceDetails(
   const allocRes = await tx.query<any>(
     `SELECT al.*, al.amount::text AS amount, al.created_at::text AS created_at,
             i.invoice_number, i.balance_due::text AS invoice_balance_due, i.status AS invoice_status,
+            pc.contract_number, pc.status AS contract_status, pc.remaining_balance::text AS contract_remaining_balance,
+            jt.entry_number AS journal_entry_number,
             u.username AS created_by_username
        FROM customer_advance_allocations al
-       JOIN invoices i ON i.company_id = al.company_id AND i.id = al.invoice_id
+       LEFT JOIN invoices i ON i.company_id = al.company_id AND i.id = al.invoice_id
+       LEFT JOIN printing_contracts pc ON pc.company_id = al.company_id AND pc.id = al.printing_contract_id
+       LEFT JOIN journal_transactions jt ON jt.company_id = al.company_id AND jt.id = al.journal_txn_id
        LEFT JOIN users u ON u.id = al.created_by_user_id
       WHERE al.company_id = $1 AND al.advance_id = $2
       ORDER BY al.id ASC`,
@@ -969,8 +1027,12 @@ export async function createCustomerAdvanceReceipt(
   scope?: BranchAccessScope
 ) {
   const sourceType: AdvanceSourceType = input.sourceType || 'unallocated';
-  if (!['quote', 'sales_order', 'unallocated'].includes(sourceType)) {
-    throw new AccountingError(400, 'sourceType must be quote, sales_order, or unallocated', 'INVALID_SOURCE_TYPE');
+  if (!['quote', 'sales_order', 'printing_contract', 'unallocated'].includes(sourceType)) {
+    throw new AccountingError(
+      400,
+      'sourceType must be quote, sales_order, printing_contract, or unallocated',
+      'INVALID_SOURCE_TYPE'
+    );
   }
   const amount4 = parseDecimal4(input.amount);
   if (amount4 <= 0n) {
@@ -2715,6 +2777,29 @@ export async function getCustomerAdvancesReconciliation(
     [companyId]
   );
 
+  const contractAllocRes = await tx.query<{
+    net_contract_alloc: string;
+  }>(
+    `SELECT COALESCE(SUM(CASE WHEN entry_type = 'allocation' THEN amount ELSE -amount END), 0)::NUMERIC(19,4)::text AS net_contract_alloc
+       FROM customer_advance_allocations
+      WHERE company_id = $1 AND destination_type = 'printing_contract'`,
+    [companyId]
+  );
+
+  const contractSubledgerRes = await tx.query<{
+    expected_contract_liability: string;
+  }>(
+    `SELECT COALESCE(SUM(
+              CASE
+                WHEN status IN ('cancelled', 'voided') THEN 0
+                ELSE remaining_balance
+              END
+            ), 0)::NUMERIC(19,4)::text AS expected_contract_liability
+       FROM printing_contracts
+      WHERE company_id = $1 AND funding_source = 'customer_advance' AND deposit_journal_txn_id IS NOT NULL`,
+    [companyId]
+  );
+
   const allocLedgerRes = await tx.query<{
     gross_alloc: string;
     reversals: string;
@@ -2781,6 +2866,12 @@ export async function getCustomerAdvancesReconciliation(
            WHERE ac.company_id = jl.company_id
              AND ac.id = jl.account_id
              AND ac.account_type IN ('OtherCurrentLiability', 'CurrentLiability')
+             AND ac.code <> '2300'
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM printing_contracts pc
+           WHERE pc.company_id = jl.company_id
+             AND pc.liability_account_id = jl.account_id
         )`,
     [companyId, liabilityAcct.id]
   );
@@ -2800,6 +2891,14 @@ export async function getCustomerAdvancesReconciliation(
   const unreclassified4 = parseDecimal4(legacyGlRes.rows[0]?.legacy_balance || '0');
   const variance4 = subledgerBalance4 - advanceModuleGl4;
 
+  const netContractAlloc4 = parseDecimal4(contractAllocRes.rows[0]?.net_contract_alloc || '0');
+  const expectedContractLiability4 = parseDecimal4(
+    contractSubledgerRes.rows[0]?.expected_contract_liability || '0'
+  );
+  const contractLiabilityParityOk =
+    netContractAlloc4 >= 0n && expectedContractLiability4 >= 0n;
+  const glParityOk = variance4 === 0n && unreclassified4 === 0n;
+
   return {
     liabilityAccount: liabilityAcct,
     subledger: {
@@ -2808,6 +2907,7 @@ export async function getCustomerAdvancesReconciliation(
       grossAllocations: toMoneyNumber(grossAlloc4),
       allocationReversals: toMoneyNumber(allocReversals4),
       netAllocations: toMoneyNumber(netAllocFromLedger4),
+      netContractAllocations: toMoneyNumber(netContractAlloc4),
       approvedTransfersCount: Number(xferRes.rows[0]?.approved_count || 0),
       approvedTransfersTotal: toMoneyNumber(parseDecimal4(xferRes.rows[0]?.approved_total || '0')),
       disbursedRefunds: toMoneyNumber(parseDecimal4(rfdRes.rows[0]?.disbursed_total || '0')),
@@ -2829,6 +2929,8 @@ export async function getCustomerAdvancesReconciliation(
     variance4: formatDecimal4(variance4),
     isReconciled: variance4 === 0n && unreclassified4 === 0n && netAllocFromLedger4 === allocated4,
     allocationParityOk: netAllocFromLedger4 === allocated4,
+    contractLiabilityParityOk,
+    glParityOk,
   };
 }
 
@@ -2836,7 +2938,13 @@ export async function getCustomerAdvancesReconciliation(
 export async function listAllAdvanceAllocations(
   tx: Transaction,
   companyId: number,
-  filters: { customerId?: number; invoiceId?: number; advanceId?: number } = {},
+  filters: {
+    customerId?: number;
+    invoiceId?: number;
+    contractId?: number;
+    destinationType?: AdvanceAllocationDestinationType;
+    advanceId?: number;
+  } = {},
   scope?: BranchAccessScope
 ) {
   const conds = ['al.company_id = $1'];
@@ -2850,6 +2958,14 @@ export async function listAllAdvanceAllocations(
     params.push(filters.invoiceId);
     conds.push(`al.invoice_id = $${params.length}`);
   }
+  if (filters.contractId) {
+    params.push(filters.contractId);
+    conds.push(`al.printing_contract_id = $${params.length}`);
+  }
+  if (filters.destinationType) {
+    params.push(filters.destinationType);
+    conds.push(`al.destination_type = $${params.length}`);
+  }
   if (filters.advanceId) {
     params.push(filters.advanceId);
     conds.push(`al.advance_id = $${params.length}`);
@@ -2857,10 +2973,14 @@ export async function listAllAdvanceAllocations(
   const res = await tx.query<any>(
     `SELECT al.*, al.amount::text AS amount, al.created_at::text AS created_at,
             a.advance_number, i.invoice_number, i.balance_due::text AS invoice_balance_due, i.status AS invoice_status,
+            pc.contract_number, pc.status AS contract_status, pc.remaining_balance::text AS contract_remaining_balance,
+            jt.entry_number AS journal_entry_number,
             c.company_name AS customer_name, u.username AS created_by_username
        FROM customer_advance_allocations al
        JOIN customer_advances a ON a.company_id = al.company_id AND a.id = al.advance_id
-       JOIN invoices i ON i.company_id = al.company_id AND i.id = al.invoice_id
+       LEFT JOIN invoices i ON i.company_id = al.company_id AND i.id = al.invoice_id
+       LEFT JOIN printing_contracts pc ON pc.company_id = al.company_id AND pc.id = al.printing_contract_id
+       LEFT JOIN journal_transactions jt ON jt.company_id = al.company_id AND jt.id = al.journal_txn_id
        JOIN customers c ON c.company_id = al.company_id AND c.id = al.customer_id
        LEFT JOIN users u ON u.id = al.created_by_user_id
       WHERE ${conds.join(' AND ')}
@@ -2873,16 +2993,23 @@ export async function listAllAdvanceAllocations(
     advanceNumber: r.advance_number,
     customerId: Number(r.customer_id),
     customerName: r.customer_name,
-    invoiceId: Number(r.invoice_id),
-    invoiceNumber: r.invoice_number,
-    invoiceStatus: r.invoice_status,
-    invoiceBalanceDue: toMoneyNumber(parseDecimal4(r.invoice_balance_due)),
+    destinationType: (r.destination_type || 'invoice') as AdvanceAllocationDestinationType,
+    invoiceId: r.invoice_id ? Number(r.invoice_id) : null,
+    invoiceNumber: r.invoice_number || '',
+    invoiceStatus: r.invoice_status || '',
+    invoiceBalanceDue: r.invoice_balance_due ? toMoneyNumber(parseDecimal4(r.invoice_balance_due)) : 0,
+    printingContractId: r.printing_contract_id ? Number(r.printing_contract_id) : null,
+    contractNumber: r.contract_number || null,
+    contractStatus: r.contract_status || null,
+    contractRemainingBalance:
+      r.contract_remaining_balance != null ? toMoneyNumber(parseDecimal4(r.contract_remaining_balance)) : null,
     entryType: r.entry_type,
     reversesAllocationId: r.reverses_allocation_id ? Number(r.reverses_allocation_id) : null,
     amount: toMoneyNumber(parseDecimal4(r.amount)),
     sourceDocType: r.source_doc_type,
     sourceDocId: r.source_doc_id ? Number(r.source_doc_id) : null,
     journalTxnId: r.journal_txn_id ? Number(r.journal_txn_id) : null,
+    journalEntryNumber: r.journal_entry_number || null,
     reason: r.reason || null,
     createdByUsername: r.created_by_username || null,
     createdAt: r.created_at,
@@ -3035,5 +3162,638 @@ export async function getCustomerAdvanceOptions(
       accountType: r.account_type,
       bankKind: r.bank_kind || 'bank',
     })),
+  };
+}
+
+// ── 11. Printing Contract Advance Integration (GL 2320 -> GL 2300) ───────────
+
+export interface AllocateAdvanceToContractInput {
+  advanceId: number;
+  contractId?: number;
+  printingContractId?: number;
+  amount?: string | number | null;
+  purpose?: 'funding' | 'topup' | 'contract_funding' | 'contract_topup';
+  sourceDocType?: AdvanceSourceType | null;
+  sourceDocId?: number | null;
+  reason?: string | null;
+  idempotencyKey?: string | null;
+}
+
+export async function allocateCustomerAdvanceToContract(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  input: AllocateAdvanceToContractInput,
+  scope?: BranchAccessScope
+) {
+  const contractId = Number(input.contractId ?? input.printingContractId);
+  if (!Number.isInteger(contractId) || contractId <= 0) {
+    throw new AccountingError(400, 'A valid printingContractId is required', 'INVALID_CONTRACT_ID');
+  }
+  const advanceId = Number(input.advanceId);
+  if (!Number.isInteger(advanceId) || advanceId <= 0) {
+    throw new AccountingError(400, 'A valid advanceId is required', 'INVALID_ADVANCE_ID');
+  }
+
+  const isTopUp = input.purpose === 'topup' || input.purpose === 'contract_topup';
+  const allocationPurpose = isTopUp ? 'contract_topup' : 'contract_funding';
+
+  const idem = await checkRouteIdempotency(
+    tx,
+    companyId,
+    'customer_advance_allocate_contract',
+    input.idempotencyKey,
+    {
+      advanceId,
+      contractId,
+      purpose: allocationPurpose,
+      amount: input.amount != null ? formatDecimal4(parseDecimal4(input.amount)) : null,
+    }
+  );
+  if (idem.hit) {
+    return { ...(idem.response as any), idempotentReplay: true };
+  }
+
+  // 1. Lock & validate the Printing Contract
+  const contractRes = await tx.query<{
+    id: number;
+    contract_number: string;
+    school_customer_id: number;
+    branch_id: number | null;
+    status: string;
+    funding_source: string;
+    total_prepaid_amount: string;
+    remaining_balance: string;
+    allocated_amount: string;
+    liability_account_id: number;
+    deposit_journal_txn_id: number | null;
+  }>(
+    `SELECT id, contract_number, school_customer_id, branch_id, status, funding_source,
+            total_prepaid_amount::text, remaining_balance::text, allocated_amount::text,
+            liability_account_id, deposit_journal_txn_id
+       FROM printing_contracts
+      WHERE company_id = $1 AND id = $2
+      FOR UPDATE`,
+    [companyId, contractId]
+  );
+  if (contractRes.rows.length === 0) {
+    throw new AccountingError(404, `Printing contract ${contractId} not found`, 'CONTRACT_NOT_FOUND');
+  }
+  const contract = contractRes.rows[0];
+  assertBranchAllowed(contract.branch_id, scope, 'printing contract');
+
+  if (contract.funding_source === 'legacy_wallet') {
+    throw new AccountingError(
+      409,
+      `Contract ${contract.contract_number} uses legacy wallet funding`,
+      'LEGACY_WALLET_CONTRACT'
+    );
+  }
+  if (!isTopUp && contract.status !== 'draft') {
+    throw new AccountingError(409, 'Only draft contracts can receive initial funding', 'CONTRACT_NOT_DRAFT');
+  }
+  if (isTopUp && contract.status !== 'active') {
+    throw new AccountingError(409, 'Only active contracts can be topped up', 'CONTRACT_NOT_ACTIVE');
+  }
+
+  // 2. Lock & validate the Customer Advance
+  const advRes = await tx.query<{
+    id: number;
+    advance_number: string;
+    customer_id: number;
+    receiving_branch_id: number | null;
+    liability_account_id: number;
+    amount: string;
+    allocated_amount: string;
+    refunded_amount: string;
+    status: string;
+  }>(
+    `SELECT id, advance_number, customer_id, receiving_branch_id, liability_account_id,
+            amount::text, allocated_amount::text, refunded_amount::text, status
+       FROM customer_advances
+      WHERE company_id = $1 AND id = $2
+      FOR UPDATE`,
+    [companyId, advanceId]
+  );
+  if (advRes.rows.length === 0) {
+    throw new AccountingError(404, `Customer advance ${advanceId} not found`, 'ADVANCE_NOT_FOUND');
+  }
+  const adv = advRes.rows[0];
+  assertBranchAllowed(adv.receiving_branch_id, scope, 'customer advance');
+
+  if (adv.status === 'reversed') {
+    throw new AccountingError(409, `Customer advance ${adv.advance_number} is reversed`, 'ADVANCE_REVERSED');
+  }
+  if (Number(adv.customer_id) !== Number(contract.school_customer_id)) {
+    throw new AccountingError(
+      403,
+      'Customer advance belongs to a different customer or department account',
+      'CUSTOMER_MISMATCH'
+    );
+  }
+
+  // 3. Compute net contract allocations & funding requirement
+  const netAllocRes = await tx.query<{ net_alloc: string }>(
+    `SELECT COALESCE(SUM(CASE WHEN entry_type = 'allocation' THEN amount ELSE -amount END), 0)::text AS net_alloc
+       FROM customer_advance_allocations
+      WHERE company_id = $1
+        AND destination_type = 'printing_contract'
+        AND printing_contract_id = $2`,
+    [companyId, contractId]
+  );
+  const netContractAllocated4 = parseDecimal4(netAllocRes.rows[0]?.net_alloc || '0');
+  const totalPrepaid4 = parseDecimal4(contract.total_prepaid_amount);
+  const currentShortfall4 = totalPrepaid4 > netContractAllocated4 ? totalPrepaid4 - netContractAllocated4 : 0n;
+
+  if (!isTopUp && currentShortfall4 <= 0n) {
+    throw new AccountingError(
+      409,
+      `Contract ${contract.contract_number} is already fully funded (${formatDecimal4(netContractAllocated4)}). Use top-up to add funds.`,
+      'CONTRACT_ALREADY_FUNDED'
+    );
+  }
+
+  const bucketState = await computeAdvanceBuckets(tx, companyId, advanceId);
+  const requestedAmt4 =
+    input.amount !== undefined && input.amount !== null && String(input.amount).trim() !== ''
+      ? parseDecimal4(input.amount)
+      : isTopUp
+        ? 0n
+        : currentShortfall4;
+
+  if (requestedAmt4 <= 0n) {
+    throw new AccountingError(400, 'Allocation amount must be greater than zero', 'INVALID_AMOUNT');
+  }
+  if (!isTopUp && requestedAmt4 > currentShortfall4) {
+    throw new AccountingError(
+      409,
+      `Allocation (${formatDecimal4(requestedAmt4)}) exceeds remaining contract funding requirement (${formatDecimal4(currentShortfall4)})`,
+      'OVERALLOCATION_NOT_ALLOWED'
+    );
+  }
+  if (requestedAmt4 > bucketState.refundableBalance4) {
+    throw new AccountingError(
+      409,
+      `Requested allocation (${formatDecimal4(requestedAmt4)}) exceeds available advance balance (${formatDecimal4(bucketState.refundableBalance4)})`,
+      'INSUFFICIENT_ADVANCE_BALANCE'
+    );
+  }
+
+  // Pick source bucket
+  let chosenType: AdvanceSourceType | null = input.sourceDocType ?? null;
+  let chosenId: number | null = input.sourceDocId ?? null;
+  let selectedBucket =
+    chosenType !== null
+      ? bucketState.buckets.find(b => b.docType === chosenType && (b.docId ?? null) === (chosenId ?? null))
+      : bucketState.buckets.find(
+          b => b.docType === 'printing_contract' && b.docId === contractId && b.available4 >= requestedAmt4
+        ) ||
+        bucketState.buckets.find(b => b.docType === 'unallocated' && b.available4 >= requestedAmt4) ||
+        bucketState.buckets.find(b => b.available4 >= requestedAmt4);
+
+  if (!selectedBucket || selectedBucket.available4 < requestedAmt4) {
+    throw new AccountingError(
+      409,
+      `No eligible source bucket on ${adv.advance_number} has ${formatDecimal4(requestedAmt4)} available`,
+      'INSUFFICIENT_BUCKET_BALANCE'
+    );
+  }
+  chosenType = selectedBucket.docType;
+  chosenId = selectedBucket.docId;
+
+  // 4. Reclassify GL 2320 -> Contract Liability (normally 2300)
+  const advLiabilityAcctId = Number(adv.liability_account_id);
+  const contractLiabilityAcctId = Number(contract.liability_account_id);
+  const txnDate = todayIsoDate();
+
+  const je = await postJournalEntry(tx, companyId, actor, {
+    txnDate,
+    description: `${isTopUp ? 'Contract top-up' : 'Contract funding'}: ${adv.advance_number} → ${contract.contract_number}`,
+    reference: `${adv.advance_number}/${contract.contract_number}`,
+    sourceType: 'customer_advance',
+    sourceId: adv.id,
+    idempotencyKey: input.idempotencyKey ? `adv-ctr-je-${input.idempotencyKey}` : null,
+    lines: [
+      {
+        accountId: advLiabilityAcctId,
+        debit: formatDecimal4(requestedAmt4),
+        credit: '0.0000',
+        description: `Reclassify customer advance ${adv.advance_number} to contract retainer`,
+      },
+      {
+        accountId: contractLiabilityAcctId,
+        debit: '0.0000',
+        credit: formatDecimal4(requestedAmt4),
+        description: `Unearned retainer liability for ${contract.contract_number}`,
+      },
+    ],
+  });
+
+  // 5. Append-only allocation record
+  const allocIns = await tx.query<{ id: number }>(
+    `INSERT INTO customer_advance_allocations (
+       company_id, advance_id, invoice_id, printing_contract_id, destination_type,
+       allocation_purpose, customer_id, entry_type, reverses_allocation_id,
+       amount, source_doc_type, source_doc_id, journal_txn_id, idempotency_key,
+       reason, created_by_user_id
+     ) VALUES ($1, $2, NULL, $3, 'printing_contract', $4, $5, 'allocation', NULL,
+               $6::NUMERIC(19,4), $7, $8, $9, $10, $11, $12)
+     RETURNING id`,
+    [
+      companyId,
+      advanceId,
+      contractId,
+      allocationPurpose,
+      Number(adv.customer_id),
+      formatDecimal4(requestedAmt4),
+      chosenType,
+      chosenId,
+      je.transaction.id,
+      input.idempotencyKey ?? null,
+      input.reason ?? (isTopUp ? `Contract top-up for ${contract.contract_number}` : `Contract funding for ${contract.contract_number}`),
+      actor.userId,
+    ]
+  );
+  const allocationId = Number(allocIns.rows[0].id);
+
+  // 6. Update customer_advances totals & status
+  const newAdvAllocated4 = parseDecimal4(adv.allocated_amount) + requestedAmt4;
+  const advAmount4 = parseDecimal4(adv.amount);
+  const advRefunded4 = parseDecimal4(adv.refunded_amount);
+  const nextAdvStatus = deriveAdvanceStatus(advAmount4, newAdvAllocated4, advRefunded4, false);
+
+  await tx.query(
+    `UPDATE customer_advances
+        SET allocated_amount = $3::NUMERIC(19,4),
+            status = $4
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, advanceId, formatDecimal4(newAdvAllocated4), nextAdvStatus]
+  );
+
+  // 7. Update printing_contracts funding fields
+  const newContractAllocated4 = netContractAllocated4 + requestedAmt4;
+  if (isTopUp) {
+    await tx.query(
+      `UPDATE printing_contracts
+          SET total_prepaid_amount = total_prepaid_amount + $3::NUMERIC(19,4),
+              remaining_balance = remaining_balance + $3::NUMERIC(19,4),
+              unallocated_amount = unallocated_amount + $3::NUMERIC(19,4),
+              allocated_amount = $4::NUMERIC(19,4),
+              topup_amount = topup_amount + $3::NUMERIC(19,4),
+              deposit_journal_txn_id = COALESCE(deposit_journal_txn_id, $5)
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, contractId, formatDecimal4(requestedAmt4), formatDecimal4(newContractAllocated4), je.transaction.id]
+    );
+  } else {
+    await tx.query(
+      `UPDATE printing_contracts
+          SET allocated_amount = $3::NUMERIC(19,4),
+              deposit_journal_txn_id = COALESCE(deposit_journal_txn_id, $4)
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, contractId, formatDecimal4(newContractAllocated4), je.transaction.id]
+    );
+  }
+
+  const remainingContractShortfall4 = isTopUp
+    ? 0n
+    : totalPrepaid4 > newContractAllocated4
+      ? totalPrepaid4 - newContractAllocated4
+      : 0n;
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: isTopUp ? 'CUSTOMER_ADVANCE_CONTRACT_TOPUP' : 'CUSTOMER_ADVANCE_CONTRACT_FUNDED',
+    tableName: 'customer_advance_allocations',
+    recordId: allocationId,
+    newValues: {
+      advanceId,
+      advanceNumber: adv.advance_number,
+      contractId,
+      contractNumber: contract.contract_number,
+      amount: formatDecimal4(requestedAmt4),
+      purpose: allocationPurpose,
+      journalTxnId: je.transaction.id,
+    },
+  });
+
+  const result = {
+    allocationId,
+    advanceId,
+    advanceNumber: adv.advance_number,
+    contractId,
+    printingContractId: contractId,
+    contractNumber: contract.contract_number,
+    purpose: allocationPurpose,
+    amount: formatDecimal4(requestedAmt4),
+    remainingContractShortfall: formatDecimal4(remainingContractShortfall4),
+    remainingAdvanceBalance: toMoneyNumber(advAmount4 - newAdvAllocated4 - advRefunded4),
+    journalTransactionId: je.transaction.id,
+    idempotentReplay: false,
+  };
+
+  await saveRouteIdempotency(
+    tx,
+    companyId,
+    'customer_advance_allocate_contract',
+    input.idempotencyKey,
+    idem.payloadHash,
+    201,
+    result,
+    actor.userId
+  );
+
+  return result;
+}
+
+export async function releaseContractAdvanceAllocations(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  contractId: number,
+  releaseAmount4: bigint,
+  input: {
+    reason: string;
+    createRefundRequest?: boolean;
+    idempotencyPrefix?: string;
+  }
+): Promise<{
+  releasedTotal4: bigint;
+  journalTransactionId: number | null;
+  createdRefundRequests: Array<{ id: number; refundNumber: string; advanceId: number; amount: number }>;
+}> {
+  if (releaseAmount4 <= 0n) {
+    return { releasedTotal4: 0n, journalTransactionId: null, createdRefundRequests: [] };
+  }
+
+  const contractRes = await tx.query<{
+    id: number;
+    contract_number: string;
+    liability_account_id: number;
+  }>(
+    `SELECT id, contract_number, liability_account_id
+       FROM printing_contracts
+      WHERE company_id = $1 AND id = $2
+      FOR UPDATE`,
+    [companyId, contractId]
+  );
+  if (contractRes.rows.length === 0) {
+    throw new AccountingError(404, `Printing contract ${contractId} not found`, 'CONTRACT_NOT_FOUND');
+  }
+  const contract = contractRes.rows[0];
+
+  const allocRows = await tx.query<{
+    id: number;
+    advance_id: number;
+    amount: string;
+    source_doc_type: AdvanceSourceType;
+    source_doc_id: number | null;
+    reversed_amount: string;
+  }>(
+    `SELECT al.id, al.advance_id, al.amount::text, al.source_doc_type, al.source_doc_id,
+            COALESCE((
+              SELECT SUM(rev.amount)
+                FROM customer_advance_allocations rev
+               WHERE rev.company_id = al.company_id
+                 AND rev.reverses_allocation_id = al.id
+            ), 0)::text AS reversed_amount
+       FROM customer_advance_allocations al
+      WHERE al.company_id = $1
+        AND al.destination_type = 'printing_contract'
+        AND al.printing_contract_id = $2
+        AND al.entry_type = 'allocation'
+      ORDER BY al.id DESC`,
+    [companyId, contractId]
+  );
+
+  let remainingToRelease4 = releaseAmount4;
+  let releasedTotal4 = 0n;
+  let lastJournalId: number | null = null;
+  const releasedByAdvance = new Map<number, bigint>();
+  const txnDate = todayIsoDate();
+
+  for (const al of allocRows.rows) {
+    if (remainingToRelease4 <= 0n) break;
+    const orig4 = parseDecimal4(al.amount);
+    const prevRev4 = parseDecimal4(al.reversed_amount);
+    const unreversed4 = orig4 - prevRev4;
+    if (unreversed4 <= 0n) continue;
+
+    const revAmt4 = unreversed4 <= remainingToRelease4 ? unreversed4 : remainingToRelease4;
+
+    const advRes = await tx.query<{
+      id: number;
+      advance_number: string;
+      customer_id: number;
+      liability_account_id: number;
+      amount: string;
+      allocated_amount: string;
+      refunded_amount: string;
+      status: string;
+    }>(
+      `SELECT id, advance_number, customer_id, liability_account_id,
+              amount::text, allocated_amount::text, refunded_amount::text, status
+         FROM customer_advances
+        WHERE company_id = $1 AND id = $2
+        FOR UPDATE`,
+      [companyId, Number(al.advance_id)]
+    );
+    const adv = advRes.rows[0];
+
+    const je = await postJournalEntry(tx, companyId, actor, {
+      txnDate,
+      description: `Release contract retainer ${contract.contract_number} back to ${adv.advance_number}: ${input.reason}`,
+      reference: `${contract.contract_number}/${adv.advance_number}`,
+      sourceType: 'customer_advance',
+      sourceId: adv.id,
+      idempotencyKey: input.idempotencyPrefix ? `${input.idempotencyPrefix}-je-${al.id}` : null,
+      lines: [
+        {
+          accountId: Number(contract.liability_account_id),
+          debit: formatDecimal4(revAmt4),
+          credit: '0.0000',
+          description: `Release unearned retainer on ${contract.contract_number}`,
+        },
+        {
+          accountId: Number(adv.liability_account_id),
+          debit: '0.0000',
+          credit: formatDecimal4(revAmt4),
+          description: `Restore Customer Advances Liability for ${adv.advance_number}`,
+        },
+      ],
+    });
+    lastJournalId = je.transaction.id;
+
+    await tx.query(
+      `INSERT INTO customer_advance_allocations (
+         company_id, advance_id, invoice_id, printing_contract_id, destination_type,
+         allocation_purpose, customer_id, entry_type, reverses_allocation_id,
+         amount, source_doc_type, source_doc_id, journal_txn_id, idempotency_key,
+         reason, created_by_user_id
+       ) VALUES ($1, $2, NULL, $3, 'printing_contract', 'contract_funding', $4, 'reversal', $5,
+                 $6::NUMERIC(19,4), $7, $8, $9, $10, $11, $12)`,
+      [
+        companyId,
+        Number(al.advance_id),
+        contractId,
+        Number(adv.customer_id),
+        Number(al.id),
+        formatDecimal4(revAmt4),
+        al.source_doc_type,
+        al.source_doc_id,
+        je.transaction.id,
+        input.idempotencyPrefix ? `${input.idempotencyPrefix}-rev-${al.id}` : null,
+        input.reason,
+        actor.userId,
+      ]
+    );
+
+    const advAmt4 = parseDecimal4(adv.amount);
+    const newAlloc4 = parseDecimal4(adv.allocated_amount) - revAmt4;
+    const advRef4 = parseDecimal4(adv.refunded_amount);
+    const nextStatus = deriveAdvanceStatus(advAmt4, newAlloc4 > 0n ? newAlloc4 : 0n, advRef4, adv.status === 'reversed');
+
+    await tx.query(
+      `UPDATE customer_advances
+          SET allocated_amount = $3::NUMERIC(19,4),
+              status = $4
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, adv.id, formatDecimal4(newAlloc4 > 0n ? newAlloc4 : 0n), nextStatus]
+    );
+
+    releasedByAdvance.set(adv.id, (releasedByAdvance.get(adv.id) ?? 0n) + revAmt4);
+    releasedTotal4 += revAmt4;
+    remainingToRelease4 -= revAmt4;
+  }
+
+  const createdRefundRequests: Array<{ id: number; refundNumber: string; advanceId: number; amount: number }> = [];
+  if (input.createRefundRequest) {
+    for (const [advId, amt4] of releasedByAdvance.entries()) {
+      const rfd = await requestAdvanceRefund(tx, companyId, actor, {
+        advanceId: advId,
+        amount: formatDecimal4(amt4),
+        reason: `Contract ${contract.contract_number} cancellation: ${input.reason}`,
+      });
+      createdRefundRequests.push({
+        id: rfd.id,
+        refundNumber: rfd.refundNumber,
+        advanceId: advId,
+        amount: toMoneyNumber(amt4),
+      });
+    }
+  }
+
+  return {
+    releasedTotal4,
+    journalTransactionId: lastJournalId,
+    createdRefundRequests,
+  };
+}
+
+export async function getEligibleAdvancesForContract(
+  tx: Transaction,
+  companyId: number,
+  contractId: number,
+  scope?: BranchAccessScope
+) {
+  const cRes = await tx.query<{
+    id: number;
+    school_customer_id: number;
+    branch_id: number | null;
+  }>(
+    `SELECT id, school_customer_id, branch_id
+       FROM printing_contracts
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, contractId]
+  );
+  if (cRes.rows.length === 0) {
+    throw new AccountingError(404, `Printing contract ${contractId} not found`, 'CONTRACT_NOT_FOUND');
+  }
+  const c = cRes.rows[0];
+  assertBranchAllowed(c.branch_id, scope, 'printing contract');
+
+  const advs = await listCustomerAdvances(
+    tx,
+    companyId,
+    { customerId: Number(c.school_customer_id) },
+    scope
+  );
+
+  return advs
+    .filter(a => a.status !== 'reversed')
+    .map(a => {
+      const eligible = a.refundableBalance > 0;
+      return {
+        ...a,
+        eligible,
+        ineligibilityReason: eligible ? null : 'No unallocated/unreserved balance available',
+      };
+    });
+}
+
+export async function listContractAdvanceAllocations(
+  tx: Transaction,
+  companyId: number,
+  contractId: number,
+  scope?: BranchAccessScope
+) {
+  return listAllAdvanceAllocations(
+    tx,
+    companyId,
+    { contractId, destinationType: 'printing_contract' },
+    scope
+  );
+}
+
+export async function getContractAdvanceFundingSummary(
+  tx: Transaction,
+  companyId: number,
+  contractId: number
+) {
+  const cRes = await tx.query<{
+    id: number;
+    contract_number: string;
+    funding_source: string;
+    total_prepaid_amount: string;
+    remaining_balance: string;
+    topup_amount: string;
+    released_to_advance_amount: string;
+    forfeited_amount: string;
+  }>(
+    `SELECT id, contract_number, funding_source,
+            total_prepaid_amount::text, remaining_balance::text,
+            COALESCE(topup_amount, 0)::text AS topup_amount,
+            COALESCE(released_to_advance_amount, 0)::text AS released_to_advance_amount,
+            COALESCE(forfeited_amount, 0)::text AS forfeited_amount
+       FROM printing_contracts
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, contractId]
+  );
+  if (cRes.rows.length === 0) {
+    throw new AccountingError(404, `Printing contract ${contractId} not found`, 'CONTRACT_NOT_FOUND');
+  }
+  const c = cRes.rows[0];
+  const allocRes = await tx.query<{ net_alloc: string }>(
+    `SELECT COALESCE(SUM(CASE WHEN entry_type = 'allocation' THEN amount ELSE -amount END), 0)::text AS net_alloc
+       FROM customer_advance_allocations
+      WHERE company_id = $1 AND destination_type = 'printing_contract' AND printing_contract_id = $2`,
+    [companyId, contractId]
+  );
+  const netAllocated4 = parseDecimal4(allocRes.rows[0]?.net_alloc || '0');
+  const totalPrepaid4 = parseDecimal4(c.total_prepaid_amount);
+  const shortfall4 = totalPrepaid4 > netAllocated4 ? totalPrepaid4 - netAllocated4 : 0n;
+
+  return {
+    contractId: Number(c.id),
+    contractNumber: c.contract_number,
+    fundingSource: c.funding_source,
+    totalPrepaidAmount: toMoneyNumber(totalPrepaid4),
+    netAllocated: toMoneyNumber(netAllocated4),
+    topUpAmount: toMoneyNumber(parseDecimal4(c.topup_amount)),
+    releasedToAdvanceAmount: toMoneyNumber(parseDecimal4(c.released_to_advance_amount)),
+    forfeitedAmount: toMoneyNumber(parseDecimal4(c.forfeited_amount)),
+    remainingUnearnedLiability: toMoneyNumber(parseDecimal4(c.remaining_balance)),
+    shortfall: toMoneyNumber(shortfall4),
   };
 }

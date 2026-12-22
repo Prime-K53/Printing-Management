@@ -92,10 +92,19 @@ import { generateInvoiceFromWorkflow } from '../services/documentsService.ts';
 import { recordCustomerPayment } from '../services/salesService.ts';
 import { evaluateApprovalGate } from '../services/approvalService.ts';
 import { checkRouteIdempotency, saveRouteIdempotency } from '../services/commercialHelpers.ts';
+import {
+  BranchAccessScope,
+  getEligibleAdvancesForContract,
+  listContractAdvanceAllocations,
+} from '../services/customerAdvanceService.ts';
 
 function toActor(req: Request): ActorContext {
   const auth = req.auth!;
   return { userId: auth.userId, username: auth.username, role: auth.role };
+}
+
+function toBranchScope(req: Request): BranchAccessScope {
+  return { allowedBranchIds: req.auth!.allowedBranchIds ?? null };
 }
 
 function handlePrintingError(res: Response, err: unknown): Response {
@@ -742,7 +751,7 @@ export function createPrintingRouter(db: ServerDatabase): Router {
   });
 
   // Prepaid school printing retainer. Always creates a DRAFT: the contract is
-  // funded later from the customer wallet (D-1).
+  // funded later from an eligible Customer Advance (GL 2320 -> GL 2300).
   router.post('/printing/contracts', contractMoneyLimit, requirePermission('printing:contracts:manage'), async (req: Request, res: Response) => {
     try {
       const idempotencyKey =
@@ -750,6 +759,7 @@ export function createPrintingRouter(db: ServerDatabase): Router {
       const result = await db.withCompanyDb(req.auth!.companyId, tx =>
         createPrintingContract(tx, req.auth!.companyId, toActor(req), {
           schoolCustomerId: Number(req.body?.schoolCustomerId),
+          branchId: req.body?.branchId != null ? Number(req.body.branchId) : null,
           title: req.body?.title,
           academicYear: req.body?.academicYear,
           startDate: req.body?.startDate,
@@ -775,7 +785,7 @@ export function createPrintingRouter(db: ServerDatabase): Router {
     }
   });
 
-  // Fund a draft contract from the customer wallet (G-03, G-05).
+  // Fund a draft contract from a Customer Advance (or legacy wallet for legacy_wallet contracts).
   router.post(
     '/printing/contracts/:id/fund',
     contractMoneyLimit,
@@ -787,10 +797,21 @@ export function createPrintingRouter(db: ServerDatabase): Router {
         const idempotencyKey =
           (req.headers['idempotency-key'] as string | undefined) || req.body?.idempotencyKey || null;
         const funding = await db.withCompanyDb(req.auth!.companyId, async tx => {
-          const out = await fundContractFromWallet(tx, req.auth!.companyId, toActor(req), id, {
-            idempotencyKey,
-            notes: req.body?.notes ?? null,
-          });
+          const out = await fundContractFromWallet(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            id,
+            {
+              advanceId: req.body?.advanceId != null ? Number(req.body.advanceId) : undefined,
+              amount: req.body?.amount != null ? req.body.amount : undefined,
+              sourceDocType: req.body?.sourceDocType ?? undefined,
+              sourceDocId: req.body?.sourceDocId != null ? Number(req.body.sourceDocId) : undefined,
+              idempotencyKey,
+              notes: req.body?.notes ?? null,
+            },
+            toBranchScope(req)
+          );
           await syncContractAssessmentReminders(tx, req.auth!.companyId, id, {
             actor: toActor(req),
             createdNow: true,
@@ -834,7 +855,7 @@ export function createPrintingRouter(db: ServerDatabase): Router {
     }
   );
 
-  // Additional retainer deposit against an active contract (G-18).
+  // Additional retainer deposit/top-up against an active contract (G-18).
   router.post(
     '/printing/contracts/:id/deposits',
     contractMoneyLimit,
@@ -846,13 +867,23 @@ export function createPrintingRouter(db: ServerDatabase): Router {
         const idempotencyKey =
           (req.headers['idempotency-key'] as string | undefined) || req.body?.idempotencyKey || null;
         const result = await db.withCompanyDb(req.auth!.companyId, tx =>
-          topUpContract(tx, req.auth!.companyId, toActor(req), id, {
-            amount: req.body?.amount,
-            bankAccountId: Number(req.body?.bankAccountId),
-            depositDate: req.body?.depositDate,
-            notes: req.body?.notes ?? null,
-            idempotencyKey,
-          })
+          topUpContract(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            id,
+            {
+              amount: req.body?.amount,
+              advanceId: req.body?.advanceId != null ? Number(req.body.advanceId) : undefined,
+              sourceDocType: req.body?.sourceDocType ?? undefined,
+              sourceDocId: req.body?.sourceDocId != null ? Number(req.body.sourceDocId) : undefined,
+              bankAccountId: req.body?.bankAccountId != null ? Number(req.body.bankAccountId) : undefined,
+              depositDate: req.body?.depositDate,
+              notes: req.body?.notes ?? null,
+              idempotencyKey,
+            },
+            toBranchScope(req)
+          )
         );
         return res.status(result.idempotentReplay ? 200 : 201).json({ deposit: result });
       } catch (err) {
@@ -1580,6 +1611,40 @@ export function createPrintingRouter(db: ServerDatabase): Router {
           return { contractNumber: contract.contractNumber, transactions };
         });
         return res.json(result);
+      } catch (err) {
+        return handlePrintingError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/printing/contracts/:id/eligible-advances',
+    requirePermission('printing:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid contract id' });
+        const data = await db.withCompanyDb(req.auth!.companyId, tx =>
+          getEligibleAdvancesForContract(tx, req.auth!.companyId, id, toBranchScope(req))
+        );
+        return res.json(data);
+      } catch (err) {
+        return handlePrintingError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/printing/contracts/:id/advance-allocations',
+    requirePermission('printing:read'),
+    async (req: Request, res: Response) => {
+      try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid contract id' });
+        const allocations = await db.withCompanyDb(req.auth!.companyId, tx =>
+          listContractAdvanceAllocations(tx, req.auth!.companyId, id, toBranchScope(req))
+        );
+        return res.json({ allocations });
       } catch (err) {
         return handlePrintingError(res, err);
       }

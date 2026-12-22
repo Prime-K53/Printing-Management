@@ -3079,6 +3079,11 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
         <InvoiceDetailsWorkspace
           workspace={workspaceData}
           onBack={handleWorkspaceBack}
+          onRefresh={() => {
+            const invId = workspaceData.invoice?.id;
+            if (invId) void openWorkspace(Number(invId), { force: true });
+            void loadData();
+          }}
           actionsSlot={
             (() => {
               const matchedInv = invoices.find((i) => i.id === workspaceData.invoice?.id);

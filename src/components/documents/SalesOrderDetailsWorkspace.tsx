@@ -139,17 +139,34 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
 
     if (so.estimateNumber) {
       nodes.push({
-        id: `est-${so.estimateId}`,
+        id: `est-${so.sourceQuoteId ?? so.estimateId}`,
         type: 'Quotation / Estimate',
         number: so.estimateNumber,
         meta: so.estimateDate ? `Quoted ${fmtDate(so.estimateDate)}` : 'Originating quotation',
         onClick: () =>
           navigateByRecordReference({
             number: so.estimateNumber,
-            recordId: so.estimateId,
+            recordId: so.sourceQuoteId ?? so.estimateId,
             recordType: 'quote',
             setCurrentView,
           }),
+      });
+    }
+
+    for (const adv of customerAdvances) {
+      nodes.push({
+        id: `adv-${adv.id}`,
+        type: 'Customer Advance',
+        number: adv.advanceNumber,
+        status: adv.status,
+        meta: `${fmtDate(adv.paymentDate)} · ${humanizeStatus(adv.paymentMethod)} · ${
+          adv.sourceType === 'quote' ? `From Quote ${adv.sourceNumber || ''}` : 'Recorded on SO'
+        }${adv.transferredIn ? ' (Transferred)' : ''} · Available ${fmtMoney(adv.availableBalance)}`,
+        amount: fmtMoney(adv.amount),
+        onClick: () => {
+          openAdvanceRecord({ recordId: adv.id, recordNumber: adv.advanceNumber });
+          setCurrentView('customer-advances');
+        },
       });
     }
 
@@ -225,7 +242,7 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
     }
 
     return nodes;
-  }, [so, workOrders, deliveryNotes, invoices, receipts, fmtMoney, setCurrentView]);
+  }, [so, workOrders, deliveryNotes, invoices, receipts, customerAdvances, fmtMoney, setCurrentView]);
 
   const inlineApprovalEvents = useMemo(() => {
     if (!so) return [];
@@ -279,6 +296,7 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
     deliveryNotes.length,
     invoices.length,
     receipts.length,
+    customerAdvances.length,
     relatedNodes.length,
     attachments.length,
     approvals.length,
@@ -317,6 +335,26 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
 
   const remainingUninvoicedNum = Number(totals?.remainingUninvoiced ?? 0);
   const outstandingQtyNum = Number(totals?.outstandingQty ?? 0);
+  const activeAdvances = customerAdvances.filter((a: any) => a.status !== 'reversed');
+  const advanceReceivedNum =
+    totals?.advanceReceived !== undefined
+      ? Number(totals.advanceReceived)
+      : activeAdvances.reduce((sum: number, a: any) => sum + Number(a.amount || 0), 0);
+  const advanceAllocatedNum =
+    totals?.advanceAllocated !== undefined
+      ? Number(totals.advanceAllocated)
+      : activeAdvances.reduce((sum: number, a: any) => sum + Number(a.allocatedAmount || 0), 0);
+  const advanceAvailableNum =
+    totals?.advanceAvailable !== undefined
+      ? Number(totals.advanceAvailable)
+      : activeAdvances.reduce((sum: number, a: any) => sum + Number(a.availableBalance || 0), 0);
+  const quoteAdvanceRefs = Array.from(
+    new Set(
+      activeAdvances
+        .filter((a: any) => a.sourceType === 'quote' && a.sourceNumber)
+        .map((a: any) => String(a.sourceNumber))
+    )
+  );
 
   return (
     <div className="space-y-4">
@@ -432,7 +470,17 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
               {so.estimateNumber && (
                 <span>
                   · Quote:{' '}
-                  <RecordNumberLink number={so.estimateNumber} />
+                  <RecordNumberLink
+                    number={so.estimateNumber}
+                    onClick={() =>
+                      navigateByRecordReference({
+                        number: so.estimateNumber,
+                        recordId: so.sourceQuoteId ?? so.estimateId,
+                        recordType: 'quote',
+                        setCurrentView,
+                      })
+                    }
+                  />
                 </span>
               )}
             </div>
@@ -487,6 +535,58 @@ export const SalesOrderDetailsWorkspace: React.FC<SalesOrderDetailsWorkspaceProp
           <strong>Sales order cancelled:</strong>{' '}
           {so.cancelReason || 'This order was cancelled and cannot be fulfilled or invoiced.'}
         </InlineAlert>
+      )}
+
+      {activeAdvances.length > 0 && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100"
+          role="region"
+          aria-label="Customer advance payments summary"
+        >
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300">
+              <Wallet className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-semibold text-emerald-900 dark:text-emerald-100">
+                {activeAdvances.length} Advance Payment{activeAdvances.length === 1 ? '' : 's'} Linked
+                {quoteAdvanceRefs.length > 0 && (
+                  <span className="ml-1.5 font-normal text-emerald-800/90 dark:text-emerald-200/90">
+                    (carried over from {quoteAdvanceRefs.join(', ')})
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-emerald-800 dark:text-emerald-200/90">
+                <span>
+                  Received: <strong className="font-mono tabular-nums">{fmtMoney(advanceReceivedNum)}</strong>
+                </span>
+                {advanceAllocatedNum > 0 && (
+                  <span>
+                    Allocated to Invoices: <strong className="font-mono tabular-nums">{fmtMoney(advanceAllocatedNum)}</strong>
+                  </span>
+                )}
+                <span>
+                  Available to Apply: <strong className="font-mono tabular-nums">{fmtMoney(advanceAvailableNum)}</strong>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {activeAdvances.length === 1 && (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void openDocumentPreviewFor('advance_payment_receipt', Number(activeAdvances[0].id))}
+              >
+                <Printer className="h-3.5 w-3.5" />
+                Print Receipt
+              </Button>
+            )}
+            <Button size="sm" variant="emerald" onClick={() => setActiveTab('billing')}>
+              View Advances ({activeAdvances.length})
+            </Button>
+          </div>
+        </div>
       )}
 
       {/* Customer & Financial Summary Grid */}

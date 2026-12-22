@@ -11,6 +11,12 @@ import {
   releaseWalletAllocation,
 } from './customerWalletService.ts';
 import {
+  allocateCustomerAdvanceToContract,
+  releaseContractAdvanceAllocations,
+  type AdvanceSourceType,
+  type BranchAccessScope,
+} from './customerAdvanceService.ts';
+import {
   approveJobBudget,
   cancelPrintingJob,
   createDeliveryNote,
@@ -250,6 +256,7 @@ export interface ContractAssessmentInput {
 
 export interface CreatePrintingContractInput {
   schoolCustomerId: number;
+  branchId?: number | null;
   title: string;
   academicYear: string;
   startDate: string;
@@ -458,14 +465,14 @@ export async function createPrintingContract(
 
   const contractIns = await tx.query<{ id: number }>(
     `INSERT INTO printing_contracts (
-       company_id, contract_number, school_customer_id, title, academic_year,
+       company_id, contract_number, school_customer_id, branch_id, title, academic_year,
        start_date, end_date, total_prepaid_amount, total_assessments,
        remaining_balance, completed_assessments, deposit_bank_account_id,
        liability_account_id, deposit_journal_txn_id, status, notes,
        expected_candidates, assessment_type_id, assessment_type_name,
        pricing_model, charge_per_candidate, print_sides,
        renewal_of_contract_id, activated_at, activated_by
-     ) VALUES ($1, $2, $3, $4, $5, $6::DATE, $7::DATE, $8::NUMERIC(19,4), $9,
+     ) VALUES ($1, $2, $3, $20, $4, $5, $6::DATE, $7::DATE, $8::NUMERIC(19,4), $9,
                $8::NUMERIC(19,4), 0, $10, $11, NULL, 'draft', $12,
                $14, $15, $16, $17, $18::NUMERIC(19,4), $19,
                $13, NULL, NULL)
@@ -490,6 +497,7 @@ export async function createPrintingContract(
       pricingModelVal,
       chargePerCandidateVal,
       printSidesVal,
+      input.branchId != null && Number.isInteger(Number(input.branchId)) ? Number(input.branchId) : null,
     ]
   );
   const contractId = Number(contractIns.rows[0].id);
@@ -558,6 +566,7 @@ export async function createPrintingContract(
     contractId,
     contractNumber,
     liabilityAccountId,
+    fundingSource: 'customer_advance' as const,
     status: 'draft' as const,
     depositJournalTransactionId: null as number | null,
     entryNumber: null as string | null,
@@ -602,29 +611,91 @@ async function findContractAllocation(
 }
 
 /**
- * Funds a draft contract from the customer wallet (G-03, G-05).
- *
- * This is the only way a contract becomes funded. It must be called before
- * activation; the allocation is created with `increaseContractTotals: false`
- * because the contract already carries the prepaid total from creation.
+ * Funds a draft contract from Customer Advances (GL 2320 -> GL 2300) for
+ * new contracts, or from the legacy Customer Wallet for historical
+ * `legacy_wallet` contracts.
  */
 export async function fundContractFromWallet(
   tx: Transaction,
   companyId: number,
   actor: ActorContext,
   contractId: number,
-  input: { idempotencyKey?: string | null; notes?: string | null } = {}
+  input: {
+    advanceId?: number;
+    amount?: string | number;
+    sourceDocType?: string | null;
+    sourceDocId?: number | null;
+    idempotencyKey?: string | null;
+    notes?: string | null;
+  } = {},
+  scope?: BranchAccessScope
 ) {
   const row = await loadContract(tx, companyId, contractId, true);
   if (row.status !== 'draft') {
     throw new AccountingError(409, 'Only draft contracts can be funded', 'CONTRACT_NOT_DRAFT');
   }
 
+  const fundingSource = row.funding_source || 'customer_advance';
+  if (fundingSource !== 'legacy_wallet') {
+    if (!input.advanceId) {
+      throw new AccountingError(
+        400,
+        'An eligible Customer Advance receipt (advanceId) is required to fund a printing contract',
+        'ADVANCE_REQUIRED_FOR_CONTRACT_FUNDING'
+      );
+    }
+
+    const alloc = await allocateCustomerAdvanceToContract(
+      tx,
+      companyId,
+      actor,
+      {
+        advanceId: Number(input.advanceId),
+        contractId,
+        amount: input.amount,
+        purpose: 'funding',
+        sourceDocType: (input.sourceDocType as AdvanceSourceType | null | undefined) ?? null,
+        sourceDocId: input.sourceDocId ?? null,
+        reason: input.notes ?? null,
+        idempotencyKey: input.idempotencyKey ?? null,
+      },
+      scope
+    );
+
+    let activated = false;
+    let activationBlocker: string | null = null;
+    if (parseDecimal4(alloc.remainingContractShortfall) === 0n) {
+      const customerSig = await tx.query<{ id: number }>(
+        `SELECT id FROM contract_signatures
+          WHERE company_id = $1 AND contract_id = $2 AND signer_role = 'customer'
+          LIMIT 1`,
+        [companyId, contractId]
+      );
+      if (customerSig.rows.length > 0) {
+        try {
+          await activatePrintingContract(tx, companyId, actor, contractId);
+          activated = true;
+        } catch (err: any) {
+          activationBlocker = err?.code || 'ACTIVATION_BLOCKED';
+        }
+      }
+    }
+
+    return {
+      allocationId: alloc.allocationId,
+      amount: alloc.amount,
+      remainingContractShortfall: alloc.remainingContractShortfall,
+      walletTransactionId: null as number | null,
+      journalTransactionId: alloc.journalTransactionId,
+      activated,
+      activationBlocker,
+      idempotentReplay: Boolean(alloc.idempotentReplay),
+    };
+  }
+
   const totalPrepaid = parseDecimal4(row.total_prepaid_amount);
 
-  // A contract is funded once, for its full prepaid total. Refusing a second
-  // allocation here keeps the wallet allocation and the contract totals in step;
-  // additional money is added through the explicit top-up path (G-18).
+  // Legacy wallet path preserved strictly for historical `legacy_wallet` contracts.
   const alreadyAllocatedRes = await tx.query<{ allocated: string }>(
     `SELECT COALESCE(SUM(amount), 0)::text AS allocated
        FROM customer_wallet_allocations
@@ -697,10 +768,12 @@ export async function fundContractFromWallet(
   return {
     allocationId: allocation.allocationId,
     amount: formatDecimal4(remainingToFund),
+    remainingContractShortfall: '0.0000',
     walletTransactionId: allocation.walletTransaction.id,
     journalTransactionId: allocation.walletTransaction.journalTxnId,
     activated,
     activationBlocker,
+    idempotentReplay: false,
   };
 }
 
@@ -981,25 +1054,54 @@ export async function activatePrintingContract(
   }
 
   // Activation only consumes funding that already exists. It never creates the
-  // allocation (G-05): the contract must have been funded from the wallet first.
-  const allocation = await findContractAllocation(tx, companyId, contractId);
-  if (!allocation) {
-    throw new AccountingError(
-      409,
-      'Contract is not funded. Allocate retainer funds from the customer wallet before activation.',
-      'CONTRACT_NOT_FUNDED'
-    );
-  }
+  // allocation (G-05): check Customer Advances for customer_advance contracts,
+  // or customer_wallet_allocations for legacy_wallet contracts.
+  let depositJournalTxnId: number | null = row.deposit_journal_txn_id ?? null;
+  let activatedAllocatedAmount = formatDecimal4(parseDecimal4(row.total_prepaid_amount));
+  let walletAllocationId: number | null = null;
+  if ((row.funding_source || 'customer_advance') === 'legacy_wallet') {
+    const allocation = await findContractAllocation(tx, companyId, contractId);
+    if (!allocation) {
+      throw new AccountingError(
+        409,
+        'Contract is not funded. Allocate retainer funds from the customer wallet before activation.',
+        'CONTRACT_NOT_FUNDED'
+      );
+    }
+    walletAllocationId = allocation.id;
+    activatedAllocatedAmount = allocation.amount;
 
-  const allocCheck = await tx.query<{ journal_txn_id: number | null }>(
-    `SELECT wt.journal_txn_id
-       FROM customer_wallet_transactions wt
-      WHERE wt.company_id = $1 AND wt.allocation_id = $2
-      ORDER BY wt.id ASC
-      LIMIT 1`,
-    [companyId, allocation.id]
-  );
-  const depositJournalTxnId = allocCheck.rows[0]?.journal_txn_id ?? null;
+    const allocCheck = await tx.query<{ journal_txn_id: number | null }>(
+      `SELECT wt.journal_txn_id
+         FROM customer_wallet_transactions wt
+        WHERE wt.company_id = $1 AND wt.allocation_id = $2
+        ORDER BY wt.id ASC
+        LIMIT 1`,
+      [companyId, allocation.id]
+    );
+    depositJournalTxnId = allocCheck.rows[0]?.journal_txn_id ?? null;
+  } else {
+    const advAllocRes = await tx.query<{ net_alloc: string; latest_je_id: number | null }>(
+      `SELECT COALESCE(SUM(CASE WHEN entry_type = 'allocation' THEN amount ELSE -amount END), 0)::text AS net_alloc,
+              MAX(journal_txn_id) AS latest_je_id
+         FROM customer_advance_allocations
+        WHERE company_id = $1
+          AND destination_type = 'printing_contract'
+          AND printing_contract_id = $2`,
+      [companyId, contractId]
+    );
+    const netAlloc4 = parseDecimal4(advAllocRes.rows[0]?.net_alloc || '0');
+    const totalPrepaid4 = parseDecimal4(row.total_prepaid_amount);
+    if (netAlloc4 < totalPrepaid4) {
+      throw new AccountingError(
+        409,
+        `Contract is not fully funded (${formatDecimal4(netAlloc4)} of ${formatDecimal4(totalPrepaid4)}). Allocate Customer Advances before activation.`,
+        'CONTRACT_NOT_FUNDED'
+      );
+    }
+    activatedAllocatedAmount = formatDecimal4(netAlloc4);
+    depositJournalTxnId = depositJournalTxnId ?? advAllocRes.rows[0]?.latest_je_id ?? null;
+  }
 
   const acceptanceId =
     acceptance.rows[0] != null
@@ -1024,7 +1126,7 @@ export async function activatePrintingContract(
       actor.userId,
       depositJournalTxnId,
       acceptanceId,
-      allocation.amount,
+      activatedAllocatedAmount,
     ]
   );
 
@@ -1048,8 +1150,8 @@ export async function activatePrintingContract(
     newValues: {
       status: 'active',
       acceptanceId,
-      allocationId: allocation.id,
-      allocatedAmount: allocation.amount,
+      allocationId: walletAllocationId,
+      allocatedAmount: activatedAllocatedAmount,
       journalTransactionId: depositJournalTxnId,
       approvalRequestId: approvalId,
       approvalSource: approvalId != null ? 'approval_request' : hasCustomerSignature ? 'customer_signature' : null,
@@ -1144,6 +1246,7 @@ export async function cancelPrintingContract(
     reason: string;
     settlementMode?: 'refund' | 'forfeit' | null;
     refundBankAccountId?: number | null;
+    createRefundRequest?: boolean;
   }
 ) {
   const row = await loadContract(tx, companyId, contractId, true);
@@ -1162,52 +1265,116 @@ export async function cancelPrintingContract(
   const remaining = parseDecimal4(row.remaining_balance);
   let settlementMode: 'refund' | 'forfeit' | null = input.settlementMode ?? null;
   let settledAmount = 0n;
+  let releasedToAdvanceAmount = 0n;
+  let forfeitedAmount = 0n;
   let settlementJournalId: number | null = null;
+  let createdRefundRequests: Array<{ id: number; refundNumber: string; advanceId: number; amount: number }> = [];
+  const fundingSource = row.funding_source || 'customer_advance';
 
   if (remaining > 0n) {
     if (!settlementMode) {
       throw new AccountingError(400, 'Settlement mode is required when a balance remains', 'SETTLEMENT_MODE_REQUIRED');
     }
 
-    const wallet = await getOrCreateWallet(tx, companyId, Number(row.school_customer_id));
-    const alloc = await tx.query<{ id: number }>(
-      `SELECT id FROM customer_wallet_allocations
-        WHERE company_id = $1 AND contract_id = $2 AND allocation_type = 'contract'
-        ORDER BY id ASC
-        LIMIT 1
-        FOR UPDATE`,
-      [companyId, contractId]
-    );
-    if (alloc.rows.length === 0) {
-      throw new AccountingError(409, 'Contract allocation not found', 'CONTRACT_ALLOCATION_NOT_FOUND');
-    }
-    const allocationId = Number(alloc.rows[0].id);
-
-    if (settlementMode === 'refund') {
-      if (!input.refundBankAccountId) {
-        throw new AccountingError(400, 'Refund bank account is required', 'REFUND_BANK_ACCOUNT_REQUIRED');
+    if (fundingSource === 'legacy_wallet') {
+      const wallet = await getOrCreateWallet(tx, companyId, Number(row.school_customer_id));
+      const alloc = await tx.query<{ id: number }>(
+        `SELECT id FROM customer_wallet_allocations
+          WHERE company_id = $1 AND contract_id = $2 AND allocation_type = 'contract'
+          ORDER BY id ASC
+          LIMIT 1
+          FOR UPDATE`,
+        [companyId, contractId]
+      );
+      if (alloc.rows.length === 0) {
+        throw new AccountingError(409, 'Contract allocation not found', 'CONTRACT_ALLOCATION_NOT_FOUND');
       }
+      const allocationId = Number(alloc.rows[0].id);
 
-      await releaseWalletAllocation(tx, companyId, actor, {
-        customerId: Number(row.school_customer_id),
-        walletId: wallet.walletId,
-        allocationId,
-        amount: formatDecimal4(remaining),
-        idempotencyKey: `contract-cancel-${contractId}-release`,
-        notes: `Release for cancellation: ${reason}`,
-      });
+      if (settlementMode === 'refund') {
+        if (!input.refundBankAccountId) {
+          throw new AccountingError(400, 'Refund bank account is required', 'REFUND_BANK_ACCOUNT_REQUIRED');
+        }
 
-      const refund = await refundWallet(tx, companyId, actor, {
-        customerId: Number(row.school_customer_id),
-        walletId: wallet.walletId,
-        amount: formatDecimal4(remaining),
-        bankAccountId: Number(input.refundBankAccountId),
-        idempotencyKey: `contract-cancel-${contractId}-refund`,
-        memo: `Contract cancellation refund: ${reason}`,
-      });
+        await releaseWalletAllocation(tx, companyId, actor, {
+          customerId: Number(row.school_customer_id),
+          walletId: wallet.walletId,
+          allocationId,
+          amount: formatDecimal4(remaining),
+          idempotencyKey: `contract-cancel-${contractId}-release`,
+          notes: `Release for cancellation: ${reason}`,
+        });
 
-      settledAmount = remaining;
-      settlementJournalId = refund.walletTransaction.journalTxnId;
+        const refund = await refundWallet(tx, companyId, actor, {
+          customerId: Number(row.school_customer_id),
+          walletId: wallet.walletId,
+          amount: formatDecimal4(remaining),
+          bankAccountId: Number(input.refundBankAccountId),
+          idempotencyKey: `contract-cancel-${contractId}-refund`,
+          memo: `Contract cancellation refund: ${reason}`,
+        });
+
+        settledAmount = remaining;
+        settlementJournalId = refund.walletTransaction.journalTxnId;
+      } else {
+        const todayRes = await tx.query<{ today: string }>(`SELECT CURRENT_DATE::TEXT AS today`);
+        const today = todayRes.rows[0].today;
+        const forfeitureIncomeAccountId = await resolveForfeitureIncomeAccount(tx, companyId);
+
+        const posted = await postJournalEntry(tx, companyId, actor, {
+          txnDate: today,
+          description: `Contract ${row.contract_number} forfeiture — ${reason}`,
+          reference: row.contract_number,
+          sourceType: 'printing_contract',
+          sourceId: contractId,
+          idempotencyKey: `contract-forfeit-${contractId}`,
+          lines: [
+            {
+              accountId: Number(row.liability_account_id),
+              debit: formatDecimal4(remaining),
+              credit: '0.0000',
+              description: 'Forfeit unearned contract liability',
+            },
+            {
+              accountId: forfeitureIncomeAccountId,
+              debit: '0.0000',
+              credit: formatDecimal4(remaining),
+              description: 'Contract forfeiture income',
+            },
+          ],
+        });
+
+        await tx.query(
+          `UPDATE customer_wallet_allocations
+              SET forfeited_amount = forfeited_amount + $3::NUMERIC(19,4),
+                  status = CASE
+                    WHEN forfeited_amount + $3 + consumed_amount + released_amount >= amount
+                    THEN 'cancelled' ELSE status END
+            WHERE company_id = $1 AND id = $2`,
+          [companyId, allocationId, formatDecimal4(remaining)]
+        );
+
+        settledAmount = remaining;
+        forfeitedAmount = remaining;
+        settlementJournalId = posted.transaction.id;
+      }
+    } else if (settlementMode === 'refund') {
+      const released = await releaseContractAdvanceAllocations(
+        tx,
+        companyId,
+        actor,
+        contractId,
+        remaining,
+        {
+          reason,
+          createRefundRequest: Boolean(input.createRefundRequest),
+          idempotencyPrefix: `contract-cancel-${contractId}`,
+        }
+      );
+      settledAmount = released.releasedTotal4;
+      releasedToAdvanceAmount = released.releasedTotal4;
+      settlementJournalId = released.journalTransactionId;
+      createdRefundRequests = released.createdRefundRequests;
     } else {
       const todayRes = await tx.query<{ today: string }>(`SELECT CURRENT_DATE::TEXT AS today`);
       const today = todayRes.rows[0].today;
@@ -1236,17 +1403,8 @@ export async function cancelPrintingContract(
         ],
       });
 
-      await tx.query(
-        `UPDATE customer_wallet_allocations
-            SET forfeited_amount = forfeited_amount + $3::NUMERIC(19,4),
-                status = CASE
-                  WHEN forfeited_amount + $3 + consumed_amount + released_amount >= amount
-                  THEN 'cancelled' ELSE status END
-          WHERE company_id = $1 AND id = $2`,
-        [companyId, allocationId, formatDecimal4(remaining)]
-      );
-
       settledAmount = remaining;
+      forfeitedAmount = remaining;
       settlementJournalId = posted.transaction.id;
     }
   }
@@ -1259,7 +1417,9 @@ export async function cancelPrintingContract(
             cancellation_reason = $4,
             settlement_mode = $5,
             settled_amount = $6::NUMERIC(19,4),
-            settlement_journal_txn_id = $7,
+            released_to_advance_amount = released_to_advance_amount + $7::NUMERIC(19,4),
+            forfeited_amount = forfeited_amount + $8::NUMERIC(19,4),
+            settlement_journal_txn_id = $9,
             remaining_balance = 0
       WHERE company_id = $1 AND id = $2`,
     [
@@ -1269,6 +1429,8 @@ export async function cancelPrintingContract(
       reason,
       settlementMode,
       formatDecimal4(settledAmount),
+      formatDecimal4(releasedToAdvanceAmount),
+      formatDecimal4(forfeitedAmount),
       settlementJournalId,
     ]
   );
@@ -1286,11 +1448,17 @@ export async function cancelPrintingContract(
       reason,
       settlementMode,
       settledAmount: formatDecimal4(settledAmount),
+      releasedToAdvanceAmount: formatDecimal4(releasedToAdvanceAmount),
+      forfeitedAmount: formatDecimal4(forfeitedAmount),
       settlementJournalTxnId: settlementJournalId,
     },
   });
 
-  return getPrintingContract(tx, companyId, contractId);
+  const hydrated = await getPrintingContract(tx, companyId, contractId);
+  return {
+    ...hydrated,
+    createdRefundRequests,
+  };
 }
 
 /**
@@ -1347,28 +1515,45 @@ export async function voidPrintingContract(
     );
   }
 
-  const wallet = await getOrCreateWallet(tx, companyId, Number(row.school_customer_id));
-  const alloc = await tx.query<{ id: number }>(
-    `SELECT id FROM customer_wallet_allocations
-      WHERE company_id = $1 AND contract_id = $2 AND allocation_type = 'contract'
-      ORDER BY id ASC
-      LIMIT 1
-      FOR UPDATE`,
-    [companyId, contractId]
-  );
-  if (alloc.rows.length === 0) {
-    throw new AccountingError(409, 'Contract allocation not found', 'CONTRACT_ALLOCATION_NOT_FOUND');
-  }
-  const allocationId = Number(alloc.rows[0].id);
+  let releasedToAdvance4 = 0n;
+  if ((row.funding_source || 'customer_advance') === 'legacy_wallet') {
+    const wallet = await getOrCreateWallet(tx, companyId, Number(row.school_customer_id));
+    const alloc = await tx.query<{ id: number }>(
+      `SELECT id FROM customer_wallet_allocations
+        WHERE company_id = $1 AND contract_id = $2 AND allocation_type = 'contract'
+        ORDER BY id ASC
+        LIMIT 1
+        FOR UPDATE`,
+      [companyId, contractId]
+    );
+    if (alloc.rows.length === 0) {
+      throw new AccountingError(409, 'Contract allocation not found', 'CONTRACT_ALLOCATION_NOT_FOUND');
+    }
+    const allocationId = Number(alloc.rows[0].id);
 
-  await releaseWalletAllocation(tx, companyId, actor, {
-    customerId: Number(row.school_customer_id),
-    walletId: wallet.walletId,
-    allocationId,
-    amount: formatDecimal4(remaining),
-    idempotencyKey: `contract-void-${contractId}-release`,
-    notes: `Void reversal: ${reason}`,
-  });
+    await releaseWalletAllocation(tx, companyId, actor, {
+      customerId: Number(row.school_customer_id),
+      walletId: wallet.walletId,
+      allocationId,
+      amount: formatDecimal4(remaining),
+      idempotencyKey: `contract-void-${contractId}-release`,
+      notes: `Void reversal: ${reason}`,
+    });
+  } else {
+    const released = await releaseContractAdvanceAllocations(
+      tx,
+      companyId,
+      actor,
+      contractId,
+      remaining,
+      {
+        reason: `Void reversal: ${reason}`,
+        createRefundRequest: false,
+        idempotencyPrefix: `contract-void-${contractId}`,
+      }
+    );
+    releasedToAdvance4 = released.releasedTotal4;
+  }
 
   await tx.query(
     `UPDATE printing_contracts
@@ -1376,10 +1561,11 @@ export async function voidPrintingContract(
             voided_at = NOW(),
             voided_by = $3,
             void_reason = $4,
+            released_to_advance_amount = released_to_advance_amount + $5::NUMERIC(19,4),
             remaining_balance = 0,
             credit_balance = FALSE
       WHERE company_id = $1 AND id = $2`,
-    [companyId, contractId, actor.userId, reason]
+    [companyId, contractId, actor.userId, reason, formatDecimal4(releasedToAdvance4)]
   );
 
   await writeAuditLog(tx, {
@@ -1390,7 +1576,11 @@ export async function voidPrintingContract(
     tableName: 'printing_contracts',
     recordId: contractId,
     oldValues: { status: row.status, remainingBalance: formatDecimal4(remaining) },
-    newValues: { status: 'voided', reason, releasedToWallet: formatDecimal4(remaining) },
+    newValues: {
+      status: 'voided',
+      reason,
+      releasedToAdvanceAmount: formatDecimal4(releasedToAdvance4),
+    },
   });
 
   return getPrintingContract(tx, companyId, contractId);
@@ -1454,7 +1644,26 @@ export async function getContractReconciliation(tx: Transaction, companyId: numb
     { customers: 0, contracts: 0, discrepancies: 0, missingDocuments: 0, totalValue: 0 }
   );
 
-  return { customers, totals };
+  const fundingRes = await tx.query<{
+    adv_contracts: string;
+    legacy_contracts: string;
+  }>(
+    `SELECT COUNT(*) FILTER (WHERE COALESCE(funding_source, 'customer_advance') = 'customer_advance')::text AS adv_contracts,
+            COUNT(*) FILTER (WHERE funding_source = 'legacy_wallet')::text AS legacy_contracts
+       FROM printing_contracts
+      WHERE company_id = $1`,
+    [companyId]
+  );
+
+  return {
+    customers,
+    totals,
+    fundingSummary: {
+      customerAdvanceContracts: Number(fundingRes.rows[0]?.adv_contracts || 0),
+      legacyWalletContracts: Number(fundingRes.rows[0]?.legacy_contracts || 0),
+      isReconciled: totals.discrepancies === 0,
+    },
+  };
 }
 
 /**
@@ -3020,6 +3229,11 @@ type ContractRow = {
   unallocated_amount?: string;
   allocated_amount?: string;
   credit_balance?: boolean;
+  funding_source?: string;
+  topup_amount?: string;
+  released_to_advance_amount?: string;
+  forfeited_amount?: string;
+  deposit_journal_txn_id?: number | null;
   signatures_json?: any;
   updated_at?: string | null;
 };
@@ -3076,6 +3290,11 @@ async function loadContract(
             unallocated_amount::text AS unallocated_amount,
             allocated_amount::text AS allocated_amount,
             credit_balance, status, notes,
+            COALESCE(funding_source, 'customer_advance') AS funding_source,
+            COALESCE(topup_amount, 0)::text AS topup_amount,
+            COALESCE(released_to_advance_amount, 0)::text AS released_to_advance_amount,
+            COALESCE(forfeited_amount, 0)::text AS forfeited_amount,
+            deposit_journal_txn_id,
             expected_candidates, assessment_type_id, assessment_type_name,
             pricing_model, charge_per_candidate::text AS charge_per_candidate, print_sides,
             activated_at, activated_by, completed_at, completed_by,
@@ -3253,6 +3472,10 @@ async function hydrateContract(
     depositInvoiceNumber: row.deposit_invoice_number ?? undefined,
     unallocatedAmount: row.unallocated_amount != null ? toNum(row.unallocated_amount) : undefined,
     allocatedAmount: row.allocated_amount != null ? toNum(row.allocated_amount) : undefined,
+    fundingSource: (row.funding_source || 'customer_advance') as 'customer_advance' | 'legacy_wallet',
+    topUpAmount: row.topup_amount != null ? toNum(row.topup_amount) : 0,
+    releasedToAdvanceAmount: row.released_to_advance_amount != null ? toNum(row.released_to_advance_amount) : 0,
+    forfeitedAmount: row.forfeited_amount != null ? toNum(row.forfeited_amount) : 0,
     creditBalance: row.credit_balance === true,
     updatedAt: row.updated_at ?? undefined,
     source: 'backend' as const,
@@ -3272,6 +3495,11 @@ export async function listPrintingContracts(tx: Transaction, companyId: number) 
             unallocated_amount::text AS unallocated_amount,
             allocated_amount::text AS allocated_amount,
             credit_balance, status, notes,
+            COALESCE(funding_source, 'customer_advance') AS funding_source,
+            COALESCE(topup_amount, 0)::text AS topup_amount,
+            COALESCE(released_to_advance_amount, 0)::text AS released_to_advance_amount,
+            COALESCE(forfeited_amount, 0)::text AS forfeited_amount,
+            deposit_journal_txn_id,
             expected_candidates, assessment_type_id, assessment_type_name,
             pricing_model, charge_per_candidate::text AS charge_per_candidate, print_sides,
             activated_at, activated_by, completed_at, completed_by,
@@ -3901,7 +4129,7 @@ export async function renewPrintingContract(
   });
 }
 
-/** Tops up an active contract retainer with a real new deposit (G-18). */
+/** Tops up an active contract retainer from Customer Advances (or legacy wallet for historical contracts). */
 export async function topUpContract(
   tx: Transaction,
   companyId: number,
@@ -3909,15 +4137,54 @@ export async function topUpContract(
   contractId: number,
   input: {
     amount: string | number;
-    bankAccountId: number;
-    depositDate: string;
+    advanceId?: number;
+    sourceDocType?: string | null;
+    sourceDocId?: number | null;
+    bankAccountId?: number;
+    depositDate?: string;
     idempotencyKey?: string | null;
     notes?: string | null;
-  }
+  },
+  scope?: BranchAccessScope
 ) {
   const row = await loadContract(tx, companyId, contractId, true);
   if (row.status !== 'active') {
     throw new AccountingError(409, 'Only active contracts can be topped up', 'CONTRACT_NOT_ACTIVE');
+  }
+
+  const fundingSource = row.funding_source || 'customer_advance';
+  if (fundingSource !== 'legacy_wallet' || input.advanceId) {
+    if (!input.advanceId) {
+      throw new AccountingError(
+        400,
+        'An eligible Customer Advance receipt (advanceId) is required to top up a printing contract',
+        'ADVANCE_REQUIRED_FOR_CONTRACT_FUNDING'
+      );
+    }
+    const alloc = await allocateCustomerAdvanceToContract(
+      tx,
+      companyId,
+      actor,
+      {
+        advanceId: Number(input.advanceId),
+        contractId,
+        amount: input.amount,
+        purpose: 'topup',
+        sourceDocType: (input.sourceDocType as AdvanceSourceType | null | undefined) ?? null,
+        sourceDocId: input.sourceDocId ?? null,
+        reason: input.notes ?? null,
+        idempotencyKey: input.idempotencyKey ?? null,
+      },
+      scope
+    );
+    return {
+      contractId,
+      amount: alloc.amount,
+      walletTransactionId: null as number | null,
+      allocationId: alloc.allocationId,
+      journalTransactionId: alloc.journalTransactionId,
+      idempotentReplay: Boolean(alloc.idempotentReplay),
+    };
   }
 
   const amount = parseDecimal4(input.amount);
@@ -3925,7 +4192,7 @@ export async function topUpContract(
     throw new AccountingError(400, 'Top-up amount must be greater than zero', 'INVALID_AMOUNT');
   }
 
-  const resolvedTopUpAcct = await resolveEligibleFinancialAccount(tx, companyId, input.bankAccountId, {
+  const resolvedTopUpAcct = await resolveEligibleFinancialAccount(tx, companyId, Number(input.bankAccountId), {
     allowUndeposited: false,
     allowCreditCard: false,
     fieldLabel: 'Top-up deposit account',
@@ -3933,7 +4200,7 @@ export async function topUpContract(
   });
   const bankAccountId = resolvedTopUpAcct.id;
 
-  const depositDate = assertIsoDate(input.depositDate, 'depositDate');
+  const depositDate = assertIsoDate(input.depositDate || new Date().toISOString().slice(0, 10), 'depositDate');
 
   const claim = await claimPrintingIdempotency(
     tx,

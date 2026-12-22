@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AiAssistPanel } from '../ai/AiAssistPanel';
 import {
+  BarChart3,
   ChevronDown,
   ExternalLink,
   MessageCircle,
@@ -28,6 +29,7 @@ import {
 } from '../common/FinancialAccountSelector';
 import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
 import { OnlineStatusBanner } from '../pos/OnlineStatusBanner';
+import { PosReportsPanel } from '../pos/PosReportsPanel';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { printingApi } from '../../services/printingApi';
 import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModal';
@@ -126,7 +128,7 @@ export const PosModal: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   // Catalog Browse / Orders History Tab
-  const [catalogTab, setCatalogTab] = useState<'all' | 'printing_service' | 'printed_product' | 'stationery' | 'orders'>('all');
+  const [catalogTab, setCatalogTab] = useState<'all' | 'printing_service' | 'printed_product' | 'stationery' | 'orders' | 'reports'>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   const { width } = useResponsiveHeader();
@@ -325,7 +327,7 @@ export const PosModal: React.FC = () => {
     if (!catalog) return [];
     const q = searchQuery.toLowerCase().trim();
     return catalog.items.filter(item => {
-      if (catalogTab !== 'all' && catalogTab !== 'orders' && item.itemType !== catalogTab) {
+      if (catalogTab !== 'all' && catalogTab !== 'orders' && catalogTab !== 'reports' && item.itemType !== catalogTab) {
         return false;
       }
       if (!q) return true;
@@ -1211,6 +1213,17 @@ export const PosModal: React.FC = () => {
                   >
                     Receipts ({catalog?.recentOrders.length || 0})
                   </button>
+                  <button
+                    type="button"
+                    aria-pressed={catalogTab === 'reports'}
+                    onClick={() => setCatalogTab(prev => (prev === 'reports' ? 'all' : 'reports'))}
+                    className={`btn btn-sm whitespace-nowrap shrink-0 ${
+                      catalogTab === 'reports' ? 'btn-primary' : 'btn-secondary'
+                    }`}
+                  >
+                    <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Reports
+                  </button>
                   <OnlineStatusBanner compact />
                 </div>
 
@@ -1540,6 +1553,8 @@ export const PosModal: React.FC = () => {
                   <div className="py-10 text-center text-caption text-slate-500 dark:text-slate-400">
                     Loading live inventory &amp; POS catalog…
                   </div>
+                ) : catalogTab === 'reports' ? (
+                  <PosReportsPanel compact initialTab="X" />
                 ) : catalogTab === 'orders' ? (
                   <div className="space-y-2.5">
                     <div className="modal-section-title">

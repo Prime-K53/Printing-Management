@@ -5,7 +5,9 @@ import { csrfProtection } from '../middleware/csrf.ts';
 import { parsePositiveIntParam } from '../lib/params.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
+  AdvanceAllocationDestinationType,
   allocateCustomerAdvance,
+  allocateCustomerAdvanceToContract,
   BranchAccessScope,
   createCustomerAdvanceReceipt,
   decideAdvanceRefund,
@@ -159,6 +161,9 @@ export function createCustomerAdvanceRouter(db: ServerDatabase): Router {
     async (req: Request, res: Response) => {
       try {
         const companyId = req.auth!.companyId;
+        const rawDest = typeof req.query.destinationType === 'string' ? req.query.destinationType : undefined;
+        const destinationType: AdvanceAllocationDestinationType | undefined =
+          rawDest === 'invoice' || rawDest === 'printing_contract' ? rawDest : undefined;
         const allocations = await db.withCompanyDb(
           companyId,
           tx =>
@@ -168,6 +173,8 @@ export function createCustomerAdvanceRouter(db: ServerDatabase): Router {
               {
                 customerId: parseOptionalPositiveInt(req.query.customerId),
                 invoiceId: parseOptionalPositiveInt(req.query.invoiceId),
+                contractId: parseOptionalPositiveInt(req.query.contractId),
+                destinationType,
                 advanceId: parseOptionalPositiveInt(req.query.advanceId),
               },
               toBranchScope(req)
@@ -545,6 +552,41 @@ export function createCustomerAdvanceRouter(db: ServerDatabase): Router {
           req.auth!.userId
         );
         return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-advances/:id/allocate-contract',
+    requirePermission('customer_advances:allocate'),
+    async (req: Request, res: Response) => {
+      try {
+        const id = parsePositiveIntParam(req.params.id, 'advanceId');
+        const companyId = req.auth!.companyId;
+        const result = await db.withCompanyDb(
+          companyId,
+          tx =>
+            allocateCustomerAdvanceToContract(
+              tx,
+              companyId,
+              toActor(req),
+              {
+                advanceId: id,
+                contractId: Number(req.body?.contractId),
+                amount: req.body?.amount,
+                purpose: req.body?.purpose === 'topup' ? 'topup' : 'funding',
+                sourceDocType: req.body?.sourceDocType ?? null,
+                sourceDocId: req.body?.sourceDocId != null ? Number(req.body.sourceDocId) : null,
+                reason: req.body?.reason ?? null,
+                idempotencyKey: readIdempotencyKey(req),
+              },
+              toBranchScope(req)
+            ),
+          req.auth!.userId
+        );
+        return res.status(result.idempotentReplay ? 200 : 201).json(result);
       } catch (err) {
         return handleError(res, err);
       }

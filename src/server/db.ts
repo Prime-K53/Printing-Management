@@ -15,7 +15,7 @@ import {
   recordContractAcceptance,
   requestContractActivation,
 } from './services/printingRecordsService.ts';
-import { recordWalletDeposit } from './services/customerWalletService.ts';
+import { createCustomerAdvanceReceipt } from './services/customerAdvanceService.ts';
 import { seedDefaultMalawiConfig } from './services/malawiPayroll.ts';
 import { seedCompanySettingsDefaults } from './services/settingsService.ts';
 import { ensureDefaultSegmentsAndPriceLists } from './services/pricingEngineService.ts';
@@ -501,21 +501,26 @@ export async function seedDemoWorkspaceIfEmpty(db: ServerDatabase): Promise<void
         ],
       });
 
-      // 1. Cash into the customer wallet (Dr Bank / Cr Wallet liability).
-      await recordWalletDeposit(tx, compA.companyId, adminActor, {
+      // 1. Cash into Customer Advances (Dr Bank / Cr 2320 Customer Advances Liability).
+      const seedAdvance = await createCustomerAdvanceReceipt(tx, compA.companyId, adminActor, {
         customerId: custAId,
+        sourceType: 'printing_contract',
+        sourceId: draft.contractId,
+        paymentDate: '2026-01-05',
+        paymentMethod: 'Bank Transfer',
+        referenceNumber: 'SEED-ADV-CONTRACT-1',
+        depositToAccountId: acA['1010'],
         amount: '3000.0000',
-        bankAccountId: acA['1010'],
-        txnDate: '2026-01-05',
-        referenceNumber: 'SEED-WLT-DEP-1',
         memo: 'Retainer deposit — Grade 12 Mock & Final Examination Retainer',
-        idempotencyKey: 'seed-wallet-deposit-contract-a',
+        idempotencyKey: 'seed-advance-receipt-contract-a',
       });
 
-      // 2. Allocate the wallet to the contract (contract remains a draft).
+      // 2. Allocate the customer advance to the contract (Dr 2320 / Cr 2300; contract remains a draft).
       await fundContractFromWallet(tx, compA.companyId, adminActor, draft.contractId, {
+        advanceId: seedAdvance.advance.id,
+        amount: '3000.0000',
         idempotencyKey: 'seed-contract-fund-a',
-        notes: 'Seed retainer funding',
+        notes: 'Seed retainer funding from customer advance',
       });
 
       // 3. Record customer acceptance.

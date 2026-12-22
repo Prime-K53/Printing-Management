@@ -46,20 +46,77 @@ export const FundContractModal: React.FC<{ contract: PrintingContract; onClose: 
   const { triggerShortcutNotice, refreshFinancialData } = useAccounting();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [advances, setAdvances] = useState<any[]>([]);
+  const [loadingAdvances, setLoadingAdvances] = useState(false);
+  const [selectedAdvanceId, setSelectedAdvanceId] = useState<string>('');
+  const [allocAmount, setAllocAmount] = useState<string>('');
   const idem = useStableIdempotencyKey(`contract-fund-${contract.backendId ?? contract.id}`);
   const required = Number(contract.totalPrepaidAmount) || 0;
   const funded = Number(contract.allocatedAmount ?? 0) || 0;
   const shortfall = Math.max(0, required - funded);
+  const isLegacyWallet = contract.fundingSource === 'legacy_wallet';
+  const useAdvancesUi =
+    !isLegacyWallet &&
+    Boolean(contract.backendId) &&
+    typeof printingApi.getEligibleAdvancesForContract === 'function';
+
+  useEffect(() => {
+    if (!useAdvancesUi || !contract.backendId) return;
+    let cancelled = false;
+    setLoadingAdvances(true);
+    printingApi
+      .getEligibleAdvancesForContract(contract.backendId)
+      .then((list: any[]) => {
+        if (cancelled) return;
+        const rows = Array.isArray(list) ? list : [];
+        setAdvances(rows);
+        const firstEligible = rows.find((a) => a.eligible && Number(a.refundableBalance) > 0);
+        if (firstEligible) {
+          setSelectedAdvanceId(String(firstEligible.id));
+          setAllocAmount(Math.min(shortfall, Number(firstEligible.refundableBalance)).toFixed(2));
+        } else {
+          setAllocAmount(shortfall.toFixed(2));
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) setError(mutationErrorMessage(err, 'Failed to load eligible customer advances'));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAdvances(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [useAdvancesUi, contract.backendId, shortfall]);
+
+  const selectedAdvance = advances.find((a) => String(a.id) === selectedAdvanceId) || null;
 
   const submit = async () => {
     if (!contract.backendId) {
       setError('This contract is not backed by the server and cannot be funded.');
       return;
     }
+    if (useAdvancesUi) {
+      const amt = Number(allocAmount);
+      if (!selectedAdvanceId) {
+        setError('Select an eligible Customer Advance receipt to allocate.');
+        return;
+      }
+      if (!Number.isFinite(amt) || amt <= 0) {
+        setError('Enter a valid positive allocation amount.');
+        return;
+      }
+    }
     setBusy(true);
     setError(null);
     try {
-      const funding = await printingApi.fundContract(contract.backendId, idem.get());
+      const funding = useAdvancesUi
+        ? await printingApi.fundContract(contract.backendId, {
+            advanceId: Number(selectedAdvanceId),
+            amount: Number(allocAmount).toFixed(2),
+            idempotencyKey: idem.get(),
+          })
+        : await printingApi.fundContract(contract.backendId, idem.get());
       idem.clear();
       await refreshFinancialData?.('printingContracts').catch(() => undefined);
       triggerShortcutNotice(
@@ -77,7 +134,7 @@ export const FundContractModal: React.FC<{ contract: PrintingContract; onClose: 
 
   return (
     <ModalFrame
-      title="Fund Retainer from Wallet"
+      title={isLegacyWallet ? 'Fund Retainer from Wallet' : 'Allocate Customer Advance to Contract'}
       subtitle={`${contract.contractNumber} · required ${required.toFixed(2)} · allocated ${funded.toFixed(2)}`}
       icon={<Wallet className="h-4 w-4 text-success" />}
       onClose={() => {
@@ -88,7 +145,11 @@ export const FundContractModal: React.FC<{ contract: PrintingContract; onClose: 
           <Btn variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Btn>
-          <Btn variant="success" onClick={submit} disabled={busy || shortfall <= 0}>
+          <Btn
+            variant="success"
+            onClick={submit}
+            disabled={busy || shortfall <= 0 || loadingAdvances || (useAdvancesUi && !selectedAdvanceId)}
+          >
             {busy ? 'Allocating…' : shortfall > 0 ? `Shortfall ${shortfall.toFixed(2)}` : 'Allocate Retainer'}
           </Btn>
         </>
@@ -109,10 +170,64 @@ export const FundContractModal: React.FC<{ contract: PrintingContract; onClose: 
             <span className="font-mono font-bold text-success">{shortfall.toFixed(2)}</span>
           </div>
         </div>
-        <p className="text-body text-ink-3">
-          This moves cash out of the customer wallet into the contract retainer liability. Once both parties
-          have signed, the contract activates automatically.
-        </p>
+
+        {useAdvancesUi ? (
+          loadingAdvances ? (
+            <p className="text-body text-ink-3">Loading customer advances…</p>
+          ) : (
+            <div className="space-y-2.5">
+              <Field label="Customer Advance Receipt">
+                <select
+                  value={selectedAdvanceId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedAdvanceId(id);
+                    const found = advances.find((a) => String(a.id) === id);
+                    if (found) {
+                      setAllocAmount(Math.min(shortfall, Number(found.refundableBalance)).toFixed(2));
+                    }
+                  }}
+                  className={inputClsModal}
+                >
+                  <option value="">Select customer advance…</option>
+                  {advances.map((a) => (
+                    <option key={a.id} value={String(a.id)} disabled={!a.eligible}>
+                      {a.advanceNumber} · Avail {Number(a.refundableBalance).toFixed(2)} ({a.paymentMethod}
+                      {a.sourceNumber ? ` · ${a.sourceNumber}` : ''})
+                      {!a.eligible && a.ineligibilityReason ? ` — ${a.ineligibilityReason}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {selectedAdvance && (
+                <div className="rounded border border-hairline bg-paper-subtle px-3 py-2 text-2xs text-ink-3">
+                  Available on <span className="font-mono font-semibold">{selectedAdvance.advanceNumber}</span>:{' '}
+                  <span className="font-mono font-bold text-ink">
+                    {Number(selectedAdvance.refundableBalance).toFixed(2)}
+                  </span>{' '}
+                  · Reclassifies GL 2320 → GL 2300
+                </div>
+              )}
+              <Field label="Allocation Amount (supports partial funding)">
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0.01"
+                  step="0.01"
+                  max={selectedAdvance ? Math.min(shortfall, Number(selectedAdvance.refundableBalance)) : shortfall}
+                  value={allocAmount}
+                  onChange={(e) => setAllocAmount(e.target.value)}
+                  className={`${inputClsModal} text-right font-mono font-bold`}
+                />
+              </Field>
+            </div>
+          )
+        ) : (
+          <p className="text-body text-ink-3">
+            This moves funds into the contract retainer liability (GL 2300). Once both parties
+            have signed, the contract activates automatically.
+          </p>
+        )}
         {error && <p role="alert" className="text-body font-semibold text-danger">{error}</p>}
       </div>
     </ModalFrame>
@@ -320,7 +435,7 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
   contract,
   onClose,
 }) => {
-  const { triggerShortcutNotice } = useAccounting();
+  const { triggerShortcutNotice, refreshFinancialData } = useAccounting();
   const [amount, setAmount] = useState('');
   const [depositDate, setDepositDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
@@ -328,6 +443,41 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
   const [error, setError] = useState<string | null>(null);
   const idem = useStableIdempotencyKey(`contract-topup-${contract.backendId ?? contract.id}`);
   const [bankAccountId, setBankAccountId] = useState<string>('');
+  const [advances, setAdvances] = useState<any[]>([]);
+  const [loadingAdvances, setLoadingAdvances] = useState(false);
+  const [selectedAdvanceId, setSelectedAdvanceId] = useState<string>('');
+
+  const isLegacyWallet = contract.fundingSource === 'legacy_wallet';
+  const useAdvancesUi =
+    !isLegacyWallet &&
+    Boolean(contract.backendId) &&
+    typeof printingApi.getEligibleAdvancesForContract === 'function';
+
+  useEffect(() => {
+    if (!useAdvancesUi || !contract.backendId) return;
+    let cancelled = false;
+    setLoadingAdvances(true);
+    printingApi
+      .getEligibleAdvancesForContract(contract.backendId)
+      .then((list: any[]) => {
+        if (cancelled) return;
+        const rows = Array.isArray(list) ? list : [];
+        setAdvances(rows);
+        const firstEligible = rows.find((a) => a.eligible && Number(a.refundableBalance) > 0);
+        if (firstEligible) {
+          setSelectedAdvanceId(String(firstEligible.id));
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) setError(mutationErrorMessage(err, 'Failed to load eligible customer advances'));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAdvances(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [useAdvancesUi, contract.backendId]);
 
   const submit = async () => {
     const value = Number(amount);
@@ -335,7 +485,12 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
       setError('Enter an amount greater than zero.');
       return;
     }
-    if (!bankAccountId) {
+    if (useAdvancesUi) {
+      if (!selectedAdvanceId) {
+        setError('Select an eligible Customer Advance receipt for top-up.');
+        return;
+      }
+    } else if (!bankAccountId) {
       setError('Select a Payment Method (deposit bank account).');
       return;
     }
@@ -346,14 +501,25 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
     setBusy(true);
     setError(null);
     try {
-      await printingApi.topUpContract(contract.backendId, {
-        amount: value.toFixed(2),
-        bankAccountId: Number(bankAccountId),
-        depositDate,
-        notes: notes.trim() || null,
-        idempotencyKey: idem.get(),
-      });
+      await printingApi.topUpContract(
+        contract.backendId,
+        useAdvancesUi
+          ? {
+              amount: value.toFixed(2),
+              advanceId: Number(selectedAdvanceId),
+              notes: notes.trim() || null,
+              idempotencyKey: idem.get(),
+            }
+          : {
+              amount: value.toFixed(2),
+              bankAccountId: Number(bankAccountId),
+              depositDate,
+              notes: notes.trim() || null,
+              idempotencyKey: idem.get(),
+            }
+      );
       idem.clear();
+      await refreshFinancialData?.('printingContracts').catch(() => undefined);
       triggerShortcutNotice(`Topped up ${contract.contractNumber} by ${value.toFixed(2)}`);
       onClose();
     } catch (e: any) {
@@ -376,7 +542,7 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
           <Btn variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Btn>
-          <Btn variant="success" onClick={submit} disabled={busy}>
+          <Btn variant="success" onClick={submit} disabled={busy || loadingAdvances}>
             {busy ? 'Posting…' : 'Post Top-Up'}
           </Btn>
         </>
@@ -408,25 +574,46 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
             className={`${inputClsModal} text-right font-mono font-bold`}
           />
         </Field>
-        <Field label="Payment Method">
-          <FinancialAccountSelector
-            id="topup-payment-method"
-            ariaLabel="Payment Method"
-            value={bankAccountId}
-            onChange={setBankAccountId}
-            includeCategories={['cash', 'bank', 'mobile_money']}
-            required
-            className={inputClsModal}
-          />
-        </Field>
-        <Field label="Deposit date">
-          <input
-            type="date"
-            value={depositDate}
-            onChange={e => setDepositDate(e.target.value)}
-            className={inputClsModal}
-          />
-        </Field>
+        {useAdvancesUi ? (
+          <Field label="Customer Advance Receipt">
+            <select
+              value={selectedAdvanceId}
+              onChange={(e) => setSelectedAdvanceId(e.target.value)}
+              className={inputClsModal}
+              disabled={loadingAdvances}
+            >
+              <option value="">Select customer advance…</option>
+              {advances.map((a) => (
+                <option key={a.id} value={String(a.id)} disabled={!a.eligible}>
+                  {a.advanceNumber} · Avail {Number(a.refundableBalance).toFixed(2)} ({a.paymentMethod})
+                  {!a.eligible && a.ineligibilityReason ? ` — ${a.ineligibilityReason}` : ''}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : (
+          <>
+            <Field label="Payment Method">
+              <FinancialAccountSelector
+                id="topup-payment-method"
+                ariaLabel="Payment Method"
+                value={bankAccountId}
+                onChange={setBankAccountId}
+                includeCategories={['cash', 'bank', 'mobile_money']}
+                required
+                className={inputClsModal}
+              />
+            </Field>
+            <Field label="Deposit date">
+              <input
+                type="date"
+                value={depositDate}
+                onChange={e => setDepositDate(e.target.value)}
+                className={inputClsModal}
+              />
+            </Field>
+          </>
+        )}
         <Field label="Notes">
           <input
             value={notes}
@@ -436,7 +623,7 @@ export const TopUpContractModal: React.FC<{ contract: PrintingContract; onClose:
           />
         </Field>
         <p className="text-body text-ink-3">
-          Adds the amount to both the prepaid total and the remaining balance.
+          Adds the amount to both the prepaid total and the remaining balance without altering agreed milestones.
         </p>
         {error && <p role="alert" className="text-body font-semibold text-danger">{error}</p>}
       </div>

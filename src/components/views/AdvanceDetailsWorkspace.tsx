@@ -31,8 +31,10 @@ import { RecordNumberLink } from '../common/RecordNumberLink';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import {
+  openContractRecord,
   openCustomerRecord,
   openInvoiceRecord,
+  openJournalRecord,
   openQuoteRecord,
   openSalesOrderRecord,
 } from '../../services/recordNavigation';
@@ -448,7 +450,8 @@ export const AdvanceDetailsWorkspace: React.FC<AdvanceDetailsWorkspaceProps> = (
                       <tr>
                         <th>Date</th>
                         <th>Type</th>
-                        <th>Invoice</th>
+                        <th>Destination</th>
+                        <th>Journal</th>
                         <th className="text-right">Amount</th>
                         <th>By</th>
                         <th>Reason</th>
@@ -464,17 +467,48 @@ export const AdvanceDetailsWorkspace: React.FC<AdvanceDetailsWorkspaceProps> = (
                             </StatusBadge>
                           </td>
                           <td className="font-mono">
-                            <RecordNumberLink
-                              number={al.invoiceNumber}
-                              onClick={() => {
-                                openInvoiceRecord({
-                                  invoiceId: al.invoiceId,
-                                  invoiceNumber: al.invoiceNumber,
-                                  mode: 'workspace',
-                                });
-                                setCurrentView('invoices');
-                              }}
-                            />
+                            {al.destinationType === 'printing_contract' && al.contractNumber ? (
+                              <RecordNumberLink
+                                number={al.contractNumber}
+                                onClick={() => {
+                                  openContractRecord({
+                                    recordId: al.printingContractId ?? undefined,
+                                    recordNumber: al.contractNumber ?? undefined,
+                                  });
+                                  setCurrentView('contracts');
+                                }}
+                              />
+                            ) : (
+                              <RecordNumberLink
+                                number={al.invoiceNumber}
+                                onClick={() => {
+                                  openInvoiceRecord({
+                                    invoiceId: al.invoiceId ?? undefined,
+                                    invoiceNumber: al.invoiceNumber,
+                                    mode: 'workspace',
+                                  });
+                                  setCurrentView('invoices');
+                                }}
+                              />
+                            )}
+                          </td>
+                          <td className="font-mono">
+                            {al.journalEntryNumber || al.journalTxnId ? (
+                              <RecordNumberLink
+                                number={al.journalEntryNumber || `JE-${al.journalTxnId}`}
+                                onClick={() => {
+                                  if (al.journalTxnId) {
+                                    openJournalRecord({
+                                      recordId: al.journalTxnId,
+                                      recordNumber: al.journalEntryNumber || undefined,
+                                    });
+                                    setCurrentView('accounts');
+                                  }
+                                }}
+                              />
+                            ) : (
+                              '—'
+                            )}
                           </td>
                           <td className="text-right font-mono font-semibold">{formatCurrency(al.amount, ccy)}</td>
                           <td>{al.createdByUsername || '—'}</td>

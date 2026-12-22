@@ -23,15 +23,21 @@ import {
   Send,
   ShieldAlert,
   Truck,
+  Wallet,
 } from 'lucide-react';
 import { SendDocumentModal } from '../modals/SendDocumentModal';
 import { useAccounting } from '../../context/AccountingContext';
+import { useAuth } from '../../context/AuthContext';
 import {
   navigateByRecordReference,
+  openAdvanceRecord,
   openCustomerRecord,
   openInvoiceRecord,
   openJournalRecord,
+  openQuoteRecord,
+  openSalesOrderRecord,
 } from '../../services/recordNavigation';
+import { customerAdvancesApi } from '../../services/customerAdvancesApi';
 import { RecordNumberLink } from '../common/RecordNumberLink';
 import { documentsApi } from '../../services/documentsApi';
 import { requestJson } from '../../services/http';
@@ -60,6 +66,8 @@ import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 export interface InvoiceWorkspaceProps {
   workspace: any;
   onBack: () => void;
+  /** Refresh workspace data after applying an advance or mutating settlements. */
+  onRefresh?: () => void;
   /** Contextual More actions menu provided by InvoicesView. */
   actionsSlot?: React.ReactNode;
   /** Open the existing credit memo creation workflow for this invoice. */
@@ -123,21 +131,29 @@ function jobStatusTone(status: string): Tone {
 export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
   workspace,
   onBack,
+  onRefresh,
   actionsSlot,
   onCreateCreditNote,
 }) => {
   const { companyProfile, openDocumentPreview, setCurrentView, setIsReceivePaymentOpen, triggerShortcutNotice } = useAccounting();
+  const { hasPermission } = useAuth();
+  const canAllocateAdvance = hasPermission('customer_advances:allocate');
   const { width } = useResponsiveHeader();
   const isMobileLayout = width < 768;
   const [sendOpen, setSendOpen] = useState(false);
   const w = workspace || {};
   const inv = w.invoice || {};
   const totals = w.totals || {};
+  const origin = w.origin || {};
+  const originQuotes: any[] = Array.isArray(origin.quotes) ? origin.quotes : [];
+  const originSalesOrders: any[] = Array.isArray(origin.salesOrders) ? origin.salesOrders : [];
   const customer = w.customer || {};
   const lines = Array.isArray(w.lines) ? w.lines : [];
   const payments = Array.isArray(w.payments) ? w.payments : [];
   const credits = Array.isArray(w.credits) ? w.credits : [];
   const deposits = Array.isArray(w.deposits) ? w.deposits : [];
+  const allocatedAdvances: any[] = Array.isArray(w.allocatedAdvances) ? w.allocatedAdvances : [];
+  const linkedAdvances: any[] = Array.isArray(w.linkedAdvances) ? w.linkedAdvances : [];
   const deliveryNotes = Array.isArray(w.deliveryNotes) ? w.deliveryNotes : [];
   const production = Array.isArray(w.production) ? w.production : [];
   const perms = w.permissions || {};
@@ -149,6 +165,9 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
   const [lineQuery, setLineQuery] = useState('');
   const [previewBusy, setPreviewBusy] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [applyingAdvanceId, setApplyingAdvanceId] = useState<number | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [applyAmounts, setApplyAmounts] = useState<Record<number, string>>({});
 
   const customerDisplayName =
     inv.customerName || customer.companyName || customer.contactName || customer.name || 'Customer';
@@ -183,10 +202,13 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
   const postedPayments = toNum(totals.postedPayments);
   const allocatedDeposits = toNum(totals.allocatedDeposits);
   const allocatedWallet = toNum(totals.allocatedWalletCredits);
+  const allocatedAdvancesTotal = toNum(totals.allocatedAdvances);
+  const availableLinkedAdvancesTotal = toNum(totals.availableLinkedAdvances);
   const creditNotesTotal = toNum(totals.creditNotes);
   const adjustmentsTotal = toNum(totals.adjustments);
   const outstandingBalance = toNum(totals.outstandingBalance ?? inv.balanceDue);
-  const nonCashOffsets = allocatedDeposits + allocatedWallet + creditNotesTotal + adjustmentsTotal;
+  const nonCashOffsets =
+    allocatedDeposits + allocatedWallet + allocatedAdvancesTotal + creditNotesTotal + adjustmentsTotal;
   const totalSettled = postedPayments + nonCashOffsets;
 
   const progressDenom = Math.max(totalAmount, totalSettled + outstandingBalance, 0.01);
@@ -211,7 +233,62 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
     );
   }, [lines, lineQuery]);
 
-  const settlementCount = payments.length + credits.length + deposits.length;
+  const settlementCount =
+    payments.length + credits.length + deposits.length + allocatedAdvances.length + linkedAdvances.length;
+
+  const handlePrintAdvanceReceipt = async (advanceId: number) => {
+    setPreviewBusy(`advance-${advanceId}`);
+    setPreviewError(null);
+    try {
+      const raw = await documentsApi.getDocumentPreview('advance_payment_receipt', advanceId);
+      openDocumentPreview(mapApiPreviewToModel(raw, currency));
+    } catch (err: any) {
+      setPreviewError(err?.message || 'Unable to load advance receipt preview');
+    } finally {
+      setPreviewBusy(null);
+    }
+  };
+
+  const handleApplyAdvance = async (adv: any) => {
+    if (!inv.id || !canAllocateAdvance) return;
+    const avail = toNum(adv.availableBalance);
+    const defaultCap = Math.min(avail, outstandingBalance);
+    const rawVal = applyAmounts[adv.advanceId] ?? (defaultCap > 0 ? defaultCap.toFixed(2) : '');
+    const amt = Number(rawVal);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setApplyError('Enter a valid positive amount to apply.');
+      return;
+    }
+    if (amt > avail + 0.0001) {
+      setApplyError(`Amount cannot exceed available balance (${fmt(avail)}).`);
+      return;
+    }
+    if (amt > outstandingBalance + 0.0001) {
+      setApplyError(`Amount cannot exceed invoice balance due (${fmt(outstandingBalance)}).`);
+      return;
+    }
+    setApplyingAdvanceId(adv.advanceId);
+    setApplyError(null);
+    try {
+      await customerAdvancesApi.allocate(Number(adv.advanceId), {
+        allocations: [
+          {
+            invoiceId: Number(inv.id),
+            amount: amt.toFixed(2),
+            sourceDocType: adv.sourceType,
+            sourceDocId: adv.sourceId ?? null,
+          },
+        ],
+        reason: `Applied from invoice ${inv.invoiceNumber || inv.id}`,
+      });
+      triggerShortcutNotice(`Applied ${fmt(amt)} from advance ${adv.advanceNumber}`);
+      onRefresh?.();
+    } catch (err: any) {
+      setApplyError(err?.message || 'Failed to apply customer advance');
+    } finally {
+      setApplyingAdvanceId(null);
+    }
+  };
 
   const tabOptions: Array<TabOption<WorkspaceTab>> = useMemo(() => {
     const tabs: Array<TabOption<WorkspaceTab>> = [
@@ -419,6 +496,40 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
             {branchAccountCode ? ` (${branchAccountCode})` : ''}
             {` · Created by ${inv.createdByUsername || inv.createdBy || 'System'}`}
             {inv.updatedAt ? ` · Updated ${shortDate(inv.updatedAt)}` : ''}
+            {originQuotes.length > 0 && (
+              <>
+                {' · Quote: '}
+                {originQuotes.map((q: any, idx: number) => (
+                  <React.Fragment key={q.id}>
+                    {idx > 0 && ', '}
+                    <RecordNumberLink
+                      number={q.number}
+                      onClick={() => {
+                        openQuoteRecord({ recordId: q.id, recordNumber: q.number });
+                        setCurrentView('quotes');
+                      }}
+                    />
+                  </React.Fragment>
+                ))}
+              </>
+            )}
+            {originSalesOrders.length > 0 && (
+              <>
+                {' · SO: '}
+                {originSalesOrders.map((s: any, idx: number) => (
+                  <React.Fragment key={s.id}>
+                    {idx > 0 && ', '}
+                    <RecordNumberLink
+                      number={s.number}
+                      onClick={() => {
+                        openSalesOrderRecord({ recordId: s.id, recordNumber: s.number });
+                        setCurrentView('sales-orders');
+                      }}
+                    />
+                  </React.Fragment>
+                ))}
+              </>
+            )}
           </p>
         </div>
 
@@ -518,6 +629,66 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
           Due on <span className="font-mono">{shortDate(inv.dueDate)}</span> with{' '}
           <span className="font-mono font-bold tabular-nums">{fmt(outstandingBalance)}</span> remaining.
         </InlineAlert>
+      )}
+
+      {applyError && (
+        <InlineAlert tone="error" onDismiss={() => setApplyError(null)}>
+          {applyError}
+        </InlineAlert>
+      )}
+
+      {(linkedAdvances.length > 0 || allocatedAdvances.length > 0) && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100"
+          role="region"
+          aria-label="Customer advance payments summary"
+        >
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300">
+              <Wallet className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-semibold text-emerald-900 dark:text-emerald-100">
+                {allocatedAdvances.length > 0 && linkedAdvances.length > 0
+                  ? 'Customer Advances Applied & Available'
+                  : linkedAdvances.length > 0
+                    ? `${linkedAdvances.length} Unallocated Advance Payment${linkedAdvances.length === 1 ? '' : 's'} Found on Quote / Sales Order`
+                    : `${allocatedAdvances.length} Customer Advance${allocatedAdvances.length === 1 ? '' : 's'} Applied to This Invoice`}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-emerald-800 dark:text-emerald-200/90">
+                {allocatedAdvancesTotal > 0 && (
+                  <span>
+                    Applied: <strong className="font-mono tabular-nums">{fmt(allocatedAdvancesTotal)}</strong>
+                  </span>
+                )}
+                {availableLinkedAdvancesTotal > 0 && (
+                  <span>
+                    Available from Origin: <strong className="font-mono tabular-nums">{fmt(availableLinkedAdvancesTotal)}</strong>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {canAllocateAdvance &&
+              linkedAdvances.length === 1 &&
+              outstandingBalance > 0 &&
+              inv.status !== 'voided' && (
+                <Button
+                  size="sm"
+                  variant="emerald"
+                  loading={applyingAdvanceId === linkedAdvances[0].advanceId}
+                  loadingLabel="Applying…"
+                  onClick={() => void handleApplyAdvance(linkedAdvances[0])}
+                >
+                  Apply {fmt(Math.min(toNum(linkedAdvances[0].availableBalance), outstandingBalance))}
+                </Button>
+              )}
+            <Button size="sm" variant="secondary" onClick={() => setActiveTab('settlements')}>
+              View in Payments &amp; Credits
+            </Button>
+          </div>
+        </div>
       )}
 
       {/* Two-Column Workspace */}
@@ -777,6 +948,12 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                   <span>Posted Payments</span>
                   <span className="font-mono font-medium tabular-nums text-emerald-700 dark:text-emerald-300">
                     -{fmt(postedPayments)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                  <span>Customer Advances</span>
+                  <span className="font-mono font-medium tabular-nums text-emerald-700 dark:text-emerald-300">
+                    -{fmt(allocatedAdvancesTotal)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
@@ -1333,6 +1510,184 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                           </table>
                         </div>
                         )}
+                      </div>
+                    )}
+
+                    {/* Allocated Customer Advances */}
+                    {allocatedAdvances.length > 0 && (
+                      <div className="p-4">
+                        <div className="mb-3 flex items-center justify-between">
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            Applied Customer Advances ({allocatedAdvances.length})
+                          </h3>
+                          <span className="font-mono text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
+                            {fmt(allocatedAdvancesTotal)} applied
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto rounded-lg border border-slate-200/80 dark:border-white/[0.08]">
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                <th>Advance #</th>
+                                <th>Source</th>
+                                <th>Receipt Date</th>
+                                <th>Method</th>
+                                <th className="text-right">Applied</th>
+                                <th className="text-right">Remaining</th>
+                                <th className="text-right">Receipt</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {allocatedAdvances.map((adv: any) => (
+                                <tr key={adv.allocationId}>
+                                  <td className="font-mono font-semibold text-slate-900 dark:text-white">
+                                    <RecordNumberLink
+                                      number={adv.advanceNumber}
+                                      showIcon
+                                      onClick={() => {
+                                        openAdvanceRecord({ recordId: adv.advanceId, recordNumber: adv.advanceNumber });
+                                        setCurrentView('customer-advances');
+                                      }}
+                                    />
+                                  </td>
+                                  <td className="text-xs text-slate-600 dark:text-slate-300">
+                                    {adv.sourceDocType === 'quote'
+                                      ? `Quote ${adv.sourceDocNumber || ''}`
+                                      : adv.sourceDocType === 'sales_order'
+                                        ? `SO ${adv.sourceDocNumber || ''}`
+                                        : 'Unallocated'}
+                                  </td>
+                                  <td className="font-mono text-xs">{shortDate(adv.paymentDate)}</td>
+                                  <td className="capitalize">{String(adv.paymentMethod || '').replace(/_/g, ' ')}</td>
+                                  <td className="text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
+                                    {fmt(adv.appliedAmount)}
+                                  </td>
+                                  <td className="text-right font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                    {fmt(adv.availableBalance)}
+                                  </td>
+                                  <td className="text-right">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handlePrintAdvanceReceipt(adv.advanceId)}
+                                      disabled={previewBusy === `advance-${adv.advanceId}`}
+                                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-2xs font-semibold text-brand-700 transition-colors hover:bg-brand-50 disabled:opacity-50 dark:text-brand-300 dark:hover:bg-brand-500/15"
+                                    >
+                                      {previewBusy === `advance-${adv.advanceId}` ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                      ) : (
+                                        <Printer className="h-3 w-3" />
+                                      )}
+                                      Print
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Available Unallocated Customer Advances from Quote / SO */}
+                    {linkedAdvances.length > 0 && (
+                      <div className="p-4 bg-emerald-50/35 dark:bg-emerald-500/[0.04]">
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                            Available Advances from Quote / Sales Order ({linkedAdvances.length})
+                          </h3>
+                          <span className="font-mono text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
+                            {fmt(availableLinkedAdvancesTotal)} available
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto rounded-lg border border-emerald-200/80 bg-white dark:border-emerald-500/25 dark:bg-slate-900/60">
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                <th>Advance #</th>
+                                <th>Source</th>
+                                <th>Date</th>
+                                <th className="text-right">Received</th>
+                                <th className="text-right">Available</th>
+                                <th className="text-right">Action</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {linkedAdvances.map((adv: any) => {
+                                const avail = toNum(adv.availableBalance);
+                                const cap = Math.min(avail, outstandingBalance);
+                                const inputVal = applyAmounts[adv.advanceId] ?? (cap > 0 ? cap.toFixed(2) : '');
+                                return (
+                                  <tr key={adv.advanceId}>
+                                    <td className="font-mono font-semibold text-slate-900 dark:text-white">
+                                      <RecordNumberLink
+                                        number={adv.advanceNumber}
+                                        showIcon
+                                        onClick={() => {
+                                          openAdvanceRecord({ recordId: adv.advanceId, recordNumber: adv.advanceNumber });
+                                          setCurrentView('customer-advances');
+                                        }}
+                                      />
+                                    </td>
+                                    <td className="text-xs text-slate-600 dark:text-slate-300">
+                                      {adv.sourceType === 'quote'
+                                        ? `Quote ${adv.sourceNumber || ''}`
+                                        : adv.sourceType === 'sales_order'
+                                          ? `SO ${adv.sourceNumber || ''}`
+                                          : 'Unallocated'}
+                                      {adv.transferredIn ? ' (Transferred)' : ''}
+                                    </td>
+                                    <td className="font-mono text-xs">{shortDate(adv.paymentDate)}</td>
+                                    <td className="text-right font-mono tabular-nums">{fmt(adv.amount)}</td>
+                                    <td className="text-right font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
+                                      {fmt(avail)}
+                                    </td>
+                                    <td className="text-right">
+                                      <div className="inline-flex items-center justify-end gap-1.5">
+                                        {canAllocateAdvance && outstandingBalance > 0 && inv.status !== 'voided' && (
+                                          <>
+                                            <input
+                                              type="number"
+                                              step="0.01"
+                                              min="0.01"
+                                              max={cap > 0 ? cap.toFixed(2) : undefined}
+                                              aria-label={`Amount to apply from advance ${adv.advanceNumber}`}
+                                              value={inputVal}
+                                              onChange={(e) =>
+                                                setApplyAmounts((prev) => ({
+                                                  ...prev,
+                                                  [adv.advanceId]: e.target.value,
+                                                }))
+                                              }
+                                              className="app-input app-input-mono w-28 py-1 text-right text-xs"
+                                            />
+                                            <Button
+                                              size="sm"
+                                              variant="emerald"
+                                              loading={applyingAdvanceId === adv.advanceId}
+                                              loadingLabel="Applying…"
+                                              onClick={() => void handleApplyAdvance(adv)}
+                                            >
+                                              Apply
+                                            </Button>
+                                          </>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => void handlePrintAdvanceReceipt(adv.advanceId)}
+                                          disabled={previewBusy === `advance-${adv.advanceId}`}
+                                          className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-2xs font-semibold text-brand-700 transition-colors hover:bg-brand-50 disabled:opacity-50 dark:text-brand-300 dark:hover:bg-brand-500/15"
+                                          title="Print advance receipt"
+                                        >
+                                          <Printer className="h-3 w-3" />
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
                     )}
 

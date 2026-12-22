@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useDeferredValue } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useDeferredValue } from 'react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { ContractAssessmentMilestone, PrintingContract } from '../../types/accounting';
@@ -84,7 +84,9 @@ import { RecordNumberLink } from '../common/RecordNumberLink';
 import {
   OPEN_CONTRACT_EVENT,
   consumePendingContractTarget,
+  openAdvanceRecord,
   openInvoiceRecord,
+  openJournalRecord,
   type GenericRecordOpenTarget,
 } from '../../services/recordNavigation';
 
@@ -169,6 +171,8 @@ export const PrintingContractsView: React.FC = () => {
 
   const [sendContractOpen, setSendContractOpen] = useState(false);
   const [selectedContractId, setSelectedContractId] = useState<string>('');
+  const [contractAdvanceAllocations, setContractAdvanceAllocations] = useState<any[]>([]);
+  const [loadingAdvanceAllocations, setLoadingAdvanceAllocations] = useState(false);
 
   // Contract action modal (amend / add / remove / financials / wallet / history /
   // progress / fund / activation / cancel / topup / renew)
@@ -805,19 +809,31 @@ export const PrintingContractsView: React.FC = () => {
 
     // Contract-money actions require the dedicated manage permission (G-22).
     if (contract.status === 'draft') {
-      defs.push({ id: 'contract.fund', label: `Allocate Retainer from Wallet (${formatCurrency(contract.totalPrepaidAmount, currency)})`, icon: <DollarSign className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'fund', contractId: contract.id }) });
+      const fundLabel =
+        contract.fundingSource === 'legacy_wallet'
+          ? `Allocate Retainer from Wallet (${formatCurrency(contract.totalPrepaidAmount, currency)})`
+          : `Allocate Customer Advance (${formatCurrency(contract.totalPrepaidAmount, currency)})`;
+      defs.push({ id: 'contract.fund', label: fundLabel, icon: <DollarSign className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'fund', contractId: contract.id }) });
       if (!contract.customerAcceptanceId && !contract.customerSignedAt) defs.push({ id: 'contract.request-signature', label: 'Request Customer Signature', icon: <ClipboardCheck className="w-3.5 h-3.5 text-brand-600" />, group: 'process', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'sign', contractId: contract.id }) });
     }
     if (contract.status === 'active') {
       defs.push({ id: 'contract.amend', label: 'Amend Contract', icon: <Pencil className="w-3.5 h-3.5 text-ink-2" />, group: 'admin', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'amend', contractId: contract.id }) });
       defs.push({ id: 'contract.topup', label: 'Top Up Retainer', icon: <DollarSign className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'topup', contractId: contract.id }) });
       defs.push({ id: 'contract.suspend', label: 'Suspend Contract', icon: <Clock className="w-3.5 h-3.5 text-warning" />, group: 'process', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', idempotency: 'required', confirmation: { title: 'Suspend contract?', message: `Suspend ${contract.contractNumber}? Deductions and new work will be blocked until it is resumed.`, confirmLabel: 'Suspend contract', requireReason: true, reasonLabel: 'Suspension reason', reasonPlaceholder: 'e.g. School requested a pause pending budget approval' }, execute: async (_ctx, helpers) => { await suspendContract(contract.id, helpers.reason || 'Suspended from contract register', helpers.idempotencyKey); triggerShortcutNotice(`Suspended ${contract.contractNumber}`); } });
-      defs.push({ id: 'contract.void', label: 'Void Contract (return retainer to wallet)', icon: <Ban className="w-3.5 h-3.5 text-danger" />, group: 'danger', groupLabel: 'Sensitive operations', destructive: true, risk: 'destructive', requiredPermission: 'printing:contracts:manage', isVisible: () => contract.completedAssessments === 0, execute: async () => setActiveModal({ type: 'void', contractId: contract.id }) });
+      const voidLabel =
+        contract.fundingSource === 'legacy_wallet'
+          ? 'Void Contract (return retainer to wallet)'
+          : 'Void Contract (release funds to Customer Advance)';
+      defs.push({ id: 'contract.void', label: voidLabel, icon: <Ban className="w-3.5 h-3.5 text-danger" />, group: 'danger', groupLabel: 'Sensitive operations', destructive: true, risk: 'destructive', requiredPermission: 'printing:contracts:manage', isVisible: () => contract.completedAssessments === 0, execute: async () => setActiveModal({ type: 'void', contractId: contract.id }) });
       defs.push({ id: 'contract.cancel', label: 'Cancel Contract', icon: <Ban className="w-3.5 h-3.5 text-danger" />, group: 'danger', groupLabel: 'Sensitive operations', destructive: true, risk: 'destructive', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'cancel', contractId: contract.id }) });
     }
     if (contract.status === 'suspended') {
       defs.push({ id: 'contract.resume', label: 'Resume Contract', icon: <Play className="w-3.5 h-3.5 text-success" />, group: 'process', groupLabel: 'Contract management', requiredPermission: 'printing:contracts:manage', idempotency: 'required', execute: async (_ctx, helpers) => { await resumeContract(contract.id, helpers.idempotencyKey); triggerShortcutNotice(`Resumed ${contract.contractNumber}`); } });
-      defs.push({ id: 'contract.void', label: 'Void Contract (return retainer to wallet)', icon: <Ban className="w-3.5 h-3.5 text-danger" />, group: 'danger', groupLabel: 'Sensitive operations', destructive: true, risk: 'destructive', requiredPermission: 'printing:contracts:manage', isVisible: () => contract.completedAssessments === 0, execute: async () => setActiveModal({ type: 'void', contractId: contract.id }) });
+      const voidLabel =
+        contract.fundingSource === 'legacy_wallet'
+          ? 'Void Contract (return retainer to wallet)'
+          : 'Void Contract (release funds to Customer Advance)';
+      defs.push({ id: 'contract.void', label: voidLabel, icon: <Ban className="w-3.5 h-3.5 text-danger" />, group: 'danger', groupLabel: 'Sensitive operations', destructive: true, risk: 'destructive', requiredPermission: 'printing:contracts:manage', isVisible: () => contract.completedAssessments === 0, execute: async () => setActiveModal({ type: 'void', contractId: contract.id }) });
     }
     if (contract.creditBalance && contract.status === 'active') {
       defs.push({ id: 'contract.credit-refund', label: `Refund Unallocated Retainer (${formatCurrency(contract.remainingBalance, currency)})`, icon: <Undo2 className="w-3.5 h-3.5 text-warning" />, group: 'danger', groupLabel: 'Sensitive operations', destructive: true, risk: 'destructive', requiredPermission: 'printing:contracts:manage', execute: async () => setActiveModal({ type: 'cancel', contractId: contract.id }) });
@@ -2055,6 +2071,153 @@ export const PrintingContractsView: React.FC = () => {
           </div>
           )}
         </div>
+
+        {/* Customer Advance Funding & Allocations Ledger */}
+        {selectedContract.backendId && (
+          <div className="register-shell">
+            <div className="surface-header flex-col items-stretch justify-between gap-3 p-4 min-[600px]:flex-row min-[600px]:items-center">
+              <div>
+                <h3 className="text-sm font-bold text-ink-heading">
+                  Customer Advance Funding &amp; Liability Ledger
+                </h3>
+                <p className="text-2xs text-ink-3 mt-0.5">
+                  Source: {selectedContract.fundingSource === 'legacy_wallet'
+                    ? 'Legacy Customer Wallet (GL 2310 → GL 2300)'
+                    : 'Customer Advances (GL 2320 → GL 2300)'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!selectedContract.backendId) return;
+                  setLoadingAdvanceAllocations(true);
+                  printingApi
+                    .listContractAdvanceAllocations(selectedContract.backendId)
+                    .then(rows => setContractAdvanceAllocations(Array.isArray(rows) ? rows : []))
+                    .catch(() => setContractAdvanceAllocations([]))
+                    .finally(() => setLoadingAdvanceAllocations(false));
+                }}
+                className="btn btn-secondary btn-sm"
+              >
+                {loadingAdvanceAllocations ? 'Loading…' : 'Load Advance Ledger'}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4 lg:grid-cols-7 text-xs border-b border-hairline">
+              <div>
+                <div className="text-2xs text-ink-3">Agreed Value</div>
+                <div className="font-mono font-bold text-ink-heading">
+                  {formatCurrency(selectedContract.totalPrepaidAmount, currency)}
+                </div>
+              </div>
+              <div>
+                <div className="text-2xs text-ink-3">Allocated</div>
+                <div className="font-mono font-bold text-success">
+                  {formatCurrency(selectedContract.allocatedAmount ?? 0, currency)}
+                </div>
+              </div>
+              <div>
+                <div className="text-2xs text-ink-3">Top-Ups</div>
+                <div className="font-mono font-semibold text-ink-heading">
+                  {formatCurrency(selectedContract.topUpAmount ?? 0, currency)}
+                </div>
+              </div>
+              <div>
+                <div className="text-2xs text-ink-3">Consumed</div>
+                <div className="font-mono font-semibold text-ink-heading">
+                  {formatCurrency(
+                    Math.max(
+                      0,
+                      selectedContract.totalPrepaidAmount -
+                        selectedContract.remainingBalance -
+                        (selectedContract.releasedToAdvanceAmount ?? 0) -
+                        (selectedContract.forfeitedAmount ?? 0)
+                    ),
+                    currency
+                  )}
+                </div>
+              </div>
+              <div>
+                <div className="text-2xs text-ink-3">Unearned Liability</div>
+                <div className="font-mono font-bold text-amber-600 dark:text-amber-400">
+                  {formatCurrency(selectedContract.remainingBalance, currency)}
+                </div>
+              </div>
+              <div>
+                <div className="text-2xs text-ink-3">Released / Forfeited</div>
+                <div className="font-mono font-semibold text-ink-heading">
+                  {formatCurrency(
+                    (selectedContract.releasedToAdvanceAmount ?? 0) + (selectedContract.forfeitedAmount ?? 0),
+                    currency
+                  )}
+                </div>
+              </div>
+              <div>
+                <div className="text-2xs text-ink-3">Funding Shortfall</div>
+                <div className="font-mono font-bold text-ink-heading">
+                  {formatCurrency(
+                    Math.max(0, selectedContract.totalPrepaidAmount - (selectedContract.allocatedAmount ?? 0)),
+                    currency
+                  )}
+                </div>
+              </div>
+            </div>
+            {contractAdvanceAllocations.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="data-table data-table-compact">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Advance Receipt</th>
+                      <th>Type</th>
+                      <th>Journal</th>
+                      <th className="text-right">Amount</th>
+                      <th>Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {contractAdvanceAllocations.map((al: any) => (
+                      <tr key={al.id}>
+                        <td className="text-2xs">{String(al.createdAt || '').slice(0, 10)}</td>
+                        <td>
+                          <RecordNumberLink
+                            number={al.advanceNumber}
+                            onClick={() => {
+                              openAdvanceRecord({ recordId: al.advanceId, recordNumber: al.advanceNumber });
+                              setCurrentView('customer-advances');
+                            }}
+                          />
+                        </td>
+                        <td className="text-2xs">{al.entryType === 'reversal' ? 'Reversal' : 'Allocation'}</td>
+                        <td>
+                          {al.journalEntryNumber || al.journalTxnId ? (
+                            <RecordNumberLink
+                              number={al.journalEntryNumber || `JE-${al.journalTxnId}`}
+                              onClick={() => {
+                                if (al.journalTxnId) {
+                                  openJournalRecord({
+                                    recordId: al.journalTxnId,
+                                    recordNumber: al.journalEntryNumber || undefined,
+                                  });
+                                  setCurrentView('accounts');
+                                }
+                              }}
+                            />
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="text-right font-mono font-semibold">
+                          {formatCurrency(al.amount, currency)}
+                        </td>
+                        <td className="text-2xs text-ink-3">{al.reason || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
         </div>
       )}
 
