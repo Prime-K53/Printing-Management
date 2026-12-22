@@ -6,6 +6,7 @@ import { writeAuditLog } from '../audit.ts';
 import { allocateFifoForIssue, createLotOnReceipt, transferLotsFifo } from './fifoLotService.ts';
 import { resolveCounterAccountId } from './inventoryService.ts';
 import { getConfiguredDefaultLocation } from './settingsService.ts';
+import { consumeApprovalRequest, evaluateApprovalGate } from './approvalService.ts';
 
 /**
  * Server-side advanced inventory operations: damage write-offs, internal
@@ -194,6 +195,8 @@ export interface RecordDamageInput {
   /** Permission-controlled manual FIFO override; requires overrideReason. */
   manualLotAllocations?: Array<{ lotId: number; qty?: string | number; quantityBase?: string | number }> | null;
   overrideReason?: string | null;
+  /** Maker-checker approval request id when inventory_writeoff policy is enabled. */
+  approvalRequestId?: number | null;
 }
 
 /**
@@ -234,13 +237,69 @@ export async function recordStockDamage(
     );
   }
 
+  const reason = String(input.reason || '').trim() || 'Damaged stock write-off';
+  const reasonCode = String(input.reasonCode || 'damaged').trim() || 'damaged';
+  const estUnitCost4 = parseDecimal4(item.avg_cost) || parseDecimal4(item.unit_cost);
+  const estValue4 = (qty4 * estUnitCost4) / 10000n;
+
+  // Maker-checker approval gate for damage write-offs when policy is enabled.
+  const gate = await evaluateApprovalGate(tx, companyId, actor, {
+    actionType: 'inventory_writeoff',
+    entityType: 'stock_damage',
+    amount: estValue4 > 0n ? estValue4 : 0n,
+    businessDate: damageDate,
+    payload: {
+      itemId: Number(item.id),
+      sku: item.sku,
+      quantity: formatDecimal4(qty4),
+      reasonCode,
+      reason,
+      location: input.location || (item as any).location || null,
+    },
+    approvalRequestId: input.approvalRequestId ?? null,
+    idempotencyKey: input.idempotencyKey || null,
+  });
+  if (gate.requiresApproval) {
+    return {
+      approvalRequired: true as const,
+      approvalRequest: gate.request,
+      itemId: Number(item.id),
+      sku: item.sku,
+    };
+  }
+
+  // Insert stock_damages header first so FIFO allocations, inventory_movements,
+  // and journal_transactions all link to the authoritative stock_damages.id.
+  const dmgIns = await tx.query<{ id: number }>(
+    `INSERT INTO stock_damages (
+       company_id, item_id, damage_date, quantity, unit_cost, reason_code, reason,
+       journal_txn_id, created_by, job_reference, scrap_type
+     ) VALUES ($1, $2, $3::DATE, $4::NUMERIC(19,6), 0, $5, $6, NULL, $7, $8, $9)
+     RETURNING id`,
+    [
+      companyId,
+      item.id,
+      damageDate,
+      formatDecimal4(qty4),
+      reasonCode,
+      reason,
+      actor.userId,
+      input.jobReference ? String(input.jobReference).trim() : null,
+      input.scrapType ? String(input.scrapType).trim() : 'scrap',
+    ]
+  );
+  const damageId = Number(dmgIns.rows[0].id);
+
+  const defaultLoc = await getConfiguredDefaultLocation(tx, companyId);
+  const dmgLocation = normaliseLocation(input.location || (item as any).location, defaultLoc);
+
   // Authoritative cost of a write-off is the FIFO cost of the lots consumed.
   const fifoAllocation = await allocateFifoForIssue(tx, companyId, actor, {
     itemId: Number(item.id),
     quantityBase: formatDecimal6(qty4 * 100n),
     sourceType: 'stock_damage',
-    sourceId: Number(item.id),
-    location: input.location || (item as any).location || null,
+    sourceId: damageId,
+    location: dmgLocation,
     manualLotAllocations: input.manualLotAllocations || null,
     overrideReason: input.overrideReason || null,
   });
@@ -254,8 +313,6 @@ export async function recordStockDamage(
   }
 
   const counterAccountId = await resolveCounterAccountId(tx, companyId, -1, input.counterAccountId);
-  const reason = String(input.reason || '').trim() || 'Damaged stock write-off';
-  const reasonCode = String(input.reasonCode || 'damaged').trim() || 'damaged';
   const description = `Stock damage — ${item.sku} ${item.name} (${formatDecimal4(qty4)})`;
 
   const posted = await postJournalEntry(tx, companyId, actor, {
@@ -264,13 +321,25 @@ export async function recordStockDamage(
     memo: reason,
     reference: item.sku,
     sourceType: 'inventory_damage',
-    sourceId: Number(item.id),
+    sourceId: damageId,
     idempotencyKey: input.idempotencyKey || null,
     lines: [
       { accountId: Number(item.asset_account_id), credit: formatDecimal4(value4), description },
       { accountId: counterAccountId, debit: formatDecimal4(value4), description: 'Stock damage write-off' },
     ],
   });
+
+  if (gate.request) {
+    await consumeApprovalRequest(tx, companyId, actor, gate.request.id, 'stock_damage', damageId);
+  }
+
+  await tx.query(
+    `UPDATE stock_damages
+        SET unit_cost = $3::NUMERIC(19,6),
+            journal_txn_id = $4
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, damageId, formatDecimal4(unitCost4), posted.transaction.id]
+  );
 
   await tx.query(
     `UPDATE inventory_items
@@ -279,8 +348,6 @@ export async function recordStockDamage(
     [companyId, item.id, formatDecimal4(nextOnHand4)]
   );
 
-  const defaultLoc = await getConfiguredDefaultLocation(tx, companyId);
-  const dmgLocation = normaliseLocation((item as any).location, defaultLoc);
   const balRes = await tx.query<{ id: number; qty: string }>(
     `SELECT id, qty::text AS qty FROM stock_balances
       WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0 AND lower(location) = lower($3)
@@ -288,7 +355,14 @@ export async function recordStockDamage(
     [companyId, item.id, dmgLocation]
   );
   if (balRes.rows.length === 0) {
-    // Legacy: no balance row; create one reflecting remaining on-hand at default location
+    const anyBal = await tx.query<{ cnt: string }>(
+      `SELECT COUNT(*)::text AS cnt FROM stock_balances
+        WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0`,
+      [companyId, item.id]
+    );
+    if (Number(anyBal.rows[0]?.cnt ?? 0) > 0) {
+      throw new AccountingError(409, `No stock balance at ${dmgLocation} for "${item.name}"`, 'INSUFFICIENT_LOCATION_STOCK');
+    }
     await tx.query(
       `INSERT INTO stock_balances (company_id, item_id, variant_id, location, qty)
        VALUES ($1, $2, NULL, $3, $4::NUMERIC(19,6))`,
@@ -318,29 +392,8 @@ export async function recordStockDamage(
       formatDecimal4(unitCost4),
       formatDecimal4(nextOnHand4),
       formatDecimal4(unitCost4),
-      posted.transaction.id,
+      damageId,
       dmgLocation,
-    ]
-  );
-
-  const dmgIns = await tx.query<{ id: number }>(
-    `INSERT INTO stock_damages (
-       company_id, item_id, damage_date, quantity, unit_cost, reason_code, reason,
-       journal_txn_id, created_by, job_reference, scrap_type
-     ) VALUES ($1, $2, $3::DATE, $4::NUMERIC(19,6), $5::NUMERIC(19,6), $6, $7, $8, $9, $10, $11)
-     RETURNING id`,
-    [
-      companyId,
-      item.id,
-      damageDate,
-      formatDecimal4(qty4),
-      formatDecimal4(unitCost4),
-      reasonCode,
-      reason,
-      posted.transaction.id,
-      actor.userId,
-      input.jobReference ? String(input.jobReference).trim() : null,
-      input.scrapType ? String(input.scrapType).trim() : 'scrap',
     ]
   );
 
@@ -350,7 +403,7 @@ export async function recordStockDamage(
     actorUsername: actor.username,
     action: 'INVENTORY_DAMAGED',
     tableName: 'stock_damages',
-    recordId: Number(dmgIns.rows[0].id),
+    recordId: damageId,
     newValues: {
       itemId: Number(item.id),
       sku: item.sku,
@@ -358,6 +411,7 @@ export async function recordStockDamage(
       value: formatDecimal4(value4),
       reasonCode,
       reason,
+      location: dmgLocation,
       onHandBefore: item.on_hand,
       onHandAfter: formatDecimal4(nextOnHand4),
       journalTransactionId: posted.transaction.id,
@@ -367,7 +421,7 @@ export async function recordStockDamage(
   await assertLocationBalancesReconcile(tx, companyId, Number(item.id), nextOnHand4, String(item.sku));
 
   return {
-    damageId: Number(dmgIns.rows[0].id),
+    damageId,
     itemId: Number(item.id),
     sku: item.sku,
     name: item.name,
@@ -377,6 +431,7 @@ export async function recordStockDamage(
     onHandBefore: item.on_hand,
     onHandAfter: formatDecimal4(nextOnHand4),
     reasonCode,
+    location: dmgLocation,
     journalTransactionId: posted.transaction.id,
     entryNumber: posted.transaction.entryNumber,
     idempotentReplay: posted.idempotentReplay,
@@ -632,6 +687,8 @@ export async function transferStock(
 export interface StockCountInput {
   countDate?: string | null;
   notes?: string | null;
+  location?: string | null;
+  blindCount?: boolean;
   lines: Array<{ itemId: number; countedQty: string | number; variantId?: number | null; unitCost?: string | number | null }>;
 }
 
@@ -651,18 +708,23 @@ export async function createStockCount(
 
   const today = new Date().toISOString().slice(0, 10);
   const countDate = assertIsoDate(input.countDate, today);
+  const countLocation = input.location && String(input.location).trim()
+    ? normaliseLocation(input.location, DEFAULT_LOCATION)
+    : null;
+  const blindCount = Boolean(input.blindCount);
 
   const countNumber = await generateDocNumber(tx, companyId, 'stock_counts', 'count_number', 'SC');
 
   const head = await tx.query<{ id: number }>(
-    `INSERT INTO stock_counts (company_id, count_number, count_date, notes, created_by)
-     VALUES ($1, $2, $3::DATE, $4, $5)
+    `INSERT INTO stock_counts (company_id, count_number, count_date, notes, created_by, location, blind_count)
+     VALUES ($1, $2, $3::DATE, $4, $5, $6, $7)
      RETURNING id`,
-    [companyId, countNumber, countDate, input.notes || null, actor.userId]
+    [companyId, countNumber, countDate, input.notes || null, actor.userId, countLocation, blindCount]
   );
   const countId = Number(head.rows[0].id);
 
   const lines: Array<Record<string, any>> = [];
+  const defaultLoc = await getConfiguredDefaultLocation(tx, companyId);
 
   for (const raw of input.lines) {
     const itemId = Number(raw.itemId);
@@ -670,7 +732,30 @@ export async function createStockCount(
     const counted4 = parseQty(raw.countedQty, 'Counted quantity');
 
     const item = await requireStockedItem(tx, companyId, itemId, { forUpdate: false });
-    const onHand4 = parseDecimal4(item.on_hand);
+    let systemQty4 = parseDecimal4(item.on_hand);
+    if (countLocation) {
+      const locRes = await tx.query<{ qty: string }>(
+        `SELECT qty::text AS qty FROM stock_balances
+          WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0 AND lower(location) = lower($3)
+          LIMIT 1`,
+        [companyId, itemId, countLocation]
+      );
+      if (locRes.rows.length > 0) {
+        systemQty4 = parseDecimal4(locRes.rows[0].qty);
+      } else {
+        const anyBal = await tx.query<{ cnt: string }>(
+          `SELECT COUNT(*)::text AS cnt FROM stock_balances
+            WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0`,
+          [companyId, itemId]
+        );
+        const itemLoc = String((item as any).location || defaultLoc);
+        systemQty4 =
+          Number(anyBal.rows[0]?.cnt ?? 0) === 0 && itemLoc.toLowerCase() === countLocation.toLowerCase()
+            ? parseDecimal4(item.on_hand)
+            : 0n;
+      }
+    }
+
     const unitCost4 =
       raw.unitCost !== undefined && raw.unitCost !== null
         ? parseDecimal4(raw.unitCost)
@@ -686,7 +771,7 @@ export async function createStockCount(
         countId,
         itemId,
         variantId,
-        formatDecimal4(onHand4),
+        formatDecimal4(systemQty4),
         formatDecimal4(counted4),
         formatDecimal4(unitCost4),
       ]
@@ -697,11 +782,11 @@ export async function createStockCount(
       itemId: Number(item.id),
       sku: item.sku,
       name: item.name,
-      systemQty: formatDecimal4(onHand4),
+      systemQty: blindCount ? null : formatDecimal4(systemQty4),
       countedQty: formatDecimal4(counted4),
-      unitCost: formatDecimal4(unitCost4),
-      varianceQty: ins.rows[0].variance_qty,
-      varianceValue: ins.rows[0].variance_value,
+      unitCost: blindCount ? null : formatDecimal4(unitCost4),
+      varianceQty: blindCount ? null : ins.rows[0].variance_qty,
+      varianceValue: blindCount ? null : ins.rows[0].variance_value,
     });
   }
 
@@ -712,17 +797,60 @@ export async function createStockCount(
     action: 'STOCK_COUNT_CREATED',
     tableName: 'stock_counts',
     recordId: countId,
-    newValues: { countNumber, countDate, lineCount: lines.length, status: 'draft' },
+    newValues: { countNumber, countDate, location: countLocation, blindCount, lineCount: lines.length, status: 'draft' },
   });
 
   return {
     countId,
     countNumber,
     countDate,
+    location: countLocation,
+    blindCount,
     status: 'draft' as const,
     lines,
     note: 'Draft count created. Post it to apply variances to stock and the general ledger.',
   };
+}
+
+export async function requestStockCountRecount(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  countId: number,
+  reason?: string | null
+) {
+  const id = Number(countId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new AccountingError(400, 'Invalid stock count id', 'INVALID_COUNT_ID');
+  }
+  const headRes = await tx.query<{ id: number; count_number: string; status: string }>(
+    `SELECT id, count_number, status FROM stock_counts WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, id]
+  );
+  if (headRes.rows.length === 0) {
+    throw new AccountingError(404, 'Stock count not found in active company', 'COUNT_NOT_FOUND');
+  }
+  const head = headRes.rows[0];
+  if (head.status !== 'draft') {
+    throw new AccountingError(409, `Only draft stock counts can be flagged for recount (${head.status})`, 'COUNT_NOT_DRAFT');
+  }
+  await tx.query(
+    `UPDATE stock_counts
+        SET recount_requested = TRUE,
+            notes = CASE WHEN $3::TEXT IS NOT NULL THEN COALESCE(notes || ' | ', '') || 'Recount: ' || $3 ELSE notes END
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, id, reason?.trim() || null]
+  );
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'STOCK_COUNT_RECOUNT_REQUESTED',
+    tableName: 'stock_counts',
+    recordId: id,
+    newValues: { countNumber: head.count_number, reason: reason?.trim() || null },
+  });
+  return { countId: id, countNumber: head.count_number, status: 'draft' as const, recountRequested: true };
 }
 
 /**
@@ -734,7 +862,7 @@ export async function postStockCount(
   companyId: number,
   actor: ActorContext,
   countId: number,
-  input: { counterAccountId?: number | null; idempotencyKey?: string | null; notes?: string | null } = {}
+  input: { counterAccountId?: number | null; idempotencyKey?: string | null; notes?: string | null; approvalRequestId?: number | null } = {}
 ) {
   const id = Number(countId);
   if (!Number.isInteger(id) || id <= 0) {
@@ -742,7 +870,7 @@ export async function postStockCount(
   }
 
   const headRes = await tx.query(
-    `SELECT id, count_number, count_date, status FROM stock_counts
+    `SELECT id, count_number, count_date, status, location, blind_count, created_by FROM stock_counts
       WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, id]
   );
@@ -776,24 +904,82 @@ export async function postStockCount(
   }
 
   const countDate = toIsoDate(head.count_date);
+  const countLocation: string | null = head.location ? String(head.location) : null;
+  const defaultLoc = await getConfiguredDefaultLocation(tx, companyId);
+
+  // Pre-check inventory_writeoff approval policy for aggregate negative variances
+  let estNegativeLoss4 = 0n;
+  for (const row of lineRes.rows as Array<Record<string, any>>) {
+    const varQty4 = parseDecimal4(row.counted_qty) - parseDecimal4(row.system_qty);
+    if (varQty4 < 0n) {
+      estNegativeLoss4 += ((-varQty4) * parseDecimal4(row.unit_cost)) / 10000n;
+    }
+  }
+  let approvalRequestId: number | null = input.approvalRequestId ?? null;
+  let approvalGateReq: { id: number } | null = null;
+  if (estNegativeLoss4 > 0n) {
+    const gate = await evaluateApprovalGate(tx, companyId, actor, {
+      actionType: 'inventory_writeoff',
+      entityType: 'stock_count',
+      amount: estNegativeLoss4,
+      businessDate: countDate,
+      payload: {
+        countId: id,
+        countNumber: String(head.count_number),
+        location: countLocation,
+        negativeVarianceValue: formatDecimal4(estNegativeLoss4),
+      },
+      approvalRequestId,
+      idempotencyKey: input.idempotencyKey || null,
+    });
+    if (gate.requiresApproval) {
+      return {
+        approvalRequired: true as const,
+        approvalRequest: gate.request,
+        countId: id,
+        countNumber: String(head.count_number),
+      };
+    }
+    approvalGateReq = gate.request;
+    approvalRequestId = gate.request?.id ?? approvalRequestId;
+  }
+
   let netVariance4 = 0n;
   const applied: Array<Record<string, any>> = [];
-  // Variance value accumulated per inventory asset account. A count can span
-  // items that post to different asset accounts, so one journal entry is raised
-  // per affected asset account rather than mis-posting everything to one.
   const byAsset = new Map<number, { assetAccountId: number; net4: bigint }>();
-  const defaultLoc = await getConfiguredDefaultLocation(tx, companyId);
 
   for (const row of lineRes.rows as Array<Record<string, any>>) {
     const item = await requireStockedItem(tx, companyId, row.item_id);
     const counted4 = parseDecimal4(row.counted_qty);
     const unitCost4 = parseDecimal4(row.unit_cost);
     const prevOnHand4 = parseDecimal4(item.on_hand);
-    // Recompute the variance against the LIVE on_hand, not the draft-time
-    // snapshot, so posting sets the item to the counted quantity even if stock
-    // moved between draft and post (G5).
-    const variance4 = counted4 - prevOnHand4;
-    const nextOnHand4 = counted4;
+    const loc = countLocation || item.location || defaultLoc;
+
+    // Resolve the live balance for the counted scope (location-specific if set,
+    // otherwise company-wide on_hand).
+    const balRes = await tx.query<{ id: number; qty: string }>(
+      `SELECT id, qty::text FROM stock_balances
+        WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0 AND lower(location) = lower($3)
+        FOR UPDATE`,
+      [companyId, item.id, loc]
+    );
+    const anyBal = await tx.query<{ cnt: string }>(
+      `SELECT COUNT(*)::text AS cnt FROM stock_balances
+        WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0`,
+      [companyId, item.id]
+    );
+    const hasAnyBal = Number(anyBal.rows[0]?.cnt ?? 0) > 0;
+    const prevLocBal4 =
+      balRes.rows.length > 0
+        ? parseDecimal4(balRes.rows[0].qty)
+        : !hasAnyBal
+          ? prevOnHand4
+          : 0n;
+
+    const variance4 = countLocation ? counted4 - prevLocBal4 : counted4 - prevOnHand4;
+    const nextOnHand4 = prevOnHand4 + variance4;
+    const nextLocBal4 = prevLocBal4 + variance4;
+
     if (variance4 === 0n) {
       applied.push({
         itemId: Number(item.id),
@@ -804,14 +990,15 @@ export async function postStockCount(
         unitCost: formatDecimal4(unitCost4),
         varianceQty: '0.0000',
         value: '0.0000',
+        location: loc,
       });
       continue;
     }
 
-    if (nextOnHand4 < 0n) {
+    if (nextLocBal4 < 0n || nextOnHand4 < 0n) {
       throw new AccountingError(
         409,
-        `Counted quantity for "${item.name}" (${row.counted_qty}) is below zero`,
+        `Counted quantity for "${item.name}" at ${loc} (${row.counted_qty}) would drive stock below zero`,
         'NEGATIVE_COUNTED_QTY'
       );
     }
@@ -826,7 +1013,7 @@ export async function postStockCount(
         quantityBase: formatDecimal6(-variance4 * 100n),
         sourceType: 'stock_count',
         sourceId: id,
-        location: item.location || defaultLoc,
+        location: loc,
       });
       const allocCost4 = parseDecimal4(alloc.totalCost);
       effectiveValue4 = -allocCost4;
@@ -843,31 +1030,21 @@ export async function postStockCount(
       [companyId, item.id, formatDecimal4(nextOnHand4)]
     );
 
-    // Keep the per-location balance in sync with the counted on_hand (G1).
-    {
-      const loc = item.location || defaultLoc;
-      const balRes = await tx.query<{ id: number; qty: string }>(
-        `SELECT id, qty::text FROM stock_balances
-          WHERE company_id = $1 AND item_id = $2 AND variant_id IS NULL AND lower(location) = lower($3)
-          FOR UPDATE`,
-        [companyId, item.id, loc]
+    if (balRes.rows.length > 0) {
+      await tx.query(
+        `UPDATE stock_balances SET qty = $3::NUMERIC(19,6), updated_at = now()
+          WHERE company_id = $1 AND id = $2`,
+        [companyId, balRes.rows[0].id, formatDecimal4(nextLocBal4)]
       );
-      if (balRes.rows.length > 0) {
-        const newBal = parseDecimal4(balRes.rows[0].qty) + variance4;
-        await tx.query(
-          `UPDATE stock_balances SET qty = $3::NUMERIC(19,6), updated_at = now()
-            WHERE company_id = $1 AND id = $2`,
-          [companyId, balRes.rows[0].id, formatDecimal4(newBal < 0n ? 0n : newBal)]
-        );
-      } else {
-        const newBal = variance4 < 0n ? 0n : variance4;
-        await tx.query(
-          `INSERT INTO stock_balances (company_id, item_id, variant_id, location, qty, updated_at)
-           VALUES ($1, $2, NULL, $3, $4::NUMERIC(19,6), now())`,
-          [companyId, item.id, loc, formatDecimal4(newBal)]
-        );
-      }
+    } else {
+      await tx.query(
+        `INSERT INTO stock_balances (company_id, item_id, variant_id, location, qty, updated_at)
+         VALUES ($1, $2, NULL, $3, $4::NUMERIC(19,6), now())`,
+        [companyId, item.id, loc, formatDecimal4(nextLocBal4)]
+      );
     }
+
+    await assertLocationBalancesReconcile(tx, companyId, Number(item.id), nextOnHand4, String(item.sku));
 
     await tx.query(
       `INSERT INTO inventory_movements (
@@ -882,7 +1059,7 @@ export async function postStockCount(
         formatDecimal4(nextOnHand4),
         formatDecimal4(effectiveUnitCost4),
         id,
-        item.location || defaultLoc,
+        loc,
       ]
     );
 
@@ -896,7 +1073,7 @@ export async function postStockCount(
         landedTotalCost: formatDecimal4(value4),
         sourceType: 'stock_count',
         sourceId: id,
-        location: item.location || defaultLoc,
+        location: loc,
         notes: 'Stock count gain',
       });
     }
@@ -925,12 +1102,10 @@ export async function postStockCount(
       unitCost: formatDecimal4(effectiveUnitCost4),
       varianceQty: formatDecimal4(variance4),
       value: formatDecimal4(value4),
+      location: loc,
     });
   }
 
-  // Post one balanced journal entry per affected inventory asset account.
-  // Positive variance  -> debit inventory, credit shrinkage/income.
-  // Negative variance  -> debit shrinkage/expense, credit inventory.
   const journals: Array<{ journalTransactionId: number; entryNumber: string; idempotentReplay: boolean }> = [];
 
   for (const bucket of byAsset.values()) {
@@ -968,16 +1143,22 @@ export async function postStockCount(
     });
   }
 
+  if (approvalGateReq) {
+    await consumeApprovalRequest(tx, companyId, actor, approvalGateReq.id, 'stock_count', id);
+  }
+
   const journalTransactionId = journals.length > 0 ? journals[0].journalTransactionId : null;
   const entryNumber = journals.length > 0 ? journals[0].entryNumber : null;
   const idempotentReplay = journals.some(j => j.idempotentReplay);
 
-  // stock_counts.journal_txn_id links the primary entry. When a count spans
-  // several asset accounts the remaining entries are still fully traceable via
-  // inventory_movements.source_id and the audit log.
   await tx.query(
-    `UPDATE stock_counts SET status = 'posted', journal_txn_id = $3 WHERE company_id = $1 AND id = $2`,
-    [companyId, id, journalTransactionId]
+    `UPDATE stock_counts
+        SET status = 'posted',
+            journal_txn_id = $3,
+            approved_by = $4,
+            approved_at = NOW()
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, id, journalTransactionId, actor.userId]
   );
 
   await writeAuditLog(tx, {
@@ -989,15 +1170,18 @@ export async function postStockCount(
     recordId: id,
     newValues: {
       countNumber: head.count_number,
+      location: countLocation,
       lineCount: applied.length,
       netVariance: formatDecimal4(netVariance4),
       journalTransactionId,
+      approvedBy: actor.userId,
     },
   });
 
   return {
     countId: id,
     countNumber: head.count_number,
+    location: countLocation,
     status: 'posted' as const,
     lines: applied,
     netVariance: formatDecimal4(netVariance4),
@@ -1364,13 +1548,16 @@ export async function recordScrapWriteOff(
     manualLotAllocations: input.manualLotAllocations || null,
     overrideReason: input.overrideReason || null,
   });
+  if (damage.approvalRequired) {
+    return damage;
+  }
   await writeAuditLog(tx, {
     companyId,
     actorUserId: actor.userId,
     actorUsername: actor.username,
     action: 'INVENTORY_SCRAP_WRITTEN_OFF',
     tableName: 'stock_damages',
-    recordId: damage.damageId,
+    recordId: Number(damage.damageId),
     newValues: { itemId: input.itemId, quantity: String(input.quantity), jobReference: input.jobReference || null },
   });
   return damage;
@@ -1433,6 +1620,13 @@ export async function createInventoryLot(
   const lotNumber = String(input.lotNumber || '').trim();
   if (!lotNumber) throw new AccountingError(400, 'lotNumber is required', 'MISSING_LOT_NUMBER');
   const qty4 = parseQty(input.quantityOnHand ?? 0, 'quantityOnHand');
+  if (qty4 > 0n) {
+    throw new AccountingError(
+      400,
+      'Direct lot creation cannot add stock quantity without a goods receipt or stock adjustment. Pass quantityOnHand: 0 to register lot metadata only.',
+      'DIRECT_LOT_QUANTITY_BLOCKED'
+    );
+  }
   const ins = await tx.query<any>(
     `INSERT INTO inventory_lots (
        company_id, item_id, lot_number, supplier_roll_id, paper_grain, receipt_date, expiry_date,
@@ -1441,9 +1635,9 @@ export async function createInventoryLot(
        source_type, source_id, receipt_at, notes
      ) VALUES (
        $1,$2,$3,$4,$5,$6::DATE,$7::DATE,
-       $8::NUMERIC(19,6), $8::NUMERIC(19,6), $8::NUMERIC(19,6), $9, $10,
-       $11::NUMERIC(19,6), $12::NUMERIC(19,6), $13::NUMERIC(19,4), $14, 'open',
-       'manual_lot', $2, COALESCE($6::TIMESTAMPTZ, NOW()), 'Manually registered lot'
+       0, 0, 0, $8, $9,
+       $10::NUMERIC(19,6), 0, 0, $11, 'open',
+       'manual_lot', $2, COALESCE($6::TIMESTAMPTZ, NOW()), 'Manually registered lot metadata'
      )
      ON CONFLICT (company_id, item_id, lot_number) DO UPDATE
        SET supplier_roll_id = COALESCE(EXCLUDED.supplier_roll_id, inventory_lots.supplier_roll_id),
@@ -1453,11 +1647,9 @@ export async function createInventoryLot(
      RETURNING *`,
     [
       companyId, item.id, lotNumber, input.supplierRollId || null, input.paperGrain || null,
-      input.receiptDate || null, input.expiryDate || null, formatDecimal4(qty4),
+      input.receiptDate || null, input.expiryDate || null,
       String(item.usage_unit || 'Unit'), String(item.purchase_unit || 'Unit'),
       String(item.conversion_factor || 1),
-      String((item as any).avg_cost || (item as any).unit_cost || 0),
-      formatDecimal4((qty4 * parseDecimal4(String((item as any).avg_cost || (item as any).unit_cost || 0))) / 10000n),
       String((item as any).location || 'Main'),
     ]
   );

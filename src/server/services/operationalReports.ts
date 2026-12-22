@@ -633,3 +633,184 @@ export async function getCogsReconciliationReport(
     },
   };
 }
+
+export async function getOperationalControlSummary(
+  tx: Transaction,
+  companyId: number,
+  options: DateRangeOptions & { location?: string } = {}
+) {
+  const { startDate, endDate } = resolveRange(options);
+  const locationFilter = options.location ? String(options.location).trim() : null;
+
+  const invVal = await getInventoryValuationReport(tx, companyId);
+
+  const [
+    invAlertsRes,
+    transitRes,
+    slowMovingRes,
+    purchRes,
+    grniRes,
+    prodRes,
+    wipRes,
+    spoilageGlRes,
+    wasteRes,
+    reprintsRes,
+    delivRes,
+    disputeRes,
+  ] = await Promise.all([
+    tx.query<{ low_stock: string; out_of_stock: string }>(
+      `SELECT COUNT(*) FILTER (WHERE on_hand > 0 AND reorder_point > 0 AND (on_hand - COALESCE(reserved_qty,0)) <= reorder_point)::text AS low_stock,
+              COUNT(*) FILTER (WHERE on_hand <= 0 AND reorder_point > 0)::text AS out_of_stock
+         FROM inventory_items
+        WHERE company_id = $1
+          AND is_active = TRUE
+          AND (item_type IN ('raw_material', 'stationery') OR COALESCE(is_stock_managed, FALSE) = TRUE)
+          ${locationFilter ? 'AND lower(COALESCE(location, \'Main\')) = lower($2)' : ''}`,
+      locationFilter ? [companyId, locationFilter] : [companyId]
+    ),
+    tx.query<{ transfer_count: string; qty_in_transit: string }>(
+      `SELECT COUNT(DISTINCT t.id)::text AS transfer_count,
+              COALESCE(SUM(GREATEST(0, l.quantity - COALESCE(l.received_qty, 0))), 0)::NUMERIC(19,4)::text AS qty_in_transit
+         FROM stock_transfers t
+         LEFT JOIN stock_transfer_lines l ON l.company_id = t.company_id AND l.transfer_id = t.id
+        WHERE t.company_id = $1 AND t.status IN ('in_transit', 'partially_received')`,
+      [companyId]
+    ),
+    tx.query<{ cnt: string }>(
+      `SELECT COUNT(*)::text AS cnt
+         FROM inventory_items i
+        WHERE i.company_id = $1
+          AND i.is_active = TRUE
+          AND i.on_hand > 0
+          AND (i.item_type IN ('raw_material', 'stationery') OR COALESCE(i.is_stock_managed, FALSE) = TRUE)
+          AND NOT EXISTS (
+            SELECT 1 FROM inventory_movements m
+             WHERE m.company_id = i.company_id
+               AND m.item_id = i.id
+               AND m.movement_at >= NOW() - INTERVAL '90 days'
+          )`,
+      [companyId]
+    ),
+    tx.query<{ open_reqs: string; open_pos: string; delayed_pos: string; partial_pos: string }>(
+      `SELECT (SELECT COUNT(*)::text FROM purchase_requisitions WHERE company_id = $1 AND status IN ('draft', 'submitted', 'approved')) AS open_reqs,
+              COUNT(*) FILTER (WHERE status IN ('open', 'sent', 'approved', 'partially_received'))::text AS open_pos,
+              COUNT(*) FILTER (WHERE status IN ('open', 'sent', 'approved', 'partially_received') AND expected_date IS NOT NULL AND expected_date < CURRENT_DATE)::text AS delayed_pos,
+              COUNT(*) FILTER (WHERE status = 'partially_received')::text AS partial_pos
+         FROM purchase_orders
+        WHERE company_id = $1`,
+      [companyId]
+    ),
+    tx.query<{ balance: string }>(
+      `SELECT COALESCE(SUM(jl.credit - jl.debit), 0)::NUMERIC(19,4)::text AS balance
+         FROM journal_lines jl
+         JOIN journal_transactions jt ON jt.company_id = jl.company_id AND jt.id = jl.transaction_id
+         JOIN accounts a ON a.company_id = jl.company_id AND a.id = jl.account_id
+        WHERE jl.company_id = $1 AND jt.is_posted = TRUE AND a.code = '2055'`,
+      [companyId]
+    ),
+    tx.query<{ active_jobs: string; pending_qc: string; completed_unapproved: string }>(
+      `SELECT COUNT(*) FILTER (WHERE status IN ('draft', 'budget_approved', 'queued', 'in_production', 'finishing'))::text AS active_jobs,
+              COUNT(*) FILTER (WHERE status = 'qc_pending')::text AS pending_qc,
+              COUNT(*) FILTER (WHERE status NOT IN ('cancelled', 'completed') AND produced_good_qty > qc_approved_qty)::text AS completed_unapproved
+         FROM printing_jobs
+        WHERE company_id = $1`,
+      [companyId]
+    ),
+    tx.query<{ balance: string }>(
+      `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::NUMERIC(19,4)::text AS balance
+         FROM journal_lines jl
+         JOIN journal_transactions jt ON jt.company_id = jl.company_id AND jt.id = jl.transaction_id
+         JOIN accounts a ON a.company_id = jl.company_id AND a.id = jl.account_id
+        WHERE jl.company_id = $1 AND jt.is_posted = TRUE AND a.code = '1250'`,
+      [companyId]
+    ),
+    tx.query<{ balance: string }>(
+      `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::NUMERIC(19,4)::text AS balance
+         FROM journal_lines jl
+         JOIN journal_transactions jt ON jt.company_id = jl.company_id AND jt.id = jl.transaction_id
+         JOIN accounts a ON a.company_id = jl.company_id AND a.id = jl.account_id
+        WHERE jl.company_id = $1 AND jt.is_posted = TRUE AND a.code = '5100'
+          AND jt.txn_date BETWEEN $2::DATE AND $3::DATE`,
+      [companyId, startDate, endDate]
+    ),
+    tx.query<{ waste_qty: string }>(
+      `SELECT COALESCE(SUM(jmr.waste_usage_qty), 0)::NUMERIC(19,4)::text AS waste_qty
+         FROM job_material_requirements jmr
+         JOIN printing_jobs pj ON pj.company_id = jmr.company_id AND pj.id = jmr.printing_job_id
+        WHERE jmr.company_id = $1
+          AND pj.job_date BETWEEN $2::DATE AND $3::DATE`,
+      [companyId, startDate, endDate]
+    ),
+    tx.query<{ total: string; internal_err: string; customer_charged: string }>(
+      `SELECT COUNT(*)::text AS total,
+              COUNT(*) FILTER (WHERE COALESCE(reprint_charge_type, 'internal_error') = 'internal_error')::text AS internal_err,
+              COUNT(*) FILTER (WHERE reprint_charge_type = 'customer_charged')::text AS customer_charged
+         FROM printing_jobs
+        WHERE company_id = $1
+          AND reprint_of_job_id IS NOT NULL
+          AND job_date BETWEEN $2::DATE AND $3::DATE`,
+      [companyId, startDate, endDate]
+    ),
+    tx.query<{ awaiting_dispatch: string; in_transit: string; confirmed_delivered: string }>(
+      `SELECT COUNT(*) FILTER (WHERE dn.status = 'prepared')::text AS awaiting_dispatch,
+              COUNT(*) FILTER (WHERE dn.status = 'in_transit')::text AS in_transit,
+              COUNT(*) FILTER (WHERE dn.status = 'delivered' AND EXISTS (
+                SELECT 1 FROM delivery_proofs dp WHERE dp.company_id = dn.company_id AND dp.delivery_note_id = dn.id
+              ))::text AS confirmed_delivered
+         FROM delivery_notes dn
+        WHERE dn.company_id = $1`,
+      [companyId]
+    ),
+    tx.query<{ open_disputes: string; disputed_qty: string }>(
+      `SELECT COUNT(*)::text AS open_disputes,
+              COALESCE(SUM(affected_qty), 0)::NUMERIC(19,4)::text AS disputed_qty
+         FROM delivery_disputes
+        WHERE company_id = $1 AND status IN ('open', 'investigating')`,
+      [companyId]
+    ),
+  ]);
+
+  return {
+    companyId,
+    asOfDate: todayIsoDate(),
+    startDate,
+    endDate,
+    location: locationFilter,
+    inventory: {
+      stockValueFifo: invVal.totals.inventoryValue,
+      generalLedgerInventory: invVal.totals.generalLedgerInventory,
+      difference: invVal.totals.difference,
+      reconciled: invVal.totals.reconciled,
+      lowStockCount: Number(invAlertsRes.rows[0]?.low_stock ?? 0),
+      outOfStockCount: Number(invAlertsRes.rows[0]?.out_of_stock ?? 0),
+      inTransitTransferCount: Number(transitRes.rows[0]?.transfer_count ?? 0),
+      inTransitQty: String(transitRes.rows[0]?.qty_in_transit ?? '0.0000'),
+      slowMovingItemCount: Number(slowMovingRes.rows[0]?.cnt ?? 0),
+    },
+    purchasing: {
+      openRequisitionCount: Number(purchRes.rows[0]?.open_reqs ?? 0),
+      openPoCount: Number(purchRes.rows[0]?.open_pos ?? 0),
+      delayedPoCount: Number(purchRes.rows[0]?.delayed_pos ?? 0),
+      partiallyReceivedPoCount: Number(purchRes.rows[0]?.partial_pos ?? 0),
+      grniBalance: formatDecimal4(p4(grniRes.rows[0]?.balance ?? '0')),
+    },
+    production: {
+      activeJobCount: Number(prodRes.rows[0]?.active_jobs ?? 0),
+      pendingQcCount: Number(prodRes.rows[0]?.pending_qc ?? 0),
+      completedUnapprovedCount: Number(prodRes.rows[0]?.completed_unapproved ?? 0),
+      wipBalance: formatDecimal4(p4(wipRes.rows[0]?.balance ?? '0')),
+      periodSpoilageCost: formatDecimal4(p4(spoilageGlRes.rows[0]?.balance ?? '0')),
+      periodMaterialWasteQty: String(wasteRes.rows[0]?.waste_qty ?? '0.0000'),
+      reprintCount: Number(reprintsRes.rows[0]?.total ?? 0),
+      internalErrorReprintCount: Number(reprintsRes.rows[0]?.internal_err ?? 0),
+      customerChargedReprintCount: Number(reprintsRes.rows[0]?.customer_charged ?? 0),
+    },
+    delivery: {
+      awaitingDispatchCount: Number(delivRes.rows[0]?.awaiting_dispatch ?? 0),
+      inTransitCount: Number(delivRes.rows[0]?.in_transit ?? 0),
+      confirmedDeliveredCount: Number(delivRes.rows[0]?.confirmed_delivered ?? 0),
+      openDisputeCount: Number(disputeRes.rows[0]?.open_disputes ?? 0),
+      totalDisputedQty: String(disputeRes.rows[0]?.disputed_qty ?? '0.0000'),
+    },
+  };
+}

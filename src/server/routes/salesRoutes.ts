@@ -809,6 +809,8 @@ export function createSalesRouter(db: ServerDatabase): Router {
       const result = await db.withCompanyDb(req.auth!.companyId, async tx => {
         const created = await createInvoiceOrSalesReceipt(tx, req.auth!.companyId, toActor(req), {
           ...body,
+          systemAllowPreDelivery: false,
+          systemPreserveAcceptedQuotePrices: false,
           lines,
           idempotencyKey,
         });

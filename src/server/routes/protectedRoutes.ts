@@ -64,6 +64,7 @@ import {
   receiveStockTransfer,
   recordScrapWriteOff,
   recordStockDamage,
+  requestStockCountRecount,
   transferStock,
 } from '../services/inventoryOpsService.ts';
 import { runPayroll, listPayslips } from '../services/payrollService.ts';
@@ -1022,7 +1023,17 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
           location: req.body?.location ?? null,
           manualLotAllocations: Array.isArray(req.body?.manualLotAllocations) ? req.body.manualLotAllocations : null,
           overrideReason: req.body?.overrideReason ?? null,
+          approvalRequestId: req.body?.approvalRequestId ?? null,
         });
+        if ((result as any).approvalRequired) {
+          const body = {
+            approvalRequired: true,
+            approvalRequest: (result as any).approvalRequest,
+            message: 'This damage write-off requires maker-checker approval before it is committed.',
+          };
+          await saveRouteIdempotency(tx, auth.companyId, 'inventory-damage', idemKey, idem.payloadHash, 202, body, auth.userId);
+          return { replay: false as const, statusCode: 202, body };
+        }
         const body = { damage: result };
         await saveRouteIdempotency(tx, auth.companyId, 'inventory-damage', idemKey, idem.payloadHash, 201, body, auth.userId);
         return { replay: false as const, statusCode: 201, body };
@@ -1209,10 +1220,26 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
         createStockCount(tx, auth.companyId, toActor(req), {
           countDate: req.body?.countDate ?? req.body?.date ?? null,
           notes: req.body?.notes ?? null,
+          location: req.body?.location ?? null,
+          blindCount: Boolean(req.body?.blindCount),
           lines: Array.isArray(req.body?.lines) ? req.body.lines : [],
         })
       );
       return res.status(201).json({ stockCount: result });
+    } catch (err) {
+      return handleProtectedError(res, err);
+    }
+  });
+
+  router.post('/stock-counts/:id/recount', requirePermission('inventory:count'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid stock count id' });
+      const result = await db.withCompanyDb(auth.companyId, tx =>
+        requestStockCountRecount(tx, auth.companyId, toActor(req), id, req.body?.reason ?? null)
+      );
+      return res.json({ stockCount: result });
     } catch (err) {
       return handleProtectedError(res, err);
     }
@@ -1232,7 +1259,17 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
           counterAccountId: req.body?.counterAccountId ?? null,
           notes: req.body?.notes ?? null,
           idempotencyKey: idemKey,
+          approvalRequestId: req.body?.approvalRequestId ?? null,
         });
+        if ((result as any).approvalRequired) {
+          const body = {
+            approvalRequired: true,
+            approvalRequest: (result as any).approvalRequest,
+            message: 'This stock count write-off requires maker-checker approval before posting.',
+          };
+          await saveRouteIdempotency(tx, auth.companyId, 'stock-count-post', idemKey, idem.payloadHash, 202, body, auth.userId);
+          return { replay: false as const, statusCode: 202, body };
+        }
         const body = { stockCount: result };
         await saveRouteIdempotency(tx, auth.companyId, 'stock-count-post', idemKey, idem.payloadHash, 201, body, auth.userId);
         return { replay: false as const, statusCode: 201, body };

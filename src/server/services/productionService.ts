@@ -305,6 +305,7 @@ export interface CreatePrintingJobInput {
   jobDate?: string;
   reprintOfJobId?: number | null;
   reprintReason?: string | null;
+  reprintChargeType?: 'internal_error' | 'customer_charged' | null;
   notes?: string | null;
   idempotencyKey?: string | null;
 }
@@ -618,9 +619,15 @@ export async function createPrintingJob(
     input.manualSellingPricePerSheet !== undefined
       ? Math.round((photocopySelling + typingAmount) * 100) / 100
       : photocopySelling;
-  const manualSelling4 = input.reprintOfJobId
-    ? 0n
-    : parseDecimal4(resolvedManualSelling);
+  const reprintChargeType = input.reprintOfJobId
+    ? input.reprintChargeType === 'customer_charged'
+      ? 'customer_charged'
+      : 'internal_error'
+    : null;
+  const manualSelling4 =
+    input.reprintOfJobId && reprintChargeType !== 'customer_charged'
+      ? 0n
+      : parseDecimal4(resolvedManualSelling);
 
   const jobNumber = await generateNextDocNumber(tx, companyId, 'printing_jobs', 'job_number', 'JOB');
 
@@ -631,7 +638,7 @@ export async function createPrintingJob(
        raw_paper_item_id, raw_toner_item_id, title, pages, copies, print_side,
        ordered_qty, sheets_used, impressions_used, paper_cost, toner_cost, extra_cost,
        manual_selling_price, job_date, status, reprint_of_job_id, reprint_reason,
-       reprint_authorized_by, created_by, notes
+       reprint_authorized_by, reprint_charge_type, created_by, notes
      ) VALUES (
        $1, $2, $3, $4, $5,
        $6, $7, $8, $9,
@@ -639,7 +646,7 @@ export async function createPrintingJob(
        $16::NUMERIC(19,4), $17::NUMERIC(19,6), $18::NUMERIC(19,6),
        $19::NUMERIC(19,4), $20::NUMERIC(19,4), $21::NUMERIC(19,4),
        $22::NUMERIC(19,4), $23::DATE, 'draft', $24, $25,
-       $26, $27, $28
+       $26, $27, $28, $29
      ) RETURNING id`,
     [
       companyId,
@@ -668,6 +675,7 @@ export async function createPrintingJob(
       input.reprintOfJobId ? Number(input.reprintOfJobId) : null,
       input.reprintReason?.trim() || null,
       input.reprintOfJobId ? actor.userId : null,
+      reprintChargeType,
       actor.userId,
       input.notes?.trim() || null,
     ]
@@ -1086,7 +1094,8 @@ export async function issueJobMaterials(
     const itRes = await tx.query<any>(
       `SELECT id, name, on_hand::text, COALESCE(reserved_qty, 0)::text AS reserved_qty,
               COALESCE(purchase_unit_cost, 0)::text AS purchase_unit_cost,
-              COALESCE(avg_cost, 0)::text AS avg_cost, unit_cost::text, conversion_factor::text, asset_account_id
+              COALESCE(avg_cost, 0)::text AS avg_cost, unit_cost::text, conversion_factor::text,
+              asset_account_id, location
          FROM inventory_items
         WHERE company_id = $1 AND id = $2
         FOR UPDATE`,
@@ -1158,6 +1167,7 @@ export async function issueJobMaterials(
     item.on_hand = formatDecimal6(nextOnHand6);
     item.reserved_qty = formatDecimal6(nextItemReserved6);
 
+    const issueLocation = String(item.location || 'Main').trim() || 'Main';
     await tx.query(
       `UPDATE inventory_items
           SET on_hand = $3::NUMERIC(19,6),
@@ -1166,11 +1176,51 @@ export async function issueJobMaterials(
       [companyId, Number(item.id), item.on_hand, item.reserved_qty]
     );
 
+    const balRes = await tx.query<{ id: number; qty: string }>(
+      `SELECT id, qty::text FROM stock_balances
+        WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0 AND lower(location) = lower($3)
+        FOR UPDATE`,
+      [companyId, Number(item.id), issueLocation]
+    );
+    if (balRes.rows.length > 0) {
+      const nextBal6 = parseDecimal6(balRes.rows[0].qty) - issueUsage6;
+      if (nextBal6 < 0n) {
+        throw new AccountingError(
+          409,
+          `Insufficient stock at location ${issueLocation} for "${item.name}"`,
+          'INSUFFICIENT_LOCATION_STOCK'
+        );
+      }
+      await tx.query(
+        `UPDATE stock_balances SET qty = $3::NUMERIC(19,6), updated_at = NOW()
+          WHERE company_id = $1 AND id = $2`,
+        [companyId, balRes.rows[0].id, formatDecimal6(nextBal6)]
+      );
+    } else {
+      const anyBal = await tx.query<{ cnt: string }>(
+        `SELECT COUNT(*)::text AS cnt FROM stock_balances WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0`,
+        [companyId, Number(item.id)]
+      );
+      if (Number(anyBal.rows[0]?.cnt ?? 0) === 0) {
+        await tx.query(
+          `INSERT INTO stock_balances (company_id, item_id, variant_id, location, qty, updated_at)
+           VALUES ($1, $2, NULL, $3, $4::NUMERIC(19,6), NOW())`,
+          [companyId, Number(item.id), issueLocation, item.on_hand]
+        );
+      } else {
+        throw new AccountingError(
+          409,
+          `No stock balance at location ${issueLocation} for "${item.name}"`,
+          'INSUFFICIENT_LOCATION_STOCK'
+        );
+      }
+    }
+
     await tx.query(
       `INSERT INTO inventory_movements (
          company_id, item_id, movement_type, quantity_delta, unit_cost,
-         balance_qty, balance_avg_cost, source_type, source_id
-       ) VALUES ($1, $2, 'production_consume', $3::NUMERIC(19,6), $4::NUMERIC(19,6), $5::NUMERIC(19,6), $6::NUMERIC(19,6), 'printing_job', $7)`,
+         balance_qty, balance_avg_cost, source_type, source_id, location
+       ) VALUES ($1, $2, 'production_consume', $3::NUMERIC(19,6), $4::NUMERIC(19,6), $5::NUMERIC(19,6), $6::NUMERIC(19,6), 'printing_job', $7, $8)`,
       [
         companyId,
         Number(item.id),
@@ -1179,6 +1229,7 @@ export async function issueJobMaterials(
         item.on_hand,
         formatDecimal6(usageUnitCost6),
         jobId,
+        issueLocation,
       ]
     );
 
@@ -1279,6 +1330,7 @@ export async function recordMaterialConsumptionAndWaste(
       actualGoodUsageQty: string | number;
       wasteUsageQty?: string | number;
       wasteReason?: string | null;
+      wasteCategory?: string | null;
     }>;
     idempotencyKey?: string | null;
   }
@@ -1302,8 +1354,12 @@ export async function recordMaterialConsumptionAndWaste(
     [companyId, jobId]
   );
   if (jRes.rows.length === 0) throw new AccountingError(404, 'Printing job not found');
-  if (jRes.rows[0].status === 'cancelled') {
-    throw new AccountingError(409, 'Cannot record material consumption on a cancelled job');
+  if (['cancelled', 'completed'].includes(jRes.rows[0].status)) {
+    throw new AccountingError(
+      409,
+      `Cannot record material consumption on a ${jRes.rows[0].status} job`,
+      'JOB_NOT_OPEN_FOR_CONSUMPTION'
+    );
   }
 
   let addedWasteCost4 = 0n;
@@ -1354,6 +1410,16 @@ export async function recordMaterialConsumptionAndWaste(
       );
     }
 
+    const trimmedWasteReason = l.wasteReason?.trim() || null;
+    const trimmedWasteCategory = l.wasteCategory?.trim() || null;
+    if (addWaste6 > 0n && !trimmedWasteReason) {
+      throw new AccountingError(
+        400,
+        'wasteReason is required when recording wastage',
+        'WASTE_REASON_REQUIRED'
+      );
+    }
+
     const issuedAvg6 = parseDecimal6(r.issued_avg_unit_cost);
     const wasteCost4 = divRoundBigInt(addWaste6 * issuedAvg6, 100000000n, 'HALF_EVEN');
     addedWasteCost4 += wasteCost4;
@@ -1362,9 +1428,10 @@ export async function recordMaterialConsumptionAndWaste(
       `UPDATE job_material_requirements
           SET actual_good_usage_qty = $3::NUMERIC(19,6),
               waste_usage_qty = $4::NUMERIC(19,6),
-              waste_reason = COALESCE($5, waste_reason)
+              waste_reason = COALESCE($5, waste_reason),
+              waste_category = COALESCE($6, waste_category)
         WHERE company_id = $1 AND id = $2`,
-      [companyId, Number(r.id), formatDecimal6(nextGood6), formatDecimal6(nextWaste6), l.wasteReason?.trim() || null]
+      [companyId, Number(r.id), formatDecimal6(nextGood6), formatDecimal6(nextWaste6), trimmedWasteReason, trimmedWasteCategory]
     );
 
     const planned6 = parseDecimal6(r.planned_usage_qty);
@@ -1478,7 +1545,8 @@ export async function returnUnusedMaterials(
 
     const itRes = await tx.query<any>(
       `SELECT id, on_hand::text, COALESCE(purchase_unit_cost, 0)::text AS purchase_unit_cost,
-              COALESCE(avg_cost, 0)::text AS avg_cost, unit_cost::text, conversion_factor::text, asset_account_id
+              COALESCE(avg_cost, 0)::text AS avg_cost, unit_cost::text, conversion_factor::text,
+              asset_account_id, location
          FROM inventory_items WHERE company_id = $1 AND id = $2 FOR UPDATE`,
       [companyId, Number(r.raw_material_item_id)]
     );
@@ -1507,19 +1575,47 @@ export async function returnUnusedMaterials(
         ? divRoundBigInt(returnCost4 * 100n * 1000000n, returnUsage6, ctx.roundingMode)
         : newAvg6;
 
+    const returnLocation = String(it.location || 'Main').trim() || 'Main';
     await tx.query(
       `UPDATE inventory_items
           SET on_hand = $3::NUMERIC(19,6)
         WHERE company_id = $1 AND id = $2`,
       [companyId, Number(it.id), formatDecimal6(nextOnHand6)]
     );
+
+    const retBalRes = await tx.query<{ id: number; qty: string }>(
+      `SELECT id, qty::text FROM stock_balances
+        WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0 AND lower(location) = lower($3)
+        FOR UPDATE`,
+      [companyId, Number(it.id), returnLocation]
+    );
+    if (retBalRes.rows.length > 0) {
+      const nextRetBal6 = parseDecimal6(retBalRes.rows[0].qty) + returnUsage6;
+      await tx.query(
+        `UPDATE stock_balances SET qty = $3::NUMERIC(19,6), updated_at = NOW()
+          WHERE company_id = $1 AND id = $2`,
+        [companyId, retBalRes.rows[0].id, formatDecimal6(nextRetBal6)]
+      );
+    } else {
+      const anyBal = await tx.query<{ cnt: string }>(
+        `SELECT COUNT(*)::text AS cnt FROM stock_balances WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0`,
+        [companyId, Number(it.id)]
+      );
+      const initQty6 = Number(anyBal.rows[0]?.cnt ?? 0) === 0 ? nextOnHand6 : returnUsage6;
+      await tx.query(
+        `INSERT INTO stock_balances (company_id, item_id, variant_id, location, qty, updated_at)
+         VALUES ($1, $2, NULL, $3, $4::NUMERIC(19,6), NOW())`,
+        [companyId, Number(it.id), returnLocation, formatDecimal6(initQty6)]
+      );
+    }
+
     await refreshAffectedBomParentsForMaterial(tx, companyId, Number(it.id));
 
     await tx.query(
       `INSERT INTO inventory_movements (
          company_id, item_id, movement_type, quantity_delta, unit_cost,
-         balance_qty, balance_avg_cost, source_type, source_id
-       ) VALUES ($1, $2, 'return_in', $3::NUMERIC(19,6), $4::NUMERIC(19,6), $5::NUMERIC(19,6), $6::NUMERIC(19,6), 'printing_job', $7)`,
+         balance_qty, balance_avg_cost, source_type, source_id, location
+       ) VALUES ($1, $2, 'return_in', $3::NUMERIC(19,6), $4::NUMERIC(19,6), $5::NUMERIC(19,6), $6::NUMERIC(19,6), 'printing_job', $7, $8)`,
       [
         companyId,
         Number(it.id),
@@ -1528,6 +1624,7 @@ export async function returnUnusedMaterials(
         formatDecimal6(nextOnHand6),
         formatDecimal6(newAvg6),
         jobId,
+        returnLocation,
       ]
     );
 
@@ -2707,6 +2804,8 @@ export async function createControlledReprint(
   parentJobId: number,
   input: {
     reprintReason: string;
+    chargeType?: 'internal_error' | 'customer_charged';
+    manualSellingPrice?: string | number;
     copies?: number;
     pages?: number;
     jobDate?: string;
@@ -2716,6 +2815,8 @@ export async function createControlledReprint(
 ) {
   const reprintReason = String(input.reprintReason || '').trim();
   if (!reprintReason) throw new AccountingError(400, 'reprintReason is required for controlled reprint authorization');
+  const chargeType: 'internal_error' | 'customer_charged' =
+    input.chargeType === 'customer_charged' ? 'customer_charged' : 'internal_error';
 
   const parent = await getPrintingJobById(tx, companyId, parentJobId);
   const res = await createPrintingJob(tx, companyId, actor, {
@@ -2730,14 +2831,15 @@ export async function createControlledReprint(
     copies: input.copies ?? parent.copies,
     orderedQty: input.copies ?? parent.copies,
     printSide: parent.printSide,
-    manualSellingPrice: 0, // Controlled defect reprints carry 0 revenue so margin erosion is visible
+    manualSellingPrice: chargeType === 'customer_charged' ? (input.manualSellingPrice ?? 0) : 0,
+    reprintChargeType: chargeType,
     jobDate: input.jobDate,
     reprintOfJobId: parentJobId,
     reprintReason,
     idempotencyKey: input.idempotencyKey,
   });
 
-  if (input.approveBudgetImmediately !== false) {
+  if (chargeType === 'internal_error' && input.approveBudgetImmediately !== false) {
     const approved = await approveJobBudget(tx, companyId, actor, res.job.id, {
       note: `Authorized controlled reprint of ${parent.jobNumber}: ${reprintReason}`,
     });
@@ -3128,6 +3230,13 @@ export async function completeJobFinishedGoodsToStock(
   );
   if (jRes.rows.length === 0) throw new AccountingError(404, 'Printing job not found');
   const job = jRes.rows[0];
+  if (job.status === 'cancelled') {
+    throw new AccountingError(
+      409,
+      `Cannot complete finished goods for cancelled job ${job.job_number}`,
+      'JOB_CANCELLED'
+    );
+  }
 
   const finishedItemId = Number(payload.finishedItemId ?? payload.itemId ?? 0);
   if (!Number.isInteger(finishedItemId) || finishedItemId <= 0) {
@@ -3199,6 +3308,13 @@ export async function completeJobFinishedGoodsToStock(
     totalCost4 = 0n;
   }
   if (totalCost4 < 0n) throw new AccountingError(400, 'Production output cost cannot be negative', 'NEGATIVE_OUTPUT_COST');
+  if (payload.totalCost !== undefined && payload.totalCost !== null && totalCost4 > wipAvailable4) {
+    throw new AccountingError(
+      409,
+      `Finished-goods cost (${formatDecimal4(totalCost4)}) exceeds available job WIP (${formatDecimal4(wipAvailable4)})`,
+      'COST_EXCEEDS_AVAILABLE_WIP'
+    );
+  }
 
   const lot = await createLotOnReceipt(tx, companyId, actor, {
     itemId: finishedItemId,

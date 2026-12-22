@@ -90,6 +90,7 @@ async function main() {
   const baseUrl = `http://127.0.0.1:${addr.port}`;
 
   const adminClient = new CookieHttpClient(baseUrl);
+  const bookkeeperClient = new CookieHttpClient(baseUrl);
   const prodClient = new CookieHttpClient(baseUrl);
   const acctByCode = new Map<string, any>();
 
@@ -140,6 +141,10 @@ async function main() {
   try {
     assert.equal(
       (await adminClient.request('POST', '/api/auth/login', { body: { identifier: 'admin', password: 'PrintingAdmin#2026' } })).status,
+      200
+    );
+    assert.equal(
+      (await bookkeeperClient.request('POST', '/api/auth/login', { body: { identifier: 'bookkeeper', password: 'PrintingAdmin#2026' } })).status,
       200
     );
     assert.equal(
@@ -249,8 +254,15 @@ async function main() {
       assert.equal(unappPo.status, 409, unappPo.text);
       assert.equal(unappPo.json.code, 'REQUISITION_NOT_APPROVED');
 
-      // 2. Approve requisition & convert to PO (10 Reams @ 150, 4 Toner @ 200 = 2300)
-      const appRes = await adminClient.request('POST', `/api/requisitions/${reqId}/approve`, {
+      // 2. SoD: requester cannot self-approve requisition -> 403 REQUISITION_SELF_APPROVAL_BLOCKED
+      const selfAppRes = await adminClient.request('POST', `/api/requisitions/${reqId}/approve`, {
+        body: { note: 'Self approval attempt' },
+      });
+      assert.equal(selfAppRes.status, 403, selfAppRes.text);
+      assert.equal(selfAppRes.json.code, 'REQUISITION_SELF_APPROVAL_BLOCKED');
+
+      // Approve requisition via distinct user (bookkeeper) & convert to PO (10 Reams @ 150, 4 Toner @ 200 = 2300)
+      const appRes = await bookkeeperClient.request('POST', `/api/requisitions/${reqId}/approve`, {
         body: { note: 'Approved by procurement lead' },
       });
       assert.equal(appRes.status, 200, appRes.text);
@@ -458,8 +470,23 @@ async function main() {
       assert.equal(competeResv.json.code, 'INSUFFICIENT_UNRESERVED_STOCK');
 
       // Also verify Stationery oversell guard (5 on hand -> invoice 6 fails with 409 INSUFFICIENT_STOCK)
+      const distRes = await adminClient.request('POST', '/api/school-locations/districts', {
+        body: { code: 'P9-DIST', name: 'Phase 9 Test District', region: 'Central' },
+      });
+      assert.equal(distRes.status, 201, distRes.text);
+      const zoneRes = await adminClient.request('POST', '/api/school-locations/zones', {
+        body: { districtId: Number(distRes.json.district.id), code: 'P9-Z1', name: 'Phase 9 Zone 1' },
+      });
+      assert.equal(zoneRes.status, 201, zoneRes.text);
       const cTmp = await adminClient.request('POST', '/api/customers', {
-        body: { name: 'St Mary High', companyName: 'St Mary Secondary School', customerType: 'school', terms: 'Net 30' },
+        body: {
+          name: 'St Mary High',
+          companyName: 'St Mary Secondary School',
+          customerType: 'school',
+          terms: 'Net 30',
+          districtId: Number(distRes.json.district.id),
+          zoneId: Number(zoneRes.json.zone.id),
+        },
       });
       assert.equal(cTmp.status, 201, cTmp.text);
       customerId = cTmp.json.customer.id;

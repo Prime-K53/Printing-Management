@@ -282,7 +282,8 @@ async function main() {
           customerId: cust.id,
           invoiceDate: midY1Date,
           notes: 'Historical Year 1 Print Run',
-          lines: [{ itemId: item.id, description: 'Y1 Textbook Run', quantity: 10, rate: 250, unitCost: 80, taxable: false }],
+          // Custom ad-hoc print run (no catalog itemId) so server honors the contract rate of 250.
+          lines: [{ description: 'Y1 Textbook Run', quantity: 10, rate: 250, unitCost: 80, taxable: false }],
         },
       });
       assert.equal(invY1.status, 201, `Y1 Invoice failed: ${invY1.text}`);
@@ -316,7 +317,7 @@ async function main() {
           customerId: cust.id,
           invoiceDate: midY2Date,
           notes: 'Current Year 2 Print Run',
-          lines: [{ itemId: item.id, description: 'Y2 Brochure Run', quantity: 20, rate: 200, unitCost: 60, taxable: false }],
+          lines: [{ description: 'Y2 Brochure Run', quantity: 20, rate: 200, unitCost: 60, taxable: false }],
         },
       });
       assert.equal(invY2.status, 201, `Y2 Invoice failed: ${invY2.text}`);

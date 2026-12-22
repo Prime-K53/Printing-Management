@@ -87,6 +87,8 @@ async function main() {
   const admin = new CookieHttpClient(baseUrl);
   const accountant = new CookieHttpClient(baseUrl);
   const bookkeeper = new CookieHttpClient(baseUrl);
+  let testDistrictId = 0;
+  let testZoneId = 0;
 
   try {
     await runTest('1. Setup', 'Authenticate Administrator, Accountant, Bookkeeper', async () => {
@@ -100,7 +102,18 @@ async function main() {
         });
         assert.equal(res.status, 200, `login ${username} failed: ${res.text}`);
       }
-      return 'admin, accountant, bookkeeper authenticated';
+      const distRes = await admin.request('POST', '/api/school-locations/districts', {
+        body: { code: 'LLW-FC', name: 'Lilongwe Controls Test', region: 'Central' },
+      });
+      assert.equal(distRes.status, 201, `district creation failed: ${distRes.text}`);
+      testDistrictId = Number(distRes.json.district.id);
+
+      const zoneRes = await admin.request('POST', '/api/school-locations/zones', {
+        body: { districtId: testDistrictId, code: 'LLW-Z1', name: 'Controls Zone 1' },
+      });
+      assert.equal(zoneRes.status, 201, `zone creation failed: ${zoneRes.text}`);
+      testZoneId = Number(zoneRes.json.zone.id);
+      return 'admin, accountant, bookkeeper authenticated; test district/zone created';
     });
 
     await runTest('2. Maker-Checker', 'Threshold approval blocks invoice creation, blocks self-approval, and permits approved replay', async () => {
@@ -115,6 +128,8 @@ async function main() {
           name: 'Finance Controls Test School',
           companyName: 'Finance Controls Test School Ltd',
           email: 'bursar@controls.example',
+          districtId: testDistrictId,
+          zoneId: testZoneId,
         },
       });
       assert.equal(customer.status, 201, `customer creation failed: ${customer.text}`);
@@ -330,6 +345,8 @@ async function main() {
           name: 'Estimate Vs Actual School',
           companyName: 'Estimate Vs Actual School Ltd',
           email: 'estimates@example.com',
+          districtId: testDistrictId,
+          zoneId: testZoneId,
         },
       });
       assert.equal(cust.status, 201, `estimate customer failed: ${cust.text}`);

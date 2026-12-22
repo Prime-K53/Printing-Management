@@ -1189,6 +1189,7 @@ export async function convertQuoteToInvoice(
     discountAmount: ver?.discount_amount ?? 0,
     otherCharges: ver?.other_charges ?? 0,
     notes: [`Converted from Quote ${quote.quote_number}`, ...commercial].join(' · '),
+    systemPreserveAcceptedQuotePrices: true,
     lines,
   });
   const invoice = (result as any)?.invoice ?? result;

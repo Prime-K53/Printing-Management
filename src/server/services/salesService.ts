@@ -1178,6 +1178,8 @@ export interface CreateInvoiceInput {
   applyReferralDiscount?: boolean;
   referralCode?: string | null;
   systemAllowPreDelivery?: boolean;
+  /** Internal server-only flag set solely by convertQuoteToInvoice after confirming quote.status === 'accepted'. */
+  systemPreserveAcceptedQuotePrices?: boolean;
   lines: InvoiceLineInput[];
 }
 
@@ -2203,11 +2205,12 @@ export async function createInvoiceOrSalesReceipt(
       resolvedUnitCost = resolved.unitCost ?? null;
 
       const salesOrderLineIdCheck = raw.salesOrderLineId ? Number(raw.salesOrderLineId) : null;
+      const preserveAcceptedQuotePrice = Boolean(input.systemPreserveAcceptedQuotePrices);
       const canManualOverride =
         allowManualOverrides &&
         Boolean(raw.priceOverride) &&
         hasPermission(actor.role, 'companies:settings:write');
-      if (!salesOrderLineIdCheck && !canManualOverride) {
+      if (!salesOrderLineIdCheck && !preserveAcceptedQuotePrice && !canManualOverride) {
         // Server-authoritative recalculation: prevent unauthorized client price manipulation
         if (resolved.resolvedPrice > 0) {
           rate4 = parseDecimal4(resolved.resolvedPrice);

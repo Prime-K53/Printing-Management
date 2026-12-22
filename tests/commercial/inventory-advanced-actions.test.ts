@@ -208,14 +208,17 @@ async function main() {
       return `transfer=${partialTransferId} partial->posted`;
     });
 
-    await runTest('12. Lot API', 'Can create and list inventory lots', async () => {
-      const created = await admin.request('POST', '/api/inventory/lots', { body: { itemId, lotNumber: `LOT-${Date.now()}`, supplierRollId: 'ROLL-1', paperGrain: 'long', quantityOnHand: 5 } });
+    await runTest('12. Lot API', 'Blocks direct lot stock quantity and registers metadata-only lots', async () => {
+      const blocked = await admin.request('POST', '/api/inventory/lots', { body: { itemId, lotNumber: `LOT-BLK-${Date.now()}`, supplierRollId: 'ROLL-BLK', paperGrain: 'long', quantityOnHand: 5 } });
+      assert.equal(blocked.status, 400, blocked.text);
+      assert.equal(blocked.json.code, 'DIRECT_LOT_QUANTITY_BLOCKED', blocked.text);
+      const created = await admin.request('POST', '/api/inventory/lots', { body: { itemId, lotNumber: `LOT-${Date.now()}`, supplierRollId: 'ROLL-1', paperGrain: 'long', quantityOnHand: 0 } });
       assert.equal(created.status, 201, created.text);
       const list = await admin.request('GET', `/api/inventory/lots?itemId=${itemId}`);
       assert.equal(list.status, 200, list.text);
       assert.ok(Array.isArray(list.json.lots));
       assert.ok(list.json.lots.some((l: any) => Number(l.itemId) === itemId));
-      return `lots=${list.json.lots.length}`;
+      return `direct qty blocked (400), metadata lots=${list.json.lots.length}`;
     });
 
   } finally {

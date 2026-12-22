@@ -7,6 +7,7 @@ import {
   getCogsReconciliationReport,
   getEstimateVsActualReport,
   getInventoryValuationReport,
+  getOperationalControlSummary,
   getPrintingJobProfitability,
   getPrintingSpoilageReport,
   getWipAgingReport,
@@ -95,6 +96,18 @@ export function createReportsRouter(db: ServerDatabase): Router {
     try {
       const report = await db.withCompanyDb(req.auth!.companyId, tx =>
         getCogsReconciliationReport(tx, req.auth!.companyId, dateOptions(req))
+      );
+      return res.json({ report });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.get('/reports/operational-control-summary', requirePermission('reports:read'), async (req, res) => {
+    try {
+      const location = req.query.location ? String(req.query.location) : undefined;
+      const report = await db.withCompanyDb(req.auth!.companyId, tx =>
+        getOperationalControlSummary(tx, req.auth!.companyId, { ...dateOptions(req), location })
       );
       return res.json({ report });
     } catch (err) {

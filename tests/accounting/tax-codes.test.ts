@@ -97,12 +97,25 @@ async function main() {
       return 'VAT-STD (16.5%, Malawi) and VAT-ZERO (0%, Export) created';
     });
 
-    await runTest('3. Invoice uses the tax code rate', 'Standard code taxes at 16.5%, zero code taxes at 0%', async () => {
+    await runTest('3. Invoice uses the tax code rate', 'Standard code taxes at 16.5%, zero code taxes at 0%, and catalogue pricing remains authoritative', async () => {
+      // Without priceOverride, catalogue item pricing (14.00) is authoritative: 14.00 * 16.5% = 2.31
+      const catInv = await admin.request('POST', '/api/invoices', {
+        body: {
+          customerId,
+          taxCodeId: standardCodeId,
+          lines: [{ itemId, description: 'Catalogue item tax check', quantity: 1, rate: 100, taxable: true }],
+        },
+      });
+      assert.equal(catInv.status, 201, `catalogue invoice failed: ${catInv.text}`);
+      const catTax = Number(catInv.json.invoice.taxAmount ?? catInv.json.invoice.taxAmountNum ?? 0);
+      assert.ok(Math.abs(catTax - 2.31) < 0.01, `expected authoritative catalogue tax 2.31 (16.5% of 14.00), got ${catTax}`);
+
+      // Custom non-catalogue service line at 100.00 taxes at 16.5% = 16.50
       const stdInv = await admin.request('POST', '/api/invoices', {
         body: {
           customerId,
           taxCodeId: standardCodeId,
-          lines: [{ itemId, description: 'Taxable service', quantity: 1, rate: 100, taxable: true }],
+          lines: [{ description: 'Taxable custom service', quantity: 1, rate: 100, taxable: true }],
         },
       });
       assert.equal(stdInv.status, 201, `standard invoice failed: ${stdInv.text}`);
@@ -113,13 +126,13 @@ async function main() {
         body: {
           customerId,
           taxCodeId: zeroCodeId,
-          lines: [{ itemId, description: 'Zero-rated export', quantity: 1, rate: 100, taxable: true }],
+          lines: [{ description: 'Zero-rated export', quantity: 1, rate: 100, taxable: true }],
         },
       });
       assert.equal(zeroInv.status, 201, `zero invoice failed: ${zeroInv.text}`);
       const zeroTax = Number(zeroInv.json.invoice.taxAmount ?? zeroInv.json.invoice.taxAmountNum ?? 0);
       assert.ok(Math.abs(zeroTax) < 0.0001, `expected 0 tax, got ${zeroTax}`);
-      return `standard invoice tax ${stdTax}; zero-rated invoice tax ${zeroTax}`;
+      return `catalogue tax ${catTax}; custom standard tax ${stdTax}; zero-rated tax ${zeroTax}`;
     });
 
     await runTest('4. Tax summary by jurisdiction', 'Aggregates tax collected per jurisdiction', async () => {
@@ -130,7 +143,8 @@ async function main() {
       const exp = rows.find(r => r.jurisdiction === 'Export');
       assert.ok(malawi, 'Malawi jurisdiction row expected');
       assert.ok(exp, 'Export jurisdiction row expected');
-      assert.ok(Math.abs(Number(malawi.taxCollected) - 16.5) < 0.01, `Malawi tax collected ${malawi.taxCollected}`);
+      // 2.31 (catalogue item 14.00 @ 16.5%) + 16.50 (custom service 100.00 @ 16.5%) = 18.81
+      assert.ok(Math.abs(Number(malawi.taxCollected) - 18.81) < 0.01, `Malawi tax collected ${malawi.taxCollected}`);
       assert.ok(Math.abs(Number(exp.taxCollected)) < 0.0001, `Export tax collected ${exp.taxCollected}`);
       return `Malawi ${malawi.taxCollected}, Export ${exp.taxCollected}`;
     });

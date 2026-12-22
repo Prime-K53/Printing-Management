@@ -4,7 +4,7 @@ import { AccountingError, ActorContext } from './accountingEngine.ts';
 import { getTrialBalance } from './financialReports.ts';
 import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
 import { hasPendingApprovals } from './approvalService.ts';
-import { getFifoSubledgerValuation } from './fifoLotService.ts';
+import { getHistoricalFifoSubledgerValuation } from './fifoLotService.ts';
 
 interface PeriodRow {
   id: number;
@@ -294,9 +294,9 @@ async function computeAutoTasks(
     status: (apDiff4 < 0n ? -apDiff4 : apDiff4) <= TOLERANCE4 ? 'complete' : 'pending',
   });
 
-  const fifoVal = await getFifoSubledgerValuation(tx, companyId);
-  const invSub4 = parseDecimal4(fifoVal.totalSubledgerValue);
-  const invGl4 = await accountBalanceAtDate(tx, companyId, '1200', period.end_date, 'debit');
+  const histVal = await getHistoricalFifoSubledgerValuation(tx, companyId, period.end_date);
+  const invSub4 = parseDecimal4(histVal.totalSubledgerValue);
+  const invGl4 = parseDecimal4(histVal.glInventoryBalance);
   const invDiff4 = invSub4 - invGl4;
   results.push({
     taskKey: 'inventory_subledger_ties',
@@ -306,9 +306,22 @@ async function computeAutoTasks(
       difference: formatDecimal4(invDiff4),
       tolerance: formatDecimal4(TOLERANCE4),
       asOfDate: period.end_date,
-      valuationScope: 'current_lots',
+      valuationScope: histVal.valuationScope,
+      hasBlockingGaps: histVal.hasBlockingGaps,
+      openingMigrationLotValue: histVal.openingMigrationLotValue,
+      lotCount: histVal.lotCount,
+      includedAllocationsCount: histVal.includedAllocationsCount,
+      includedAdjustmentsCount: histVal.includedAdjustmentsCount,
+      excludedFutureLotsCount: histVal.excludedFutureLotsCount,
+      excludedFutureAllocationsCount: histVal.excludedFutureAllocationsCount,
+      excludedFutureAdjustmentsCount: histVal.excludedFutureAdjustmentsCount,
+      wallClockFallbackAllocationCount: histVal.wallClockFallbackAllocationCount,
+      missingEvidence: histVal.missingEvidence,
     },
-    status: (invDiff4 < 0n ? -invDiff4 : invDiff4) <= TOLERANCE4 ? 'complete' : 'pending',
+    status:
+      (invDiff4 < 0n ? -invDiff4 : invDiff4) <= TOLERANCE4 && !histVal.hasBlockingGaps
+        ? 'complete'
+        : 'pending',
   });
 
   const pending = await hasPendingApprovals(tx, companyId, period.start_date, period.end_date);

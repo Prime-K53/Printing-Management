@@ -1054,12 +1054,12 @@ export async function replaceItemVariants(
   }
 
   const isPrintedProduct = parentType === 'printed_product';
-  const existingRes = await tx.query<{ id: number; sku: string; is_active: boolean }>(
-    `SELECT id, sku, is_active FROM item_variants WHERE company_id = $1 AND item_id = $2 FOR UPDATE`,
+  const existingRes = await tx.query<{ id: number; sku: string; is_active: boolean; on_hand: string }>(
+    `SELECT id, sku, is_active, on_hand::text FROM item_variants WHERE company_id = $1 AND item_id = $2 FOR UPDATE`,
     [companyId, id]
   );
-  const existingById = new Map<number, { id: number; sku: string; is_active: boolean }>();
-  const existingBySku = new Map<string, { id: number; sku: string; is_active: boolean }>();
+  const existingById = new Map<number, { id: number; sku: string; is_active: boolean; on_hand: string }>();
+  const existingBySku = new Map<string, { id: number; sku: string; is_active: boolean; on_hand: string }>();
   for (const row of existingRes.rows) {
     existingById.set(Number(row.id), row);
     existingBySku.set(String(row.sku).trim().toLowerCase(), row);
@@ -1110,13 +1110,30 @@ export async function replaceItemVariants(
       ? await parseAndValidateBomLines(tx, companyId, id, v.bomLines!)
       : [];
 
+    let resolvedOnHand = isPrintedProduct ? '0.0000' : formatDecimal4(parseDecimal4(v.onHand ?? 0));
+    if (existingId != null) {
+      const currentVar = existingById.get(existingId)!;
+      const currentOnHand4 = parseDecimal4(currentVar.on_hand);
+      if (!isPrintedProduct && v.onHand !== undefined && v.onHand !== null && String(v.onHand).trim() !== '') {
+        const requestedOnHand4 = parseDecimal4(v.onHand);
+        if (requestedOnHand4 !== currentOnHand4) {
+          throw new AccountingError(
+            400,
+            `Cannot modify variant "${sku}" on-hand quantity directly (${formatDecimal4(currentOnHand4)} -> ${formatDecimal4(requestedOnHand4)}); use stock adjustments or goods receipts.`,
+            'DIRECT_STOCK_EDIT_BLOCKED'
+          );
+        }
+      }
+      resolvedOnHand = formatDecimal4(currentOnHand4);
+    }
+
     parsed.push({
       existingId,
       sku,
       name: String(v.name || sku).trim(),
       unitCost: formatDecimal4(parseDecimal4(v.unitCost ?? 0)),
       salesPrice: formatDecimal4(parseDecimal4(v.salesPrice ?? 0)),
-      onHand: isPrintedProduct ? '0.0000' : formatDecimal4(parseDecimal4(v.onHand ?? 0)),
+      onHand: resolvedOnHand,
       reorderPoint: isPrintedProduct ? '0.0000' : formatDecimal4(parseDecimal4(v.reorderPoint ?? 0)),
       hasBomInput,
       parsedBomLines,
@@ -1173,12 +1190,11 @@ export async function replaceItemVariants(
                 sku = $4,
                 unit_cost = $5::NUMERIC(19,6),
                 sales_price = $6::NUMERIC(19,4),
-                on_hand = $7::NUMERIC(19,6),
-                reorder_point = $8::NUMERIC(19,6),
+                reorder_point = $7::NUMERIC(19,6),
                 is_active = TRUE,
                 updated_at = NOW()
-          WHERE company_id = $1 AND id = $2 AND item_id = $9`,
-        [companyId, v.existingId, v.name, v.sku, v.unitCost, v.salesPrice, v.onHand, v.reorderPoint, id]
+          WHERE company_id = $1 AND id = $2 AND item_id = $8`,
+        [companyId, v.existingId, v.name, v.sku, v.unitCost, v.salesPrice, v.reorderPoint, id]
       );
       vid = v.existingId;
     } else {

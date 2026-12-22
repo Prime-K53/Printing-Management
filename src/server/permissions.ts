@@ -632,7 +632,6 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'inventory:deactivate',
       'inventory:reserve',
       'inventory:override_lot',
-      'inventory:approve_valuation',
       'sales_orders:read',
       'work_orders:read',
       'work_orders:write',

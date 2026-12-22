@@ -1889,3 +1889,481 @@ export async function listOpenLotsForItem(
   const rows = await loadLots(tx, companyId, { itemId, location });
   return rows.map(mapLot).filter(lot => parseDecimal6(lot.remainingQtyBase) > 0n);
 }
+
+export interface HistoricalValuationMissingEvidence {
+  code:
+    | 'voided_lot_missing_void_date'
+    | 'negative_reconstructed_lot_balance'
+    | 'stock_item_without_lot_layers'
+    | 'allocation_without_accounting_date'
+    | 'opening_migration_lots'
+    | 'unexplained_gl_variance';
+  severity: 'blocking' | 'warning' | 'info';
+  count: number;
+  amount: string;
+  itemIds: number[];
+  lotIds: number[];
+  description: string;
+}
+
+export interface HistoricalFifoValuationResult {
+  valuationMethod: 'fifo';
+  valuationScope: 'historical_reconstructed' | 'historical_reconstructed_incomplete';
+  asOfDate: string;
+  totalSubledgerValue: string;
+  glInventoryBalance: string;
+  varianceAmount: string;
+  isReconciled: boolean;
+  hasBlockingGaps: boolean;
+  openingMigrationLotValue: string;
+  lotCount: number;
+  includedAllocationsCount: number;
+  includedAdjustmentsCount: number;
+  excludedFutureLotsCount: number;
+  excludedFutureAllocationsCount: number;
+  excludedFutureAdjustmentsCount: number;
+  wallClockFallbackAllocationCount: number;
+  missingEvidence: HistoricalValuationMissingEvidence[];
+  items: Array<{
+    itemId: number;
+    reconstructedQtyBase: string;
+    fifoTotalValue: string;
+    fifoWeightedAvgUnitCostBase: string;
+    openLotCount: number;
+  }>;
+  lots: Array<{
+    id: number;
+    itemId: number;
+    lotNumber: string;
+    receiptDate: string;
+    sourceType: string;
+    isOpeningMigration: boolean;
+    receivedQtyBase: string;
+    reconstructedRemainingQtyBase: string;
+    effectiveUnitCostBase: string;
+    reconstructedValue: string;
+    landedTotalCost: string;
+    costAdjustmentTotalAsOf: string;
+  }>;
+}
+
+/**
+ * Reconstruct historical FIFO inventory valuation as of an accounting cutoff
+ * date (`YYYY-MM-DD`) directly from the existing append-only lot, allocation,
+ * landed-cost adjustment, and inventory movement tables (no snapshot tables).
+ *
+ * Key integrity properties:
+ *  - Excludes receipts, allocations, and cost adjustments effective after `asOfDate`.
+ *  - Rolls transfer-split child lots (`source_type = 'transfer'`, `parent_lot_id`)
+ *    back up to their root ancestor lot so splits are never double-counted.
+ *  - Resolves accounting effective dates from linked source documents
+ *    (invoices, credit memos, POS orders, bills, stock damages/counts, journal
+ *    entries) or `inventory_movements.movement_at` before falling back to
+ *    wall-clock `allocated_at`, explicitly reporting any fallbacks.
+ *  - Never silently estimates or clamps missing evidence: voided lots lacking
+ *    `voided_at`, negative reconstructed lot balances, and stock-managed items
+ *    with historical movements lacking lot layers are returned as explicit
+ *    blocking gaps.
+ */
+export async function getHistoricalFifoSubledgerValuation(
+  tx: Transaction,
+  companyId: number,
+  asOfDate: string,
+  options: { itemId?: number | null } = {}
+): Promise<HistoricalFifoValuationResult> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(asOfDate || ''))) {
+    throw new AccountingError(
+      400,
+      `Invalid asOfDate "${asOfDate}" — expected YYYY-MM-DD`,
+      'INVALID_AS_OF_DATE'
+    );
+  }
+  const cutoff = String(asOfDate);
+  const itemFilterClause = options.itemId ? ' AND l.item_id = $2' : '';
+  const itemParams: unknown[] = options.itemId ? [companyId, Number(options.itemId)] : [companyId];
+
+  const lotsRes = await tx.query<any>(
+    `SELECT l.id, l.item_id, l.lot_number, l.source_type, l.source_id,
+            l.parent_lot_id, l.lot_status, l.is_opening_migration,
+            l.receipt_seq, l.location,
+            COALESCE(l.receipt_date::text, TO_CHAR(l.receipt_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')) AS eff_receipt_date,
+            l.received_qty_base::text AS received_qty_base,
+            l.landed_total_cost::text AS landed_total_cost,
+            l.landed_unit_cost_base::text AS landed_unit_cost_base
+       FROM inventory_lots l
+      WHERE l.company_id = $1${itemFilterClause}
+      ORDER BY l.receipt_seq ASC, l.id ASC`,
+    itemParams
+  );
+
+  const lotById = new Map<number, any>();
+  for (const r of lotsRes.rows) {
+    lotById.set(Number(r.id), r);
+  }
+
+  // Resolve transfer-split child lots up to their root receipt lot (cycle-safe).
+  const rootLotIdCache = new Map<number, number>();
+  const resolveRootLotId = (lotId: number): number => {
+    const cached = rootLotIdCache.get(lotId);
+    if (cached !== undefined) return cached;
+    const seen = new Set<number>();
+    let cur = lotId;
+    while (true) {
+      if (seen.has(cur)) break;
+      seen.add(cur);
+      const row = lotById.get(cur);
+      if (!row || row.parent_lot_id == null || String(row.source_type) !== 'transfer') break;
+      const parentId = Number(row.parent_lot_id);
+      if (!lotById.has(parentId)) break;
+      cur = parentId;
+    }
+    rootLotIdCache.set(lotId, cur);
+    return cur;
+  };
+
+  const allocFilterClause = options.itemId ? ' AND a.item_id = $2' : '';
+  const allocRes = await tx.query<any>(
+    `SELECT a.id, a.lot_id, a.item_id, a.qty_base::text AS qty_base,
+            a.source_type, a.source_id, a.movement_id,
+            COALESCE(
+              inv.invoice_date::text,
+              cm.credit_date::text,
+              po.order_date::text,
+              b.bill_date::text,
+              sd.damage_date::text,
+              sc.count_date::text,
+              TO_CHAR(m.movement_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+            ) AS doc_date,
+            TO_CHAR(a.allocated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS allocated_date
+       FROM inventory_lot_allocations a
+       LEFT JOIN inventory_movements m
+         ON m.company_id = a.company_id AND m.id = a.movement_id
+       LEFT JOIN invoices inv
+         ON a.source_type IN ('invoice', 'sales_receipt')
+        AND inv.company_id = a.company_id AND inv.id = a.source_id
+       LEFT JOIN credit_memos cm
+         ON a.source_type = 'credit_memo'
+        AND cm.company_id = a.company_id AND cm.id = a.source_id
+       LEFT JOIN pos_orders po
+         ON a.source_type = 'pos_sale'
+        AND po.company_id = a.company_id AND po.id = a.source_id
+       LEFT JOIN bills b
+         ON a.source_type = 'bill'
+        AND b.company_id = a.company_id AND b.id = a.source_id
+       LEFT JOIN stock_damages sd
+         ON a.source_type = 'stock_damage'
+        AND sd.company_id = a.company_id AND sd.id = a.source_id
+       LEFT JOIN stock_counts sc
+         ON a.source_type = 'stock_count'
+        AND sc.company_id = a.company_id AND sc.id = a.source_id
+      WHERE a.company_id = $1${allocFilterClause}
+      ORDER BY a.id ASC`,
+    itemParams
+  );
+
+  const adjFilterClause = options.itemId ? ' AND adj.item_id = $2' : '';
+  const adjRes = await tx.query<any>(
+    `SELECT adj.id, adj.lot_id, adj.item_id,
+            adj.total_adjustment_amount::text AS total_adjustment_amount,
+            COALESCE(
+              jt.txn_date::text,
+              TO_CHAR(adj.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')
+            ) AS eff_adj_date
+       FROM inventory_lot_cost_adjustments adj
+       LEFT JOIN journal_transactions jt
+         ON jt.company_id = adj.company_id AND jt.id = adj.journal_txn_id
+      WHERE adj.company_id = $1${adjFilterClause}
+      ORDER BY adj.id ASC`,
+    itemParams
+  );
+
+  // Aggregate allocations & cost adjustments by root lot up to cutoff.
+  const allocDeltaByRoot = new Map<number, bigint>();
+  let includedAllocationsCount = 0;
+  let excludedFutureAllocationsCount = 0;
+  let wallClockFallbackAllocationCount = 0;
+  const fallbackItemIds = new Set<number>();
+  const fallbackLotIds = new Set<number>();
+  for (const a of allocRes.rows) {
+    const docDate = a.doc_date ? String(a.doc_date) : null;
+    const effDate = docDate || String(a.allocated_date);
+    if (effDate > cutoff) {
+      excludedFutureAllocationsCount += 1;
+      continue;
+    }
+    includedAllocationsCount += 1;
+    const lotId = Number(a.lot_id);
+    const rootId = resolveRootLotId(lotId);
+    const prev = allocDeltaByRoot.get(rootId) ?? 0n;
+    allocDeltaByRoot.set(rootId, prev + parseDecimal6(a.qty_base));
+    if (!docDate) {
+      wallClockFallbackAllocationCount += 1;
+      fallbackItemIds.add(Number(a.item_id));
+      fallbackLotIds.add(rootId);
+    }
+  }
+
+  const adjTotalByRoot = new Map<number, bigint>();
+  let includedAdjustmentsCount = 0;
+  let excludedFutureAdjustmentsCount = 0;
+  for (const adj of adjRes.rows) {
+    const effDate = String(adj.eff_adj_date);
+    if (effDate > cutoff) {
+      excludedFutureAdjustmentsCount += 1;
+      continue;
+    }
+    includedAdjustmentsCount += 1;
+    const rootId = resolveRootLotId(Number(adj.lot_id));
+    const prev = adjTotalByRoot.get(rootId) ?? 0n;
+    adjTotalByRoot.set(rootId, prev + parseDecimal4(adj.total_adjustment_amount));
+  }
+
+  const voidedLotIds: number[] = [];
+  const voidedItemIds = new Set<number>();
+  let voidedLandedTotal4 = 0n;
+  const negativeLotIds: number[] = [];
+  const negativeItemIds = new Set<number>();
+  let negativeExcess4 = 0n;
+  const openingItemIds = new Set<number>();
+  const openingLotIds: number[] = [];
+  let openingValue4 = 0n;
+
+  let excludedFutureLotsCount = 0;
+  let totalSubledger4 = 0n;
+  const byItem = new Map<number, { qty6: bigint; value4: bigint; openLotCount: number }>();
+  const reconstructedLots: HistoricalFifoValuationResult['lots'] = [];
+
+  for (const lot of lotsRes.rows) {
+    const lotId = Number(lot.id);
+    const isTransferChild = lot.parent_lot_id != null && String(lot.source_type) === 'transfer';
+    if (isTransferChild) continue; // Rolled into its root receipt lot above.
+
+    const receiptDate = String(lot.eff_receipt_date);
+    if (receiptDate > cutoff) {
+      excludedFutureLotsCount += 1;
+      continue;
+    }
+
+    const itemId = Number(lot.item_id);
+    const landedTotal4 = parseDecimal4(lot.landed_total_cost);
+    const received6 = parseDecimal6(lot.received_qty_base);
+
+    if (String(lot.lot_status) === 'voided') {
+      voidedLotIds.push(lotId);
+      voidedItemIds.add(itemId);
+      voidedLandedTotal4 += landedTotal4;
+      continue;
+    }
+
+    const delta6 = allocDeltaByRoot.get(lotId) ?? 0n;
+    const adj4 = adjTotalByRoot.get(lotId) ?? 0n;
+    const remaining6 = received6 + delta6;
+    const effectiveUnit6 =
+      received6 > 0n
+        ? divRoundBigInt((landedTotal4 + adj4) * SCALE_TOTAL_TO_UNIT, received6, 'HALF_EVEN')
+        : 0n;
+
+    if (remaining6 < 0n) {
+      negativeLotIds.push(lotId);
+      negativeItemIds.add(itemId);
+      negativeExcess4 += divRoundBigInt(-remaining6 * effectiveUnit6, SCALE_QTY_COST, 'HALF_EVEN');
+    }
+
+    const value4 =
+      remaining6 > 0n
+        ? divRoundBigInt(remaining6 * effectiveUnit6, SCALE_QTY_COST, 'HALF_EVEN')
+        : 0n;
+
+    if (lot.is_opening_migration && remaining6 > 0n) {
+      openingValue4 += value4;
+      openingItemIds.add(itemId);
+      openingLotIds.push(lotId);
+    }
+
+    totalSubledger4 += value4;
+    const agg = byItem.get(itemId) ?? { qty6: 0n, value4: 0n, openLotCount: 0 };
+    if (remaining6 > 0n) {
+      agg.qty6 += remaining6;
+      agg.value4 += value4;
+      agg.openLotCount += 1;
+    }
+    byItem.set(itemId, agg);
+
+    reconstructedLots.push({
+      id: lotId,
+      itemId,
+      lotNumber: String(lot.lot_number),
+      receiptDate,
+      sourceType: String(lot.source_type),
+      isOpeningMigration: Boolean(lot.is_opening_migration),
+      receivedQtyBase: formatDecimal6(received6),
+      reconstructedRemainingQtyBase: formatDecimal6(remaining6),
+      effectiveUnitCostBase: formatDecimal6(effectiveUnit6),
+      reconstructedValue: formatDecimal4(value4),
+      landedTotalCost: formatDecimal4(landedTotal4),
+      costAdjustmentTotalAsOf: formatDecimal4(adj4),
+    });
+  }
+
+  // Check for stock-managed items with historical movements <= cutoff lacking covering lot layers.
+  const movItemFilter = options.itemId ? ' AND m.item_id = $3' : '';
+  const movParams: unknown[] = options.itemId
+    ? [companyId, cutoff, Number(options.itemId)]
+    : [companyId, cutoff];
+  const movRes = await tx.query<{ item_id: number; net_qty: string; avg_cost: string }>(
+    `SELECT m.item_id,
+            COALESCE(SUM(m.quantity_delta), 0)::text AS net_qty,
+            COALESCE(NULLIF(i.avg_cost, 0), i.unit_cost, 0)::text AS avg_cost
+       FROM inventory_movements m
+       JOIN inventory_items i
+         ON i.company_id = m.company_id AND i.id = m.item_id
+      WHERE m.company_id = $1
+        AND (i.is_stock_managed = TRUE OR i.item_type IN ('raw_material', 'stationery'))
+        AND TO_CHAR(m.movement_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') <= $2${movItemFilter}
+      GROUP BY m.item_id, i.avg_cost, i.unit_cost`,
+    movParams
+  );
+
+  const uncoveredItemIds: number[] = [];
+  let uncoveredEst4 = 0n;
+  for (const r of movRes.rows) {
+    const itemId = Number(r.item_id);
+    const movQty6 = parseDecimal6(r.net_qty);
+    const coveredQty6 = byItem.get(itemId)?.qty6 ?? 0n;
+    if (movQty6 > 0n && coveredQty6 === 0n) {
+      uncoveredItemIds.push(itemId);
+      uncoveredEst4 += divRoundBigInt(movQty6 * parseDecimal6(r.avg_cost), SCALE_QTY_COST, 'HALF_EVEN');
+    }
+  }
+
+  // Reconcile against Inventory GL control balance as of cutoff (accrual/both, posted).
+  const glRes = await tx.query<{ bal: string }>(
+    `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::NUMERIC(19,4)::text AS bal
+       FROM journal_lines jl
+       JOIN journal_transactions jt
+         ON jt.company_id = jl.company_id AND jt.id = jl.transaction_id
+       JOIN accounts a
+         ON a.company_id = jl.company_id AND a.id = jl.account_id
+      WHERE jl.company_id = $1
+        AND jt.is_posted = TRUE
+        AND jl.basis IN ('both', 'accrual')
+        AND (a.code = '1200' OR a.account_type = 'Inventory')
+        AND jt.txn_date <= $2::DATE`,
+    [companyId, cutoff]
+  );
+  const gl4 = parseDecimal4(glRes.rows[0]?.bal ?? '0');
+  const variance4 = totalSubledger4 - gl4;
+
+  const missingEvidence: HistoricalValuationMissingEvidence[] = [];
+  if (voidedLotIds.length > 0) {
+    missingEvidence.push({
+      code: 'voided_lot_missing_void_date',
+      severity: 'blocking',
+      count: voidedLotIds.length,
+      amount: formatDecimal4(voidedLandedTotal4),
+      itemIds: Array.from(voidedItemIds),
+      lotIds: voidedLotIds,
+      description:
+        'Voided receipt lot(s) exist with receipt_date <= asOfDate, but inventory_lots has no voided_at timestamp to prove whether voiding occurred before or after the cutoff.',
+    });
+  }
+  if (negativeLotIds.length > 0) {
+    missingEvidence.push({
+      code: 'negative_reconstructed_lot_balance',
+      severity: 'blocking',
+      count: negativeLotIds.length,
+      amount: formatDecimal4(-negativeExcess4),
+      itemIds: Array.from(negativeItemIds),
+      lotIds: negativeLotIds,
+      description:
+        'One or more lots reconstruct to a negative balance as of the cutoff date; inspect backdated allocations vs receipt dates before relying on this valuation.',
+    });
+  }
+  if (uncoveredItemIds.length > 0) {
+    missingEvidence.push({
+      code: 'stock_item_without_lot_layers',
+      severity: 'blocking',
+      count: uncoveredItemIds.length,
+      amount: formatDecimal4(uncoveredEst4),
+      itemIds: uncoveredItemIds,
+      lotIds: [],
+      description:
+        'Stock-managed item(s) have positive historical inventory movements on or before the cutoff without any covering FIFO lot layer. Not silently added to subledger value.',
+    });
+  }
+  if (wallClockFallbackAllocationCount > 0) {
+    missingEvidence.push({
+      code: 'allocation_without_accounting_date',
+      severity: 'warning',
+      count: wallClockFallbackAllocationCount,
+      amount: '0.0000',
+      itemIds: Array.from(fallbackItemIds),
+      lotIds: Array.from(fallbackLotIds),
+      description:
+        'Some lot allocation(s) lack a linked accounting document date or movement_id, so cutoff filtering used allocated_at (UTC wall-clock timestamp).',
+    });
+  }
+  if (openingLotIds.length > 0) {
+    missingEvidence.push({
+      code: 'opening_migration_lots',
+      severity: 'info',
+      count: openingLotIds.length,
+      amount: formatDecimal4(openingValue4),
+      itemIds: Array.from(openingItemIds),
+      lotIds: openingLotIds,
+      description:
+        'Value held in explicitly flagged opening/migration lots with receipt_date <= asOfDate; these represent opening carrying balances rather than purchase history.',
+    });
+  }
+  if (variance4 !== 0n) {
+    missingEvidence.push({
+      code: 'unexplained_gl_variance',
+      severity: 'warning',
+      count: 1,
+      amount: formatDecimal4(variance4),
+      itemIds: [],
+      lotIds: [],
+      description:
+        'Reconstructed historical FIFO subledger value differs from posted accrual-basis GL Inventory balance (1200 / Inventory) as of the cutoff date.',
+    });
+  }
+
+  const hasBlockingGaps = missingEvidence.some(m => m.severity === 'blocking');
+
+  const items: HistoricalFifoValuationResult['items'] = Array.from(byItem.entries()).map(
+    ([itemId, agg]) => ({
+      itemId,
+      reconstructedQtyBase: formatDecimal6(agg.qty6),
+      fifoTotalValue: formatDecimal4(agg.value4),
+      fifoWeightedAvgUnitCostBase:
+        agg.qty6 > 0n
+          ? formatDecimal6(divRoundBigInt(agg.value4 * SCALE_TOTAL_TO_UNIT, agg.qty6, 'HALF_EVEN'))
+          : '0.000000',
+      openLotCount: agg.openLotCount,
+    })
+  );
+
+  return {
+    valuationMethod: 'fifo',
+    valuationScope: hasBlockingGaps
+      ? 'historical_reconstructed_incomplete'
+      : 'historical_reconstructed',
+    asOfDate: cutoff,
+    totalSubledgerValue: formatDecimal4(totalSubledger4),
+    glInventoryBalance: formatDecimal4(gl4),
+    varianceAmount: formatDecimal4(variance4),
+    isReconciled: variance4 === 0n && !hasBlockingGaps,
+    hasBlockingGaps,
+    openingMigrationLotValue: formatDecimal4(openingValue4),
+    lotCount: reconstructedLots.length,
+    includedAllocationsCount,
+    includedAdjustmentsCount,
+    excludedFutureLotsCount,
+    excludedFutureAllocationsCount,
+    excludedFutureAdjustmentsCount,
+    wallClockFallbackAllocationCount,
+    missingEvidence,
+    items,
+    lots: reconstructedLots,
+  };
+}

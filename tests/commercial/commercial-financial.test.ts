@@ -281,7 +281,7 @@ async function main() {
           invoiceDate: '2026-10-01',
           dueDate: '2026-10-10', // past due by 2026-11-14 for AR aging check
           taxRate: 16,
-          lines: [{ itemId: penBox.id, description: 'Pen Boxes Batch 1', quantity: 10, rate: 100, taxable: true }],
+          lines: [{ itemId: penBox.id, description: 'Pen Boxes Batch 1', quantity: 10, rate: 100, taxable: true, priceOverride: true }],
         },
       });
       assert.equal(i1.status, 201);
@@ -295,7 +295,7 @@ async function main() {
           invoiceDate: '2026-11-12',
           dueDate: '2026-12-12',
           taxRate: 16,
-          lines: [{ itemId: printSvc.id, description: 'Exam Print Run', quantity: 500, rate: 1, taxable: true }],
+          lines: [{ itemId: printSvc.id, description: 'Exam Print Run', quantity: 500, rate: 1, taxable: true, priceOverride: true }],
         },
       });
       assert.equal(i2.status, 201);
@@ -319,7 +319,7 @@ async function main() {
           isSalesReceipt: true,
           invoiceDate: '2026-11-12',
           taxRate: 16, // customer is tax exempt, so tax should stay 0!
-          lines: [{ itemId: penBox.id, description: 'Walk-in Pen Box Sale', quantity: 2, rate: 50, taxable: true }],
+          lines: [{ itemId: penBox.id, description: 'Walk-in Pen Box Sale', quantity: 2, rate: 50, taxable: true, priceOverride: true }],
         },
       });
       assert.equal(sr.status, 201);

@@ -227,9 +227,12 @@ export const LotsView: React.FC = () => {
             <input type="date" value={form.expiryDate} onChange={e => setForm(f => ({ ...f, expiryDate: e.target.value }))} className="app-input" />
           </FormField>
         </div>
+        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+          Registers lot/batch metadata only. Add stock quantities via Goods Receipt or Stock Adjustment so inventory and GL stay reconciled.
+        </p>
         <div className="mt-3 flex justify-end">
           <Button onClick={submit} disabled={saving} icon={<Plus className="h-4 w-4" />}>
-            {saving ? 'Saving…' : 'Create Lot'}
+            {saving ? 'Saving…' : 'Register Lot'}
           </Button>
         </div>
       </Panel>

@@ -346,8 +346,8 @@ export async function approvePurchaseRequisition(
   requisitionId: number,
   note?: string
 ) {
-  const res = await tx.query<{ id: number; status: string; requisition_number: string }>(
-    `SELECT id, status, requisition_number
+  const res = await tx.query<{ id: number; status: string; requisition_number: string; requested_by: number | null }>(
+    `SELECT id, status, requisition_number, requested_by
        FROM purchase_requisitions
       WHERE company_id = $1 AND id = $2
       FOR UPDATE`,
@@ -362,6 +362,13 @@ export async function approvePurchaseRequisition(
       409,
       `Requisition ${req.requisition_number} cannot be approved from status '${req.status}'`,
       'INVALID_REQUISITION_STATUS'
+    );
+  }
+  if (req.requested_by != null && Number(req.requested_by) === Number(actor.userId)) {
+    throw new AccountingError(
+      403,
+      `Segregation of duties: the requester cannot approve their own purchase requisition (${req.requisition_number})`,
+      'REQUISITION_SELF_APPROVAL_BLOCKED'
     );
   }
 
@@ -1188,8 +1195,17 @@ export async function recordGoodsReceipt(
     receiptDate?: string;
     receiptNumber?: string;
     notes?: string | null;
+    deliveryReference?: string | null;
+    location?: string | null;
     idempotencyKey?: string | null;
-    lines?: Array<{ poLineId: number; receiveQty?: string | number; unitCost?: string | number }>;
+    lines?: Array<{
+      poLineId: number;
+      receiveQty?: string | number;
+      rejectedQty?: string | number;
+      conditionStatus?: 'accepted' | 'partial_reject' | 'rejected' | 'damaged';
+      conditionNote?: string | null;
+      unitCost?: string | number;
+    }>;
   }
 ) {
   const idem = await checkRouteIdempotency<{ goodsReceipt: any; poStatus: string }>(
@@ -1267,6 +1283,9 @@ export async function recordGoodsReceipt(
   const requestedLines: Array<{
     poLineId: number;
     receiveQty?: string | number;
+    rejectedQty?: string | number;
+    conditionStatus?: 'accepted' | 'partial_reject' | 'rejected' | 'damaged';
+    conditionNote?: string | null;
     unitCost?: string | number;
   }> = Array.isArray(input.lines) && input.lines.length > 0
     ? input.lines
@@ -1280,12 +1299,14 @@ export async function recordGoodsReceipt(
   const receiptNumber =
     input.receiptNumber?.trim() ||
     (await generateNextDocNumber(tx, companyId, 'goods_receipts', 'receipt_number', 'GR'));
+  const deliveryReference = input.deliveryReference?.trim() ? input.deliveryReference.trim().slice(0, 120) : null;
+  const receiptLocation = input.location?.trim() ? input.location.trim().slice(0, 120) : null;
 
   const hdrRes = await tx.query<{ id: number }>(
     `INSERT INTO goods_receipts (
        company_id, receipt_number, purchase_order_id, bill_id, vendor_id,
-       receipt_date, received_by, status, notes
-     ) VALUES ($1, $2, $3, $4, $5, $6::DATE, $7, 'received', $8)
+       receipt_date, received_by, status, notes, delivery_reference, location
+     ) VALUES ($1, $2, $3, $4, $5, $6::DATE, $7, 'received', $8, $9, $10)
      RETURNING id`,
     [
       companyId,
@@ -1296,6 +1317,8 @@ export async function recordGoodsReceipt(
       receiptDate,
       actor.userId,
       input.notes?.trim() || null,
+      deliveryReference,
+      receiptLocation,
     ]
   );
   const grId = Number(hdrRes.rows[0].id);
@@ -1314,7 +1337,21 @@ export async function recordGoodsReceipt(
     const prevBilled6 = parseDecimal6(poLine.billed_qty);
     const receiveQty6 =
       reqLine.receiveQty !== undefined ? parseDecimal6(reqLine.receiveQty) : ordered6 - prevReceived6;
-    if (receiveQty6 <= 0n) continue;
+    const rejectedQty6 =
+      reqLine.rejectedQty !== undefined ? parseDecimal6(reqLine.rejectedQty) : 0n;
+    if (rejectedQty6 < 0n) {
+      throw new AccountingError(400, 'Rejected quantity cannot be negative', 'INVALID_REJECTED_QTY');
+    }
+    if (receiveQty6 <= 0n && rejectedQty6 <= 0n) continue;
+
+    const validConditions = ['accepted', 'partial_reject', 'rejected', 'damaged'] as const;
+    const rawCondition = reqLine.conditionStatus;
+    const conditionStatus = rawCondition && validConditions.includes(rawCondition)
+      ? rawCondition
+      : rejectedQty6 > 0n
+        ? receiveQty6 > 0n ? 'partial_reject' : 'rejected'
+        : 'accepted';
+    const conditionNote = reqLine.conditionNote?.trim() || null;
 
     if (prevReceived6 + receiveQty6 > ordered6) {
       throw new AccountingError(
@@ -1330,8 +1367,9 @@ export async function recordGoodsReceipt(
 
     await tx.query(
       `INSERT INTO goods_receipt_lines (
-         company_id, goods_receipt_id, po_line_id, item_id, description, quantity_received, unit_cost
-       ) VALUES ($1, $2, $3, $4, $5, $6::NUMERIC(19,6), $7::NUMERIC(19,6))`,
+         company_id, goods_receipt_id, po_line_id, item_id, description,
+         quantity_received, unit_cost, quantity_rejected, condition_status, condition_note
+       ) VALUES ($1, $2, $3, $4, $5, $6::NUMERIC(19,6), $7::NUMERIC(19,6), $8::NUMERIC(19,6), $9, $10)`,
       [
         companyId,
         grId,
@@ -1340,8 +1378,26 @@ export async function recordGoodsReceipt(
         poLine.description,
         formatDecimal6(receiveQty6),
         formatDecimal6(unitCost6),
+        formatDecimal6(rejectedQty6),
+        conditionStatus,
+        conditionNote,
       ]
     );
+
+    if (receiveQty6 <= 0n) {
+      createdLines.push({
+        poLineId: Number(poLine.id),
+        itemId: poLine.item_id !== null ? Number(poLine.item_id) : null,
+        description: poLine.description,
+        quantityReceived: 0,
+        quantityRejected: Number(formatDecimal6(rejectedQty6)),
+        conditionStatus,
+        conditionNote,
+        unitCost: Number(formatDecimal6(unitCost6)),
+        amount: 0,
+      });
+      continue;
+    }
 
     const nextReceived6 = prevReceived6 + receiveQty6;
     await tx.query(
@@ -1378,10 +1434,11 @@ export async function recordGoodsReceipt(
         unit_cost: string;
         conversion_factor: string;
         asset_account_id: number;
+        location: string | null;
       }>(
         `SELECT id, item_type, COALESCE(is_stock_managed, FALSE) AS is_stock_managed,
                 on_hand::text, avg_cost::text, unit_cost::text,
-                COALESCE(conversion_factor, 1)::text AS conversion_factor, asset_account_id
+                COALESCE(conversion_factor, 1)::text AS conversion_factor, asset_account_id, location
            FROM inventory_items
           WHERE company_id = $1 AND id = $2
           FOR UPDATE`,
@@ -1427,6 +1484,33 @@ export async function recordGoodsReceipt(
             ]
           );
 
+          const grLocation = receiptLocation || it.location || 'Main';
+          const balRes = await tx.query<{ id: number; qty: string }>(
+            `SELECT id, qty::text FROM stock_balances
+              WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0 AND lower(location) = lower($3)
+              FOR UPDATE`,
+            [companyId, itemId, grLocation]
+          );
+          if (balRes.rows.length > 0) {
+            const nextBal6 = parseDecimal6(balRes.rows[0].qty) + addedUsage6;
+            await tx.query(
+              `UPDATE stock_balances SET qty = $3::NUMERIC(19,6), updated_at = NOW()
+                WHERE company_id = $1 AND id = $2`,
+              [companyId, balRes.rows[0].id, formatDecimal6(nextBal6)]
+            );
+          } else {
+            const anyBal = await tx.query<{ cnt: string }>(
+              `SELECT COUNT(*)::text AS cnt FROM stock_balances WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0`,
+              [companyId, itemId]
+            );
+            const initQty6 = Number(anyBal.rows[0]?.cnt ?? 0) === 0 ? newQty6 : addedUsage6;
+            await tx.query(
+              `INSERT INTO stock_balances (company_id, item_id, variant_id, location, qty, updated_at)
+               VALUES ($1, $2, NULL, $3, $4::NUMERIC(19,6), NOW())`,
+              [companyId, itemId, grLocation, formatDecimal6(initQty6)]
+            );
+          }
+
           const receivedLot = await createLotOnReceipt(tx, companyId, actor, {
             itemId,
             quantityBase: formatDecimal6(addedUsage6),
@@ -1438,13 +1522,14 @@ export async function recordGoodsReceipt(
             goodsReceiptId: grId,
             purchaseOrderId: Number(po.id),
             supplierId: Number(po.vendor_id),
+            location: grLocation,
             notes: `Goods receipt ${receiptNumber}`,
           });
           await tx.query(
             `INSERT INTO inventory_movements (
                company_id, item_id, movement_type, quantity_delta, unit_cost,
-               balance_qty, balance_avg_cost, source_type, source_id, lot_id
-             ) VALUES ($1, $2, 'purchase', $3::NUMERIC(19,6), $4::NUMERIC(19,6), $5::NUMERIC(19,6), $6::NUMERIC(19,6), 'goods_receipt', $7, $8)`,
+               balance_qty, balance_avg_cost, source_type, source_id, lot_id, location
+             ) VALUES ($1, $2, 'purchase', $3::NUMERIC(19,6), $4::NUMERIC(19,6), $5::NUMERIC(19,6), $6::NUMERIC(19,6), 'goods_receipt', $7, $8, $9)`,
             [
               companyId,
               itemId,
@@ -1454,6 +1539,7 @@ export async function recordGoodsReceipt(
               formatDecimal6(newAvg6),
               grId,
               receivedLot?.id ?? null,
+              grLocation,
             ]
           );
 

@@ -207,5 +207,45 @@ export function createDeliveryRoutes(db: ServerDatabase): Router {
     } catch (err) { return handleError(res, err); }
   });
 
+  // ─── Delivery Disputes ─────────────────────────────────────────────────────
+
+  router.get('/delivery/disputes', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const status = req.query.status ? String(req.query.status) : undefined;
+      const deliveryNoteId = req.query.deliveryNoteId ? Number(req.query.deliveryNoteId) : undefined;
+      const disputes = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        deliveryService.listDeliveryDisputes(tx, auth.companyId, { status, deliveryNoteId })
+      );
+      return res.json({ disputes });
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.post('/delivery/notes/:id/disputes', requirePermission('delivery:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid delivery note id' });
+      const actor = { userId: auth.userId, username: auth.username, role: auth.role };
+      const dispute = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        deliveryService.createDeliveryDispute(tx, auth.companyId, id, req.body || {}, actor)
+      );
+      return res.status(201).json({ dispute });
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.patch('/delivery/disputes/:disputeId', requirePermission('delivery:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const disputeId = Number(req.params.disputeId);
+      if (!Number.isInteger(disputeId) || disputeId <= 0) return res.status(400).json({ error: 'Invalid dispute id' });
+      const actor = { userId: auth.userId, username: auth.username, role: auth.role };
+      const dispute = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        deliveryService.resolveDeliveryDispute(tx, auth.companyId, disputeId, req.body || {}, actor)
+      );
+      return res.json({ dispute });
+    } catch (err) { return handleError(res, err); }
+  });
+
   return router;
 }

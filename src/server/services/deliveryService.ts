@@ -2,7 +2,8 @@ import { Transaction } from '@electric-sql/pglite';
 import { writeAuditLog } from '../audit.ts';
 import { hasPermission } from '../permissions.ts';
 import { AccountingError, type ActorContext } from './accountingEngine.ts';
-import { checkRouteIdempotency, generateNextDocNumber, saveRouteIdempotency } from './commercialHelpers.ts';
+import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
+import { checkRouteIdempotency, formatDecimal6, generateNextDocNumber, parseDecimal6, saveRouteIdempotency } from './commercialHelpers.ts';
 
 export interface Vehicle {
   id: number;
@@ -2231,6 +2232,62 @@ export async function cancelDeliveryNote(
     );
   }
 
+  // Revert printing_jobs.delivered_qty / status for any linked printing job lines
+  const linkedJobsRes = await tx.query<{ printing_job_id: number; quantity_dispatched: string }>(
+    `SELECT printing_job_id, quantity_dispatched::text
+       FROM delivery_note_lines
+      WHERE company_id = $1 AND delivery_note_id = $2 AND printing_job_id IS NOT NULL
+      ORDER BY id ASC`,
+    [companyId, id]
+  );
+  for (const lj of linkedJobsRes.rows) {
+    const jobId = Number(lj.printing_job_id);
+    const disp4 = parseDecimal4(lj.quantity_dispatched);
+    const jRes = await tx.query<{
+      id: number;
+      job_number: string;
+      status: string;
+      ordered_qty: string;
+      delivered_qty: string;
+      invoiced_qty: string;
+    }>(
+      `SELECT id, job_number, status, ordered_qty::text, delivered_qty::text, invoiced_qty::text
+         FROM printing_jobs
+        WHERE company_id = $1 AND id = $2
+        FOR UPDATE`,
+      [companyId, jobId]
+    );
+    if (jRes.rows.length === 0) continue;
+    const job = jRes.rows[0];
+    const prevDel4 = parseDecimal4(job.delivered_qty);
+    const inv4 = parseDecimal4(job.invoiced_qty);
+    const nextDel4 = prevDel4 > disp4 ? prevDel4 - disp4 : 0n;
+    if (inv4 > nextDel4) {
+      throw new AccountingError(
+        409,
+        `Cannot cancel delivery note ${current.delivery_number}: job ${job.job_number} already has invoiced quantity (${formatDecimal4(inv4)}) exceeding remaining delivered quantity (${formatDecimal4(nextDel4)})`,
+        'JOB_ALREADY_INVOICED'
+      );
+    }
+    const ord4 = parseDecimal4(job.ordered_qty);
+    const nextJobStatus =
+      job.status === 'cancelled'
+        ? 'cancelled'
+        : nextDel4 === 0n
+          ? 'ready'
+          : nextDel4 >= ord4
+            ? 'delivered'
+            : 'partial_delivery';
+    await tx.query(
+      `UPDATE printing_jobs
+          SET delivered_qty = $3::NUMERIC(19,4),
+              status = $4,
+              updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, jobId, formatDecimal4(nextDel4), nextJobStatus]
+    );
+  }
+
   await tx.query(
     `UPDATE delivery_notes
         SET status = 'cancelled',
@@ -2250,7 +2307,7 @@ export async function cancelDeliveryNote(
     eventType: 'cancelled',
     actor,
     reason,
-    metadata: { priorStatus: current.status },
+    metadata: { priorStatus: current.status, revertedJobCount: linkedJobsRes.rows.length },
   });
 
   await writeAuditLog(tx, {
@@ -2261,8 +2318,218 @@ export async function cancelDeliveryNote(
     tableName: 'delivery_notes',
     recordId: id,
     oldValues: { status: current.status },
-    newValues: { status: 'cancelled', cancellationReason: reason },
+    newValues: { status: 'cancelled', cancellationReason: reason, revertedJobCount: linkedJobsRes.rows.length },
   });
 
   return getDeliveryNote(tx, companyId, id);
+}
+
+const VALID_DISPUTE_TYPES = ['short_delivery', 'damaged', 'wrong_item', 'rejected', 'late_delivery', 'other'] as const;
+const VALID_DISPUTE_STATUSES = ['open', 'investigating', 'resolved', 'rejected'] as const;
+
+export interface DeliveryDispute {
+  id: number;
+  companyId: number;
+  deliveryNoteId: number;
+  deliveryNumber?: string;
+  deliveryNoteLineId: number | null;
+  disputeType: string;
+  affectedQty: string;
+  reason: string;
+  status: string;
+  resolutionNote: string | null;
+  reportedBy: number | null;
+  resolvedBy: number | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function mapDispute(r: any): DeliveryDispute {
+  return {
+    id: Number(r.id),
+    companyId: Number(r.company_id),
+    deliveryNoteId: Number(r.delivery_note_id),
+    ...(r.delivery_number ? { deliveryNumber: String(r.delivery_number) } : {}),
+    deliveryNoteLineId: r.delivery_note_line_id != null ? Number(r.delivery_note_line_id) : null,
+    disputeType: String(r.dispute_type),
+    affectedQty: String(r.affected_qty),
+    reason: String(r.reason),
+    status: String(r.status),
+    resolutionNote: r.resolution_note ? String(r.resolution_note) : null,
+    reportedBy: r.reported_by != null ? Number(r.reported_by) : null,
+    resolvedBy: r.resolved_by != null ? Number(r.resolved_by) : null,
+    resolvedAt: r.resolved_at ? String(r.resolved_at) : null,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+export async function createDeliveryDispute(
+  tx: Transaction,
+  companyId: number,
+  deliveryNoteId: number,
+  input: {
+    deliveryNoteLineId?: number | null;
+    disputeType: string;
+    affectedQty?: string | number | null;
+    reason: string;
+  },
+  actor?: ActorContext
+): Promise<DeliveryDispute> {
+  const dnRes = await tx.query<{ id: number; delivery_number: string; status: string }>(
+    `SELECT id, delivery_number, status FROM delivery_notes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, deliveryNoteId]
+  );
+  if (dnRes.rows.length === 0) throw new AccountingError(404, 'Delivery note not found', 'NOT_FOUND');
+
+  const disputeType = String(input.disputeType || '').trim();
+  if (!VALID_DISPUTE_TYPES.includes(disputeType as any)) {
+    throw new AccountingError(
+      400,
+      `Invalid disputeType. Allowed: ${VALID_DISPUTE_TYPES.join(', ')}`,
+      'INVALID_DISPUTE_TYPE'
+    );
+  }
+  const reason = String(input.reason || '').trim();
+  if (reason.length < 3) {
+    throw new AccountingError(400, 'Dispute reason is required (min 3 characters)', 'DISPUTE_REASON_REQUIRED');
+  }
+  const affectedQty6 = parseDecimal6(input.affectedQty ?? 0);
+  if (affectedQty6 < 0n) {
+    throw new AccountingError(400, 'affectedQty cannot be negative', 'INVALID_AFFECTED_QTY');
+  }
+
+  let lineId: number | null = null;
+  if (input.deliveryNoteLineId != null) {
+    lineId = Number(input.deliveryNoteLineId);
+    const lRes = await tx.query<{ id: number; quantity_dispatched: string }>(
+      `SELECT id, quantity_dispatched::text FROM delivery_note_lines
+        WHERE company_id = $1 AND delivery_note_id = $2 AND id = $3`,
+      [companyId, deliveryNoteId, lineId]
+    );
+    if (lRes.rows.length === 0) {
+      throw new AccountingError(404, 'Delivery note line not found', 'DELIVERY_LINE_NOT_FOUND');
+    }
+    const dispatched6 = parseDecimal6(lRes.rows[0].quantity_dispatched);
+    if (affectedQty6 > dispatched6) {
+      throw new AccountingError(
+        409,
+        `Affected quantity (${formatDecimal6(affectedQty6)}) exceeds dispatched quantity (${formatDecimal6(dispatched6)})`,
+        'DISPUTE_QTY_EXCEEDS_DISPATCHED'
+      );
+    }
+  }
+
+  const ins = await tx.query<any>(
+    `INSERT INTO delivery_disputes (
+       company_id, delivery_note_id, delivery_note_line_id, dispute_type, affected_qty, reason, status, reported_by
+     ) VALUES ($1, $2, $3, $4, $5::NUMERIC(19,6), $6, 'open', $7)
+     RETURNING *`,
+    [companyId, deliveryNoteId, lineId, disputeType, formatDecimal6(affectedQty6), reason, actor?.userId ?? null]
+  );
+
+  const dispute = mapDispute({ ...ins.rows[0], delivery_number: dnRes.rows[0].delivery_number });
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor?.userId,
+    actorUsername: actor?.username,
+    action: 'DELIVERY_DISPUTE_CREATED',
+    tableName: 'delivery_disputes',
+    recordId: dispute.id,
+    newValues: {
+      deliveryNoteId,
+      deliveryNumber: dnRes.rows[0].delivery_number,
+      deliveryNoteLineId: lineId,
+      disputeType,
+      affectedQty: dispute.affectedQty,
+      reason,
+    },
+  });
+
+  return dispute;
+}
+
+export async function listDeliveryDisputes(
+  tx: Transaction,
+  companyId: number,
+  filters: { status?: string; deliveryNoteId?: number } = {}
+): Promise<DeliveryDispute[]> {
+  const params: any[] = [companyId];
+  const clauses: string[] = ['d.company_id = $1'];
+  if (filters.status) {
+    params.push(filters.status);
+    clauses.push(`d.status = $${params.length}`);
+  }
+  if (filters.deliveryNoteId) {
+    params.push(Number(filters.deliveryNoteId));
+    clauses.push(`d.delivery_note_id = $${params.length}`);
+  }
+  const res = await tx.query<any>(
+    `SELECT d.*, dn.delivery_number
+       FROM delivery_disputes d
+       JOIN delivery_notes dn ON dn.company_id = d.company_id AND dn.id = d.delivery_note_id
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY d.created_at DESC, d.id DESC
+      LIMIT 200`,
+    params
+  );
+  return res.rows.map(mapDispute);
+}
+
+export async function resolveDeliveryDispute(
+  tx: Transaction,
+  companyId: number,
+  disputeId: number,
+  input: { status: string; resolutionNote?: string | null },
+  actor?: ActorContext
+): Promise<DeliveryDispute> {
+  const status = String(input.status || '').trim();
+  if (!VALID_DISPUTE_STATUSES.includes(status as any)) {
+    throw new AccountingError(
+      400,
+      `Invalid dispute status. Allowed: ${VALID_DISPUTE_STATUSES.join(', ')}`,
+      'INVALID_DISPUTE_STATUS'
+    );
+  }
+  const curRes = await tx.query<any>(
+    `SELECT * FROM delivery_disputes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, disputeId]
+  );
+  if (curRes.rows.length === 0) throw new AccountingError(404, 'Delivery dispute not found', 'DISPUTE_NOT_FOUND');
+  const cur = curRes.rows[0];
+  if (['resolved', 'rejected'].includes(cur.status)) {
+    throw new AccountingError(409, `Delivery dispute is already '${cur.status}'`, 'DISPUTE_CLOSED');
+  }
+  const resolutionNote = String(input.resolutionNote || '').trim() || null;
+  if (['resolved', 'rejected'].includes(status) && !resolutionNote) {
+    throw new AccountingError(400, 'resolutionNote is required when closing a dispute', 'RESOLUTION_NOTE_REQUIRED');
+  }
+
+  const isTerminal = ['resolved', 'rejected'].includes(status);
+  const upd = await tx.query<any>(
+    `UPDATE delivery_disputes
+        SET status = $3,
+            resolution_note = COALESCE($4, resolution_note),
+            resolved_by = CASE WHEN $5 THEN $6 ELSE resolved_by END,
+            resolved_at = CASE WHEN $5 THEN NOW() ELSE resolved_at END,
+            updated_at = NOW()
+      WHERE company_id = $1 AND id = $2
+      RETURNING *`,
+    [companyId, disputeId, status, resolutionNote, isTerminal, actor?.userId ?? null]
+  );
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor?.userId,
+    actorUsername: actor?.username,
+    action: 'DELIVERY_DISPUTE_UPDATED',
+    tableName: 'delivery_disputes',
+    recordId: disputeId,
+    oldValues: { status: cur.status },
+    newValues: { status, resolutionNote },
+  });
+
+  return mapDispute(upd.rows[0]);
 }

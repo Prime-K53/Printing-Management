@@ -58,14 +58,37 @@ export async function logMachineDowntime(tx: Transaction, companyId: number, act
   return { downtimeId: Number(ins.rows[0].id), machineId: Number(machine.id), jobId, downtimeMinutes: minutes };
 }
 
+const ALLOWED_STAGE_TRANSITIONS: Record<string, readonly string[]> = {
+  draft: ['queued', 'in_production', 'cancelled'],
+  budget_approved: ['queued', 'in_production', 'cancelled'],
+  queued: ['in_production', 'cancelled'],
+  in_production: ['finishing', 'qc_pending', 'cancelled'],
+  finishing: ['qc_pending', 'in_production', 'cancelled'],
+  qc_pending: ['ready', 'in_production', 'finishing', 'cancelled'],
+  ready: ['delivered', 'cancelled'],
+  partial_delivery: ['delivered', 'cancelled'],
+  delivered: ['completed'],
+  completed: [],
+  cancelled: [],
+};
+
 export async function moveJobStage(tx: Transaction, companyId: number, actor: ActorContext, input: { jobId: number; toStatus: string; reason?: string | null }) {
   const job = await requireJob(tx, companyId, Number(input.jobId));
+  const fromStatus = String(job.status);
   const toStatus = String(input.toStatus || '').trim();
   if (!JOB_STATUSES.includes(toStatus as any)) {
     throw new AccountingError(400, `Invalid job status: ${toStatus}`, 'INVALID_JOB_STATUS');
   }
-  if (String(job.status) === toStatus) {
-    return { jobId: Number(job.id), jobNumber: job.job_number, fromStatus: job.status, toStatus, idempotent: true };
+  if (fromStatus === toStatus) {
+    return { jobId: Number(job.id), jobNumber: job.job_number, fromStatus, toStatus, idempotent: true };
+  }
+  const allowed = ALLOWED_STAGE_TRANSITIONS[fromStatus] ?? [];
+  if (!allowed.includes(toStatus)) {
+    throw new AccountingError(
+      409,
+      `Invalid job stage transition from '${fromStatus}' to '${toStatus}' for job ${job.job_number}`,
+      'INVALID_STAGE_TRANSITION'
+    );
   }
   await tx.query(`UPDATE printing_jobs SET status = $3, updated_at = NOW() WHERE company_id = $1 AND id = $2`, [companyId, Number(job.id), toStatus]);
   if (toStatus === 'completed' || toStatus === 'delivered' || toStatus === 'ready') {
@@ -87,8 +110,8 @@ export async function moveJobStage(tx: Transaction, companyId: number, actor: Ac
       [companyId, Number(job.id)]
     );
   }
-  await writeAuditLog(tx, { companyId, actorUserId: actor.userId, actorUsername: actor.username, action: 'JOB_STAGE_MOVED', tableName: 'printing_jobs', recordId: Number(job.id), oldValues: { status: job.status }, newValues: { status: toStatus, reason: input.reason || null } });
-  return { jobId: Number(job.id), jobNumber: job.job_number, fromStatus: job.status, toStatus };
+  await writeAuditLog(tx, { companyId, actorUserId: actor.userId, actorUsername: actor.username, action: 'JOB_STAGE_MOVED', tableName: 'printing_jobs', recordId: Number(job.id), oldValues: { status: fromStatus }, newValues: { status: toStatus, reason: input.reason || null } });
+  return { jobId: Number(job.id), jobNumber: job.job_number, fromStatus, toStatus };
 }
 
 export async function listMachineDowntime(tx: Transaction, companyId: number, machineId?: number) {

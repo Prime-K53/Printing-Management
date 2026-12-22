@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { startTestServer, loginAdmin } from '../helpers/testServer.ts';
 import { parseDecimal4 } from '../../src/server/lib/decimal.ts';
+import { getOrCreateWallet } from '../../src/server/services/customerWalletService.ts';
 
 async function runTest(name: string, fn: () => Promise<string | void>) {
   const start = Date.now();
@@ -307,7 +308,8 @@ async function main() {
       const svcItem = (posCat.json.items as any[]).find(i => i.itemType === 'printing_service') || posCat.json.items[0];
       assert.ok(svcItem, 'Expected POS catalog item');
 
-      const posCheckout = await c.request('POST', '/api/pos/checkout', {
+      // Regression guard: catalog item without manualOverride enforces authoritative catalog price (1.2500)
+      const catPosCheckout = await c.request('POST', '/api/pos/checkout', {
         body: {
           customerId: custId,
           lines: [{ itemId: svcItem.id, description: svcItem.name, quantity: 1, unitPrice: 600, isTaxable: false }],
@@ -318,7 +320,33 @@ async function main() {
           amountTendered: 600,
         },
       });
+      assert.equal(catPosCheckout.status, 201, catPosCheckout.text);
+      const expectedCatPrice = Number(svcItem.salesPrice ?? svcItem.sales_price ?? 1.25);
+      assert.equal(
+        Number(catPosCheckout.json.order.total),
+        expectedCatPrice,
+        'POS checkout must enforce authoritative catalog price without manualOverride'
+      );
+      const blockedCatRefund = await c.request('POST', `/api/pos/orders/${catPosCheckout.json.order.id}/refund`, {
+        body: { amount: 200, reason: 'Over-refund regression check', refundAccountId: mainCash.glAccountId },
+      });
+      assert.equal(blockedCatRefund.status, 400, blockedCatRefund.text);
+      assert.equal(blockedCatRefund.json.code, 'REFUND_EXCEEDS_TOTAL');
+
+      // Custom counter POS Sale of K600 to TNM Mpamba (1032) -> K200 POS Refund from Main Cash (1000)
+      const posCheckout = await c.request('POST', '/api/pos/checkout', {
+        body: {
+          customerId: custId,
+          lines: [{ itemId: null, description: 'Custom Counter Print Job', quantity: 1, unitPrice: 600, isTaxable: false }],
+          taxRate: 0,
+          isTaxExempt: true,
+          tenderMode: 'mobile_money',
+          depositToAccountId: mpamba.glAccountId,
+          amountTendered: 600,
+        },
+      });
       assert.equal(posCheckout.status, 201, posCheckout.text);
+      assert.equal(Number(posCheckout.json.order.total), 600, 'Custom POS sale total must equal 600');
       const posOrderId = posCheckout.json.order.id;
 
       const beforeCash = (await getAccounts()).find(a => a.glAccountId === mainCash.glAccountId).glBalance;
@@ -330,6 +358,16 @@ async function main() {
         },
       });
       assert.equal(refundRes.status, 201, refundRes.text);
+      // Remaining refundable must be exactly 400.0000 -> attempting 401 must fail
+      const overRefundRes = await c.request('POST', `/api/pos/orders/${posOrderId}/refund`, {
+        body: {
+          amount: 401,
+          reason: 'Exceeds remaining refundable amount',
+          refundAccountId: mainCash.glAccountId,
+        },
+      });
+      assert.equal(overRefundRes.status, 400, overRefundRes.text);
+      assert.equal(overRefundRes.json.code, 'REFUND_EXCEEDS_TOTAL');
       const afterCash = (await getAccounts()).find(a => a.glAccountId === mainCash.glAccountId).glBalance;
       assert.equal(
         Math.round((Number(beforeCash) - Number(afterCash)) * 100) / 100,
@@ -348,8 +386,14 @@ async function main() {
       // Customer Wallet Deposit into Main Cash (1000) & Refund from Reserve Bank (1020)
       const walListRes = await c.request('GET', '/api/wallets');
       assert.equal(walListRes.status, 200, walListRes.text);
-      const seededWallet = (walListRes.json.wallets as any[]).find(w => w.status === 'active') || walListRes.json.wallets[0];
-      assert.ok(seededWallet, 'Expected seeded active customer wallet');
+      let seededWallet = (walListRes.json.wallets as any[]).find(w => w.status === 'active') || walListRes.json.wallets[0];
+      if (!seededWallet) {
+        const created = await srv.db.withCompanyDb(1, tx =>
+          getOrCreateWallet(tx, 1, custId)
+        );
+        seededWallet = { id: created.walletId, customerId: custId, status: 'active' };
+      }
+      assert.ok(seededWallet, 'Expected active customer wallet');
       const walletId = seededWallet.id;
       const walletCustId = seededWallet.customerId;
 
