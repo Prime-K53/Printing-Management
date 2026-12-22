@@ -12,6 +12,7 @@ import {
 } from './customerWalletService.ts';
 import {
   allocateCustomerAdvanceToContract,
+  assertBranchAllowed,
   releaseContractAdvanceAllocations,
   type AdvanceSourceType,
   type BranchAccessScope,
@@ -28,7 +29,7 @@ import {
   reserveJobMaterials,
   returnUnusedMaterials,
 } from './productionService.ts';
-import { divRoundBigInt, formatDecimal6, parseDecimal6, resolveUnifiedNumberingConfig, resolveWorkflowAccounts } from './commercialHelpers.ts';
+import { checkRouteIdempotency, divRoundBigInt, formatDecimal6, parseDecimal6, resolveUnifiedNumberingConfig, resolveWorkflowAccounts } from './commercialHelpers.ts';
 import { allocateFifoForIssue } from './fifoLotService.ts';
 import { formatUnifiedDocumentNumber } from '../../shared/settingsSchema.ts';
 import { createInvoiceOrSalesReceipt } from './salesService.ts';
@@ -325,7 +326,8 @@ export async function createPrintingContract(
   tx: Transaction,
   companyId: number,
   actor: ActorContext,
-  input: CreatePrintingContractInput
+  input: CreatePrintingContractInput,
+  scope?: BranchAccessScope
 ) {
   const schoolCustomerId = Number(input.schoolCustomerId);
   if (!Number.isInteger(schoolCustomerId) || schoolCustomerId <= 0) {
@@ -370,6 +372,28 @@ export async function createPrintingContract(
   if (custCheck.rows.length === 0) {
     throw new AccountingError(404, 'School customer not found in active company', 'CUSTOMER_NOT_FOUND');
   }
+
+  const branchIdVal =
+    input.branchId != null && Number.isInteger(Number(input.branchId)) && Number(input.branchId) > 0
+      ? Number(input.branchId)
+      : null;
+  if (branchIdVal != null) {
+    const branchCheck = await tx.query<{ id: number; customer_id: number }>(
+      `SELECT id, customer_id FROM customer_branches WHERE company_id = $1 AND id = $2`,
+      [companyId, branchIdVal]
+    );
+    if (branchCheck.rows.length === 0) {
+      throw new AccountingError(404, 'Customer branch not found in active company', 'BRANCH_NOT_FOUND');
+    }
+    if (Number(branchCheck.rows[0].customer_id) !== schoolCustomerId) {
+      throw new AccountingError(
+        403,
+        'Selected branch does not belong to the contract customer',
+        'BRANCH_CUSTOMER_MISMATCH'
+      );
+    }
+  }
+  assertBranchAllowed(branchIdVal, scope, 'printing contract');
 
   const assessments = Array.isArray(input.assessments) ? input.assessments : [];
   if (assessments.length !== totalAssessments) {
@@ -631,11 +655,40 @@ export async function fundContractFromWallet(
   scope?: BranchAccessScope
 ) {
   const row = await loadContract(tx, companyId, contractId, true);
+  assertBranchAllowed(row.branch_id ?? null, scope, 'printing contract');
+  const fundingSource = row.funding_source || 'customer_advance';
+
   if (row.status !== 'draft') {
+    if (fundingSource !== 'legacy_wallet' && input.idempotencyKey && input.advanceId) {
+      const idem = await checkRouteIdempotency<any>(
+        tx,
+        companyId,
+        'customer_advance_allocate_contract',
+        input.idempotencyKey,
+        {
+          advanceId: Number(input.advanceId),
+          contractId,
+          purpose: 'contract_funding',
+          amount: input.amount != null ? formatDecimal4(parseDecimal4(input.amount)) : null,
+        }
+      );
+      if (idem.hit) {
+        const alloc = idem.response as any;
+        return {
+          allocationId: alloc.allocationId,
+          amount: alloc.amount,
+          remainingContractShortfall: alloc.remainingContractShortfall,
+          walletTransactionId: null as number | null,
+          journalTransactionId: alloc.journalTransactionId,
+          activated: row.status === 'active',
+          activationBlocker: null as string | null,
+          idempotentReplay: true,
+        };
+      }
+    }
     throw new AccountingError(409, 'Only draft contracts can be funded', 'CONTRACT_NOT_DRAFT');
   }
 
-  const fundingSource = row.funding_source || 'customer_advance';
   if (fundingSource !== 'legacy_wallet') {
     if (!input.advanceId) {
       throw new AccountingError(
@@ -673,7 +726,7 @@ export async function fundContractFromWallet(
       );
       if (customerSig.rows.length > 0) {
         try {
-          await activatePrintingContract(tx, companyId, actor, contractId);
+          await activatePrintingContract(tx, companyId, actor, contractId, scope);
           activated = true;
         } catch (err: any) {
           activationBlocker = err?.code || 'ACTIVATION_BLOCKED';
@@ -984,9 +1037,11 @@ export async function activatePrintingContract(
   tx: Transaction,
   companyId: number,
   actor: ActorContext,
-  contractId: number
+  contractId: number,
+  scope?: BranchAccessScope
 ) {
   const row = await loadContract(tx, companyId, contractId, true);
+  assertBranchAllowed(row.branch_id ?? null, scope, 'printing contract');
 
   if (row.status === 'active') {
     return getPrintingContract(tx, companyId, contractId);
@@ -1092,11 +1147,26 @@ export async function activatePrintingContract(
     );
     const netAlloc4 = parseDecimal4(advAllocRes.rows[0]?.net_alloc || '0');
     const totalPrepaid4 = parseDecimal4(row.total_prepaid_amount);
+    const remaining4 = parseDecimal4(row.remaining_balance);
     if (netAlloc4 < totalPrepaid4) {
       throw new AccountingError(
         409,
         `Contract is not fully funded (${formatDecimal4(netAlloc4)} of ${formatDecimal4(totalPrepaid4)}). Allocate Customer Advances before activation.`,
         'CONTRACT_NOT_FUNDED'
+      );
+    }
+    if (netAlloc4 > totalPrepaid4) {
+      throw new AccountingError(
+        409,
+        `Contract is overfunded (${formatDecimal4(netAlloc4)} allocated vs ${formatDecimal4(totalPrepaid4)} contract total). Release excess funding before activation.`,
+        'CONTRACT_OVERFUNDED'
+      );
+    }
+    if (remaining4 !== totalPrepaid4) {
+      throw new AccountingError(
+        409,
+        `Draft contract remaining balance (${formatDecimal4(remaining4)}) does not match total prepaid amount (${formatDecimal4(totalPrepaid4)}).`,
+        'CONTRACT_BALANCE_MISMATCH'
       );
     }
     activatedAllocatedAmount = formatDecimal4(netAlloc4);
@@ -1247,9 +1317,11 @@ export async function cancelPrintingContract(
     settlementMode?: 'refund' | 'forfeit' | null;
     refundBankAccountId?: number | null;
     createRefundRequest?: boolean;
-  }
+  },
+  scope?: BranchAccessScope
 ) {
   const row = await loadContract(tx, companyId, contractId, true);
+  assertBranchAllowed(row.branch_id ?? null, scope, 'printing contract');
   if (row.status === 'cancelled') {
     throw new AccountingError(409, 'Contract is already cancelled', 'CONTRACT_ALREADY_CANCELLED');
   }
@@ -1369,8 +1441,16 @@ export async function cancelPrintingContract(
           reason,
           createRefundRequest: Boolean(input.createRefundRequest),
           idempotencyPrefix: `contract-cancel-${contractId}`,
-        }
+        },
+        scope
       );
+      if (released.releasedTotal4 !== remaining) {
+        throw new AccountingError(
+          409,
+          `Released contract balance (${formatDecimal4(released.releasedTotal4)}) does not match remaining balance (${formatDecimal4(remaining)})`,
+          'CONTRACT_RELEASE_MISMATCH'
+        );
+      }
       settledAmount = released.releasedTotal4;
       releasedToAdvanceAmount = released.releasedTotal4;
       settlementJournalId = released.journalTransactionId;
@@ -1479,9 +1559,11 @@ export async function voidPrintingContract(
   companyId: number,
   actor: ActorContext,
   contractId: number,
-  input: { reason: string }
+  input: { reason: string },
+  scope?: BranchAccessScope
 ) {
   const row = await loadContract(tx, companyId, contractId, true);
+  assertBranchAllowed(row.branch_id ?? null, scope, 'printing contract');
   if (row.status === 'voided') {
     throw new AccountingError(409, 'Contract is already voided', 'CONTRACT_ALREADY_VOIDED');
   }
@@ -1550,8 +1632,16 @@ export async function voidPrintingContract(
         reason: `Void reversal: ${reason}`,
         createRefundRequest: false,
         idempotencyPrefix: `contract-void-${contractId}`,
-      }
+      },
+      scope
     );
+    if (released.releasedTotal4 !== remaining) {
+      throw new AccountingError(
+        409,
+        `Released contract balance (${formatDecimal4(released.releasedTotal4)}) does not match remaining balance (${formatDecimal4(remaining)})`,
+        'CONTRACT_RELEASE_MISMATCH'
+      );
+    }
     releasedToAdvance4 = released.releasedTotal4;
   }
 
@@ -1592,7 +1682,18 @@ export async function voidPrintingContract(
  * Surfaces commercial value, funding position, document gaps and suspected
  * discrepancies without mutating anything.
  */
-export async function getContractReconciliation(tx: Transaction, companyId: number) {
+export async function getContractReconciliation(
+  tx: Transaction,
+  companyId: number,
+  scope?: BranchAccessScope
+) {
+  if (Array.isArray(scope?.allowedBranchIds)) {
+    throw new AccountingError(
+      403,
+      'Branch-restricted users cannot view company-wide contract reconciliation',
+      'BRANCH_RESTRICTED_SCOPE'
+    );
+  }
   const res = await tx.query<{
     school_customer_id: string;
     contract_count: string;
@@ -1647,21 +1748,66 @@ export async function getContractReconciliation(tx: Transaction, companyId: numb
   const fundingRes = await tx.query<{
     adv_contracts: string;
     legacy_contracts: string;
+    total_topup: string;
+    total_released: string;
+    total_forfeited: string;
+    expected_contract_liability: string;
   }>(
     `SELECT COUNT(*) FILTER (WHERE COALESCE(funding_source, 'customer_advance') = 'customer_advance')::text AS adv_contracts,
-            COUNT(*) FILTER (WHERE funding_source = 'legacy_wallet')::text AS legacy_contracts
+            COUNT(*) FILTER (WHERE funding_source = 'legacy_wallet')::text AS legacy_contracts,
+            COALESCE(SUM(COALESCE(topup_amount, 0)), 0)::NUMERIC(19,4)::text AS total_topup,
+            COALESCE(SUM(COALESCE(released_to_advance_amount, 0)), 0)::NUMERIC(19,4)::text AS total_released,
+            COALESCE(SUM(COALESCE(forfeited_amount, 0)), 0)::NUMERIC(19,4)::text AS total_forfeited,
+            COALESCE(SUM(
+              CASE
+                WHEN status IN ('active', 'suspended', 'completed') THEN remaining_balance
+                WHEN status = 'draft' AND deposit_journal_txn_id IS NOT NULL THEN COALESCE(allocated_amount, 0)
+                ELSE 0
+              END
+            ), 0)::NUMERIC(19,4)::text AS expected_contract_liability
        FROM printing_contracts
       WHERE company_id = $1`,
     [companyId]
   );
 
+  const netAdvAllocRes = await tx.query<{ net_alloc: string }>(
+    `SELECT COALESCE(SUM(CASE WHEN entry_type = 'allocation' THEN amount ELSE -amount END), 0)::NUMERIC(19,4)::text AS net_alloc
+       FROM customer_advance_allocations
+      WHERE company_id = $1 AND destination_type = 'printing_contract'`,
+    [companyId]
+  );
+
+  const gl2300Res = await tx.query<{ gl_balance: string }>(
+    `SELECT COALESCE(SUM(jl.credit - jl.debit), 0)::NUMERIC(19,4)::text AS gl_balance
+       FROM journal_lines jl
+       JOIN journal_transactions jt ON jt.company_id = jl.company_id AND jt.id = jl.transaction_id
+       JOIN accounts ac ON ac.company_id = jl.company_id AND ac.id = jl.account_id
+      WHERE jl.company_id = $1
+        AND ac.code = '2300'
+        AND jt.is_posted = TRUE`,
+    [companyId]
+  );
+
+  const fRow = fundingRes.rows[0];
+  const expectedLiability4 = parseDecimal4(fRow?.expected_contract_liability || '0');
+  const gl2300Balance4 = parseDecimal4(gl2300Res.rows[0]?.gl_balance || '0');
+  const gl2300Variance4 = gl2300Balance4 - expectedLiability4;
+  const netAdvAlloc4 = parseDecimal4(netAdvAllocRes.rows[0]?.net_alloc || '0');
+
   return {
     customers,
     totals,
     fundingSummary: {
-      customerAdvanceContracts: Number(fundingRes.rows[0]?.adv_contracts || 0),
-      legacyWalletContracts: Number(fundingRes.rows[0]?.legacy_contracts || 0),
-      isReconciled: totals.discrepancies === 0,
+      customerAdvanceContracts: Number(fRow?.adv_contracts || 0),
+      legacyWalletContracts: Number(fRow?.legacy_contracts || 0),
+      totalTopUp: toMoneyNumber(parseDecimal4(fRow?.total_topup || '0')),
+      totalReleasedToAdvance: toMoneyNumber(parseDecimal4(fRow?.total_released || '0')),
+      totalForfeited: toMoneyNumber(parseDecimal4(fRow?.total_forfeited || '0')),
+      netAdvanceAllocations: toMoneyNumber(netAdvAlloc4),
+      expectedContractLiability: toMoneyNumber(expectedLiability4),
+      gl2300Balance: toMoneyNumber(gl2300Balance4),
+      gl2300Variance: toMoneyNumber(gl2300Variance4),
+      isReconciled: totals.discrepancies === 0 && gl2300Variance4 === 0n,
     },
   };
 }
@@ -3226,6 +3372,7 @@ type ContractRow = {
   customer_signed_at?: string | null;
   deposit_invoice_id?: number | null;
   deposit_invoice_number?: string | null;
+  branch_id?: number | null;
   unallocated_amount?: string;
   allocated_amount?: string;
   credit_balance?: boolean;
@@ -3281,7 +3428,7 @@ async function loadContract(
   forUpdate = false
 ): Promise<ContractRow> {
   const res = await tx.query<ContractRow>(
-    `SELECT id, contract_number, school_customer_id, title, academic_year,
+    `SELECT id, contract_number, school_customer_id, branch_id, title, academic_year,
             start_date::text AS start_date, end_date::text AS end_date,
             total_prepaid_amount::text AS total_prepaid_amount, total_assessments,
             remaining_balance::text AS remaining_balance, completed_assessments,
@@ -3820,6 +3967,14 @@ export async function approveContractAmendment(
 
   if (Array.isArray(nv.assessments)) {
     for (const change of nv.assessments) {
+      let nextAgreedStr: string | null = null;
+      if (change.agreedAmount != null) {
+        const agreed4 = parseDecimal4(change.agreedAmount);
+        if (agreed4 < 0n) {
+          throw new AccountingError(400, 'Amendment agreedAmount cannot be negative', 'INVALID_AMOUNT');
+        }
+        nextAgreedStr = formatDecimal4(agreed4);
+      }
       await tx.query(
         `UPDATE contract_assessment_milestones
             SET label = COALESCE($3, label),
@@ -3831,7 +3986,7 @@ export async function approveContractAmendment(
           contractId,
           change.label ?? null,
           change.scheduledDate ?? null,
-          change.agreedAmount != null ? formatDecimal4(parseDecimal4(change.agreedAmount)) : null,
+          nextAgreedStr,
           Number(change.assessmentNumber),
         ]
       );
@@ -3844,9 +3999,17 @@ export async function approveContractAmendment(
       WHERE company_id = $1 AND contract_id = $2`,
     [companyId, contractId]
   );
-  if (parseDecimal4(sumRes.rows[0].total) > parseDecimal4(row.total_prepaid_amount)) {
+  const totalScheduled4 = parseDecimal4(sumRes.rows[0].total);
+  const totalPrepaid4 = parseDecimal4(row.total_prepaid_amount);
+  if (totalScheduled4 > totalPrepaid4) {
     throw new AccountingError(400, 'Assessment allocation exceeds the prepaid amount', 'ASSESSMENT_SUM_MISMATCH');
   }
+  await tx.query(
+    `UPDATE printing_contracts
+        SET unallocated_amount = $3::NUMERIC(19,4)
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, contractId, formatDecimal4(totalPrepaid4 - totalScheduled4)]
+  );
 
   await tx.query(
     `UPDATE contract_amendments
@@ -4042,16 +4205,29 @@ export async function setPrintingContractStatus(
   contractId: number,
   action: 'activate' | 'cancel',
   reason?: string | null,
-  options?: { settlementMode?: 'refund' | 'forfeit'; refundBankAccountId?: number | null }
+  options?: {
+    settlementMode?: 'refund' | 'forfeit';
+    refundBankAccountId?: number | null;
+    createRefundRequest?: boolean;
+  },
+  scope?: BranchAccessScope
 ) {
   if (action === 'activate') {
-    return activatePrintingContract(tx, companyId, actor, contractId);
+    return activatePrintingContract(tx, companyId, actor, contractId, scope);
   }
-  return cancelPrintingContract(tx, companyId, actor, contractId, {
-    reason: reason ?? '',
-    settlementMode: options?.settlementMode ?? null,
-    refundBankAccountId: options?.refundBankAccountId ?? null,
-  });
+  return cancelPrintingContract(
+    tx,
+    companyId,
+    actor,
+    contractId,
+    {
+      reason: reason ?? '',
+      settlementMode: options?.settlementMode ?? null,
+      refundBankAccountId: options?.refundBankAccountId ?? null,
+      createRefundRequest: Boolean(options?.createRefundRequest),
+    },
+    scope
+  );
 }
 
 export async function renewPrintingContract(
@@ -4148,6 +4324,7 @@ export async function topUpContract(
   scope?: BranchAccessScope
 ) {
   const row = await loadContract(tx, companyId, contractId, true);
+  assertBranchAllowed(row.branch_id ?? null, scope, 'printing contract');
   if (row.status !== 'active') {
     throw new AccountingError(409, 'Only active contracts can be topped up', 'CONTRACT_NOT_ACTIVE');
   }
@@ -4442,9 +4619,19 @@ export async function removeContractAssessment(
     `DELETE FROM contract_assessment_milestones WHERE company_id = $1 AND contract_id = $2 AND assessment_number = $3`,
     [companyId, contractId, assessmentNumber]
   );
-  await tx.query(
-    `UPDATE printing_contracts SET total_assessments = total_assessments - 1 WHERE company_id = $1 AND id = $2`,
+  const remSumRes = await tx.query<{ total: string }>(
+    `SELECT COALESCE(SUM(agreed_amount), 0)::text AS total
+       FROM contract_assessment_milestones
+      WHERE company_id = $1 AND contract_id = $2`,
     [companyId, contractId]
+  );
+  const nextUnalloc4 = parseDecimal4(row.total_prepaid_amount) - parseDecimal4(remSumRes.rows[0].total);
+  await tx.query(
+    `UPDATE printing_contracts
+        SET total_assessments = total_assessments - 1,
+            unallocated_amount = $3::NUMERIC(19,4)
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, contractId, formatDecimal4(nextUnalloc4 > 0n ? nextUnalloc4 : 0n)]
   );
 
   await writeAuditLog(tx, {
@@ -4542,6 +4729,13 @@ export async function updateContractAssessment(
     ]
   );
 
+  await tx.query(
+    `UPDATE printing_contracts
+        SET unallocated_amount = $3::NUMERIC(19,4)
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, contractId, formatDecimal4(parseDecimal4(row.total_prepaid_amount) - projected)]
+  );
+
   await writeAuditLog(tx, {
     companyId,
     actorUserId: actor.userId,
@@ -4569,9 +4763,11 @@ export async function completeContractAssessment(
     wastageSheets?: number | null;
     wastagePrintedPages?: number | null;
     copies?: number | null;
-  } = {}
+  } = {},
+  scope?: BranchAccessScope
 ) {
   const row = await loadContract(tx, companyId, contractId, true);
+  assertBranchAllowed(row.branch_id ?? null, scope, 'printing contract');
   if (row.status !== 'active') {
     throw new AccountingError(400, 'Contract is not active', 'CONTRACT_NOT_ACTIVE');
   }
@@ -4608,6 +4804,13 @@ export async function completeContractAssessment(
   }
 
   const milestone = ms.rows[0];
+  if (options.linkedInvoiceId != null) {
+    await validateAndResolveContractInvoice(tx, companyId, row, Number(options.linkedInvoiceId), {
+      kind: 'milestone',
+      excludeMilestoneId: Number(milestone.id),
+      scope,
+    });
+  }
   const agreed = parseDecimal4(milestone.agreed_amount);
   const remaining = parseDecimal4(row.remaining_balance);
   if (agreed > remaining) {
@@ -5363,25 +5566,110 @@ export interface ContractWalletMovement {
  * the journal, and — for legacy contracts — the GL lines on the contract's
  * liability account.
  */
+async function validateAndResolveContractInvoice(
+  tx: Transaction,
+  companyId: number,
+  contract: ContractRow,
+  invoiceId: number,
+  opts: { kind: 'deposit' | 'milestone'; excludeMilestoneId?: number; scope?: BranchAccessScope }
+): Promise<{ id: number; invoice_number: string }> {
+  if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
+    throw new AccountingError(400, 'A valid invoiceId is required', 'INVALID_INVOICE_ID');
+  }
+  const invRes = await tx.query<{
+    id: number;
+    invoice_number: string;
+    customer_id: number;
+    branch_id: number | null;
+    status: string;
+    is_sales_receipt: boolean;
+  }>(
+    `SELECT id, invoice_number, customer_id, branch_id, status, is_sales_receipt
+       FROM invoices
+      WHERE company_id = $1 AND id = $2
+      FOR UPDATE`,
+    [companyId, invoiceId]
+  );
+  if (invRes.rows.length === 0) {
+    throw new AccountingError(404, 'Invoice not found', 'INVOICE_NOT_FOUND');
+  }
+  const inv = invRes.rows[0];
+  assertBranchAllowed(inv.branch_id ?? null, opts.scope, 'invoice');
+  if (Number(inv.customer_id) !== Number(contract.school_customer_id)) {
+    throw new AccountingError(
+      403,
+      'Invoice belongs to a different customer than the printing contract',
+      'INVOICE_CUSTOMER_MISMATCH'
+    );
+  }
+  if (inv.status === 'voided') {
+    throw new AccountingError(409, 'Cannot link a voided invoice to a printing contract', 'INVOICE_VOIDED');
+  }
+  if (inv.is_sales_receipt) {
+    throw new AccountingError(409, 'Cannot link a sales receipt as a contract invoice', 'INVOICE_IS_SALES_RECEIPT');
+  }
+  if (
+    contract.branch_id != null &&
+    inv.branch_id != null &&
+    Number(contract.branch_id) !== Number(inv.branch_id)
+  ) {
+    throw new AccountingError(
+      403,
+      'Invoice branch does not match the printing contract branch',
+      'BRANCH_OWNERSHIP_MISMATCH'
+    );
+  }
+
+  // Ensure invoice is not already linked to another contract deposit or milestone
+  const dupDeposit = await tx.query<{ id: number }>(
+    `SELECT id FROM printing_contracts
+      WHERE company_id = $1 AND deposit_invoice_id = $2 AND ($3 = 'milestone' OR id <> $4)
+      LIMIT 1`,
+    [companyId, invoiceId, opts.kind, contract.id]
+  );
+  if (dupDeposit.rows.length > 0) {
+    throw new AccountingError(
+      409,
+      'Invoice is already linked as a deposit invoice on a printing contract',
+      'INVOICE_ALREADY_LINKED_TO_CONTRACT'
+    );
+  }
+  const dupMilestone = await tx.query<{ id: number }>(
+    `SELECT id FROM contract_assessment_milestones
+      WHERE company_id = $1 AND linked_invoice_id = $2
+        AND ($3::BIGINT IS NULL OR id <> $3::BIGINT)
+      LIMIT 1`,
+    [companyId, invoiceId, opts.excludeMilestoneId ?? null]
+  );
+  if (dupMilestone.rows.length > 0) {
+    throw new AccountingError(
+      409,
+      'Invoice is already linked to another contract assessment milestone',
+      'INVOICE_ALREADY_LINKED_TO_CONTRACT'
+    );
+  }
+
+  return { id: Number(inv.id), invoice_number: inv.invoice_number };
+}
+
 /** Links a generated retainer invoice to its contract so the link survives reload (G-09). */
 export async function linkContractDepositInvoice(
   tx: Transaction,
   companyId: number,
   actor: ActorContext,
   contractId: number,
-  input: { invoiceId: number; invoiceNumber?: string | null }
+  input: { invoiceId: number; invoiceNumber?: string | null },
+  scope?: BranchAccessScope
 ) {
-  const row = await loadContract(tx, companyId, contractId);
+  const row = await loadContract(tx, companyId, contractId, true);
+  assertBranchAllowed(row.branch_id ?? null, scope, 'printing contract');
   const invoiceId = Number(input.invoiceId);
-  const inv = await tx.query<{ id: number; invoice_number: string }>(
-    `SELECT id, invoice_number FROM invoices WHERE company_id = $1 AND id = $2`,
-    [companyId, invoiceId]
-  );
-  if (inv.rows.length === 0) {
-    throw new AccountingError(404, 'Invoice not found', 'INVOICE_NOT_FOUND');
-  }
+  const inv = await validateAndResolveContractInvoice(tx, companyId, row, invoiceId, {
+    kind: 'deposit',
+    scope,
+  });
 
-  const invoiceNumber = input.invoiceNumber ?? inv.rows[0].invoice_number ?? null;
+  const invoiceNumber = input.invoiceNumber ?? inv.invoice_number ?? null;
 
   await tx.query(
     `UPDATE printing_contracts
@@ -5414,9 +5702,11 @@ export async function linkMilestoneInvoice(
   actor: ActorContext,
   contractId: number,
   assessmentNumber: number,
-  input: { invoiceId: number; invoiceNumber?: string | null }
+  input: { invoiceId: number; invoiceNumber?: string | null },
+  scope?: BranchAccessScope
 ) {
-  const row = await loadContract(tx, companyId, contractId);
+  const row = await loadContract(tx, companyId, contractId, true);
+  assertBranchAllowed(row.branch_id ?? null, scope, 'printing contract');
   const ms = await tx.query<{ id: number }>(
     `SELECT id FROM contract_assessment_milestones
       WHERE company_id = $1 AND contract_id = $2 AND assessment_number = $3`,
@@ -5427,14 +5717,12 @@ export async function linkMilestoneInvoice(
   }
 
   const invoiceId = Number(input.invoiceId);
-  const inv = await tx.query<{ id: number; invoice_number: string }>(
-    `SELECT id, invoice_number FROM invoices WHERE company_id = $1 AND id = $2`,
-    [companyId, invoiceId]
-  );
-  if (inv.rows.length === 0) {
-    throw new AccountingError(404, 'Invoice not found', 'INVOICE_NOT_FOUND');
-  }
-  const invoiceNumber = input.invoiceNumber ?? inv.rows[0].invoice_number ?? null;
+  const inv = await validateAndResolveContractInvoice(tx, companyId, row, invoiceId, {
+    kind: 'milestone',
+    excludeMilestoneId: Number(ms.rows[0].id),
+    scope,
+  });
+  const invoiceNumber = input.invoiceNumber ?? inv.invoice_number ?? null;
 
   await tx.query(
     `UPDATE contract_assessment_milestones

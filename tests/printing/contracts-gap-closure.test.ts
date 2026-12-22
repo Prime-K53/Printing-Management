@@ -21,6 +21,7 @@ import {
 } from '../../src/server/services/printingRecordsService.ts';
 import { approveApprovalRequest } from '../../src/server/services/approvalService.ts';
 import { recordWalletDeposit } from '../../src/server/services/customerWalletService.ts';
+import { createCustomerAdvanceReceipt } from '../../src/server/services/customerAdvanceService.ts';
 
 /**
  * Printing contract gap-closure suite (G-03, G-04, G-06, G-08, G-13, G-18,
@@ -46,6 +47,7 @@ type Ctx = {
   customerId: number;
   bankAccountId: number;
   walletId: number;
+  advanceId: number;
 };
 
 async function setup(): Promise<Ctx> {
@@ -103,7 +105,27 @@ async function setup(): Promise<Ctx> {
     })
   );
 
-  return { db, companyId, actor, customerId, bankAccountId, walletId: deposit.walletTransaction.walletId };
+  const adv = await db.withCompanyDb(companyId, (tx: any) =>
+    createCustomerAdvanceReceipt(tx, companyId, actor, {
+      customerId,
+      sourceType: 'unallocated',
+      paymentDate: new Date().toISOString().slice(0, 10),
+      paymentMethod: 'Bank Transfer',
+      depositToAccountId: bankAccountId,
+      amount: '10000.0000',
+      memo: 'Gap closure test advance receipt',
+    })
+  );
+
+  return {
+    db,
+    companyId,
+    actor,
+    customerId,
+    bankAccountId,
+    walletId: deposit.walletTransaction.walletId,
+    advanceId: adv.advance.id,
+  };
 }
 
 function baseInput(ctx: Ctx, overrides: Record<string, any> = {}) {
@@ -329,7 +351,11 @@ test('G-03 activation requires acceptance, then approval, then funding', async (
     );
 
     const funded = await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
-      fundContractFromWallet(tx, ctx.companyId, ctx.actor, id, { idempotencyKey: 'idem-fund-1' })
+      fundContractFromWallet(tx, ctx.companyId, ctx.actor, id, {
+        advanceId: ctx.advanceId,
+        amount: '1000',
+        idempotencyKey: 'idem-fund-1',
+      })
     );
     assert.ok(funded.allocationId > 0);
 
@@ -462,15 +488,20 @@ test('G-21 completing every assessment with cash left over raises a credit balan
     const id = Number(created.contractId);
     await acceptedAndApproved(ctx, id);
     await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
-      fundContractFromWallet(tx, ctx.companyId, ctx.actor, id, { idempotencyKey: 'idem-fund-credit' })
+      fundContractFromWallet(tx, ctx.companyId, ctx.actor, id, {
+        advanceId: ctx.advanceId,
+        amount: '1000',
+        idempotencyKey: 'idem-fund-credit',
+      })
     );
     await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
       activatePrintingContract(tx, ctx.companyId, ctx.actor, id)
     );
 
-    // 200 of real cash arrives after activation and is not assigned to a milestone.
+    // 200 of real cash arrives after activation from Customer Advances and is not assigned to a milestone.
     await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
       topUpContract(tx, ctx.companyId, ctx.actor, id, {
+        advanceId: ctx.advanceId,
         amount: '200',
         bankAccountId: ctx.bankAccountId,
         depositDate: '2026-11-01',
@@ -515,7 +546,11 @@ test('G-04 cancel requires a settlement mode when a balance remains, and refund/
     const id = Number(created.contractId);
     await acceptedAndApproved(ctx, id);
     await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
-      fundContractFromWallet(tx, ctx.companyId, ctx.actor, id, { idempotencyKey: 'idem-fund-cancel' })
+      fundContractFromWallet(tx, ctx.companyId, ctx.actor, id, {
+        advanceId: ctx.advanceId,
+        amount: '1000',
+        idempotencyKey: 'idem-fund-cancel',
+      })
     );
     await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
       activatePrintingContract(tx, ctx.companyId, ctx.actor, id)
@@ -565,7 +600,11 @@ test('G-18 top-up increases both totals, posts once, and is idempotent', async (
     const id = Number(created.contractId);
     await acceptedAndApproved(ctx, id);
     await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
-      fundContractFromWallet(tx, ctx.companyId, ctx.actor, id, { idempotencyKey: 'idem-fund-topup' })
+      fundContractFromWallet(tx, ctx.companyId, ctx.actor, id, {
+        advanceId: ctx.advanceId,
+        amount: '1000',
+        idempotencyKey: 'idem-fund-topup',
+      })
     );
     await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
       activatePrintingContract(tx, ctx.companyId, ctx.actor, id)
@@ -576,6 +615,7 @@ test('G-18 top-up increases both totals, posts once, and is idempotent', async (
     );
 
     const input = {
+      advanceId: ctx.advanceId,
       amount: '250',
       bankAccountId: ctx.bankAccountId,
       depositDate: '2026-06-01',
@@ -697,9 +737,14 @@ test('G-26 add-assessment reuses a freed slot and refuses an over-allocated amou
 test('G-27 the contract wallet trail is populated and ends at the remaining balance', async () => {
   const ctx = await setup();
   try {
-    const created = await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>
-      createPrintingContract(tx, ctx.companyId, ctx.actor, baseInput(ctx) as any)
-    );
+    const created = await ctx.db.withCompanyDb(ctx.companyId, async (tx: any) => {
+      const c = await createPrintingContract(tx, ctx.companyId, ctx.actor, baseInput(ctx) as any);
+      await tx.query(
+        `UPDATE printing_contracts SET funding_source = 'legacy_wallet' WHERE company_id = $1 AND id = $2`,
+        [ctx.companyId, Number(c.contractId)]
+      );
+      return c;
+    });
     const id = Number(created.contractId);
     await acceptedAndApproved(ctx, id);
     await ctx.db.withCompanyDb(ctx.companyId, (tx: any) =>

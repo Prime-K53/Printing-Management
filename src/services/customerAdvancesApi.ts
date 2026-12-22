@@ -1,7 +1,7 @@
 import { buildQuery, requestJson } from './http';
 
 export type AdvanceSourceType = 'quote' | 'sales_order' | 'printing_contract' | 'unallocated';
-export type AdvanceDestType = 'quote' | 'sales_order' | 'printing_contract';
+export type AdvanceDestType = 'quote' | 'sales_order';
 export type AdvanceAllocationDestinationType = 'invoice' | 'printing_contract';
 
 export interface AdvanceOverview {

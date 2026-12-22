@@ -325,6 +325,35 @@ async function lookupLiveDocumentRecord(
       return { found: false };
     }
 
+    if (k === 'advance_payment_receipt') {
+      const res = await tx.query<any>(
+        `SELECT id, advance_number AS doc_number, status,
+                payment_date::text AS issue_date, customer_id, amount::text, payment_method, source_type
+           FROM customer_advances WHERE company_id = $1 AND id = $2 LIMIT 1`,
+        [companyId, documentId]
+      );
+      if (res.rows.length > 0) {
+        const r = res.rows[0];
+        return {
+          found: true,
+          status: String(r.status || 'posted').toLowerCase(),
+          documentNumber: String(r.doc_number),
+          issueDate: r.issue_date ? String(r.issue_date).slice(0, 10) : undefined,
+          authoritativeHash: sha256Canonical({
+            k: 'advance_payment_receipt',
+            id: Number(r.id),
+            num: r.doc_number,
+            cust: Number(r.customer_id),
+            date: r.issue_date,
+            amt: r.amount,
+            m: r.payment_method,
+            src: r.source_type,
+          }),
+        };
+      }
+      return { found: false };
+    }
+
     if (k === 'credit_memo') {
       const res = await tx.query<any>(
         `SELECT id, credit_number AS doc_number, status, credit_date::text AS issue_date,

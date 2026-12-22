@@ -777,7 +777,7 @@ export function createPrintingRouter(db: ServerDatabase): Router {
           renewalOfContractId: req.body?.renewalOfContractId ?? null,
           assessments: Array.isArray(req.body?.assessments) ? req.body.assessments : [],
           idempotencyKey,
-        })
+        }, toBranchScope(req))
       );
       return res.status(result.idempotentReplay ? 200 : 201).json({ contract: result });
     } catch (err) {
@@ -1036,7 +1036,16 @@ export function createPrintingRouter(db: ServerDatabase): Router {
         200,
         contract => ({ contract }),
         async tx => {
-          const out = await setPrintingContractStatus(tx, req.auth!.companyId, toActor(req), id, 'activate');
+          const out = await setPrintingContractStatus(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            id,
+            'activate',
+            null,
+            undefined,
+            toBranchScope(req)
+          );
           await syncContractAssessmentReminders(tx, req.auth!.companyId, id, {
             actor: toActor(req),
             createdNow: true,
@@ -1065,15 +1074,26 @@ export function createPrintingRouter(db: ServerDatabase): Router {
           settlementMode: req.body?.settlementMode ?? null,
           refundBankAccountId:
             req.body?.refundBankAccountId != null ? Number(req.body.refundBankAccountId) : null,
+          createRefundRequest: Boolean(req.body?.createRefundRequest),
         },
         200,
         contract => ({ contract }),
         async tx => {
-          const out = await setPrintingContractStatus(tx, req.auth!.companyId, toActor(req), id, 'cancel', req.body?.reason ?? null, {
-            settlementMode: req.body?.settlementMode ?? null,
-            refundBankAccountId:
-              req.body?.refundBankAccountId != null ? Number(req.body.refundBankAccountId) : null,
-          });
+          const out = await setPrintingContractStatus(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            id,
+            'cancel',
+            req.body?.reason ?? null,
+            {
+              settlementMode: req.body?.settlementMode ?? null,
+              refundBankAccountId:
+                req.body?.refundBankAccountId != null ? Number(req.body.refundBankAccountId) : null,
+              createRefundRequest: Boolean(req.body?.createRefundRequest),
+            },
+            toBranchScope(req)
+          );
           await syncContractAssessmentReminders(tx, req.auth!.companyId, id, { actor: toActor(req) }).catch(() => {});
           return out;
         }
@@ -1096,9 +1116,16 @@ export function createPrintingRouter(db: ServerDatabase): Router {
         200,
         contract => ({ contract }),
         async tx => {
-          const out = await voidPrintingContract(tx, req.auth!.companyId, toActor(req), id, {
-            reason: req.body?.reason ?? '',
-          });
+          const out = await voidPrintingContract(
+            tx,
+            req.auth!.companyId,
+            toActor(req),
+            id,
+            {
+              reason: req.body?.reason ?? '',
+            },
+            toBranchScope(req)
+          );
           await syncContractAssessmentReminders(tx, req.auth!.companyId, id, { actor: toActor(req) }).catch(() => {});
           return out;
         }
@@ -1221,7 +1248,7 @@ export function createPrintingRouter(db: ServerDatabase): Router {
   router.get('/printing/contracts/reconciliation', requirePermission('reports:view_reconciliation'), async (req: Request, res: Response) => {
     try {
       const report = await db.withCompanyDb(req.auth!.companyId, tx =>
-        getContractReconciliation(tx, req.auth!.companyId)
+        getContractReconciliation(tx, req.auth!.companyId, toBranchScope(req))
       );
       return res.json({ report });
     } catch (err) {
@@ -1571,15 +1598,23 @@ export function createPrintingRouter(db: ServerDatabase): Router {
           200,
           contract => ({ contract }),
           async tx => {
-            const out = await completeContractAssessment(tx, req.auth!.companyId, toActor(req), id, assessmentNumber, {
-              examBatchNote: req.body?.examBatchNote ?? null,
-              linkedInvoiceId: req.body?.linkedInvoiceId != null ? Number(req.body.linkedInvoiceId) : null,
-              actualPagesPerLearner: req.body?.actualPagesPerLearner != null ? Number(req.body.actualPagesPerLearner) : null,
-              actualSheetsPerLearner: req.body?.actualSheetsPerLearner != null ? Number(req.body.actualSheetsPerLearner) : null,
-              wastageSheets: req.body?.wastageSheets != null ? Number(req.body.wastageSheets) : null,
-              wastagePrintedPages: req.body?.wastagePrintedPages != null ? Number(req.body.wastagePrintedPages) : null,
-              copies: req.body?.copies != null ? Number(req.body.copies) : null,
-            });
+            const out = await completeContractAssessment(
+              tx,
+              req.auth!.companyId,
+              toActor(req),
+              id,
+              assessmentNumber,
+              {
+                examBatchNote: req.body?.examBatchNote ?? null,
+                linkedInvoiceId: req.body?.linkedInvoiceId != null ? Number(req.body.linkedInvoiceId) : null,
+                actualPagesPerLearner: req.body?.actualPagesPerLearner != null ? Number(req.body.actualPagesPerLearner) : null,
+                actualSheetsPerLearner: req.body?.actualSheetsPerLearner != null ? Number(req.body.actualSheetsPerLearner) : null,
+                wastageSheets: req.body?.wastageSheets != null ? Number(req.body.wastageSheets) : null,
+                wastagePrintedPages: req.body?.wastagePrintedPages != null ? Number(req.body.wastagePrintedPages) : null,
+                copies: req.body?.copies != null ? Number(req.body.copies) : null,
+              },
+              toBranchScope(req)
+            );
             await syncContractAssessmentReminders(tx, req.auth!.companyId, id, {
               actor: toActor(req),
             }).catch(() => {});
@@ -1670,10 +1705,17 @@ export function createPrintingRouter(db: ServerDatabase): Router {
           200,
           contract => ({ contract }),
           tx =>
-            linkContractDepositInvoice(tx, req.auth!.companyId, toActor(req), id, {
-              invoiceId,
-              invoiceNumber: req.body?.invoiceNumber ?? null,
-            })
+            linkContractDepositInvoice(
+              tx,
+              req.auth!.companyId,
+              toActor(req),
+              id,
+              {
+                invoiceId,
+                invoiceNumber: req.body?.invoiceNumber ?? null,
+              },
+              toBranchScope(req)
+            )
         );
         if ('replay' in outcome) return res.status(outcome.replay.status).json(outcome.replay.body);
         return res.json({ contract: outcome.result });
@@ -1706,10 +1748,18 @@ export function createPrintingRouter(db: ServerDatabase): Router {
           200,
           contract => ({ contract }),
           tx =>
-            linkMilestoneInvoice(tx, req.auth!.companyId, toActor(req), id, assessmentNumber, {
-              invoiceId,
-              invoiceNumber: req.body?.invoiceNumber ?? null,
-            })
+            linkMilestoneInvoice(
+              tx,
+              req.auth!.companyId,
+              toActor(req),
+              id,
+              assessmentNumber,
+              {
+                invoiceId,
+                invoiceNumber: req.body?.invoiceNumber ?? null,
+              },
+              toBranchScope(req)
+            )
         );
         if ('replay' in outcome) return res.status(outcome.replay.status).json(outcome.replay.body);
         return res.json({ contract: outcome.result });

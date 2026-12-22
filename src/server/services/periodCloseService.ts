@@ -173,10 +173,12 @@ async function accountBalanceAtDate(
   tx: Transaction,
   companyId: number,
   accountCode: string,
-  asOfDate: string
+  asOfDate: string,
+  normalBalance: 'debit' | 'credit' = 'debit'
 ): Promise<bigint> {
+  const expr = normalBalance === 'credit' ? 'jl.credit - jl.debit' : 'jl.debit - jl.credit';
   const res = await tx.query<{ balance: string }>(
-    `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::NUMERIC(19,4)::text AS balance
+    `SELECT COALESCE(SUM(${expr}), 0)::NUMERIC(19,4)::text AS balance
        FROM journal_lines jl
        JOIN journal_transactions jt
          ON jt.company_id = jl.company_id AND jt.id = jl.transaction_id
@@ -184,6 +186,7 @@ async function accountBalanceAtDate(
          ON a.company_id = jl.company_id AND a.id = jl.account_id
       WHERE jl.company_id = $1
         AND jt.is_posted = TRUE
+        AND jl.basis IN ('both', 'accrual')
         AND a.code = $2
         AND jt.txn_date <= $3::DATE`,
     [companyId, accountCode, asOfDate]
@@ -234,11 +237,21 @@ async function computeAutoTasks(
   });
 
   const arSubRes = await tx.query<{ balance: string }>(
-    `SELECT COALESCE(SUM(balance), 0)::NUMERIC(19,4)::text AS balance FROM customers WHERE company_id = $1`,
-    [companyId]
+    `SELECT (
+       COALESCE((SELECT SUM(total) FROM invoices
+                  WHERE company_id = $1 AND is_sales_receipt = FALSE
+                    AND status NOT IN ('draft', 'voided') AND invoice_date <= $2::DATE), 0)
+       - COALESCE((SELECT SUM(total) FROM credit_memos
+                    WHERE company_id = $1 AND status <> 'voided'
+                      AND credit_date <= $2::DATE), 0)
+       - COALESCE((SELECT SUM(amount) FROM payments
+                    WHERE company_id = $1 AND is_voided = FALSE
+                      AND payment_date <= $2::DATE), 0)
+     )::NUMERIC(19,4)::text AS balance`,
+    [companyId, period.end_date]
   );
   const arSub4 = parseDecimal4(arSubRes.rows[0]?.balance ?? '0');
-  const arGl4 = await accountBalanceAtDate(tx, companyId, '1100', period.end_date);
+  const arGl4 = await accountBalanceAtDate(tx, companyId, '1100', period.end_date, 'debit');
   const arDiff4 = arSub4 - arGl4;
   results.push({
     taskKey: 'ar_subledger_ties',
@@ -247,16 +260,27 @@ async function computeAutoTasks(
       generalLedger: formatDecimal4(arGl4),
       difference: formatDecimal4(arDiff4),
       tolerance: formatDecimal4(TOLERANCE4),
+      asOfDate: period.end_date,
     },
     status: (arDiff4 < 0n ? -arDiff4 : arDiff4) <= TOLERANCE4 ? 'complete' : 'pending',
   });
 
   const apSubRes = await tx.query<{ balance: string }>(
-    `SELECT COALESCE(SUM(balance), 0)::NUMERIC(19,4)::text AS balance FROM vendors WHERE company_id = $1`,
-    [companyId]
+    `SELECT (
+       COALESCE((SELECT SUM(total) FROM bills
+                  WHERE company_id = $1 AND status <> 'voided'
+                    AND bill_date <= $2::DATE), 0)
+       - COALESCE((SELECT SUM(total) FROM vendor_credits
+                    WHERE company_id = $1 AND status <> 'voided'
+                      AND credit_date <= $2::DATE), 0)
+       - COALESCE((SELECT SUM(amount) FROM bill_payments
+                    WHERE company_id = $1 AND is_voided = FALSE
+                      AND payment_date <= $2::DATE), 0)
+     )::NUMERIC(19,4)::text AS balance`,
+    [companyId, period.end_date]
   );
   const apSub4 = parseDecimal4(apSubRes.rows[0]?.balance ?? '0');
-  const apGl4 = await accountBalanceAtDate(tx, companyId, '2000', period.end_date);
+  const apGl4 = await accountBalanceAtDate(tx, companyId, '2000', period.end_date, 'credit');
   const apDiff4 = apSub4 - apGl4;
   results.push({
     taskKey: 'ap_subledger_ties',
@@ -265,13 +289,14 @@ async function computeAutoTasks(
       generalLedger: formatDecimal4(apGl4),
       difference: formatDecimal4(apDiff4),
       tolerance: formatDecimal4(TOLERANCE4),
+      asOfDate: period.end_date,
     },
     status: (apDiff4 < 0n ? -apDiff4 : apDiff4) <= TOLERANCE4 ? 'complete' : 'pending',
   });
 
   const fifoVal = await getFifoSubledgerValuation(tx, companyId);
   const invSub4 = parseDecimal4(fifoVal.totalSubledgerValue);
-  const invGl4 = await accountBalanceAtDate(tx, companyId, '1200', period.end_date);
+  const invGl4 = await accountBalanceAtDate(tx, companyId, '1200', period.end_date, 'debit');
   const invDiff4 = invSub4 - invGl4;
   results.push({
     taskKey: 'inventory_subledger_ties',
@@ -280,6 +305,8 @@ async function computeAutoTasks(
       generalLedger: formatDecimal4(invGl4),
       difference: formatDecimal4(invDiff4),
       tolerance: formatDecimal4(TOLERANCE4),
+      asOfDate: period.end_date,
+      valuationScope: 'current_lots',
     },
     status: (invDiff4 < 0n ? -invDiff4 : invDiff4) <= TOLERANCE4 ? 'complete' : 'pending',
   });
@@ -434,11 +461,20 @@ export async function completePeriodChecklistTask(
   const note = input.notes?.trim() || null;
 
   if (!task.is_manual) {
-    throw new AccountingError(
-      400,
-      'Automatic checklist tasks are derived from ledger evidence and cannot be completed manually; waive them with a note if an override is required.',
-      'AUTO_TASK_NOT_MANUAL'
-    );
+    if (status !== 'waived') {
+      throw new AccountingError(
+        400,
+        'Automatic checklist tasks are derived from ledger evidence and cannot be completed manually; waive them with a note if an override is required.',
+        'AUTO_TASK_NOT_MANUAL'
+      );
+    }
+    if (taskKey === 'trial_balance_balanced') {
+      throw new AccountingError(
+        400,
+        'An unbalanced trial balance cannot be waived. Correct out-of-balance entries before closing the period.',
+        'TRIAL_BALANCE_UNWAIVABLE'
+      );
+    }
   }
   if (status === 'waived' && !note) {
     throw new AccountingError(400, 'A note is required when waiving a checklist task', 'WAIVER_NOTE_REQUIRED');

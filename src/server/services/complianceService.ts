@@ -59,7 +59,7 @@ export async function getCustomerStatement(
   const openRes = await tx.query<{ opening: string }>(
     `SELECT COALESCE(
        (SELECT COALESCE(SUM(balance_due), 0) FROM invoices
-         WHERE company_id = $1 AND customer_id = $2 AND status <> 'void'
+         WHERE company_id = $1 AND customer_id = $2 AND status <> 'voided'
            AND invoice_date < $3::DATE),
        0)::text AS opening`,
     [companyId, customerId, startDate]
@@ -77,7 +77,7 @@ export async function getCustomerStatement(
     `SELECT id, invoice_date::text AS invoice_date, invoice_number,
             total::text AS total, balance_due::text AS balance_due
        FROM invoices
-      WHERE company_id = $1 AND customer_id = $2 AND status <> 'void'
+      WHERE company_id = $1 AND customer_id = $2 AND status <> 'voided'
         AND invoice_date BETWEEN $3::DATE AND $4::DATE
       ORDER BY invoice_date ASC, id ASC`,
     [companyId, customerId, startDate, endDate]
@@ -93,6 +93,7 @@ export async function getCustomerStatement(
     `SELECT id, payment_date::text AS payment_date, payment_number, amount::text AS amount
        FROM payments
       WHERE company_id = $1 AND customer_id = $2
+        AND is_voided = FALSE
         AND payment_date BETWEEN $3::DATE AND $4::DATE
       ORDER BY payment_date ASC, id ASC`,
     [companyId, customerId, startDate, endDate]
@@ -107,7 +108,7 @@ export async function getCustomerStatement(
   }>(
     `SELECT id, credit_date::text AS credit_date, credit_number, total::text AS total
        FROM credit_memos
-      WHERE company_id = $1 AND customer_id = $2 AND status <> 'void'
+      WHERE company_id = $1 AND customer_id = $2 AND status <> 'voided'
         AND credit_date BETWEEN $3::DATE AND $4::DATE
       ORDER BY credit_date ASC, id ASC`,
     [companyId, customerId, startDate, endDate]

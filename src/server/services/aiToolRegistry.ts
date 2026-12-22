@@ -114,22 +114,22 @@ export const AI_TOOLS: AiToolDefinition[] = [
       const [curInv, prevInv, curBill, prevBill, curPay, prevPay] = await Promise.all([
         tx.query<{ total: string; count: number }>(
           `SELECT COALESCE(SUM(total),0)::text AS total, COUNT(*)::int AS count FROM invoices
-            WHERE company_id = $1 AND status <> 'void' AND invoice_date BETWEEN $2::date AND $3::date`,
+            WHERE company_id = $1 AND status <> 'voided' AND invoice_date BETWEEN $2::date AND $3::date`,
           [companyId, cur.start, cur.end]
         ),
         tx.query<{ total: string; count: number }>(
           `SELECT COALESCE(SUM(total),0)::text AS total, COUNT(*)::int AS count FROM invoices
-            WHERE company_id = $1 AND status <> 'void' AND invoice_date BETWEEN $2::date AND $3::date`,
+            WHERE company_id = $1 AND status <> 'voided' AND invoice_date BETWEEN $2::date AND $3::date`,
           [companyId, prev.start, prev.end]
         ),
         tx.query<{ total: string; count: number }>(
           `SELECT COALESCE(SUM(total),0)::text AS total, COUNT(*)::int AS count FROM bills
-            WHERE company_id = $1 AND status <> 'void' AND bill_date BETWEEN $2::date AND $3::date`,
+            WHERE company_id = $1 AND status <> 'voided' AND bill_date BETWEEN $2::date AND $3::date`,
           [companyId, cur.start, cur.end]
         ),
         tx.query<{ total: string; count: number }>(
           `SELECT COALESCE(SUM(total),0)::text AS total, COUNT(*)::int AS count FROM bills
-            WHERE company_id = $1 AND status <> 'void' AND bill_date BETWEEN $2::date AND $3::date`,
+            WHERE company_id = $1 AND status <> 'voided' AND bill_date BETWEEN $2::date AND $3::date`,
           [companyId, prev.start, prev.end]
         ),
         tx.query<{ total: string }>(
@@ -200,7 +200,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
            FROM invoices i
            JOIN customers c ON c.company_id = i.company_id AND c.id = i.customer_id
           WHERE i.company_id = $1 AND i.balance_due > 0
-            AND i.status <> 'paid' AND i.status <> 'void'
+            AND i.status <> 'paid' AND i.status <> 'voided'
             AND i.due_date < CURRENT_DATE - ($2 || ' days')::INTERVAL
           GROUP BY c.id, c.company_name, c.credit_limit
           ORDER BY SUM(i.balance_due) DESC
@@ -258,7 +258,8 @@ export const AI_TOOLS: AiToolDefinition[] = [
                   SELECT SUM(jl.debit - jl.credit)
                     FROM journal_lines jl
                     JOIN journal_transactions jt ON jt.company_id = jl.company_id AND jt.id = jl.transaction_id
-                   WHERE jl.company_id = a.company_id AND jl.account_id = a.id AND jt.status = 'posted'
+                   WHERE jl.company_id = a.company_id AND jl.account_id = a.id
+                     AND jt.is_posted = TRUE AND jl.basis IN ('both', 'accrual')
                 ), 0)::numeric(19,4)::text AS gl_balance
            FROM accounts a
           WHERE a.company_id = $1 AND a.account_type = 'Bank' AND a.is_active = TRUE
@@ -311,17 +312,17 @@ export const AI_TOOLS: AiToolDefinition[] = [
         tx.query<any>(
           `SELECT vendor_id, bill_date::text AS d, total::text AS total, COUNT(*)::int AS c,
                   array_agg(bill_number ORDER BY bill_number) AS bills
-             FROM bills WHERE company_id = $1 AND status <> 'void'
+             FROM bills WHERE company_id = $1 AND status <> 'voided'
             GROUP BY vendor_id, bill_date, total HAVING COUNT(*) > 1 LIMIT 20`,
           [companyId]
         ),
         tx.query<any>(
           `SELECT b.id, b.bill_number, b.total::text AS total, v.company_name,
                   (SELECT AVG(b2.total) FROM bills b2
-                    WHERE b2.company_id = b.company_id AND b2.vendor_id = b.vendor_id AND b2.id <> b.id AND b2.status <> 'void') AS avg_total
+                    WHERE b2.company_id = b.company_id AND b2.vendor_id = b.vendor_id AND b2.id <> b.id AND b2.status <> 'voided') AS avg_total
              FROM bills b
              JOIN vendors v ON v.company_id = b.company_id AND v.id = b.vendor_id
-            WHERE b.company_id = $1 AND b.status <> 'void'`,
+            WHERE b.company_id = $1 AND b.status <> 'voided'`,
           [companyId]
         ),
         tx.query<any>(
@@ -329,7 +330,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
                   COALESCE(SUM(jl.debit), 0)::text AS amount
              FROM journal_transactions jt
              JOIN journal_lines jl ON jl.company_id = jt.company_id AND jl.transaction_id = jt.id
-            WHERE jt.company_id = $1 AND jt.status = 'posted'
+            WHERE jt.company_id = $1 AND jt.status = 'posted' AND jl.basis IN ('both', 'accrual')
             GROUP BY jt.id, jt.entry_number, jt.txn_date, jt.description
             ORDER BY SUM(jl.debit) DESC LIMIT 10`,
           [companyId]
@@ -584,7 +585,7 @@ export const AI_TOOLS: AiToolDefinition[] = [
                   AVG(b.total)::text AS avg_bill
              FROM bills b
              JOIN vendors v ON v.company_id = b.company_id AND v.id = b.vendor_id
-            WHERE b.company_id = $1 AND b.status <> 'void'
+            WHERE b.company_id = $1 AND b.status <> 'voided'
               AND b.bill_date >= CURRENT_DATE - INTERVAL '180 days'
             GROUP BY v.id, v.company_name
            HAVING COUNT(b.id) >= 2
@@ -690,9 +691,9 @@ export const AI_TOOLS: AiToolDefinition[] = [
         tx.query<{ inv_days: number; bill_days: number; inv_count: number }>(
           `SELECT
              COALESCE((CURRENT_DATE - MIN(invoice_date)), 0)::int AS inv_days,
-             COALESCE((SELECT (CURRENT_DATE - MIN(bill_date)) FROM bills WHERE company_id = $1 AND status <> 'void'), 0)::int AS bill_days,
+             COALESCE((SELECT (CURRENT_DATE - MIN(bill_date)) FROM bills WHERE company_id = $1 AND status <> 'voided'), 0)::int AS bill_days,
              COUNT(*)::int AS inv_count
-           FROM invoices WHERE company_id = $1 AND status <> 'void'`,
+           FROM invoices WHERE company_id = $1 AND status <> 'voided'`,
           [companyId]
         ).catch(() => ({ rows: [{ inv_days: 0, bill_days: 0, inv_count: 0 }] })),
       ]);

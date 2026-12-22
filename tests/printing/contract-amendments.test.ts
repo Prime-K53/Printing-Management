@@ -13,7 +13,11 @@ import {
   requestAssessmentChangeApproval,
   requestContractAmendment,
 } from '../../src/server/services/printingRecordsService.ts';
-import { recordWalletDeposit } from '../../src/server/services/customerWalletService.ts';
+import {
+  createCustomerAdvanceReceipt,
+  getCustomerAdvanceDetails,
+  getCustomerAdvancesReconciliation,
+} from '../../src/server/services/customerAdvanceService.ts';
 
 const cfg = {
   supabaseUrl: '',
@@ -82,15 +86,19 @@ test('Printing contract amendments: draft/active, approval, acceptance, assessme
       return Number(r.rows[0].id);
     });
 
-    const deposit = await db.withCompanyDb(companyId, tx =>
-      recordWalletDeposit(tx, companyId, admin, {
+    const today = new Date().toISOString().slice(0, 10);
+    const advReceipt = await db.withCompanyDb(companyId, tx =>
+      createCustomerAdvanceReceipt(tx, companyId, admin, {
         customerId,
-        amount: '1000',
-        bankAccountId,
-        idempotencyKey: 'amend-deposit-1',
+        sourceType: 'unallocated',
+        paymentDate: today,
+        paymentMethod: 'Bank Transfer',
+        depositToAccountId: bankAccountId,
+        amount: '1000.0000',
+        memo: 'Amendment test advance receipt',
       })
     );
-    const walletId = deposit.walletTransaction.walletId;
+    const advanceId = advReceipt.advance.id;
 
     const contract = await db.withCompanyDb(companyId, tx =>
       createPrintingContract(tx, companyId, admin, {
@@ -110,10 +118,12 @@ test('Printing contract amendments: draft/active, approval, acceptance, assessme
     );
     const contractId = Number(contract.contractId);
 
-    // Wallet-funded activation (D-1): the contract must be funded before it can
-    // be activated.
+    // Customer Advance funded activation (GL 2320 -> GL 2300): the contract
+    // must be funded from a real advance receipt before it can be activated.
     await db.withCompanyDb(companyId, tx =>
       fundContractFromWallet(tx, companyId, admin, contractId, {
+        advanceId,
+        amount: '500',
         idempotencyKey: 'amend-fund-1',
       })
     );
@@ -253,14 +263,17 @@ test('Printing contract amendments: draft/active, approval, acceptance, assessme
     assert.equal(Number(renewedRow.renewalOfContractId), contractId);
     assert.equal(renewedRow.status, 'draft');
 
-    const walletAfter = await db.withCompanyDb(companyId, async tx => {
-      const r = await tx.query<{ balance: string }>(
-        `SELECT balance::text AS balance FROM customer_wallets WHERE company_id = $1 AND id = $2`,
-        [companyId, walletId]
-      );
-      return Number(r.rows[0].balance);
+    const advAfter = await db.withCompanyDb(companyId, tx =>
+      getCustomerAdvanceDetails(tx, companyId, advanceId)
+    );
+    assert.equal(advAfter.advance.allocatedAmount, 500, 'renewal must not transfer or double-count customer advance funds');
+    assert.equal(advAfter.advance.availableBalance, 500, 'remaining advance available balance must stay 500 after renewal');
+
+    await db.withCompanyDb(companyId, async tx => {
+      const recon = await getCustomerAdvancesReconciliation(tx, companyId, admin);
+      assert.equal(recon.isReconciled, true);
+      assert.equal(recon.contractLiabilityParityOk, true);
     });
-    assert.equal(walletAfter, 500, 'renewal must not transfer or double-count wallet funds');
 
     console.log('\nPrinting contract amendment tests passed.');
   } finally {

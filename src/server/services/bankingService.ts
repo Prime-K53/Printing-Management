@@ -2096,17 +2096,41 @@ function parseStatementPayload(rawText?: string, rows?: any[]): Array<{
     return parsed;
   }
 
-  // CSV parser: expects date,payee,amount[,memo,fitid]
+  // CSV parser (RFC-4180 quoted fields supported): expects date,payee,amount[,memo,fitid]
+  const parseCsvLine = (line: string): string[] => {
+    const fields: string[] = [];
+    let current = '';
+    let inQuotes = false;
+    for (let j = 0; j < line.length; j++) {
+      const ch = line[j];
+      if (ch === '"') {
+        if (inQuotes && line[j + 1] === '"') {
+          current += '"';
+          j++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        fields.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    fields.push(current.trim());
+    return fields;
+  };
+
   const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const out: any[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const cols = lines[i].split(',').map(c => c.replace(/^"|"$/g, '').trim());
+    const cols = parseCsvLine(lines[i]);
     if (i === 0 && /date/i.test(cols[0])) continue; // skip header
     if (cols.length < 3) continue;
     out.push({
       date: assertIsoDate(cols[0], `csv[${i}].date`),
       payee: cols[1] || 'CSV Entry',
-      amount: cols[2],
+      amount: cols[2].replace(/,/g, ''),
       memo: cols[3] || '',
       fitid: cols[4] || null,
     });
@@ -2147,16 +2171,53 @@ export async function importBankStatement(
   let autoPostedCount = 0;
   const importedIds: number[] = [];
 
+  // Pre-load existing FITID-less transaction occurrence counts so re-importing CSVs
+  // without FITID skips already-imported rows while preserving genuinely identical
+  // same-day transactions within the same file.
+  const makeFingerprint = (date: string, amount4: bigint, payee: string, memo: string | null | undefined) =>
+    `${date}|${formatDecimal4(amount4)}|${String(payee || '').trim().toLowerCase()}|${String(memo || '').trim().toLowerCase()}`;
+
+  const seenBatchFitids = new Set<string>();
+  const existingCounts = new Map<string, number>();
+  const fitidLessDates = Array.from(new Set(items.filter(i => !i.fitid).map(i => i.date)));
+  if (fitidLessDates.length > 0) {
+    const exRes = await tx.query<{ txn_date: string; amount: string; payee: string; memo: string | null }>(
+      `SELECT txn_date::text AS txn_date, amount::text AS amount, payee, memo
+         FROM bank_transactions
+        WHERE company_id = $1 AND account_id = $2
+          AND txn_date = ANY($3::DATE[])
+          AND (external_fitid IS NULL OR external_fitid = '')`,
+      [companyId, bankGlAccountId, fitidLessDates]
+    );
+    for (const r of exRes.rows) {
+      const fp = makeFingerprint(r.txn_date, parseDecimal4(r.amount), r.payee, r.memo);
+      existingCounts.set(fp, (existingCounts.get(fp) ?? 0) + 1);
+    }
+  }
+
   for (const item of items) {
     const amt4 = parseDecimal4(item.amount);
     if (amt4 === 0n) continue;
 
     if (item.fitid) {
+      if (seenBatchFitids.has(item.fitid)) {
+        skippedDuplicates++;
+        continue;
+      }
       const dup = await tx.query<{ id: number }>(
         `SELECT id FROM bank_transactions WHERE company_id = $1 AND account_id = $2 AND external_fitid = $3 LIMIT 1`,
         [companyId, bankGlAccountId, item.fitid]
       );
       if (dup.rows.length > 0) {
+        skippedDuplicates++;
+        continue;
+      }
+      seenBatchFitids.add(item.fitid);
+    } else {
+      const fp = makeFingerprint(item.date, amt4, item.payee, item.memo);
+      const remaining = existingCounts.get(fp) ?? 0;
+      if (remaining > 0) {
+        existingCounts.set(fp, remaining - 1);
         skippedDuplicates++;
         continue;
       }

@@ -236,11 +236,22 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
   const settlementCount =
     payments.length + credits.length + deposits.length + allocatedAdvances.length + linkedAdvances.length;
 
+  const resolveAdvanceId = (adv: any): number => {
+    const raw = adv?.advanceId ?? adv?.id;
+    const n = Number(raw);
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  };
+
   const handlePrintAdvanceReceipt = async (advanceId: number) => {
-    setPreviewBusy(`advance-${advanceId}`);
+    const validId = Number(advanceId);
+    if (!Number.isInteger(validId) || validId <= 0) {
+      setPreviewError('Invalid customer advance ID for receipt preview.');
+      return;
+    }
+    setPreviewBusy(`advance-${validId}`);
     setPreviewError(null);
     try {
-      const raw = await documentsApi.getDocumentPreview('advance_payment_receipt', advanceId);
+      const raw = await documentsApi.getDocumentPreview('advance_payment_receipt', validId);
       openDocumentPreview(mapApiPreviewToModel(raw, currency));
     } catch (err: any) {
       setPreviewError(err?.message || 'Unable to load advance receipt preview');
@@ -251,9 +262,14 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
 
   const handleApplyAdvance = async (adv: any) => {
     if (!inv.id || !canAllocateAdvance) return;
+    const advanceId = resolveAdvanceId(adv);
+    if (advanceId <= 0) {
+      setApplyError('Unable to apply advance: missing valid advance ID. Refresh the invoice and try again.');
+      return;
+    }
     const avail = toNum(adv.availableBalance);
     const defaultCap = Math.min(avail, outstandingBalance);
-    const rawVal = applyAmounts[adv.advanceId] ?? (defaultCap > 0 ? defaultCap.toFixed(2) : '');
+    const rawVal = applyAmounts[advanceId] ?? (defaultCap > 0 ? defaultCap.toFixed(2) : '');
     const amt = Number(rawVal);
     if (!Number.isFinite(amt) || amt <= 0) {
       setApplyError('Enter a valid positive amount to apply.');
@@ -267,10 +283,10 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
       setApplyError(`Amount cannot exceed invoice balance due (${fmt(outstandingBalance)}).`);
       return;
     }
-    setApplyingAdvanceId(adv.advanceId);
+    setApplyingAdvanceId(advanceId);
     setApplyError(null);
     try {
-      await customerAdvancesApi.allocate(Number(adv.advanceId), {
+      await customerAdvancesApi.allocate(advanceId, {
         allocations: [
           {
             invoiceId: Number(inv.id),
@@ -677,7 +693,7 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                 <Button
                   size="sm"
                   variant="emerald"
-                  loading={applyingAdvanceId === linkedAdvances[0].advanceId}
+                  loading={applyingAdvanceId === resolveAdvanceId(linkedAdvances[0])}
                   loadingLabel="Applying…"
                   onClick={() => void handleApplyAdvance(linkedAdvances[0])}
                 >
@@ -1612,18 +1628,22 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                               </tr>
                             </thead>
                             <tbody>
-                              {linkedAdvances.map((adv: any) => {
+                              {linkedAdvances.map((adv: any, idx: number) => {
+                                const advId = resolveAdvanceId(adv);
+                                const rowKey = advId > 0 ? advId : (adv.advanceNumber || `linked-adv-${idx}`);
                                 const avail = toNum(adv.availableBalance);
                                 const cap = Math.min(avail, outstandingBalance);
-                                const inputVal = applyAmounts[adv.advanceId] ?? (cap > 0 ? cap.toFixed(2) : '');
+                                const inputVal = (advId > 0 ? applyAmounts[advId] : undefined) ?? (cap > 0 ? cap.toFixed(2) : '');
                                 return (
-                                  <tr key={adv.advanceId}>
+                                  <tr key={rowKey}>
                                     <td className="font-mono font-semibold text-slate-900 dark:text-white">
                                       <RecordNumberLink
                                         number={adv.advanceNumber}
                                         showIcon
                                         onClick={() => {
-                                          openAdvanceRecord({ recordId: adv.advanceId, recordNumber: adv.advanceNumber });
+                                          if (advId > 0) {
+                                            openAdvanceRecord({ recordId: advId, recordNumber: adv.advanceNumber });
+                                          }
                                           setCurrentView('customer-advances');
                                         }}
                                       />
@@ -1652,18 +1672,20 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                                               max={cap > 0 ? cap.toFixed(2) : undefined}
                                               aria-label={`Amount to apply from advance ${adv.advanceNumber}`}
                                               value={inputVal}
-                                              onChange={(e) =>
+                                              onChange={(e) => {
+                                                if (advId <= 0) return;
                                                 setApplyAmounts((prev) => ({
                                                   ...prev,
-                                                  [adv.advanceId]: e.target.value,
-                                                }))
-                                              }
+                                                  [advId]: e.target.value,
+                                                }));
+                                              }}
                                               className="app-input app-input-mono w-28 py-1 text-right text-xs"
                                             />
                                             <Button
                                               size="sm"
                                               variant="emerald"
-                                              loading={applyingAdvanceId === adv.advanceId}
+                                              disabled={advId <= 0}
+                                              loading={advId > 0 && applyingAdvanceId === advId}
                                               loadingLabel="Applying…"
                                               onClick={() => void handleApplyAdvance(adv)}
                                             >
@@ -1673,8 +1695,8 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
                                         )}
                                         <button
                                           type="button"
-                                          onClick={() => void handlePrintAdvanceReceipt(adv.advanceId)}
-                                          disabled={previewBusy === `advance-${adv.advanceId}`}
+                                          onClick={() => void handlePrintAdvanceReceipt(advId)}
+                                          disabled={advId <= 0 || previewBusy === `advance-${advId}`}
                                           className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-2xs font-semibold text-brand-700 transition-colors hover:bg-brand-50 disabled:opacity-50 dark:text-brand-300 dark:hover:bg-brand-500/15"
                                           title="Print advance receipt"
                                         >

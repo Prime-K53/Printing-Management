@@ -1192,7 +1192,7 @@ export async function reopenFiscalPeriod(
   }
 
   const res = await tx.query<FiscalPeriodRow>(
-    `SELECT id, period_name, status FROM fiscal_periods WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    `SELECT id, period_name, status, closing_txn_id FROM fiscal_periods WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, periodId]
   );
   if (res.rows.length === 0) {
@@ -1202,16 +1202,11 @@ export async function reopenFiscalPeriod(
     throw new AccountingError(409, 'Fiscal period is already open');
   }
 
-  // F4 fix: reverse the period-closing journal entry on reopen so P&L accounts retain their true activity
-  let reversalClosingTxnId: number | null = null;
-  if (res.rows[0].closing_txn_id) {
-    const rev = await reverseJournalEntry(tx, companyId, actor, Number(res.rows[0].closing_txn_id), {
-      reason: `Auto-reversal on reopen of ${res.rows[0].period_name}: ${cleanReason}`,
-      idempotencyKey: `reopen-close-rev-${companyId}-${periodId}-${res.rows[0].closing_txn_id}`,
-    });
-    reversalClosingTxnId = rev.reversal.id;
-  }
+  const origClosingTxnId = res.rows[0].closing_txn_id ? Number(res.rows[0].closing_txn_id) : null;
 
+  // Open the period inside this atomic transaction BEFORE reversing the closing entry so
+  // assertPeriodOpenForDate allows the reversal posting on the period end date.
+  // If reverseJournalEntry throws, the transaction rolls back and the period stays closed.
   const upd = await tx.query<FiscalPeriodRow>(
     `UPDATE fiscal_periods
         SET status = 'open',
@@ -1225,6 +1220,16 @@ export async function reopenFiscalPeriod(
     [companyId, periodId, actor.userId, cleanReason]
   );
 
+  // Reverse the period-closing journal entry on reopen so P&L accounts retain their true activity
+  let reversalClosingTxnId: number | null = null;
+  if (origClosingTxnId) {
+    const rev = await reverseJournalEntry(tx, companyId, actor, origClosingTxnId, {
+      reason: `Auto-reversal on reopen of ${res.rows[0].period_name}: ${cleanReason}`,
+      idempotencyKey: `reopen-close-rev-${companyId}-${periodId}-${origClosingTxnId}`,
+    });
+    reversalClosingTxnId = rev.reversal.id;
+  }
+
   await writeAuditLog(tx, {
     companyId,
     actorUserId: actor.userId,
@@ -1232,7 +1237,7 @@ export async function reopenFiscalPeriod(
     action: 'PERIOD_REOPENED',
     tableName: 'fiscal_periods',
     recordId: periodId,
-    oldValues: { status: res.rows[0].status, closing_txn_id: res.rows[0].closing_txn_id },
+    oldValues: { status: res.rows[0].status, closing_txn_id: origClosingTxnId },
     newValues: { status: 'open', reason: cleanReason, reversalClosingTxnId },
   });
 

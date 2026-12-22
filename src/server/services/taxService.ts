@@ -123,7 +123,7 @@ export async function getTaxSummaryByJurisdiction(
        LEFT JOIN tax_codes tc ON tc.company_id = i.company_id AND tc.id = i.tax_code_id
       WHERE i.company_id = $1
         AND i.is_sales_receipt = FALSE
-        AND i.status <> 'void'
+        AND i.status <> 'voided'
         AND i.invoice_date BETWEEN $2::DATE AND $3::DATE
       GROUP BY COALESCE(tc.jurisdiction, 'General')
       ORDER BY jurisdiction ASC`,

@@ -171,3 +171,101 @@ ALTER TABLE customer_advances
 ALTER TABLE customer_advance_allocations
   ADD CONSTRAINT ck_cust_adv_alloc_source_doc_type
   CHECK (source_doc_type IN ('quote', 'sales_order', 'printing_contract', 'unallocated'));
+
+-- 4. Database-level ownership & integrity guard on customer_advance_allocations inserts.
+--    Preserves append-only update/delete trigger, RLS, FORCE ROW LEVEL SECURITY, and uq_cust_adv_alloc_reversal_once.
+CREATE OR REPLACE FUNCTION trg_cust_adv_alloc_ownership_guard()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  v_adv_cust       BIGINT;
+  v_adv_dept       BIGINT;
+  v_adv_branch     BIGINT;
+  v_dest_cust      BIGINT;
+  v_dest_branch    BIGINT;
+  v_funding_source VARCHAR(24);
+  v_orig           RECORD;
+BEGIN
+  SELECT customer_id, department_customer_id, receiving_branch_id
+    INTO v_adv_cust, v_adv_dept, v_adv_branch
+    FROM customer_advances
+   WHERE company_id = NEW.company_id
+     AND id = NEW.advance_id;
+
+  IF v_adv_cust IS NULL THEN
+    RAISE EXCEPTION 'ADVANCE_NOT_FOUND: advance % not found in company %', NEW.advance_id, NEW.company_id;
+  END IF;
+
+  IF NEW.customer_id <> v_adv_cust OR NEW.customer_id <> v_adv_dept THEN
+    RAISE EXCEPTION 'CROSS_DEPARTMENT_TRANSFER_PROHIBITED: allocation customer does not match advance owner';
+  END IF;
+
+  IF NEW.destination_type = 'printing_contract' THEN
+    SELECT school_customer_id, branch_id, COALESCE(funding_source, 'customer_advance')
+      INTO v_dest_cust, v_dest_branch, v_funding_source
+      FROM printing_contracts
+     WHERE company_id = NEW.company_id
+       AND id = NEW.printing_contract_id;
+
+    IF v_dest_cust IS NULL THEN
+      RAISE EXCEPTION 'CONTRACT_NOT_FOUND: printing contract % not found in company %', NEW.printing_contract_id, NEW.company_id;
+    END IF;
+    IF v_dest_cust <> NEW.customer_id THEN
+      RAISE EXCEPTION 'CROSS_DEPARTMENT_TRANSFER_PROHIBITED: printing contract belongs to a different customer or department';
+    END IF;
+    IF v_funding_source = 'legacy_wallet' THEN
+      RAISE EXCEPTION 'LEGACY_WALLET_CONTRACT: customer advances cannot allocate to a legacy wallet contract';
+    END IF;
+    IF v_adv_branch IS NOT NULL AND v_dest_branch IS NOT NULL AND v_adv_branch <> v_dest_branch THEN
+      RAISE EXCEPTION 'BRANCH_OWNERSHIP_MISMATCH: advance branch does not match printing contract branch';
+    END IF;
+  ELSIF NEW.destination_type = 'invoice' THEN
+    SELECT customer_id, branch_id
+      INTO v_dest_cust, v_dest_branch
+      FROM invoices
+     WHERE company_id = NEW.company_id
+       AND id = NEW.invoice_id;
+
+    IF v_dest_cust IS NULL THEN
+      RAISE EXCEPTION 'INVOICE_NOT_FOUND: invoice % not found in company %', NEW.invoice_id, NEW.company_id;
+    END IF;
+    IF v_dest_cust <> NEW.customer_id THEN
+      RAISE EXCEPTION 'CROSS_DEPARTMENT_TRANSFER_PROHIBITED: invoice belongs to a different customer or department';
+    END IF;
+    IF v_adv_branch IS NOT NULL AND v_dest_branch IS NOT NULL AND v_adv_branch <> v_dest_branch THEN
+      RAISE EXCEPTION 'BRANCH_OWNERSHIP_MISMATCH: advance branch does not match invoice branch';
+    END IF;
+  END IF;
+
+  IF NEW.entry_type = 'reversal' THEN
+    SELECT advance_id, customer_id, destination_type, invoice_id, printing_contract_id, amount, entry_type
+      INTO v_orig
+      FROM customer_advance_allocations
+     WHERE company_id = NEW.company_id
+       AND id = NEW.reverses_allocation_id;
+
+    IF NOT FOUND OR v_orig.entry_type <> 'allocation' THEN
+      RAISE EXCEPTION 'INVALID_REVERSAL: referenced allocation % not found or not reversible', NEW.reverses_allocation_id;
+    END IF;
+    IF v_orig.advance_id <> NEW.advance_id
+       OR v_orig.customer_id <> NEW.customer_id
+       OR v_orig.destination_type <> NEW.destination_type
+       OR v_orig.invoice_id IS DISTINCT FROM NEW.invoice_id
+       OR v_orig.printing_contract_id IS DISTINCT FROM NEW.printing_contract_id THEN
+      RAISE EXCEPTION 'INVALID_REVERSAL: reversal ownership or destination does not match original allocation';
+    END IF;
+    IF NEW.amount > v_orig.amount THEN
+      RAISE EXCEPTION 'INVALID_REVERSAL: reversal amount exceeds original allocation amount';
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_cust_adv_alloc_ownership_guard ON customer_advance_allocations;
+CREATE TRIGGER trg_cust_adv_alloc_ownership_guard
+  BEFORE INSERT ON customer_advance_allocations
+  FOR EACH ROW EXECUTE FUNCTION trg_cust_adv_alloc_ownership_guard();
+

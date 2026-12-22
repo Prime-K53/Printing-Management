@@ -1192,21 +1192,7 @@ export const PosWorkspace: React.FC = () => {
         </div>
 
         {/* Route Views */}
-        {activeNav === 'reports' && (
-          <PosReportsPanel
-            currency={currency}
-            companyName={companyName}
-            showPictures={showPictures}
-            dateLabel={dateLabel}
-            timeLabel={timeLabel}
-            onViewAllProducts={() => setActiveNav('inventory')}
-            onViewAllOrders={() => setActiveNav('orders')}
-            onOpenReceipt={(_receiptNo, orderId) => {
-              const found = catalog?.recentOrders.find(o => o.id === orderId);
-              if (found) handlePrintOrderReceipt(found);
-            }}
-          />
-        )}
+        {activeNav === 'reports' && <PosReportsPanel />}
 
         {activeNav === 'inventory' && (
           <PosInventoryView

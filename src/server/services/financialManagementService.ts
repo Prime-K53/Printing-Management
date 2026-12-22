@@ -168,6 +168,7 @@ export async function getBudgetVsActualReport(
            ON t.company_id = l.company_id AND t.id = l.transaction_id
         WHERE l.company_id = $1
           AND t.is_posted = TRUE
+          AND l.basis IN ('both', 'accrual')
           AND t.txn_date BETWEEN $2::DATE AND $3::DATE
         GROUP BY l.account_id`,
       [companyId, startDate, endDate]
