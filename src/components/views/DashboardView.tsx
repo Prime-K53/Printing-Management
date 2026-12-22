@@ -866,7 +866,7 @@ export const DashboardView: React.FC = () => {
             animationIndex={2}
             label="Net Operating Income"
             ariaValueLabel={formatCurrency(netIncome, currency)}
-            tone={netIncome >= 0 ? 'blue' : 'rose'}
+            tone="amber"
             icon={<Scale className="w-4 h-4" />}
             loading={loading && !overview}
             value={
