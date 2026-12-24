@@ -40,6 +40,7 @@ async function setupIsolatedDb(options: { dataDir?: string } = {}) {
       ...baseCfg,
       nodeEnv: 'test',
       isProduction: false,
+      databaseUrl: '',
       dbDataDir: options.dataDir ?? path.join(tmpDir, 'pgdata'),
       attachmentsDir: path.join(tmpDir, 'attachments'),
       twilioAccountSid: '',
@@ -78,11 +79,44 @@ async function createTestCustomer(
   }
 ): Promise<number> {
   return db.withCompanyDb(companyId, async tx => {
+    let dRes = await tx.query<{ id: number }>(
+      `SELECT id FROM school_districts WHERE company_id = $1 ORDER BY id ASC LIMIT 1`,
+      [companyId]
+    );
+    let districtId: number;
+    if (dRes.rows.length > 0) {
+      districtId = Number(dRes.rows[0].id);
+    } else {
+      const insD = await tx.query<{ id: number }>(
+        `INSERT INTO school_districts (company_id, code, name, region)
+         VALUES ($1, 'NT-DIST', 'Notification Test District', 'Central')
+         RETURNING id`,
+        [companyId]
+      );
+      districtId = Number(insD.rows[0].id);
+    }
+    let zRes = await tx.query<{ id: number }>(
+      `SELECT id FROM school_zones WHERE company_id = $1 AND district_id = $2 ORDER BY id ASC LIMIT 1`,
+      [companyId, districtId]
+    );
+    let zoneId: number;
+    if (zRes.rows.length > 0) {
+      zoneId = Number(zRes.rows[0].id);
+    } else {
+      const insZ = await tx.query<{ id: number }>(
+        `INSERT INTO school_zones (company_id, district_id, code, name)
+         VALUES ($1, $2, 'NT-ZONE', 'Notification Test Zone')
+         RETURNING id`,
+        [companyId, districtId]
+      );
+      zoneId = Number(insZ.rows[0].id);
+    }
     const res = await tx.query<{ id: number }>(
       `INSERT INTO customers (
          company_id, customer_type, name, company_name, phone,
-         account_role, school_parent_customer_id, department_code, do_not_contact
-       ) VALUES ($1,'school',$2,$3,$4,$5,$6,$7,$8)
+         account_role, school_parent_customer_id, department_code, do_not_contact,
+         district_id, zone_id
+       ) VALUES ($1,'school',$2,$3,$4,$5,$6,$7,$8,$9,$10)
        RETURNING id`,
       [
         companyId,
@@ -93,6 +127,8 @@ async function createTestCustomer(
         input.parentCustomerId ?? null,
         input.departmentCode ?? null,
         Boolean(input.doNotContact),
+        districtId,
+        zoneId,
       ]
     );
     return Number(res.rows[0].id);

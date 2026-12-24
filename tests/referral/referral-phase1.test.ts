@@ -194,8 +194,8 @@ async function main() {
       const prev = await admin.request('POST', '/api/pos/preview', {
         body: {
           lines: [
-            { itemId: stationery.id, description: stationery.name, quantity: 2, unitPrice: 150, isTaxable: true },
-            { itemId: svc.id, description: svc.name, quantity: 100, unitPrice: 2, isTaxable: true },
+            { itemId: stationery.id, description: stationery.name, quantity: 10, unitPrice: stationery.salesPrice, isTaxable: true },
+            { itemId: svc.id, description: svc.name, quantity: 144, unitPrice: svc.salesPrice, isTaxable: true },
           ],
           referralCode: 'RATE7CODE',
           taxRate: 0,
@@ -314,8 +314,8 @@ async function main() {
       const svc = c.items.find((i: any) => i.itemType === 'printing_service');
       const cash = cashAcct(c);
       const lines = [
-        { itemId: stationery.id, description: stationery.name, quantity: 2, unitPrice: 150, isTaxable: true },
-        { itemId: svc.id, description: svc.name, quantity: 100, unitPrice: 2, isTaxable: true },
+        { itemId: stationery.id, description: stationery.name, quantity: 10, unitPrice: stationery.salesPrice, isTaxable: true },
+        { itemId: svc.id, description: svc.name, quantity: 144, unitPrice: svc.salesPrice, isTaxable: true },
       ];
 
       const o1 = await admin.request('POST', '/api/pos/checkout', {
@@ -371,8 +371,8 @@ async function main() {
       const svc = c.items.find((i: any) => i.itemType === 'printing_service');
       const cash = cashAcct(c);
       const lines = [
-        { itemId: stationery.id, description: stationery.name, quantity: 2, unitPrice: 150, isTaxable: true },
-        { itemId: svc.id, description: svc.name, quantity: 100, unitPrice: 2, isTaxable: true },
+        { itemId: stationery.id, description: stationery.name, quantity: 10, unitPrice: stationery.salesPrice, isTaxable: true },
+        { itemId: svc.id, description: svc.name, quantity: 144, unitPrice: svc.salesPrice, isTaxable: true },
       ];
       const order = await admin.request('POST', '/api/pos/checkout', {
         body: { lines, walkInCustomerName: 'Recovery Referee', walkInCustomerPhone: '+260972000001', referralCode: 'REC1CODE', taxRate: 0, tenderMode: 'cash', amountTendered: 551, idempotencyKey: 'rec-1' },
@@ -479,8 +479,8 @@ async function main() {
       const order = await admin.request('POST', '/api/pos/checkout', {
         body: {
           lines: [
-            { itemId: stationery.id, description: stationery.name, quantity: 2, unitPrice: 150, isTaxable: true },
-            { itemId: svc.id, description: svc.name, quantity: 100, unitPrice: 2, isTaxable: true },
+            { itemId: stationery.id, description: stationery.name, quantity: 10, unitPrice: stationery.salesPrice, isTaxable: true },
+            { itemId: svc.id, description: svc.name, quantity: 144, unitPrice: svc.salesPrice, isTaxable: true },
           ],
           walkInCustomerName: 'Threshold Referee',
           walkInCustomerPhone: '+260973000002',

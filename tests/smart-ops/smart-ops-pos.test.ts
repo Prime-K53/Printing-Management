@@ -169,12 +169,48 @@ async function main() {
     let firstEventId = 0;
 
     await runTest('4. POS Referral Checkout (Campaign Rates, No Promo Stacking, Pending Reward)', async () => {
+      const { districtId, zoneId } = await db.withCompanyDb(1, async tx => {
+        let dRes = await tx.query<{ id: number }>(
+          `SELECT id FROM school_districts WHERE company_id = 1 ORDER BY id ASC LIMIT 1`
+        );
+        const dId =
+          dRes.rows.length > 0
+            ? Number(dRes.rows[0].id)
+            : Number(
+                (
+                  await tx.query<{ id: number }>(
+                    `INSERT INTO school_districts (company_id, code, name, region)
+                     VALUES (1, 'SO-DIST', 'Smart Ops Test District', 'Central') RETURNING id`
+                  )
+                ).rows[0].id
+              );
+        let zRes = await tx.query<{ id: number }>(
+          `SELECT id FROM school_zones WHERE company_id = 1 AND district_id = $1 ORDER BY id ASC LIMIT 1`,
+          [dId]
+        );
+        const zId =
+          zRes.rows.length > 0
+            ? Number(zRes.rows[0].id)
+            : Number(
+                (
+                  await tx.query<{ id: number }>(
+                    `INSERT INTO school_zones (company_id, district_id, code, name)
+                     VALUES (1, $1, 'SO-ZONE', 'Smart Ops Test Zone') RETURNING id`,
+                    [dId]
+                  )
+                ).rows[0].id
+              );
+        return { districtId: dId, zoneId: zId };
+      });
+
       const custRes = await admin.request('POST', '/api/customers', {
         body: {
           name: 'Kabulonga Academy',
           companyName: 'Kabulonga Academy',
           email: 'bursar@kabulonga.edu.zm',
           customerType: 'school',
+          districtId,
+          zoneId,
           phone: '+260977123456',
           terms: 'Net 30',
         },
@@ -206,12 +242,13 @@ async function main() {
       const cashAcct = catRes.json.depositAccounts.find((a: any) => a.code === '1050');
       const mobAcct = catRes.json.depositAccounts.find((a: any) => a.code === '1030');
 
-      // Referral-only preview: 5% referee discount on eligible 500 = 25 (campaign-configured rate).
+      // Server-authoritative catalog prices: stationery=32, printing_service=1.25.
+      // 10 * 32 + 144 * 1.25 = 320 + 180 = 500; 5% referee discount = 25 (campaign-configured rate).
       const refPreview = await admin.request('POST', '/api/pos/preview', {
         body: {
           lines: [
-            { itemId: stockedItem.id, description: stockedItem.name, quantity: 2, unitPrice: 150, isTaxable: true },
-            { itemId: svcItem.id, description: svcItem.name, quantity: 100, unitPrice: 2, isTaxable: true },
+            { itemId: stockedItem.id, description: stockedItem.name, quantity: 10, unitPrice: stockedItem.salesPrice, isTaxable: true },
+            { itemId: svcItem.id, description: svcItem.name, quantity: 144, unitPrice: svcItem.salesPrice, isTaxable: true },
           ],
           referralCode: referralCodeStr,
           taxRate: 16,
@@ -225,11 +262,11 @@ async function main() {
       assert.equal(refPreview.json.taxAmount, 76);
       assert.equal(refPreview.json.total, 551);
 
-      // Promo + referral → referral discount suppressed (D1-A).
+      // Promo + referral → referral discount suppressed (D1-A). 10 * 32 = 320; 20% = 64.
       const stackPreview = await admin.request('POST', '/api/pos/preview', {
         body: {
           lines: [
-            { itemId: stockedItem.id, description: stockedItem.name, quantity: 2, unitPrice: 150, isTaxable: true },
+            { itemId: stockedItem.id, description: stockedItem.name, quantity: 10, unitPrice: stockedItem.salesPrice, isTaxable: true },
           ],
           promoCode: 'VIP20',
           referralCode: referralCodeStr,
@@ -238,15 +275,15 @@ async function main() {
         },
       });
       assert.equal(stackPreview.status, 200);
-      assert.equal(stackPreview.json.promoDiscount, 60); // 20% of 300
+      assert.equal(stackPreview.json.promoDiscount, 64); // 20% of 320
       assert.equal(stackPreview.json.referralDiscount, 0);
-      assert.equal(stackPreview.json.netSubtotal, 240);
+      assert.equal(stackPreview.json.netSubtotal, 256);
 
       const checkoutRes = await admin.request('POST', '/api/pos/checkout', {
         body: {
           lines: [
-            { itemId: stockedItem.id, description: stockedItem.name, quantity: 2, unitPrice: 150, isTaxable: true },
-            { itemId: svcItem.id, description: svcItem.name, quantity: 100, unitPrice: 2, isTaxable: true },
+            { itemId: stockedItem.id, description: stockedItem.name, quantity: 10, unitPrice: stockedItem.salesPrice, isTaxable: true },
+            { itemId: svcItem.id, description: svcItem.name, quantity: 144, unitPrice: svcItem.salesPrice, isTaxable: true },
           ],
           walkInCustomerName: 'Walk-in Referee',
           walkInCustomerPhone: '+260966998877',
@@ -343,7 +380,8 @@ async function main() {
       const svcItem = (catRes.json.items as any[]).find(i => i.itemType === 'printing_service');
       const checkout2 = await admin.request('POST', '/api/pos/checkout', {
         body: {
-          lines: [{ itemId: svcItem.id, description: svcItem.name, quantity: 50, unitPrice: 4, isTaxable: true }],
+          // Server-authoritative catalog price: printing_service=1.25; 160 * 1.25 = 200, +16% tax = 232
+          lines: [{ itemId: svcItem.id, description: svcItem.name, quantity: 160, unitPrice: svcItem.salesPrice, isTaxable: true }],
           tenderMode: 'cash',
           amountTendered: 250,
           taxRate: 16,

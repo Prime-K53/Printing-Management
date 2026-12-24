@@ -19,7 +19,7 @@ export interface TestServer {
 export async function startTestServer(opts: { seedDemo?: boolean } = {}): Promise<TestServer> {
   const baseCfg = loadServerConfig();
   const db = await createServerDatabase(
-    { ...baseCfg, nodeEnv: 'test', isProduction: false },
+    { ...baseCfg, nodeEnv: 'test', isProduction: false, databaseUrl: '' },
     { inMemory: true, seedDemo: opts.seedDemo ?? true }
   );
   const app = createApiExpressApp(db);

@@ -1,5 +1,5 @@
 import { Transaction } from '@electric-sql/pglite';
-import { AccountingError, ActorContext } from './accountingEngine.ts';
+import { AccountingError, ActorContext, getCompanyAccountingPrefs } from './accountingEngine.ts';
 import { formatDecimal4, parseDecimal4, toMoneyNumber } from '../lib/decimal.ts';
 import { isoDateOnly, todayIsoDate } from './commercialHelpers.ts';
 import { readMasterSettingsBundle } from './settingsService.ts';
@@ -597,11 +597,13 @@ export async function applyReferralTrackingOnInvoice(
   }
 
   const qualifyingAmount4 = params.netSales4 > 0n ? params.netSales4 : 0n;
+  const { roundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const reward4 = computeReferrerReward4(
     qualifyingAmount4,
     infra.terms.referrerRewardType,
     infra.terms.referrerRewardValue4,
-    infra.terms.maxReferrerRewardPerOrder4
+    infra.terms.maxReferrerRewardPerOrder4,
+    roundingMode
   );
 
   const eventId = await accrueReferralEventAndJournal(tx, companyId, actor, {

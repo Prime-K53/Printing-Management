@@ -4,26 +4,24 @@ import {
   Banknote,
   BarChart3,
   BookOpen,
-  CheckCircle2,
   ChevronDown,
   CreditCard,
   Home,
   Layers,
   Menu,
-  MessageCircle,
   Minus,
-  MoreHorizontal,
   Package,
+  PencilLine,
   Plus,
+  PlusSquare,
   Printer,
-  RotateCcw,
-  ScanLine,
+  ReceiptText,
   Search,
   Settings,
   ShoppingCart,
+  Smartphone,
   Sparkles,
   Sun,
-  Tag,
   Trash2,
   Users,
   X,
@@ -43,7 +41,8 @@ import { ItemThumbnail } from '../inventory/ItemPictureField';
 import { QuickPrintJobModal, type QuickPrintJobDraft } from '../modals/QuickPrintJobModal';
 import { OnlineStatusBanner } from './OnlineStatusBanner';
 import { ShiftManager } from './ShiftManager';
-import { PosPaymentView } from './PosPaymentView';
+import { PosPaymentModal } from './PosPaymentModal';
+import { PosPaymentSuccessModal } from './PosPaymentSuccessModal';
 import { PosReportsPanel } from './PosReportsPanel';
 import {
   PosCustomersView,
@@ -70,14 +69,33 @@ import { normalizePhoneToInternational } from '../../shared/whatsapp';
 type CatalogItem = ApiPosCatalog['items'][number];
 type RecentOrder = ApiPosCatalog['recentOrders'][number];
 
-const ProductFallbackIcon: React.FC<{ itemType: string }> = ({ itemType }) => {
+const ProductTypeTile: React.FC<{ itemType: string }> = ({ itemType }) => {
   if (itemType === 'printing_service') {
-    return <Printer className="h-9 w-9 text-brand-600/80 dark:text-brand-400/80" />;
+    return (
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+        <Printer className="h-5 w-5" aria-hidden="true" />
+      </div>
+    );
   }
   if (itemType === 'stationery') {
-    return <BookOpen className="h-9 w-9 text-gold-600/85 dark:text-gold-300/85" />;
+    return (
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gold-100/80 text-gold-600 dark:bg-gold-500/15 dark:text-gold-300">
+        <PencilLine className="h-5 w-5" aria-hidden="true" />
+      </div>
+    );
   }
-  return <Layers className="h-9 w-9 text-brand-500/80 dark:text-brand-300/80" />;
+  if (itemType === 'printed_product') {
+    return (
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+        <BookOpen className="h-5 w-5" aria-hidden="true" />
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-paper-inset text-ink-2">
+      <Layers className="h-5 w-5" aria-hidden="true" />
+    </div>
+  );
 };
 
 export const PosWorkspace: React.FC = () => {
@@ -306,6 +324,26 @@ export const PosWorkspace: React.FC = () => {
     () => catalog?.customers.find(c => String(c.id) === customerId) ?? null,
     [catalog?.customers, customerId]
   );
+
+  const categoryCounts = useMemo(() => {
+    const items = catalog?.items ?? [];
+    return {
+      all: items.length,
+      printing_service: items.filter(i => i.itemType === 'printing_service').length,
+      printed_product: items.filter(i => i.itemType === 'printed_product').length,
+      stationery: items.filter(i => i.itemType === 'stationery').length,
+    };
+  }, [catalog?.items]);
+
+  const cartQtyByItemId = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const line of cart) {
+      if (line.itemId != null) {
+        map.set(line.itemId, (map.get(line.itemId) || 0) + line.quantity);
+      }
+    }
+    return map;
+  }, [cart]);
 
   const filteredItems = useMemo(() => {
     const list = catalog?.items ?? [];
@@ -899,21 +937,15 @@ export const PosWorkspace: React.FC = () => {
 
   const renderCartPanel = () => (
     <div className="flex h-full flex-col bg-paper">
-      {/* Cart Header */}
-      <div className="flex items-center justify-between border-b border-hairline bg-paper-subtle px-5 py-3.5">
-        <div className="flex items-center gap-2">
-          <ShoppingCart className="h-4 w-4 text-brand-600 dark:text-brand-400" />
-          <h2 className="text-sm font-bold text-ink-heading">
-            Current Sale{' '}
-            <span className="font-medium tabular-nums text-ink-3">({cartItemCount} {cartItemCount === 1 ? 'item' : 'items'})</span>
-          </h2>
-        </div>
+      {/* Invoice Header */}
+      <div className="flex shrink-0 items-center justify-between px-5 pb-3 pt-4">
+        <h2 className="text-lg font-bold tracking-tight text-ink-heading">Invoice</h2>
         <div className="flex items-center gap-2">
           {cart.length > 0 && (
             <button
               type="button"
               onClick={clearSale}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-danger transition hover:bg-rose-50 dark:hover:bg-rose-500/10"
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-danger transition hover:bg-rose-50 dark:hover:bg-rose-500/10"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Clear
@@ -931,38 +963,46 @@ export const PosWorkspace: React.FC = () => {
       </div>
 
       {/* Customer selector */}
-      <div className="border-b border-hairline px-5 py-2.5">
-        <select
-          value={customerId}
-          onChange={e => {
-            const nextId = e.target.value;
-            setCustomerId(nextId);
-            const found = catalog?.customers.find(c => String(c.id) === nextId);
-            setIsTaxExempt(Boolean(found?.isTaxExempt));
-          }}
-          aria-label="Select customer"
-          className="app-input text-xs font-medium"
-        >
-          <option value="">Walk-In Cash Customer</option>
-          {(catalog?.customers ?? []).map(c => (
-            <option key={c.id} value={String(c.id)}>
-              {c.name}
-              {c.isTaxExempt ? ' (Tax Exempt)' : ''}
-            </option>
-          ))}
-        </select>
+      <div className="shrink-0 px-5 pb-3">
+        <div className="relative">
+          <select
+            value={customerId}
+            onChange={e => {
+              const nextId = e.target.value;
+              setCustomerId(nextId);
+              const found = catalog?.customers.find(c => String(c.id) === nextId);
+              setIsTaxExempt(Boolean(found?.isTaxExempt));
+            }}
+            aria-label="Select customer"
+            className="h-10 w-full appearance-none rounded-xl border border-hairline bg-paper pl-3.5 pr-9 text-xs font-medium text-ink-heading outline-none transition focus:border-brand-600 focus:ring-2 focus:ring-brand-500/15"
+          >
+            <option value="">Walk-In Cash Customer</option>
+            {(catalog?.customers ?? []).map(c => (
+              <option key={c.id} value={String(c.id)}>
+                {c.name}
+                {c.isTaxExempt ? ' (Tax Exempt)' : ''}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" />
+        </div>
+      </div>
+
+      {/* Column header */}
+      <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_88px_76px] items-center gap-2 border-b border-hairline px-5 pb-2 text-[11px] font-medium text-ink-3">
+        <span>Item</span>
+        <span className="text-center">Qty</span>
+        <span className="text-right">Total</span>
       </div>
 
       {/* Scrollable Cart Lines */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-2">
         {cart.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center py-10 text-center">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-lg border border-hairline bg-paper-subtle text-ink-3">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-paper-subtle text-ink-4">
               <ShoppingCart className="h-5 w-5" />
             </div>
-            <p className="text-sm font-semibold text-ink-heading">
-              Cart is empty
-            </p>
+            <p className="text-sm font-semibold text-ink-heading">No items added</p>
             <p className="mt-1 max-w-[200px] text-xs text-ink-3">
               Tap a product or scan a barcode to start a sale
             </p>
@@ -970,63 +1010,51 @@ export const PosWorkspace: React.FC = () => {
         ) : (
           <div className="divide-y divide-hairline">
             {cart.map(line => (
-              <div key={line.key} className="flex items-center gap-3 py-3">
-                {showPictures ? (
-                  <ItemThumbnail
-                    src={line.imageUrl}
-                    alt={line.description}
-                    showPlaceholder
-                    size="sm"
-                    className="rounded-lg border-hairline bg-paper-subtle"
-                  />
-                ) : (
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-brand-200/70 bg-brand-50 text-xs font-bold text-brand-700 dark:border-brand-500/25 dark:bg-brand-500/15 dark:text-brand-300">
-                    {line.description.slice(0, 2).toUpperCase()}
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-semibold text-ink-heading">
+              <div
+                key={line.key}
+                className="grid grid-cols-[minmax(0,1fr)_88px_76px] items-start gap-2 py-3 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="truncate font-semibold text-ink-heading">
                     {line.description}
                   </div>
-                  <div className="text-[11px] tabular-nums text-ink-3">
-                    {formatCurrency(line.unitPrice, currency)}
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] tabular-nums text-ink-3">
+                    <span>{formatCurrency(line.unitPrice, currency)}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeCartLine(line.key)}
+                      aria-label={`Remove ${line.description}`}
+                      className="text-ink-4 transition hover:text-danger"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
                   </div>
-                  <div className="mt-1.5 flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center rounded-md border border-hairline bg-paper-subtle">
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(line.key, -1)}
-                        aria-label={`Decrease ${line.description} quantity`}
-                        className="px-2 py-1 text-ink-2 transition hover:text-ink-heading"
-                      >
-                        <Minus className="h-3 w-3" />
-                      </button>
-                      <span className="min-w-[24px] text-center text-xs font-semibold tabular-nums text-ink-heading">
-                        {line.quantity}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => updateCartQty(line.key, 1)}
-                        aria-label={`Increase ${line.description} quantity`}
-                        className="px-2 py-1 text-ink-2 transition hover:text-ink-heading"
-                      >
-                        <Plus className="h-3 w-3" />
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold tabular-nums text-ink-heading">
-                        {formatCurrency(line.quantity * line.unitPrice, currency)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => removeCartLine(line.key)}
-                        aria-label={`Remove ${line.description}`}
-                        className="text-ink-4 transition hover:text-danger"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                </div>
+                <div className="flex justify-center pt-0.5">
+                  <div className="inline-flex items-center rounded-lg border border-hairline bg-paper-subtle">
+                    <button
+                      type="button"
+                      onClick={() => updateCartQty(line.key, -1)}
+                      aria-label={`Decrease ${line.description} quantity`}
+                      className="px-1.5 py-1 text-ink-2 transition hover:text-ink-heading"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <span className="min-w-[22px] text-center font-mono font-semibold tabular-nums text-ink-heading">
+                      {line.quantity}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updateCartQty(line.key, 1)}
+                      aria-label={`Increase ${line.description} quantity`}
+                      className="px-1.5 py-1 text-ink-2 transition hover:text-ink-heading"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
                   </div>
+                </div>
+                <div className="pt-1 text-right font-semibold tabular-nums text-ink-heading">
+                  {formatCurrency(line.quantity * line.unitPrice, currency)}
                 </div>
               </div>
             ))}
@@ -1034,97 +1062,74 @@ export const PosWorkspace: React.FC = () => {
         )}
       </div>
 
-      {/* Coupon & Totals Footer */}
-      <div className="border-t border-hairline bg-paper-subtle/60 px-5 py-4">
-        <div className="mb-3">
-          <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-ink-2">
-            <Tag className="h-3.5 w-3.5 text-gold-600 dark:text-gold-300" />
-            Coupon Code
+      {/* Payment Summary & CTA */}
+      <div className="shrink-0 space-y-3 border-t border-hairline bg-paper px-5 pb-5 pt-3.5">
+        <div className="rounded-2xl border border-hairline bg-paper-subtle p-4">
+          <div className="mb-2.5 text-sm font-bold text-ink-heading">Payment Summary</div>
+          <div className="space-y-1.5 text-xs">
+            <div className="flex justify-between text-ink-2">
+              <span>Sub Total</span>
+              <span className="font-semibold tabular-nums text-ink-heading">
+                {formatCurrency(totals.grossSubtotal, currency)}
+              </span>
+            </div>
+            {totals.totalDiscount > 0 && (
+              <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                <span>Discount</span>
+                <span className="font-semibold tabular-nums">
+                  −{formatCurrency(totals.totalDiscount, currency)}
+                </span>
+              </div>
+            )}
+            <div className="flex justify-between text-ink-2">
+              <span>Tax ({isTaxExempt ? 0 : taxRate}%)</span>
+              <span className="font-semibold tabular-nums text-ink-heading">
+                {formatCurrency(totals.taxAmount, currency)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between border-t border-hairline pt-2 text-sm font-bold text-ink-heading">
+              <span>Total Payment</span>
+              <span className="font-bold tabular-nums">
+                {formatCurrency(totals.total, currency)}
+              </span>
+            </div>
           </div>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={promoCode}
-              onChange={e => setPromoCode(e.target.value.toUpperCase())}
-              placeholder="Enter code..."
-              aria-label="Coupon code"
-              className="app-input min-w-0 flex-1 text-xs font-medium uppercase"
-            />
-            <button
-              type="button"
-              onClick={handleApplyPromo}
-              className="btn btn-primary shrink-0 px-3.5 text-xs"
-            >
-              Apply
-            </button>
-          </div>
-        </div>
 
-        <div className="space-y-1.5 text-xs">
-          <div className="flex justify-between text-ink-3">
-            <span>Subtotal</span>
-            <span className="font-semibold tabular-nums text-ink">
-              {formatCurrency(totals.grossSubtotal, currency)}
-            </span>
+          <div className="mt-3.5 grid grid-cols-3 gap-1 rounded-xl bg-paper-inset/80 p-1">
+            {(
+              [
+                { id: 'cash', label: 'Cash', icon: Banknote },
+                { id: 'mobile_money', label: 'Mobile money', icon: Smartphone },
+                { id: 'card', label: 'Card', icon: CreditCard },
+              ] as const
+            ).map(opt => {
+              const Icon = opt.icon;
+              const active = tenderMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTenderMode(opt.id)}
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-2 text-[11px] font-semibold transition ${
+                    active
+                      ? 'border border-hairline bg-paper text-brand-700 shadow-xs dark:text-brand-300'
+                      : 'border border-transparent text-ink-2 hover:text-ink-heading'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="truncate">{opt.label}</span>
+                </button>
+              );
+            })}
           </div>
-          <div className="flex justify-between text-ink-3">
-            <span>Discount</span>
-            <span className="font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-              - {formatCurrency(totals.totalDiscount, currency)}
-            </span>
-          </div>
-          <div className="flex justify-between text-ink-3">
-            <span>Tax ({isTaxExempt ? 'Exempt' : `${taxRate}%`})</span>
-            <span className="font-semibold tabular-nums text-ink">
-              {formatCurrency(totals.taxAmount, currency)}
-            </span>
-          </div>
-        </div>
-
-        <div className="my-3 flex items-center justify-between rounded-lg border border-brand-200/80 bg-brand-50 px-4 py-2.5 dark:border-brand-500/30 dark:bg-brand-500/15">
-          <span className="text-sm font-bold text-ink-heading">Total</span>
-          <span className="text-xl font-bold tabular-nums text-ink-heading">
-            {formatCurrency(totals.total, currency)}
-          </span>
-        </div>
-
-        <div className="mb-3 grid grid-cols-3 gap-2">
-          <button
-            type="button"
-            onClick={() => openPaymentScreen('cash')}
-            disabled={cart.length === 0}
-            className="flex flex-col items-center gap-1 rounded-lg border border-hairline bg-paper py-2 text-xs font-semibold text-ink-2 transition hover:border-brand-400/70 hover:bg-brand-50/50 hover:text-brand-700 disabled:opacity-40 dark:hover:bg-brand-500/10 dark:hover:text-brand-300"
-          >
-            <Banknote className="h-4 w-4" />
-            Cash
-          </button>
-          <button
-            type="button"
-            onClick={() => openPaymentScreen('card')}
-            disabled={cart.length === 0}
-            className="flex flex-col items-center gap-1 rounded-lg border border-hairline bg-paper py-2 text-xs font-semibold text-ink-2 transition hover:border-brand-400/70 hover:bg-brand-50/50 hover:text-brand-700 disabled:opacity-40 dark:hover:bg-brand-500/10 dark:hover:text-brand-300"
-          >
-            <CreditCard className="h-4 w-4" />
-            Card
-          </button>
-          <button
-            type="button"
-            onClick={() => openPaymentScreen('split')}
-            disabled={cart.length === 0}
-            className="flex flex-col items-center gap-1 rounded-lg border border-hairline bg-paper py-2 text-xs font-semibold text-ink-2 transition hover:border-brand-400/70 hover:bg-brand-50/50 hover:text-brand-700 disabled:opacity-40 dark:hover:bg-brand-500/10 dark:hover:text-brand-300"
-          >
-            <MoreHorizontal className="h-4 w-4" />
-            More
-          </button>
         </div>
 
         <button
           type="button"
           onClick={() => openPaymentScreen()}
           disabled={cart.length === 0}
-          className="btn btn-primary btn-lg w-full"
+          className="flex h-12 w-full items-center justify-center rounded-xl bg-brand-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-45"
         >
-          <CreditCard className="h-4 w-4" />
           Complete Sale
         </button>
       </div>
@@ -1136,9 +1141,57 @@ export const PosWorkspace: React.FC = () => {
       className="app-canvas fixed inset-0 z-40 flex h-screen w-screen overflow-hidden text-ink"
       data-testid="pos-workspace"
     >
-      {/* Desktop Left Rail — matches ERP Forest Teal sidebar */}
-      <aside className="hidden w-[224px] shrink-0 border-r border-brand-900/40 bg-gradient-to-b from-brand-800 to-brand-900 lg:block dark:border-white/[0.08] dark:from-[#072824] dark:to-[#051c19]">
-        {renderLeftRailContent()}
+      {/* Desktop Slim Icon Rail */}
+      <aside className="hidden w-[60px] shrink-0 flex-col items-center justify-between border-r border-hairline bg-paper py-3.5 lg:flex">
+        <div className="flex flex-col items-center gap-2">
+          {navItems.map(item => {
+            const Icon = item.icon;
+            const active =
+              activeNav === item.id || (item.id === 'reports' && activeNav === 'orders');
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={item.label}
+                aria-label={item.label}
+                onClick={() => {
+                  setActiveNav(item.id);
+                  if (item.id === 'sales' && stage !== 'browse') setStage('browse');
+                }}
+                className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
+                  active
+                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+                    : 'text-ink-3 hover:bg-paper-subtle hover:text-ink-heading'
+                }`}
+              >
+                <Icon className="h-5 w-5" />
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            title={currentShift ? 'Shift Open — Manage' : 'Open Shift'}
+            aria-label="Manage shift"
+            onClick={() => setShiftModalOpen(true)}
+            className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
+              currentShift
+                ? 'text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/10'
+                : 'text-gold-600 hover:bg-gold-100/70 dark:text-gold-300'
+            }`}
+          >
+            <Sun className="h-5 w-5" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          title="Back to ERP"
+          aria-label="Back to ERP"
+          onClick={() => setIsPosModalOpen(false)}
+          className="flex h-10 w-10 items-center justify-center rounded-xl text-ink-3 transition hover:bg-paper-subtle hover:text-ink-heading"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </button>
       </aside>
 
       {/* Mobile Nav Drawer */}
@@ -1156,7 +1209,6 @@ export const PosWorkspace: React.FC = () => {
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <OnlineStatusBanner />
 
         {/* Mobile Top Header */}
         <div className="flex items-center justify-between border-b border-hairline bg-paper px-4 py-2.5 lg:hidden">
@@ -1248,128 +1300,13 @@ export const PosWorkspace: React.FC = () => {
           />
         )}
 
-        {activeNav === 'sales' && stage === 'payment' && (
-          <PosPaymentView
-            currency={currency}
-            catalog={catalog}
-            cart={cart}
-            totals={totals}
-            customerName={selectedCustomer?.name || walkInName}
-            customerIsCreditEligible={Boolean(selectedCustomer)}
-            customerCreditLimit={selectedCustomer?.creditLimit ?? null}
-            customerBalance={selectedCustomer?.balance ?? 0}
-            taxRateLabel={taxRate}
-            isTaxExempt={isTaxExempt}
-            tenderMode={tenderMode}
-            setTenderMode={setTenderMode}
-            depositAccountId={depositAccountId}
-            setDepositAccountId={setDepositAccountId}
-            amountTendered={amountTendered}
-            setAmountTendered={setAmountTendered}
-            referenceNumber={referenceNumber}
-            setReferenceNumber={setReferenceNumber}
-            splitTenders={splitTenders}
-            setSplitTenders={setSplitTenders}
-            promoCode={promoCode}
-            setPromoCode={setPromoCode}
-            onApplyPromo={handleApplyPromo}
-            referralCode={referralCode}
-            setReferralCode={setReferralCode}
-            submitting={submitting}
-            error={paymentError}
-            onBackToSale={() => setStage('browse')}
-            onCancelSale={clearSale}
-            onCompleteSale={() => void handleCompleteSale()}
-            dateLabel={dateLabel}
-            timeLabel={timeLabel}
-            showPictures={showPictures}
-          />
-        )}
-
-        {activeNav === 'sales' && stage === 'complete' && completedOrder && (
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-6">
-            <div className="w-full max-w-md rounded-xl border border-hairline bg-paper p-8 text-center shadow-xs">
-              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-400">
-                <CheckCircle2 className="h-8 w-8" />
-              </div>
-              <h1 className="text-2xl font-bold tracking-tight text-ink-heading">
-                Sale Complete
-              </h1>
-              <p className="mt-1 text-sm text-ink-3">
-                Receipt <span className="font-mono font-semibold text-ink-heading">{completedOrder.receiptNumber}</span> posted to accounting
-              </p>
-
-              <div className="my-6 space-y-2 rounded-lg border border-hairline bg-paper-subtle p-4 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-ink-3">Total Paid</span>
-                  <span className="font-bold tabular-nums text-ink-heading">
-                    {formatCurrency(completedOrder.total, currency)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-ink-3">Payment Method</span>
-                  <span className="font-semibold capitalize text-ink">
-                    {completedOrder.tenderMode.replace('_', ' ')}
-                  </span>
-                </div>
-                {completedOrder.changeDue > 0 && (
-                  <div className="flex justify-between border-t border-hairline pt-2">
-                    <span className="font-medium text-emerald-700 dark:text-emerald-400">Change Due</span>
-                    <span className="font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                      {formatCurrency(completedOrder.changeDue, currency)}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="mb-4 flex gap-2">
-                <input
-                  type="text"
-                  value={whatsappPhone}
-                  onChange={e => setWhatsappPhone(e.target.value)}
-                  placeholder="Customer WhatsApp number"
-                  className="app-input min-w-0 flex-1 text-xs"
-                />
-                <button
-                  type="button"
-                  disabled={whatsappBusy}
-                  onClick={() => void handleSendWhatsApp(completedOrder, whatsappPhone)}
-                  className="btn btn-emerald shrink-0 text-xs"
-                >
-                  <MessageCircle className="h-3.5 w-3.5" />
-                  Send
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => handlePrintOrderReceipt(completedOrder)}
-                  className="btn btn-secondary btn-lg"
-                >
-                  <Printer className="h-4 w-4" />
-                  Print Receipt
-                </button>
-                <button
-                  type="button"
-                  onClick={startNewSale}
-                  className="btn btn-primary btn-lg"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  New Sale
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeNav === 'sales' && stage === 'browse' && (
+        {activeNav === 'sales' && (
           <div className="flex min-h-0 flex-1 overflow-hidden">
             {/* Center Catalog Column */}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 py-4 sm:px-6">
-              {/* Top Search & Live Clock */}
+              {/* Top Search, Online Status & Cashier */}
               <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="relative flex min-w-[220px] flex-1 items-center rounded-lg border border-hairline bg-paper px-3.5 py-2 transition focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-500/15">
+                <div className="relative flex h-10 min-w-[200px] max-w-[440px] flex-1 items-center rounded-xl border border-hairline bg-paper px-3.5 transition focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-500/15">
                   <Search className="mr-2.5 h-4 w-4 shrink-0 text-ink-3" />
                   <input
                     ref={searchInputRef}
@@ -1377,77 +1314,166 @@ export const PosWorkspace: React.FC = () => {
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
                     onKeyDown={e => void handleSearchKeyDown(e)}
-                    placeholder="Search products by name or scan barcode..."
-                    aria-label="Search products by name or scan barcode"
+                    placeholder="Search item, service or SKU"
+                    aria-label="Search item, service or SKU"
                     className="w-full bg-transparent text-sm text-ink outline-none placeholder:text-ink-4"
                   />
-                  <button
-                    type="button"
-                    onClick={() => searchInputRef.current?.focus()}
-                    title="Scan barcode"
-                    className="ml-2 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-3 transition hover:bg-paper-inset hover:text-brand-600 dark:hover:text-brand-300"
-                  >
-                    <ScanLine className="h-4 w-4" />
-                  </button>
                 </div>
 
-                <div className="hidden items-center gap-3 text-xs font-medium text-ink-3 xl:flex">
-                  <span className="tabular-nums">{dateLabel}</span>
-                  <span className="text-hairline-strong">|</span>
-                  <span className="tabular-nums">{timeLabel}</span>
+                <div className="flex shrink-0 items-center gap-4">
+                  <OnlineStatusBanner compact />
+                  <button
+                    type="button"
+                    onClick={() => setShiftModalOpen(true)}
+                    className="hidden text-right leading-tight transition hover:opacity-80 sm:block"
+                  >
+                    <div className="text-xs font-semibold text-ink-heading">
+                      {cashierDisplay}
+                    </div>
+                    <div className="text-[11px] capitalize text-ink-3">
+                      {cashierRole} · {currentShift ? 'Shift open' : 'No active shift'}
+                    </div>
+                  </button>
                 </div>
               </div>
 
-              {/* Category Tabs & Quick Actions */}
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      { id: 'all', label: 'All' },
-                      { id: 'printing_service', label: 'Printing Services' },
-                      { id: 'printed_product', label: 'Printed Products' },
-                      { id: 'stationery', label: 'Stationery' },
-                    ] as const
-                  ).map(tab => (
+              {/* Row 1: Category Cards */}
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {(
+                  [
+                    {
+                      id: 'all',
+                      label: 'All Items',
+                      subtitle: `${categoryCounts.all} items`,
+                      icon: Home,
+                    },
+                    {
+                      id: 'printing_service',
+                      label: 'Printing',
+                      subtitle: `${categoryCounts.printing_service} services`,
+                      icon: Printer,
+                    },
+                    {
+                      id: 'printed_product',
+                      label: 'Printed Products',
+                      subtitle: `${categoryCounts.printed_product} items`,
+                      icon: BookOpen,
+                    },
+                    {
+                      id: 'stationery',
+                      label: 'Stationery',
+                      subtitle: `${categoryCounts.stationery} in stock`,
+                      icon: PencilLine,
+                    },
+                  ] as const
+                ).map(tab => {
+                  const Icon = tab.icon;
+                  const active = categoryTab === tab.id;
+                  return (
                     <button
                       key={tab.id}
                       type="button"
                       onClick={() => setCategoryTab(tab.id)}
-                      className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                        categoryTab === tab.id
-                          ? 'bg-brand-600 text-white shadow-xs'
-                          : 'border border-hairline bg-paper text-ink-2 hover:border-brand-300 hover:text-ink-heading dark:hover:border-brand-500/40'
+                      className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition ${
+                        active
+                          ? 'border-brand-600 bg-brand-600 text-white shadow-sm'
+                          : 'border-hairline bg-paper text-ink-heading hover:border-brand-300 dark:hover:border-brand-500/40'
                       }`}
                     >
-                      {tab.label}
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                          active ? 'bg-white text-brand-700' : 'bg-paper-subtle text-ink-2'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs font-semibold">{tab.label}</span>
+                        <span
+                          className={`block truncate text-[11px] tabular-nums ${
+                            active ? 'text-white/80' : 'text-ink-3'
+                          }`}
+                        >
+                          {tab.subtitle}
+                        </span>
+                      </span>
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
+              </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowQuickPrint(true)}
-                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-gold-300/80 bg-gold-100/75 px-3 py-2 text-xs font-semibold text-gold-600 transition hover:bg-gold-100 dark:border-gold-500/35 dark:bg-gold-500/15 dark:text-gold-300"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Quick Print
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowCustomForm(v => !v)}
-                    className="btn btn-secondary shrink-0 px-3 py-2 text-xs"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Custom
-                  </button>
-                </div>
+              {/* Row 2: Real Quick Actions */}
+              <div className="mb-4 mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={() => setShowQuickPrint(true)}
+                  className="flex items-center gap-3 rounded-xl border border-hairline bg-paper px-3.5 py-2.5 text-left transition hover:border-gold-300"
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gold-100/80 text-gold-600 dark:bg-gold-500/15 dark:text-gold-300">
+                    <Sparkles className="h-4 w-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-semibold text-ink-heading">
+                      Quick Print
+                    </span>
+                    <span className="block truncate text-[11px] text-ink-3">Cost a print job</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomForm(v => !v)}
+                  className="flex items-center gap-3 rounded-xl border border-hairline bg-paper px-3.5 py-2.5 text-left transition hover:border-brand-300"
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper-subtle text-ink-2">
+                    <PlusSquare className="h-4 w-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-semibold text-ink-heading">
+                      Custom
+                    </span>
+                    <span className="block truncate text-[11px] text-ink-3">Add a line</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShiftModalOpen(true)}
+                  className="flex items-center gap-3 rounded-xl border border-hairline bg-paper px-3.5 py-2.5 text-left transition hover:border-brand-300"
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper-subtle text-ink-2">
+                    <Sun className="h-4 w-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-semibold text-ink-heading">
+                      Shift
+                    </span>
+                    <span className="block truncate text-[11px] text-ink-3">
+                      {currentShift ? 'Open register' : 'Start register'}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveNav('orders')}
+                  className="flex items-center gap-3 rounded-xl border border-hairline bg-paper px-3.5 py-2.5 text-left transition hover:border-brand-300"
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper-subtle text-ink-2">
+                    <ReceiptText className="h-4 w-4" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-semibold text-ink-heading">
+                      Receipts
+                    </span>
+                    <span className="block truncate text-[11px] tabular-nums text-ink-3">
+                      {catalog?.recentOrders.length || 0} orders
+                    </span>
+                  </span>
+                </button>
               </div>
 
               {showCustomForm && (
                 <form
                   onSubmit={handleAddCustomItem}
-                  className="mb-4 grid grid-cols-1 gap-2 rounded-lg border border-brand-200 bg-paper p-3 sm:grid-cols-[1.8fr_0.9fr_0.6fr_auto] dark:border-brand-500/30"
+                  className="mb-4 grid grid-cols-1 gap-2 rounded-xl border border-brand-200 bg-paper p-3 sm:grid-cols-[1.8fr_0.9fr_0.6fr_auto] dark:border-brand-500/30"
                 >
                   <input
                     type="text"
@@ -1473,10 +1499,7 @@ export const PosWorkspace: React.FC = () => {
                     placeholder="Qty"
                     className="app-input app-input-mono text-xs"
                   />
-                  <button
-                    type="submit"
-                    className="btn btn-primary shrink-0 px-4 text-xs"
-                  >
+                  <button type="submit" className="btn btn-primary shrink-0 px-4 text-xs">
                     Add
                   </button>
                 </form>
@@ -1488,74 +1511,87 @@ export const PosWorkspace: React.FC = () => {
                 </div>
               )}
 
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="text-base font-bold tracking-tight text-ink-heading">
+                  {categoryTab === 'all'
+                    ? 'All Items Menu'
+                    : categoryTab === 'printing_service'
+                      ? 'Printing Services'
+                      : categoryTab === 'printed_product'
+                        ? 'Printed Products'
+                        : 'Stationery'}
+                </h3>
+                <span className="text-xs tabular-nums text-ink-3">
+                  {filteredItems.length} {filteredItems.length === 1 ? 'item' : 'items'}
+                </span>
+              </div>
+
               {/* Product Grid */}
               <div className="min-h-0 flex-1 overflow-y-auto pb-4 pr-0.5">
                 {loading && !catalog ? (
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
-                    {Array.from({ length: 8 }).map((_, idx) => (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    {Array.from({ length: 9 }).map((_, idx) => (
                       <div
                         key={idx}
-                        className="skeleton h-48 rounded-lg border border-hairline"
+                        className="skeleton h-[86px] rounded-2xl border border-hairline"
                       />
                     ))}
                   </div>
                 ) : filteredItems.length === 0 ? (
-                  <div className="flex h-64 flex-col items-center justify-center rounded-lg border border-dashed border-hairline-strong bg-paper/60 text-center">
+                  <div className="flex h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-hairline-strong bg-paper/60 text-center">
                     <Package className="mb-2 h-8 w-8 text-ink-4" />
-                    <p className="text-sm font-semibold text-ink-2">
-                      No products found
-                    </p>
+                    <p className="text-sm font-semibold text-ink-2">No products found</p>
                     <p className="text-xs text-ink-3">
                       Try another category or clear your search filter
                     </p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                     {filteredItems.map(item => {
                       const outOfStock = item.availableQty !== null && item.availableQty <= 0;
-                      const lowStock =
-                        item.availableQty !== null &&
-                        item.availableQty > 0 &&
-                        item.availableQty <= 10;
+                      const qtyInCart = cartQtyByItemId.get(item.id) || 0;
                       return (
                         <button
                           key={item.id}
                           type="button"
                           onClick={() => handleProductClick(item)}
                           disabled={outOfStock}
-                          className="group flex flex-col overflow-hidden rounded-lg border border-hairline bg-paper p-3 text-left transition hover:border-brand-400/75 hover:shadow-xs disabled:cursor-not-allowed disabled:opacity-55 dark:hover:border-brand-400/50"
+                          className={`group flex items-center gap-3 rounded-2xl border bg-paper p-3.5 text-left transition hover:border-brand-400 hover:shadow-xs disabled:cursor-not-allowed disabled:opacity-55 ${
+                            qtyInCart > 0
+                              ? 'border-brand-600 ring-1 ring-brand-500/20'
+                              : 'border-hairline'
+                          }`}
                         >
-                          <div className="mb-3 flex h-28 w-full items-center justify-center overflow-hidden rounded-md bg-paper-subtle transition group-hover:bg-brand-50/70 dark:group-hover:bg-brand-500/10">
-                            {showPictures && item.imageUrl ? (
-                              <img
-                                src={item.imageUrl}
-                                alt={item.name}
-                                className="h-full w-full object-contain p-2 transition group-hover:scale-105"
-                              />
-                            ) : (
-                              <ProductFallbackIcon itemType={item.itemType} />
-                            )}
-                          </div>
-                          <div className="truncate text-sm font-semibold text-ink-heading">
-                            {item.name}
-                          </div>
-                          <div className="mt-1 flex items-center justify-between gap-2">
-                            <span className="text-sm font-bold tabular-nums text-brand-700 dark:text-brand-300">
-                              {formatCurrency(item.salesPrice, currency)}
-                            </span>
-                            {item.availableQty !== null && (
-                              <span
-                                className={`text-[11px] font-medium tabular-nums ${
-                                  outOfStock
-                                    ? 'text-danger'
-                                    : lowStock
-                                      ? 'text-warning'
-                                      : 'text-ink-3'
-                                }`}
-                              >
-                                {outOfStock ? 'Out' : `${item.availableQty} left`}
+                          {showPictures && item.imageUrl ? (
+                            <ItemThumbnail
+                              src={item.imageUrl}
+                              alt={item.name}
+                              showPlaceholder
+                              size="md"
+                              className="rounded-xl"
+                            />
+                          ) : (
+                            <ProductTypeTile itemType={item.itemType} />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-semibold text-ink-heading">
+                              {item.name}
+                            </div>
+                            <div className="mt-0.5 truncate text-[11px] text-ink-3">
+                              {item.availableQty !== null
+                                ? `${item.sku} · ${outOfStock ? 'Out of stock' : `${item.availableQty} in stock`}`
+                                : item.sku}
+                            </div>
+                            <div className="mt-1 flex items-center justify-between gap-2">
+                              <span className="text-sm font-bold tabular-nums text-ink-heading">
+                                {formatCurrency(item.salesPrice, currency)}
                               </span>
-                            )}
+                              {qtyInCart > 0 && (
+                                <span className="text-[11px] font-bold tabular-nums text-brand-700 dark:text-brand-300">
+                                  ×{qtyInCart}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </button>
                       );
@@ -1565,8 +1601,8 @@ export const PosWorkspace: React.FC = () => {
               </div>
             </div>
 
-            {/* Desktop Right Cart Panel */}
-            <aside className="hidden w-[348px] shrink-0 border-l border-hairline lg:block">
+            {/* Desktop Right Invoice Panel */}
+            <aside className="hidden w-[372px] shrink-0 border-l border-hairline lg:block xl:w-[396px]">
               {renderCartPanel()}
             </aside>
           </div>
@@ -1686,6 +1722,59 @@ export const PosWorkspace: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Payment Modal (Ref 2) */}
+      <PosPaymentModal
+        open={activeNav === 'sales' && stage === 'payment'}
+        onClose={() => setStage('browse')}
+        currency={currency}
+        catalog={catalog}
+        cart={cart}
+        totals={totals}
+        customerName={selectedCustomer?.name || walkInName}
+        customerSubtitle={currentShift ? 'Active register shift' : 'Walk-In Counter Sale'}
+        customerIsCreditEligible={Boolean(selectedCustomer)}
+        customerCreditLimit={selectedCustomer?.creditLimit ?? null}
+        customerBalance={selectedCustomer?.balance ?? 0}
+        dateLabel={dateLabel}
+        timeLabel={timeLabel}
+        taxRate={taxRate}
+        onTaxRateChange={setTaxRate}
+        isTaxExempt={isTaxExempt}
+        onTaxExemptChange={setIsTaxExempt}
+        tenderMode={tenderMode}
+        setTenderMode={setTenderMode}
+        depositAccountId={depositAccountId}
+        setDepositAccountId={setDepositAccountId}
+        amountTendered={amountTendered}
+        setAmountTendered={setAmountTendered}
+        referenceNumber={referenceNumber}
+        setReferenceNumber={setReferenceNumber}
+        splitTenders={splitTenders}
+        setSplitTenders={setSplitTenders}
+        promoCode={promoCode}
+        setPromoCode={setPromoCode}
+        onApplyPromo={handleApplyPromo}
+        referralCode={referralCode}
+        setReferralCode={setReferralCode}
+        submitting={submitting}
+        error={paymentError}
+        onPayNow={() => void handleCompleteSale()}
+      />
+
+      {/* Payment Success Modal (Ref 3) */}
+      <PosPaymentSuccessModal
+        open={activeNav === 'sales' && stage === 'complete' && Boolean(completedOrder)}
+        order={completedOrder}
+        currency={currency}
+        paymentTimeLabel={`${dateLabel} ${timeLabel}`}
+        onNewOrder={startNewSale}
+        onPrintReceipt={handlePrintOrderReceipt}
+        whatsappPhone={whatsappPhone}
+        onWhatsappPhoneChange={setWhatsappPhone}
+        onSendWhatsApp={(order, phone) => void handleSendWhatsApp(order, phone)}
+        whatsappBusy={whatsappBusy}
+      />
 
       {/* Quick Print Job Capture */}
       <QuickPrintJobModal

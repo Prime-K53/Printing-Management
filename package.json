@@ -16,6 +16,7 @@
     "test": "node scripts/run-tests.mjs",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
+    "test:node-src": "node --import tsx --test src/shared/managementMath.test.ts src/server/services/posReportMath.test.ts",
     "test:e2e": "playwright test",
     "perf:smoke": "node --import tsx scripts/perf-smoke.ts",
     "perf:bundle": "node scripts/check-bundle-budget.mjs",

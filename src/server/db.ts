@@ -810,6 +810,25 @@ export async function createServerDatabase(
   options: { inMemory?: boolean; seedDemo?: boolean } = {}
 ): Promise<ServerDatabase> {
   if (!options.inMemory && config.databaseUrl) {
+    const isTestMode = config.nodeEnv === 'test' || process.env.NODE_ENV === 'test';
+    if (isTestMode) {
+      let host = '';
+      try {
+        host = new URL(config.databaseUrl).hostname.toLowerCase();
+      } catch {
+        host = '';
+      }
+      const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+      if (
+        !isLocal &&
+        (process.env.PMS_PG_TEST !== '1' || process.env.PMS_ALLOW_HOSTED_PG_TEST !== '1')
+      ) {
+        throw new Error(
+          `Refusing unintended non-local PostgreSQL connection during test run (host=${host || 'invalid'}). ` +
+            `Use local PGlite (databaseUrl='') or explicitly set PMS_PG_TEST=1 PMS_ALLOW_HOSTED_PG_TEST=1.`
+        );
+      }
+    }
     const { createPostgresServerDatabase } = await import('./dbPostgres.ts');
     return createPostgresServerDatabase(config, {
       connectionString: config.databaseUrl,

@@ -1,19 +1,27 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AiAssistPanel } from '../ai/AiAssistPanel';
 import {
+  ArrowLeft,
+  Banknote,
   BarChart3,
+  BookOpen,
   ChevronDown,
-  ExternalLink,
-  MessageCircle,
+  CreditCard,
+  Layers,
+  LayoutGrid,
   Minus,
-  Phone,
+  Package,
+  PencilLine,
   Plus,
+  PlusSquare,
   Printer,
+  ReceiptText,
   RotateCcw,
+  Search,
   ShoppingCart,
+  Smartphone,
   Sparkles,
-  User,
-  Wallet,
+  Trash2,
   X,
 } from 'lucide-react';
 import { ApiPosCatalog, smartOpsApi } from '../../services/smartOpsApi';
@@ -23,13 +31,19 @@ import { formatCurrency } from '../../utils/currency';
 import { InlineAlert, ModalHeader, ModalShell } from '../common/ui';
 import { ItemThumbnail } from '../inventory/ItemPictureField';
 import { resolvePosPictureLayout, shouldShowItemPictures } from '../../shared/itemPicture';
-import {
-  FinancialAccountSelector,
-  classifyFinancialAccountCategory,
-} from '../common/FinancialAccountSelector';
 import { ACCOUNTING_UPDATED_EVENT } from '../../services/accountingApi';
 import { OnlineStatusBanner } from '../pos/OnlineStatusBanner';
 import { PosReportsPanel } from '../pos/PosReportsPanel';
+import { PosPaymentModal } from '../pos/PosPaymentModal';
+import { PosPaymentSuccessModal } from '../pos/PosPaymentSuccessModal';
+import {
+  formatPosDateLabel,
+  formatPosTimeLabel,
+  type CartLine,
+  type PosPreviewTotals,
+  type SplitTenderRow,
+  type TenderMode,
+} from '../pos/posTypes';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { printingApi } from '../../services/printingApi';
 import { QuickPrintJobModal, type QuickPrintJobDraft } from './QuickPrintJobModal';
@@ -44,74 +58,42 @@ import {
   resolveCountryContextFromProfile,
 } from '../../services/whatsappDelivery';
 
-interface CartLine {
-  key: string;
-  itemId?: number;
-  variantId?: number;
-  description: string;
-  sku: string;
-  quantity: number;
-  unitPrice: number;
-  isTaxable: boolean;
-  manualOverride?: boolean;
-  /** A desk print job: quantity and price are fixed by its costing preview. */
-  quickPrint?: QuickPrintJobDraft;
-}
+type CatalogTab =
+  | 'all'
+  | 'printing_service'
+  | 'printed_product'
+  | 'stationery'
+  | 'orders'
+  | 'reports';
 
-type TenderMode = 'cash' | 'mobile_money' | 'card' | 'bank_transfer' | 'split' | 'on_account';
-type TenderMethodLabel = 'Cash' | 'Mobile Money' | 'Card' | 'Bank Transfer';
-
-interface SplitTenderRow {
-  key: string;
-  tenderMethod: TenderMethodLabel;
-  depositAccountId: string;
-  amount: string;
-  referenceNumber: string;
-}
-
-function deriveTenderMethodFromAccount(
-  accounts: ApiPosCatalog['depositAccounts'] | undefined,
-  accountId: string
-): TenderMethodLabel {
-  const found = accounts?.find(a => String(a.id) === accountId);
-  if (!found) return 'Cash';
-  const cat = classifyFinancialAccountCategory({
-    code: found.code,
-    name: found.name,
-    accountType: (found as any).accountType,
-    detailType: found.detailType,
-    bankKind: found.bankKind,
-    accountCategory: (found as any).accountCategory,
-  });
-  if (cat === 'mobile_money') return 'Mobile Money';
-  if (cat === 'clearing') return 'Card';
-  if (cat === 'bank') return 'Bank Transfer';
-  return 'Cash';
-}
-
-/** Micro-confetti for the premium sale-completed hero (mirrors the
- *  transaction-success modal treatment in modals.css). */
-const POS_CONFETTI_SPECS: Array<{
-  tx: number;
-  ty: number;
-  w: number;
-  h: number;
-  rot: number;
-  delay: number;
-  colorClass: string;
-  round?: boolean;
-}> = [
-  { tx: -76, ty: -42, w: 6, h: 6, rot: -140, delay: 90, colorClass: 'bg-emerald-500', round: true },
-  { tx: -52, ty: -64, w: 7, h: 3, rot: -210, delay: 110, colorClass: 'bg-brand-600' },
-  { tx: -28, ty: -74, w: 5, h: 5, rot: 120, delay: 80, colorClass: 'bg-amber-400', round: true },
-  { tx: 18, ty: -76, w: 5, h: 5, rot: 165, delay: 95, colorClass: 'bg-brand-500', round: true },
-  { tx: 48, ty: -62, w: 7, h: 3, rot: 220, delay: 120, colorClass: 'bg-emerald-500' },
-  { tx: 72, ty: -36, w: 6, h: 6, rot: 145, delay: 85, colorClass: 'bg-sky-400', round: true },
-  { tx: -84, ty: -10, w: 7, h: 3, rot: -175, delay: 135, colorClass: 'bg-sky-400' },
-  { tx: -64, ty: 24, w: 5, h: 5, rot: -110, delay: 150, colorClass: 'bg-brand-500', round: true },
-  { tx: 70, ty: 16, w: 5, h: 5, rot: 135, delay: 145, colorClass: 'bg-emerald-400', round: true },
-  { tx: 0, ty: -66, w: 4, h: 4, rot: 90, delay: 105, colorClass: 'bg-sky-500', round: true },
-];
+const ItemTypeTile: React.FC<{ itemType: string }> = ({ itemType }) => {
+  if (itemType === 'printing_service') {
+    return (
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+        <Printer className="h-5 w-5" aria-hidden="true" />
+      </div>
+    );
+  }
+  if (itemType === 'stationery') {
+    return (
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gold-100/80 text-gold-600 dark:bg-gold-500/15 dark:text-gold-300">
+        <PencilLine className="h-5 w-5" aria-hidden="true" />
+      </div>
+    );
+  }
+  if (itemType === 'printed_product') {
+    return (
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+        <BookOpen className="h-5 w-5" aria-hidden="true" />
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-paper-inset text-ink-2">
+      <Layers className="h-5 w-5" aria-hidden="true" />
+    </div>
+  );
+};
 
 export const PosModal: React.FC = () => {
   const {
@@ -127,19 +109,28 @@ export const PosModal: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Live clock for payment modal & success timestamp
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (!isPosModalOpen) return;
+    setNow(new Date());
+    const t = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(t);
+  }, [isPosModalOpen]);
+  const dateLabel = formatPosDateLabel(now);
+  const timeLabel = formatPosTimeLabel(now);
+
   // Catalog Browse / Orders History Tab
-  const [catalogTab, setCatalogTab] = useState<'all' | 'printing_service' | 'printed_product' | 'stationery' | 'orders' | 'reports'>('all');
+  const [catalogTab, setCatalogTab] = useState<CatalogTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const { width } = useResponsiveHeader();
-  const isCompactPos = width < 900;
-  const isPhoneTicket = width < 768;
+  const isCompactPos = width < 1024;
   const [mobilePane, setMobilePane] = useState<'catalog' | 'checkout'>('catalog');
 
-  // Quick Photocopy / Print job capture
+  // Quick Photocopy / Print job capture & Custom line
   const [showQuickPrint, setShowQuickPrint] = useState(false);
-
-  // Custom Quick Item Form
   const [showCustomForm, setShowCustomForm] = useState(false);
   const [customDesc, setCustomDesc] = useState('');
   const [customPrice, setCustomPrice] = useState('');
@@ -151,6 +142,7 @@ export const PosModal: React.FC = () => {
   const [customerId, setCustomerId] = useState<string>('');
   const [walkInName, setWalkInName] = useState('Walk-In Cash Customer');
   const [walkInPhone, setWalkInPhone] = useState('');
+  const [showWalkInDetails, setShowWalkInDetails] = useState(false);
 
   // Promo, Referral, Tax
   const [promoCode, setPromoCode] = useState('');
@@ -189,8 +181,10 @@ export const PosModal: React.FC = () => {
     }>;
   } | null>(null);
 
-  // Payment Method State
+  // Payment Modal & Method State
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [tenderMode, setTenderMode] = useState<TenderMode>('cash');
+  const [depositAccountId, setDepositAccountId] = useState('');
   const [amountTendered, setAmountTendered] = useState('');
   const [paymentRef, setPaymentRef] = useState('');
   const [splitTenders, setSplitTenders] = useState<SplitTenderRow[]>([]);
@@ -202,6 +196,7 @@ export const PosModal: React.FC = () => {
   const [completedOrder, setCompletedOrder] = useState<ApiPosCatalog['recentOrders'][number] | null>(
     null
   );
+  const [paymentTimeLabel, setPaymentTimeLabel] = useState<string>('');
   const [confirmVoidId, setConfirmVoidId] = useState<number | null>(null);
   const [receiptPhoneInput, setReceiptPhoneInput] = useState('');
   const [receiptDeliveryBusy, setReceiptDeliveryBusy] = useState(false);
@@ -223,6 +218,9 @@ export const PosModal: React.FC = () => {
       const data = await smartOpsApi.getPosCatalog();
       setCatalog(data);
       setTaxRate(String(data.company.defaultTaxRate ?? 16));
+      if (data.depositAccounts?.length) {
+        setDepositAccountId(prev => prev || String(data.depositAccounts[0].id));
+      }
       if (data.posSettings?.defaultWalkInName) {
         setWalkInName(prev =>
           prev === 'Walk-In Cash Customer' || !prev.trim()
@@ -260,9 +258,10 @@ export const PosModal: React.FC = () => {
   useEffect(() => {
     if (isPosModalOpen) {
       setCompletedOrder(null);
+      setPaymentModalOpen(false);
       setConfirmVoidId(null);
       setSplitTenders([]);
-      loadCatalog();
+      void loadCatalog();
     }
   }, [isPosModalOpen]);
 
@@ -301,7 +300,6 @@ export const PosModal: React.FC = () => {
         });
         setPreview(res);
       } catch {
-        // Fallback local estimate if user is mid-typing an invalid code
         const gross = cart.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
         const taxable = isTaxExempt
           ? 0
@@ -319,15 +317,40 @@ export const PosModal: React.FC = () => {
           total: gross + tax,
         });
       }
-    }, 180);
+    }, 150);
     return () => window.clearTimeout(timer);
   }, [isPosModalOpen, cart, customerId, promoCode, referralCode, taxRate, isTaxExempt]);
+
+  const categoryCounts = useMemo(() => {
+    const items = catalog?.items ?? [];
+    return {
+      all: items.length,
+      printing_service: items.filter(i => i.itemType === 'printing_service').length,
+      printed_product: items.filter(i => i.itemType === 'printed_product').length,
+      stationery: items.filter(i => i.itemType === 'stationery').length,
+    };
+  }, [catalog]);
+
+  const cartQtyByItemId = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const line of cart) {
+      if (line.itemId != null) {
+        map.set(line.itemId, (map.get(line.itemId) || 0) + line.quantity);
+      }
+    }
+    return map;
+  }, [cart]);
 
   const filteredItems = useMemo(() => {
     if (!catalog) return [];
     const q = searchQuery.toLowerCase().trim();
     return catalog.items.filter(item => {
-      if (catalogTab !== 'all' && catalogTab !== 'orders' && catalogTab !== 'reports' && item.itemType !== catalogTab) {
+      if (
+        catalogTab !== 'all' &&
+        catalogTab !== 'orders' &&
+        catalogTab !== 'reports' &&
+        item.itemType !== catalogTab
+      ) {
         return false;
       }
       if (!q) return true;
@@ -366,12 +389,34 @@ export const PosModal: React.FC = () => {
           variantId: variant?.id,
           description: desc,
           sku,
+          imageUrl: item.imageUrl,
+          itemType: item.itemType,
           quantity: 1,
           unitPrice: price,
           isTaxable: item.isTaxable,
         },
       ];
     });
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q || !catalog) return;
+    const exactMatch = catalog.items.find(
+      item =>
+        item.sku.toLowerCase() === q ||
+        (item.barcode && item.barcode.toLowerCase() === q) ||
+        item.variants.some(v => v.sku.toLowerCase() === q)
+    );
+    if (exactMatch) {
+      e.preventDefault();
+      const matchedVariant = exactMatch.variants.find(v => v.sku.toLowerCase() === q);
+      if (matchedVariant) addItemToCart(exactMatch, matchedVariant);
+      else if (exactMatch.variants.length > 0) setVariantPickerItem(exactMatch);
+      else addItemToCart(exactMatch);
+      setSearchQuery('');
+    }
   };
 
   const handleAddCustomLine = (e: React.FormEvent) => {
@@ -443,42 +488,43 @@ export const PosModal: React.FC = () => {
     }
   };
 
-  const totalDue = preview?.total ?? 0;
-  const parsedTendered = Number(amountTendered) || 0;
-  const cashChangeDue =
-    tenderMode === 'cash' && parsedTendered > totalDue
-      ? Math.round((parsedTendered - totalDue) * 100) / 100
-      : 0;
+  const localGross = cart.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
+  const localTaxable = isTaxExempt
+    ? 0
+    : cart.reduce((s, l) => s + (l.isTaxable ? l.quantity * l.unitPrice : 0), 0);
+  const localTax = Math.round(localTaxable * ((Number(taxRate) || 0) / 100) * 100) / 100;
 
-  const initSplitMode = () => {
-    setTenderMode('split');
-    const half = Math.round((totalDue / 2) * 100) / 100;
-    const rem = Math.round((totalDue - half) * 100) / 100;
-    setSplitTenders([
-      {
-        key: `st-${Date.now()}-1`,
-        tenderMethod: 'Cash',
-        depositAccountId: '',
-        amount: String(half),
-        referenceNumber: '',
-      },
-      {
-        key: `st-${Date.now()}-2`,
-        tenderMethod: 'Mobile Money',
-        depositAccountId: '',
-        amount: String(rem),
-        referenceNumber: '',
-      },
-    ]);
+  const totalsForModal: PosPreviewTotals = {
+    grossSubtotal: preview?.grossSubtotal ?? localGross,
+    promoId: preview?.promoApplied?.id ?? null,
+    promoCode: preview?.promoApplied?.code ?? null,
+    promoDiscount: preview?.promoDiscount ?? 0,
+    referralDiscount: preview?.referralDiscount ?? 0,
+    totalDiscount: preview?.totalDiscount ?? 0,
+    netSubtotal: preview?.netSubtotal ?? localGross,
+    taxRate: isTaxExempt ? 0 : Number(taxRate) || 0,
+    taxAmount: preview?.taxAmount ?? localTax,
+    total: preview?.total ?? localGross + localTax,
+    warnings: [],
+    referralInfo: preview?.referralApplied
+      ? {
+          referrerName: preview.referralApplied.referrerName,
+          code: preview.referralApplied.code,
+        }
+      : null,
   };
 
+  const totalDue = totalsForModal.total;
+  const parsedTendered = Number(amountTendered) || 0;
   const splitSum = splitTenders.reduce((s, t) => s + (Number(t.amount) || 0), 0);
   const splitRemaining = Math.round((totalDue - splitSum) * 100) / 100;
-  const hasValidPaymentSelection =
-    tenderMode === 'split'
-      ? splitTenders.length > 0 &&
-        splitTenders.every(t => (Number(t.amount) || 0) <= 0 || Boolean(t.depositAccountId))
-      : true;
+
+  const handleOpenPaymentModal = () => {
+    if (cart.length === 0) return;
+    setError(null);
+    setNow(new Date());
+    setPaymentModalOpen(true);
+  };
 
   const handleCheckout = async () => {
     if (cart.length === 0) return;
@@ -501,9 +547,6 @@ export const PosModal: React.FC = () => {
     setError(null);
     const postedJobs: number[] = [];
     try {
-      // Post every desk print job to production (material issue to WIP) before the
-      // sale is finalised, so the ticket sells real cost and the stock movement
-      // happens once, on the server.
       for (const line of cart) {
         if (!line.quickPrint) continue;
         const draft = line.quickPrint;
@@ -546,6 +589,7 @@ export const PosModal: React.FC = () => {
         taxRate: Number(taxRate) || 0,
         isTaxExempt,
         tenderMode,
+        depositAccountId: depositAccountId ? Number(depositAccountId) : undefined,
         amountTendered: tenderMode === 'cash' ? Number(amountTendered) || totalDue : totalDue,
         referenceNumber: paymentRef.trim() || undefined,
         tenders:
@@ -576,6 +620,9 @@ export const PosModal: React.FC = () => {
         }
       }
 
+      const paidNow = new Date();
+      setPaymentTimeLabel(`${paidNow.toLocaleDateString('en-GB')} ${formatPosTimeLabel(paidNow)}`);
+      setPaymentModalOpen(false);
       setCompletedOrder(order);
       setReceiptPhoneInput(order.customerPhone || '');
       setReceiptDeliveryState(null);
@@ -605,24 +652,22 @@ export const PosModal: React.FC = () => {
     setAmountTendered('');
     setPaymentRef('');
     setNotes('');
+    setPaymentModalOpen(false);
     setCompletedOrder(null);
     setReceiptPhoneInput('');
     setReceiptDeliveryState(null);
     setReceiptDeliveryRecord(null);
     setReceiptLaunchUrl(null);
     setReceiptDeliveryError(null);
+    setMobilePane('catalog');
   };
 
-  // Cashier printed on receipts: the user who posted the sale (from the
-  // order record), falling back to the signed-in user reprinting it.
   const resolveCashierName = (order: ApiPosCatalog['recentOrders'][number]) =>
     order.cashierName?.trim() ||
     authUser?.displayName?.trim() ||
     authUser?.username?.trim() ||
     undefined;
 
-  // Itemised receipt lines from the order record; legacy orders without
-  // stored lines keep the single synthetic summary line.
   const receiptItemsFor = (order: ApiPosCatalog['recentOrders'][number]) =>
     order.lines?.length
       ? order.lines.map(l => ({ desc: l.desc, qty: l.qty, price: l.price, total: l.total }))
@@ -684,9 +729,10 @@ export const PosModal: React.FC = () => {
       notes: order.notes || undefined,
       posMeta: {
         cashierName: resolveCashierName(order),
-        paymentMethod: order.tenderMode === 'split'
-          ? 'Split Tender'
-          : (order.tenders[0]?.tenderMethod || order.tenderMode || 'Cash'),
+        paymentMethod:
+          order.tenderMode === 'split'
+            ? 'Split Tender'
+            : order.tenders[0]?.tenderMethod || order.tenderMode || 'Cash',
         amountTendered: order.amountTendered ?? order.total,
         changeGiven: order.changeDue ?? 0,
         discount: order.totalDiscount ?? 0,
@@ -828,12 +874,17 @@ export const PosModal: React.FC = () => {
     }
   };
 
-  const activeCustomerLabel = customerId
-    ? catalog?.customers.find(c => String(c.id) === String(customerId))?.companyName || 'Selected customer'
+  const selectedCustomer = useMemo(
+    () => catalog?.customers.find(c => String(c.id) === String(customerId)) ?? null,
+    [catalog, customerId]
+  );
+
+  const activeCustomerLabel = selectedCustomer
+    ? selectedCustomer.companyName
     : walkInName.trim() || 'Walk-In Cash Customer';
-  // Ledger-style plain figures for the "Subtotal …, tax …" subline (no symbol).
-  const plainAmount = (n: number) =>
-    Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const cashierDisplay =
+    authUser?.displayName?.trim() || authUser?.username?.trim() || 'Cashier';
 
   const itemPriceLabel = (item: ApiPosCatalog['items'][number]) => {
     const hasVariants = item.variants.length > 0;
@@ -851,1430 +902,1081 @@ export const PosModal: React.FC = () => {
     );
   };
 
+  const sectionHeading =
+    catalogTab === 'orders'
+      ? 'Recent Receipts'
+      : catalogTab === 'reports'
+      ? 'POS Reports'
+      : catalogTab === 'printing_service'
+      ? 'Printing Services'
+      : catalogTab === 'printed_product'
+      ? 'Printed Products'
+      : catalogTab === 'stationery'
+      ? 'Stationery'
+      : 'All Items Menu';
+
   const totalQty = cart.reduce((s, l) => s + l.quantity, 0);
+
+  const isMethodAllowed = (mode: TenderMode) =>
+    mode === 'split'
+      ? catalog?.posSettings?.allowSplitPayments ?? true
+      : catalog?.acceptedMethods
+      ? catalog.acceptedMethods[mode] !== false
+      : true;
+
+  const categoryCards: Array<{
+    id: 'all' | 'printing_service' | 'printed_product' | 'stationery';
+    label: string;
+    subtitle: string;
+    icon: React.FC<{ className?: string }>;
+  }> = [
+    {
+      id: 'all',
+      label: 'All Items',
+      subtitle: `${categoryCounts.all} ${categoryCounts.all === 1 ? 'item' : 'items'}`,
+      icon: LayoutGrid,
+    },
+    {
+      id: 'printing_service',
+      label: 'Printing',
+      subtitle: `${categoryCounts.printing_service} ${categoryCounts.printing_service === 1 ? 'service' : 'services'}`,
+      icon: Printer,
+    },
+    {
+      id: 'printed_product',
+      label: 'Printed Products',
+      subtitle: `${categoryCounts.printed_product} ${categoryCounts.printed_product === 1 ? 'item' : 'items'}`,
+      icon: BookOpen,
+    },
+    {
+      id: 'stationery',
+      label: 'Stationery',
+      subtitle: `${categoryCounts.stationery} in catalog`,
+      icon: PencilLine,
+    },
+  ];
 
   return (
     <>
-    <ModalShell
-      open={isPosModalOpen}
-      onClose={() => setIsPosModalOpen(false)}
-      size={completedOrder ? '3xl' : '5xl'}
-      titleId="pos-modal-title"
-      className={
-        completedOrder
-          ? 'transition-[max-width] duration-200 ease-out'
-          : 'min-[600px]:!max-w-[1120px] transition-[max-width] duration-200 ease-out'
-      }
-    >
-      <ModalHeader
-        titleId="pos-modal-title"
-        title="Point of Sale"
-        subtitle="Counter sales, multi-tender settlement, and instant ledger posting"
-        icon={<ShoppingCart className="h-4 w-4" />}
-        tone="brand"
+      <ModalShell
+        open={isPosModalOpen}
         onClose={() => setIsPosModalOpen(false)}
-      />
+        size="5xl"
+        titleId="pos-modal-title"
+        beforeClose={() => !paymentModalOpen && !completedOrder && !variantPickerItem}
+        className="min-[600px]:!h-[92vh] min-[600px]:!max-w-[1360px]"
+      >
+        <h2 id="pos-modal-title" className="sr-only">
+          Point of Sale
+        </h2>
 
-      {completedOrder ? (
-        <>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {/* Premium celebratory hero (shared transaction-success treatment) */}
-            <div className="txn-success-hero border-b border-slate-200/80 dark:border-white/[0.08]">
-              <div className="txn-success-bar" aria-hidden="true" />
-              <div className="flex flex-col items-center px-6 pb-6 pt-7 text-center">
-                <div className="txn-success-emblem mb-3.5">
-                  <span className="txn-success-ring txn-success-ring-1" aria-hidden="true" />
-                  <span className="txn-success-ring txn-success-ring-2" aria-hidden="true" />
-                  {POS_CONFETTI_SPECS.map((p, i) => (
-                    <span
-                      key={i}
-                      aria-hidden="true"
-                      className={`txn-confetti ${p.round ? 'txn-confetti-round' : ''} ${p.colorClass}`}
-                      style={
-                        {
-                          width: `${p.w}px`,
-                          height: `${p.h}px`,
-                          '--tx': `${p.tx}px`,
-                          '--ty': `${p.ty}px`,
-                          '--rot': `${p.rot}deg`,
-                          '--c-delay': `${p.delay}ms`,
-                        } as React.CSSProperties
-                      }
-                    />
-                  ))}
-                  <span className="txn-success-circle-bg" aria-hidden="true">
-                    <svg
-                      viewBox="0 0 48 48"
-                      className="h-7 w-7"
-                      fill="none"
-                      xmlns="http://www.w3.org/2000/svg"
-                    >
-                      <circle
-                        cx="24"
-                        cy="24"
-                        r="20"
-                        stroke="currentColor"
-                        strokeOpacity="0.35"
-                        strokeWidth="2.5"
-                        className="txn-success-svg-ring"
-                      />
-                      <path
-                        d="M15.5 24.5L21.5 30.5L33.5 18"
-                        stroke="currentColor"
-                        strokeWidth="3.4"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        className="txn-success-svg-check"
-                      />
-                    </svg>
-                  </span>
-                </div>
-
-                <div
-                  className="txn-fade-up mb-1.5 flex flex-wrap items-center justify-center gap-1.5"
-                  style={{ '--t-delay': '120ms' } as React.CSSProperties}
-                >
-                  <span className="inline-flex items-center gap-1 text-2xs font-bold uppercase tracking-[0.1em] text-emerald-700 dark:text-emerald-300">
-                    <Sparkles className="h-3 w-3" aria-hidden="true" />
-                    Point of Sale
-                  </span>
-                  <span className="rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
-                    Completed
-                  </span>
-                </div>
-
-                <h3
-                  className="txn-fade-up text-lg font-bold leading-tight tracking-tight text-slate-900 dark:text-white"
-                  style={{ '--t-delay': '170ms' } as React.CSSProperties}
-                >
-                  Sale Completed — {completedOrder.receiptNumber}
-                </h3>
-                <p
-                  className="txn-fade-up mt-1 max-w-md text-caption text-slate-600 dark:text-slate-400"
-                  style={{ '--t-delay': '220ms' } as React.CSSProperties}
-                >
-                  Invoice {completedOrder.invoiceNumber} · GL Journal #
-                  {completedOrder.journalTxnId} · Inventory &amp; Bank Register updated
-                </p>
-
-                <div
-                  className="txn-amount-pop mt-4"
-                  style={{ '--t-delay': '240ms' } as React.CSSProperties}
-                >
-                  <div className="text-2xs font-semibold uppercase tracking-[0.08em] text-slate-400">
-                    Sale Total
-                  </div>
-                  <div className="mt-0.5 font-mono text-2xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                    {formatCurrency(completedOrder.total, currency)}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-5 sm:p-6">
-            <div className="mx-auto max-w-2xl space-y-4">
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div
-                  className="modal-paper txn-paper-shimmer txn-fade-up space-y-2.5 p-4 text-caption"
-                  style={{ '--t-delay': '260ms' } as React.CSSProperties}
-                >
-                  <div className="modal-section-title">
-                    <User className="h-3.5 w-3.5" aria-hidden="true" />
-                    Customer
-                  </div>
-                  <div className="text-body font-semibold text-slate-900 dark:text-white">
-                    {completedOrder.customerName}
-                  </div>
-                  {completedOrder.customerPhone && (
-                    <div className="inline-flex items-center gap-1.5 font-mono text-slate-500 dark:text-slate-400">
-                      <Phone className="h-3 w-3" aria-hidden="true" />
-                      {completedOrder.customerPhone}
-                    </div>
-                  )}
-                </div>
-
-                <div
-                  className="modal-paper txn-paper-shimmer txn-fade-up space-y-2.5 p-4 text-caption"
-                  style={{ '--t-delay': '310ms' } as React.CSSProperties}
-                >
-                  <div className="modal-section-title">
-                    <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
-                    Tenders
-                  </div>
-                  <div className="space-y-1.5">
-                    {completedOrder.tenders.map(t => (
-                      <div key={t.id} className="flex justify-between gap-2 font-mono tabular-nums">
-                        <span className="truncate text-slate-600 dark:text-slate-300">
-                          {t.tenderMethod} ({t.accountLabel})
-                        </span>
-                        <span className="shrink-0 font-semibold text-slate-900 dark:text-white">
-                          {formatCurrency(t.amount, currency)}
-                        </span>
-                      </div>
-                    ))}
-                    {completedOrder.changeDue > 0 && (
-                      <div className="flex justify-between gap-2 border-t border-dashed border-slate-200 pt-1.5 font-mono font-semibold text-emerald-600 tabular-nums dark:border-white/[0.08] dark:text-emerald-400">
-                        <span>Change Returned</span>
-                        <span>{formatCurrency(completedOrder.changeDue, currency)}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div
-                className="surface txn-fade-up space-y-2.5 p-4"
-                style={{ '--t-delay': '360ms' } as React.CSSProperties}
-              >
-                <div className="modal-section-title">
-                  <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                  Send Receipt via WhatsApp
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <label
-                    className="text-2xs font-medium text-slate-600 dark:text-slate-300"
-                    htmlFor="pos-receipt-phone"
-                  >
-                    Recipient phone
-                  </label>
-                  <div className="min-w-0 w-full min-[600px]:flex-1">
-                    <input
-                      id="pos-receipt-phone"
-                      type="tel"
-                      className="app-input app-input-mono"
-                      placeholder={`+${countryContext.callingCode || '265'} 999 000 000`}
-                      value={receiptPhoneInput}
-                      onChange={e => {
-                        setReceiptPhoneInput(e.target.value);
-                        setReceiptDeliveryError(null);
-                      }}
-                    />
-                  </div>
-                </div>
-                {receiptDeliveryError && (
-                  <div className="text-caption text-rose-600 dark:text-rose-400">
-                    {receiptDeliveryError}
-                  </div>
-                )}
-                {receiptDeliveryState === 'whatsapp_opened' && receiptDeliveryRecord && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-caption text-brand-900 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-200">
-                    <span>Conversation opened — confirm once sent:</span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={receiptDeliveryBusy}
-                        onClick={handleConfirmPosSent}
-                        className="btn btn-primary btn-sm"
-                      >
-                        Confirm Sent
-                      </button>
-                      <button
-                        type="button"
-                        disabled={receiptDeliveryBusy}
-                        onClick={handleCancelPosSend}
-                        className="btn btn-secondary btn-sm"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-                {receiptLaunchUrl && receiptDeliveryState === 'failed' && (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openWhatsAppConversation(receiptLaunchUrl)}
-                      className="btn btn-secondary btn-sm"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      Open Conversation Link
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-            </div>
-          </div>
-
-          <footer className="modal-foot">
-            <span className="modal-status">
-              Receipt {completedOrder.receiptNumber} · {formatCurrency(completedOrder.total, currency)}
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-h-0 flex-1 overflow-hidden bg-paper-subtle text-ink">
+          {/* Desktop Slim Icon Rail */}
+          <aside
+            aria-label="POS quick navigation"
+            className="hidden w-[58px] shrink-0 flex-col items-center justify-between border-r border-hairline bg-paper py-3.5 lg:flex"
+          >
+            <div className="flex flex-col items-center gap-2">
               <button
                 type="button"
-                onClick={() => setIsPosModalOpen(false)}
-                className="btn btn-secondary modal-btn-secondary"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => handlePrintOrderReceipt(completedOrder)}
-                className="btn btn-secondary modal-btn-secondary"
-              >
-                <Printer className="h-3.5 w-3.5" />
-                Print Receipt
-              </button>
-              <button
-                type="button"
-                disabled={receiptDeliveryBusy}
-                onClick={() => void handleSendReceiptViaWhatsApp(completedOrder, receiptPhoneInput)}
-                className="btn btn-secondary modal-btn-secondary"
-              >
-                <MessageCircle className="h-3.5 w-3.5" />
-                {receiptDeliveryBusy ? 'Preparing…' : 'Send via WhatsApp'}
-              </button>
-              <button
-                type="button"
-                onClick={handleStartNewSale}
-                className="btn modal-btn-primary"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                New POS Sale
-              </button>
-            </div>
-          </footer>
-        </>
-      ) : (
-        <>
-          {isCompactPos && (
-            <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-200 bg-slate-50 px-4 py-2 dark:border-white/[0.08] dark:bg-slate-900/60">
-              <button
-                type="button"
-                onClick={() => setMobilePane('catalog')}
-                aria-pressed={mobilePane === 'catalog'}
-                className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
-                  mobilePane === 'catalog'
-                    ? 'bg-brand-600 text-white shadow-sm'
-                    : 'bg-white text-slate-600 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-white/10'
+                onClick={() => setCatalogTab('all')}
+                title="Catalog & Sales"
+                aria-label="Catalog & Sales"
+                className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
+                  catalogTab !== 'orders' && catalogTab !== 'reports'
+                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+                    : 'text-ink-3 hover:bg-paper-subtle hover:text-ink-heading'
                 }`}
               >
-                Catalog &amp; Ticket ({cart.length})
+                <Printer className="h-5 w-5" />
               </button>
               <button
                 type="button"
-                onClick={() => setMobilePane('checkout')}
-                aria-pressed={mobilePane === 'checkout'}
-                className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
-                  mobilePane === 'checkout'
-                    ? 'bg-brand-600 text-white shadow-sm'
-                    : 'bg-white text-slate-600 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-white/10'
+                onClick={() => setCatalogTab(prev => (prev === 'reports' ? 'all' : 'reports'))}
+                title="Reports"
+                aria-label="Reports"
+                className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
+                  catalogTab === 'reports'
+                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+                    : 'text-ink-3 hover:bg-paper-subtle hover:text-ink-heading'
                 }`}
               >
-                Pay &amp; Total · {formatCurrency(totalDue, currency)}
+                <BarChart3 className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCatalogTab(prev => (prev === 'orders' ? 'all' : 'orders'))}
+                title="Receipts History"
+                aria-label="Receipts History"
+                className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
+                  catalogTab === 'orders'
+                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+                    : 'text-ink-3 hover:bg-paper-subtle hover:text-ink-heading'
+                }`}
+              >
+                <ReceiptText className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowQuickPrint(true)}
+                title="Quick copy / print"
+                aria-label="Quick copy / print"
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-gold-600 transition hover:bg-gold-100/70 dark:text-gold-300 dark:hover:bg-gold-500/15"
+              >
+                <Sparkles className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCustomForm(v => !v)}
+                title="Add custom line"
+                aria-label="Add custom line"
+                className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
+                  showCustomForm
+                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+                    : 'text-ink-3 hover:bg-paper-subtle hover:text-ink-heading'
+                }`}
+              >
+                <PlusSquare className="h-5 w-5" />
               </button>
             </div>
-          )}
 
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden min-[900px]:flex-row">
-            {/* LEFT WORKSPACE: SEARCH TOOLBAR, TICKET ITEMS TABLE, CATALOG OR RECEIPTS */}
-            {(!isCompactPos || mobilePane === 'catalog') && (
-            <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-              <div className="shrink-0 space-y-2.5 border-b border-slate-200 px-4 py-3 min-[600px]:px-5 min-[600px]:py-3.5 dark:border-white/[0.08]">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="min-w-0 w-full min-[600px]:flex-1">
-                    <input
-                      type="text"
-                      className="app-input"
-                      aria-label="Scan or search items"
-                      placeholder="Scan or type an item, service or SKU to add it…"
-                      value={searchQuery}
-                      onChange={e => setSearchQuery(e.target.value)}
-                    />
-                  </div>
+            <button
+              type="button"
+              onClick={() => setIsPosModalOpen(false)}
+              title="Back to ERP"
+              aria-label="Back to ERP"
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-ink-3 transition hover:bg-paper-subtle hover:text-ink-heading"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+          </aside>
+
+          {/* Main Split Workspace: Catalog + Invoice */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {/* Compact Mobile / Tablet Pane Toggle */}
+            {isCompactPos && (
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline bg-paper px-3.5 py-2.5">
+                <div className="flex flex-1 items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setShowQuickPrint(true)}
-                    className="btn btn-secondary btn-sm whitespace-nowrap shrink-0"
-                  >
-                    Quick copy / print
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowCustomForm(v => !v)}
-                    aria-expanded={showCustomForm}
-                    aria-label="Custom line"
-                    className={`btn btn-sm whitespace-nowrap shrink-0 ${
-                      showCustomForm ? 'btn-primary' : 'btn-secondary'
+                    onClick={() => setMobilePane('catalog')}
+                    aria-pressed={mobilePane === 'catalog'}
+                    className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                      mobilePane === 'catalog'
+                        ? 'bg-brand-600 text-white shadow-xs'
+                        : 'bg-paper-subtle text-ink-2 ring-1 ring-hairline'
                     }`}
                   >
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    Custom line
+                    Catalog ({cart.length})
                   </button>
-                  <button
-                    type="button"
-                    aria-pressed={catalogTab === 'orders'}
-                    onClick={() => setCatalogTab(prev => (prev === 'orders' ? 'all' : 'orders'))}
-                    className={`btn btn-sm whitespace-nowrap shrink-0 ${
-                      catalogTab === 'orders' ? 'btn-primary' : 'btn-secondary'
-                    }`}
-                  >
-                    Receipts ({catalog?.recentOrders.length || 0})
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={catalogTab === 'reports'}
-                    onClick={() => setCatalogTab(prev => (prev === 'reports' ? 'all' : 'reports'))}
-                    className={`btn btn-sm whitespace-nowrap shrink-0 ${
-                      catalogTab === 'reports' ? 'btn-primary' : 'btn-secondary'
-                    }`}
-                  >
-                    <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Reports
-                  </button>
-                  <OnlineStatusBanner compact />
-                </div>
-
-                {showCustomForm && (
-                  <form
-                    onSubmit={handleAddCustomLine}
-                    className="modal-paper grid grid-cols-1 gap-2 p-2.5 min-[600px]:grid-cols-[1fr_84px_104px_auto]"
-                  >
-                    <input
-                      type="text"
-                      className="app-input"
-                      placeholder="Custom print / lamination description…"
-                      value={customDesc}
-                      onChange={e => setCustomDesc(e.target.value)}
-                      required
-                    />
-                    <input
-                      type="number"
-                      min="1"
-                      className="app-input app-input-mono text-right"
-                      placeholder="Qty"
-                      value={customQty}
-                      onChange={e => setCustomQty(e.target.value)}
-                      required
-                    />
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      className="app-input app-input-mono text-right"
-                      placeholder="Price"
-                      value={customPrice}
-                      onChange={e => setCustomPrice(e.target.value)}
-                      required
-                    />
-                    <button type="submit" className="btn btn-primary btn-sm whitespace-nowrap">
-                      Add
-                    </button>
-                  </form>
-                )}
-              </div>
-
-              <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 min-[600px]:p-5">
-                {/* Ticket ledger table */}
-                <div className="space-y-2.5">
-                  <div className="modal-section-title">
-                    <span>Ticket items</span>
-                  </div>
-
-                  {isPhoneTicket ? (
-                    <div className="space-y-2">
-                      {cart.length === 0 ? (
-                        <div className="surface py-6 px-3 text-center text-caption text-slate-500 dark:text-slate-400">
-                          Ticket is empty — scan, search, or tap a product below to add it.
-                        </div>
-                      ) : (
-                        cart.map((line, idx) => (
-                          <div key={line.key} className="surface space-y-2 p-3 text-xs">
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 flex-1">
-                                <div className="font-semibold text-slate-900 dark:text-white">
-                                  <span className="mr-1.5 font-mono text-slate-400">#{idx + 1}</span>
-                                  {line.description}
-                                </div>
-                                {line.quickPrint ? (
-                                  <div className="mt-0.5 text-2xs text-brand-700 dark:text-brand-300">
-                                    Print job · {line.quickPrint.estimate.sheetsUsed.toLocaleString()} sheets · cost{' '}
-                                    {formatCurrency(line.quickPrint.estimate.totalCost, currency)}
-                                  </div>
-                                ) : (
-                                  line.sku !== 'CUSTOM' && (
-                                    <div className="mt-0.5 font-mono text-2xs text-slate-400 dark:text-slate-500">
-                                      {line.sku}
-                                    </div>
-                                  )
-                                )}
-                                {(() => {
-                                  const pLine = preview?.lines?.[idx];
-                                  if (!pLine || line.quickPrint) return null;
-                                  const hasSavings = pLine.appliedDiscountPct > 0 || pLine.resolvedPrice !== pLine.listPrice;
-                                  if (!hasSavings && !pLine.nextTierBreak) return null;
-                                  return (
-                                    <div className="mt-0.5 space-y-0.5 text-2xs">
-                                      {hasSavings && (
-                                        <div className="text-emerald-700 dark:text-emerald-400">
-                                          {pLine.appliedRuleName || pLine.appliedPriceSource.replace(/_/g, ' ')} ·{' '}
-                                          <span className="font-mono">{formatCurrency(pLine.resolvedPrice, currency)}</span>
-                                          {pLine.appliedDiscountPct > 0 ? ` (-${pLine.appliedDiscountPct}%)` : ''}
-                                        </div>
-                                      )}
-                                      {pLine.nextTierBreak && (
-                                        <div className="text-brand-600 dark:text-brand-400">
-                                          Buy {pLine.nextTierBreak.minQty}+ for{' '}
-                                          {formatCurrency(pLine.nextTierBreak.unitPrice, currency)}
-                                        </div>
-                                      )}
-                                    </div>
-                                  );
-                                })()}
-                              </div>
-                              <button
-                                type="button"
-                                aria-label={`Remove ${line.description}`}
-                                title={`Remove ${line.description}`}
-                                onClick={() => setCart(prev => prev.filter(x => x.key !== line.key))}
-                                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-                              >
-                                <X className="h-3.5 w-3.5" aria-hidden="true" />
-                              </button>
-                            </div>
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-white/[0.06]">
-                              <div>
-                                {line.quickPrint ? (
-                                  <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-100">
-                                    Qty: {line.quantity}
-                                  </span>
-                                ) : (
-                                  <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 p-0.5 dark:border-white/10">
-                                    <button
-                                      type="button"
-                                      aria-label={`Decrease quantity for ${line.description}`}
-                                      onClick={() => updateCartQty(line.key, -1)}
-                                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10"
-                                    >
-                                      <Minus className="h-3 w-3" />
-                                    </button>
-                                    <span className="w-7 text-center font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                                      {line.quantity}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      aria-label={`Increase quantity for ${line.description}`}
-                                      onClick={() => updateCartQty(line.key, 1)}
-                                      className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10"
-                                    >
-                                      <Plus className="h-3 w-3" />
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-2">
-                                {line.quickPrint ? (
-                                  <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                                    @{plainAmount(line.unitPrice)}
-                                  </span>
-                                ) : (
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    aria-label={`Rate for ${line.description}`}
-                                    className="app-input app-input-mono w-24 text-right text-xs"
-                                    value={line.unitPrice}
-                                    onChange={e => updateCartPrice(line.key, Number(e.target.value) || 0)}
-                                  />
-                                )}
-                                <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
-                                  {formatCurrency(
-                                    !line.quickPrint && !line.manualOverride && preview?.lines?.[idx]
-                                      ? preview.lines[idx].lineTotal
-                                      : line.quantity * line.unitPrice,
-                                    currency
-                                  )}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  ) : (
-                    <div className="surface overflow-x-auto">
-                      <table className="data-table data-table-compact min-w-[540px]">
-                        <thead>
-                          <tr>
-                            <th className="w-10 text-center">SN</th>
-                            <th>Item</th>
-                            <th className="w-28 text-center">Qty</th>
-                            <th className="w-24 text-right numeric-cell">Price</th>
-                            <th className="w-28 text-right numeric-cell">Amount</th>
-                            <th className="w-10" />
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {cart.length === 0 ? (
-                            <tr>
-                              <td
-                                colSpan={6}
-                                className="py-6 text-center text-caption text-slate-500 dark:text-slate-400"
-                              >
-                                Ticket is empty — scan, search, or tap a product below to add it.
-                              </td>
-                            </tr>
-                          ) : (
-                            cart.map((line, idx) => (
-                              <tr key={line.key}>
-                                <td className="text-center font-mono tabular-nums text-slate-500">
-                                  {idx + 1}
-                                </td>
-                                <td>
-                                  <div className="truncate font-medium text-slate-900 dark:text-white">
-                                    {line.description}
-                                  </div>
-                                  {line.quickPrint ? (
-                                    <div className="truncate text-2xs text-brand-700 dark:text-brand-300">
-                                      Print job · {line.quickPrint.estimate.sheetsUsed.toLocaleString()} sheets · cost{' '}
-                                      {formatCurrency(line.quickPrint.estimate.totalCost, currency)}
-                                    </div>
-                                  ) : (
-                                    line.sku !== 'CUSTOM' && (
-                                      <div className="font-mono text-2xs text-slate-400 dark:text-slate-500">
-                                        {line.sku}
-                                      </div>
-                                    )
-                                  )}
-                                  {(() => {
-                                    const pLine = preview?.lines?.[idx];
-                                    if (!pLine || line.quickPrint) return null;
-                                    const hasSavings = pLine.appliedDiscountPct > 0 || pLine.resolvedPrice !== pLine.listPrice;
-                                    if (!hasSavings && !pLine.nextTierBreak) return null;
-                                    return (
-                                      <div className="mt-0.5 space-y-0.5 text-2xs">
-                                        {hasSavings && (
-                                          <div className="text-emerald-700 dark:text-emerald-400">
-                                            {pLine.appliedRuleName || pLine.appliedPriceSource.replace(/_/g, ' ')}
-                                            {pLine.appliedDiscountPct > 0 ? ` (-${pLine.appliedDiscountPct}%)` : ''}
-                                          </div>
-                                        )}
-                                        {pLine.nextTierBreak && (
-                                          <div className="text-brand-600 dark:text-brand-400">
-                                            Buy {pLine.nextTierBreak.minQty}+ for {formatCurrency(pLine.nextTierBreak.unitPrice, currency)}
-                                          </div>
-                                        )}
-                                      </div>
-                                    );
-                                  })()}
-                                </td>
-                                <td className="text-center">
-                                  {line.quickPrint ? (
-                                    <span className="font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-100">
-                                      {line.quantity}
-                                    </span>
-                                  ) : (
-                                    <div className="inline-flex items-center justify-center gap-0.5">
-                                      <button
-                                        type="button"
-                                        aria-label={`Decrease quantity for ${line.description}`}
-                                        onClick={() => updateCartQty(line.key, -1)}
-                                        className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
-                                      >
-                                        <Minus className="h-3 w-3" />
-                                      </button>
-                                      <span className="w-7 text-center font-mono font-semibold tabular-nums text-slate-800 dark:text-slate-100">
-                                        {line.quantity}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        aria-label={`Increase quantity for ${line.description}`}
-                                        onClick={() => updateCartQty(line.key, 1)}
-                                        className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
-                                      >
-                                        <Plus className="h-3 w-3" />
-                                      </button>
-                                    </div>
-                                  )}
-                                </td>
-                                <td className="text-right numeric-cell">
-                                  {line.quickPrint ? (
-                                    <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
-                                      {plainAmount(line.unitPrice)}
-                                    </span>
-                                  ) : (
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      step="0.01"
-                                      aria-label={`Rate for ${line.description}`}
-                                      className="w-full rounded border-0 bg-transparent px-1 py-1 text-right font-mono tabular-nums text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand-500 dark:text-slate-100"
-                                      value={line.unitPrice}
-                                      onChange={e => updateCartPrice(line.key, Number(e.target.value) || 0)}
-                                    />
-                                  )}
-                                </td>
-                                <td className="text-right numeric-cell font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
-                                  {plainAmount(
-                                    !line.quickPrint && !line.manualOverride && preview?.lines?.[idx]
-                                      ? preview.lines[idx].lineTotal
-                                      : line.quantity * line.unitPrice
-                                  )}
-                                </td>
-                                <td className="text-center">
-                                  <button
-                                    type="button"
-                                    aria-label={`Remove ${line.description}`}
-                                    title={`Remove ${line.description}`}
-                                    onClick={() => setCart(prev => prev.filter(x => x.key !== line.key))}
-                                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-                                  >
-                                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
-                                </td>
-                              </tr>
-                            ))
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-
-                  {cart.length > 0 && (
-                    <div className="flex items-center justify-between text-caption text-slate-500 dark:text-slate-400">
-                      <span className="font-mono tabular-nums">
-                        {cart.length} item{cart.length === 1 ? '' : 's'} · {totalQty} qty
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setCart([])}
-                        className="text-2xs font-medium text-rose-600 hover:underline dark:text-rose-400"
-                      >
-                        Clear ticket
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {loading && !catalog ? (
-                  <div className="py-10 text-center text-caption text-slate-500 dark:text-slate-400">
-                    Loading live inventory &amp; POS catalog…
-                  </div>
-                ) : catalogTab === 'reports' ? (
-                  <PosReportsPanel compact initialTab="X" />
-                ) : catalogTab === 'orders' ? (
-                  <div className="space-y-2.5">
-                    <div className="modal-section-title">
-                      <span>Recent receipts</span>
-                    </div>
-                    <div className="surface overflow-hidden">
-                      {catalog?.recentOrders.length === 0 ? (
-                        <div className="py-10 text-center text-caption text-slate-500 dark:text-slate-400">
-                          No POS receipts recorded yet.
-                        </div>
-                      ) : (
-                        <div className="divide-y divide-dashed divide-slate-200 dark:divide-white/[0.08]">
-                          {catalog?.recentOrders.map(ord => (
-                            <div
-                              key={ord.id}
-                              className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-body"
-                            >
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-mono font-semibold text-brand-600 dark:text-brand-400">
-                                    {ord.receiptNumber}
-                                  </span>
-                                  <span className="truncate font-medium text-slate-900 dark:text-white">
-                                    {ord.customerName}
-                                  </span>
-                                  <span className="text-2xs font-medium uppercase text-slate-500 dark:text-slate-400">
-                                    {ord.status}
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 text-2xs text-slate-500 dark:text-slate-400">
-                                  {ord.orderDate} · {ord.tenders.map(t => t.tenderMethod).join(' + ')}
-                                  {ord.journalTxnId ? ` · JE #${ord.journalTxnId}` : ''}
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-1.5">
-                                <span className="mr-1 font-mono text-body font-semibold tabular-nums text-slate-900 dark:text-white">
-                                  {formatCurrency(ord.total, currency)}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handlePrintOrderReceipt(ord)}
-                                  className="btn btn-secondary btn-sm"
-                                  title="Print receipt"
-                                >
-                                  <Printer className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={receiptDeliveryBusy}
-                                  onClick={() => void handleSendReceiptViaWhatsApp(ord)}
-                                  className="btn btn-secondary btn-sm"
-                                  title="Send via WhatsApp"
-                                >
-                                  WA
-                                </button>
-                                {ord.status === 'completed' &&
-                                  (confirmVoidId === ord.id ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleVoidOrder(ord.id)}
-                                      className="btn btn-danger btn-sm"
-                                    >
-                                      Confirm Void
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmVoidId(ord.id)}
-                                      className="btn btn-secondary btn-sm text-rose-600 dark:text-rose-400"
-                                    >
-                                      <RotateCcw className="h-3 w-3" />
-                                      Void
-                                    </button>
-                                  ))}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    <div className="modal-section-title">
-                      <span>Catalog</span>
-                    </div>
-
-                    <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-white/[0.06]">
-                      {(
-                        [
-                          { id: 'all', label: 'All' },
-                          { id: 'printing_service', label: 'Printing services' },
-                          { id: 'printed_product', label: 'Printed products' },
-                          { id: 'stationery', label: 'Stationery' },
-                        ] as const
-                      ).map(tab => (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          aria-pressed={catalogTab === tab.id}
-                          onClick={() => setCatalogTab(tab.id)}
-                          className={`whitespace-nowrap shrink-0 rounded-md px-3 py-1.5 text-caption font-semibold transition-colors ${
-                            catalogTab === tab.id
-                              ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white'
-                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {filteredItems.length === 0 ? (
-                      <div className="modal-paper py-8 text-center text-caption text-slate-500 dark:text-slate-400">
-                        No matching catalog items found. Try another search or add a custom line.
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 gap-2.5 min-[390px]:grid-cols-2 xl:grid-cols-3">
-                        {filteredItems.map(item => {
-                          const hasCardPicture =
-                            showPosPictures && (Boolean(item.imageUrl) || showMissingPicturePlaceholder);
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() =>
-                                item.variants.length > 0 ? setVariantPickerItem(item) : addItemToCart(item)
-                              }
-                              aria-label={
-                                item.variants.length > 0
-                                  ? `Select variant for ${item.name}`
-                                  : `Add ${item.name} to ticket`
-                              }
-                              className="surface flex min-h-[94px] flex-col justify-between p-3 text-left transition-colors hover:border-brand-500 hover:bg-brand-50/30 focus-visible:outline-2 focus-visible:outline-brand-600 dark:hover:border-brand-400 dark:hover:bg-brand-500/10"
-                            >
-                              {hasCardPicture && posPictureLayout === 'card_banner' && (
-                                <ItemThumbnail
-                                  src={item.imageUrl}
-                                  alt={item.name}
-                                  showPlaceholder={showMissingPicturePlaceholder}
-                                  size="banner"
-                                  className="mb-2"
-                                />
-                              )}
-                              <span className="flex min-w-0 items-start gap-2.5">
-                                {hasCardPicture && posPictureLayout !== 'card_banner' && (
-                                  <ItemThumbnail
-                                    src={item.imageUrl}
-                                    alt={item.name}
-                                    showPlaceholder={showMissingPicturePlaceholder}
-                                    size="md"
-                                  />
-                                )}
-                                <span className="min-w-0 flex-1">
-                                  <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
-                                    {item.name}
-                                  </span>
-                                  <span className="mt-0.5 block truncate font-mono text-2xs text-slate-500 dark:text-slate-400">
-                                    {item.sku} ·{' '}
-                                    {item.availableQty !== null
-                                      ? `${item.availableQty} ${item.unitLabel} in stock`
-                                      : item.itemType.replace(/_/g, ' ')}
-                                  </span>
-                                </span>
-                              </span>
-                              <span className="mt-2 block font-mono text-sm font-bold tabular-nums text-brand-700 dark:text-brand-300">
-                                {itemPriceLabel(item)}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <AiAssistPanel
-                      context={`Customer: ${activeCustomerLabel} · Total due: ${formatCurrency(totalDue, currency)}`}
-                      suggestions={['What is our cash position today?', 'Which items are low on stock?', 'Summarise today’s sales']}
-                    />
-                  </div>
-                )}
-              </div>
-              {isCompactPos && cart.length > 0 && (
-                <div className="shrink-0 border-t border-slate-200 bg-white px-4 py-2.5 dark:border-white/[0.08] dark:bg-slate-900">
                   <button
                     type="button"
                     onClick={() => setMobilePane('checkout')}
-                    className="btn modal-btn-primary w-full justify-between"
+                    aria-pressed={mobilePane === 'checkout'}
+                    className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold tabular-nums transition ${
+                      mobilePane === 'checkout'
+                        ? 'bg-brand-600 text-white shadow-xs'
+                        : 'bg-paper-subtle text-ink-2 ring-1 ring-hairline'
+                    }`}
                   >
-                    <span>Review &amp; Pay ({totalQty})</span>
-                    <span className="font-mono font-bold tabular-nums">{formatCurrency(totalDue, currency)}</span>
+                    Invoice · {formatCurrency(totalDue, currency)}
                   </button>
                 </div>
-              )}
-            </section>
+                <button
+                  type="button"
+                  onClick={() => setIsPosModalOpen(false)}
+                  aria-label="Close Point of Sale"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-hairline text-ink-3 hover:bg-paper-subtle hover:text-ink-heading"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             )}
 
-            {/* RIGHT SIDEBAR: SUMMARY, CUSTOMER, DISCOUNTS & SETTLEMENT */}
-            {(!isCompactPos || mobilePane === 'checkout') && (
-            <aside className="min-h-0 flex-1 space-y-4 overflow-y-auto border-t border-slate-200 bg-slate-50/70 p-4 text-body min-[600px]:p-5 dark:border-white/[0.08] dark:bg-slate-900/50 min-[900px]:w-[340px] min-[900px]:flex-none min-[900px]:shrink-0 min-[900px]:border-t-0 min-[900px]:border-l">
-              {/* Total summary card */}
-              <div className="modal-paper space-y-2 p-3.5 text-caption">
-                <div className="modal-section-title">
-                  <span>Summary</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">Subtotal</span>
-                  <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
-                    {formatCurrency(
-                      preview?.netSubtotal ?? cart.reduce((s, l) => s + l.quantity * l.unitPrice, 0),
-                      currency
-                    )}
-                  </span>
-                </div>
-                {(preview?.totalDiscount || 0) > 0 && (
-                  <div className="flex justify-between gap-2 text-emerald-600 dark:text-emerald-400">
-                    <span>Discounts</span>
-                    <span className="font-mono font-semibold tabular-nums">
-                      −{formatCurrency(preview?.totalDiscount || 0, currency)}
-                    </span>
-                  </div>
-                )}
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">
-                    Tax ({isTaxExempt ? 0 : taxRate}%)
-                  </span>
-                  <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
-                    {formatCurrency(preview?.taxAmount || 0, currency)}
-                  </span>
-                </div>
-                <div className="flex items-baseline justify-between gap-2 border-t border-slate-200 pt-2 dark:border-white/[0.08]">
-                  <span className="font-semibold text-slate-700 dark:text-slate-200">Total due</span>
-                  <span className="font-mono text-xl font-bold tabular-nums text-brand-600 dark:text-brand-400">
-                    {formatCurrency(totalDue, currency)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Customer */}
-              <div className="space-y-2.5">
-                <div className="modal-section-title">
-                  <span>Customer</span>
-                </div>
-                <div>
-                  <label className="app-label" htmlFor="pos-customer">
-                    Customer account
-                  </label>
-                  <select
-                    id="pos-customer"
-                    className="app-input"
-                    aria-label="Customer account"
-                    value={customerId}
-                    onChange={e => handleSelectCustomer(e.target.value)}
-                  >
-                    <option value="">Walk-In Cash Customer</option>
-                    {catalog?.customers.map(c => (
-                      <option key={c.id} value={c.id}>
-                        {c.companyName} {c.phone ? `(${c.phone})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {!customerId && (
-                  <div className="grid grid-cols-1 gap-2 min-[600px]:grid-cols-2">
-                    <div>
-                      <label className="app-label" htmlFor="pos-walkin-name">
-                        Walk-in name
-                      </label>
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              {/* LEFT / CENTER CATALOG WORKSPACE */}
+              {(!isCompactPos || mobilePane === 'catalog') && (
+                <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                  {/* Top Bar: Search + Online + Cashier */}
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-4 pb-3 pt-4 sm:px-6">
+                    <div className="flex h-10 min-w-[200px] max-w-[440px] flex-1 items-center rounded-xl border border-hairline bg-paper px-3.5 transition focus-within:border-brand-600 focus-within:ring-2 focus-within:ring-brand-500/15">
+                      <Search className="mr-2.5 h-4 w-4 shrink-0 text-ink-3" aria-hidden="true" />
                       <input
-                        id="pos-walkin-name"
+                        ref={searchInputRef}
                         type="text"
-                        className="app-input"
-                        aria-label="Walk-in customer name"
-                        placeholder="Walk-in name"
-                        value={walkInName}
-                        onChange={e => setWalkInName(e.target.value)}
+                        aria-label="Scan or search items"
+                        placeholder="Search item, service or SKU"
+                        value={searchQuery}
+                        onChange={e => setSearchQuery(e.target.value)}
+                        onKeyDown={handleSearchKeyDown}
+                        className="w-full bg-transparent text-sm text-ink outline-none placeholder:text-ink-4"
                       />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          aria-label="Clear search"
+                          className="ml-1.5 text-ink-4 hover:text-ink-heading"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
-                    <div>
-                      <label className="app-label" htmlFor="pos-walkin-phone">
-                        WhatsApp phone
-                      </label>
-                      <input
-                        id="pos-walkin-phone"
-                        type="text"
-                        className="app-input app-input-mono"
-                        aria-label="Walk-in WhatsApp phone"
-                        placeholder="+265…"
-                        value={walkInPhone}
-                        onChange={e => setWalkInPhone(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
 
-              {/* Discounts & Tax */}
-              <div className="space-y-2.5">
-                <div className="modal-section-title">
-                  <span>Discounts &amp; tax</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <input
-                      type="text"
-                      list="pos-promo-list"
-                      aria-label="Promo code"
-                      className="app-input app-input-mono uppercase"
-                      placeholder="Promo code"
-                      value={promoCode}
-                      onChange={e => setPromoCode(e.target.value.toUpperCase())}
-                    />
-                    <datalist id="pos-promo-list">
-                      {catalog?.activePromotions.map(p => (
-                        <option key={p.id} value={p.code}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </datalist>
-                  </div>
-                  <div>
-                    <input
-                      type="text"
-                      list="pos-ref-list"
-                      aria-label="Referral code"
-                      className="app-input app-input-mono uppercase"
-                      placeholder="Referral code"
-                      value={referralCode}
-                      onChange={e => setReferralCode(e.target.value.toUpperCase())}
-                    />
-                    <datalist id="pos-ref-list">
-                      {catalog?.activeReferralCodes.map(r => (
-                        <option key={r.id} value={r.code}>
-                          {r.referrerName}
-                        </option>
-                      ))}
-                    </datalist>
-                  </div>
-                </div>
-
-                {preview?.promoApplied && (
-                  <div className="text-2xs font-medium text-emerald-600 dark:text-emerald-400">
-                    Promo {preview.promoApplied.code} applied (-
-                    {formatCurrency(preview.promoDiscount, currency)})
-                  </div>
-                )}
-                {preview?.referralApplied && (
-                  <div className="text-2xs font-medium text-brand-600 dark:text-brand-400">
-                    Referral {preview.referralApplied.code} ({preview.referralApplied.referrerName})
-                    · Referee -{formatCurrency(preview.referralDiscount, currency)} · Advocate Reward{' '}
-                    {formatCurrency(preview.referralApplied.rewardAmount, currency)}
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between gap-3">
-                  <label className="flex cursor-pointer items-center gap-2 text-caption text-slate-700 dark:text-slate-200">
-                    <input
-                      type="checkbox"
-                      checked={isTaxExempt}
-                      onChange={e => setIsTaxExempt(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 accent-brand-600"
-                    />
-                    Tax-exempt
-                  </label>
-                  <div className="flex items-center gap-1.5 text-caption">
-                    <span className="text-slate-500 dark:text-slate-400">Tax %</span>
-                    <div className="w-16">
-                      <input
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="0.5"
-                        aria-label="Tax rate percent"
-                        disabled={isTaxExempt}
-                        className="app-input app-input-mono text-right"
-                        value={taxRate}
-                        onChange={e => setTaxRate(e.target.value)}
-                      />
+                    <div className="flex shrink-0 items-center gap-4">
+                      <OnlineStatusBanner compact />
+                      <div className="hidden text-right leading-tight sm:block">
+                        <div className="text-xs font-semibold text-ink-heading">
+                          {cashierDisplay}
+                        </div>
+                        <div className="text-[11px] text-ink-3">
+                          Point of Sale · {dateLabel}
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </div>
 
-              {/* Payment Method */}
-              <div className="space-y-3">
-                <div className="modal-section-title">
-                  <span>Payment Method</span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      { id: 'cash', label: 'Cash' },
-                      { id: 'mobile_money', label: 'Mobile money' },
-                      { id: 'card', label: 'Card' },
-                      { id: 'bank_transfer', label: 'Bank' },
-                      { id: 'split', label: 'Split' },
-                      { id: 'on_account', label: 'On account' },
-                    ] as const
-                  ).map(m => {
-                    const active = tenderMode === m.id;
-                    const isAllowed =
-                      m.id === 'split'
-                        ? catalog?.posSettings?.allowSplitPayments ?? true
-                        : catalog?.acceptedMethods
-                        ? catalog.acceptedMethods[m.id] !== false
-                        : true;
-                    return (
+                  {/* Scrollable Main Area: Categories + Actions + Grid / Orders / Reports */}
+                  <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-5 sm:px-6">
+                    {/* Row 1: Category Cards */}
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                      {categoryCards.map(card => {
+                        const Icon = card.icon;
+                        const active = catalogTab === card.id;
+                        return (
+                          <button
+                            key={card.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setCatalogTab(card.id)}
+                            className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition ${
+                              active
+                                ? 'border-brand-600 bg-brand-600 text-white shadow-sm'
+                                : 'border-hairline bg-paper text-ink-heading hover:border-brand-300 dark:hover:border-brand-500/40'
+                            }`}
+                          >
+                            <span
+                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                                active
+                                  ? 'bg-white text-brand-700'
+                                  : 'bg-paper-subtle text-ink-2'
+                              }`}
+                            >
+                              <Icon className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block truncate text-xs font-semibold">
+                                {card.label}
+                              </span>
+                              <span
+                                className={`block truncate text-[11px] tabular-nums ${
+                                  active ? 'text-white/80' : 'text-ink-3'
+                                }`}
+                              >
+                                {card.subtitle}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Row 2: Real Quick Actions */}
+                    <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                       <button
-                        key={m.id}
                         type="button"
-                        disabled={!isAllowed}
-                        title={
-                          !isAllowed
-                            ? 'Disabled in Master Settings Centre → Payment Details / Sales & POS'
-                            : undefined
-                        }
-                        onClick={() => {
-                          if (!isAllowed) return;
-                          if (m.id === 'split') initSplitMode();
-                          else setTenderMode(m.id);
-                        }}
-                        className={`flex h-8 items-center justify-center rounded-lg border px-2 text-caption font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                          active
-                            ? 'border-brand-600 bg-brand-600 text-white shadow-sm'
-                            : 'border-slate-200 bg-white text-slate-700 hover:border-brand-500 hover:text-brand-700 dark:border-white/[0.12] dark:bg-white/[0.04] dark:text-slate-200 dark:hover:border-brand-400 dark:hover:text-brand-200'
+                        onClick={() => setShowQuickPrint(true)}
+                        className="flex items-center gap-3 rounded-xl border border-hairline bg-paper px-3.5 py-2.5 text-left transition hover:border-gold-300 dark:hover:border-gold-500/40"
+                      >
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gold-100/80 text-gold-600 dark:bg-gold-500/15 dark:text-gold-300">
+                          <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-semibold text-ink-heading">
+                            Quick Print
+                          </span>
+                          <span className="block truncate text-[11px] text-ink-3">
+                            Cost a print job
+                          </span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomForm(v => !v)}
+                        aria-expanded={showCustomForm}
+                        className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                          showCustomForm
+                            ? 'border-brand-500 bg-brand-50/70 dark:bg-brand-500/15'
+                            : 'border-hairline bg-paper hover:border-brand-300'
                         }`}
                       >
-                        <span className="truncate">{m.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {tenderMode !== 'split' && tenderMode !== 'on_account' && (
-                  <>
-                    {tenderMode === 'cash' ? (
-                      <>
-                        <div>
-                          <label className="app-label">Cash tendered ({currency})</label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            className="app-input app-input-mono text-right font-semibold tabular-nums"
-                            placeholder={totalDue.toFixed(2)}
-                            value={amountTendered}
-                            onChange={e => setAmountTendered(e.target.value)}
-                          />
-                        </div>
-                        <div className="flex items-baseline justify-between gap-3">
-                          <span className="text-caption text-slate-600 dark:text-slate-300">Change due</span>
-                          <span className="font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-white">
-                            {formatCurrency(cashChangeDue, currency)}
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper-subtle text-ink-2">
+                          <PlusSquare className="h-4 w-4" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-semibold text-ink-heading">
+                            Custom Line
                           </span>
-                        </div>
-                      </>
-                    ) : (
-                      <div>
-                        <label className="app-label">Transaction / Reference #</label>
+                          <span className="block truncate text-[11px] text-ink-3">
+                            Add a line
+                          </span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={catalogTab === 'orders'}
+                        onClick={() => setCatalogTab(prev => (prev === 'orders' ? 'all' : 'orders'))}
+                        className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                          catalogTab === 'orders'
+                            ? 'border-brand-600 bg-brand-50/80 dark:bg-brand-500/15'
+                            : 'border-hairline bg-paper hover:border-brand-300'
+                        }`}
+                      >
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper-subtle text-ink-2">
+                          <ReceiptText className="h-4 w-4" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-semibold text-ink-heading">
+                            Receipts ({catalog?.recentOrders.length || 0})
+                          </span>
+                          <span className="block truncate text-[11px] text-ink-3">
+                            Sales history
+                          </span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={catalogTab === 'reports'}
+                        onClick={() => setCatalogTab(prev => (prev === 'reports' ? 'all' : 'reports'))}
+                        className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                          catalogTab === 'reports'
+                            ? 'border-brand-600 bg-brand-50/80 dark:bg-brand-500/15'
+                            : 'border-hairline bg-paper hover:border-brand-300'
+                        }`}
+                      >
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper-subtle text-ink-2">
+                          <BarChart3 className="h-4 w-4" aria-hidden="true" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-semibold text-ink-heading">
+                            Reports
+                          </span>
+                          <span className="block truncate text-[11px] text-ink-3">
+                            X &amp; Z summary
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+
+                    {/* Inline Custom Line Form */}
+                    {showCustomForm && (
+                      <form
+                        onSubmit={handleAddCustomLine}
+                        className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-brand-200 bg-paper p-3 sm:grid-cols-[1fr_84px_112px_auto] dark:border-brand-500/30"
+                      >
                         <input
                           type="text"
-                          className="app-input app-input-mono"
-                          placeholder="MoMo Ref / Card Auth Code"
-                          value={paymentRef}
-                          onChange={e => setPaymentRef(e.target.value)}
-                        />
-                      </div>
-                    )}
-                  </>
-                )}
-
-                {tenderMode === 'split' && (
-                  <div className="space-y-2">
-                    <div className="text-2xs font-semibold text-slate-600 dark:text-slate-300">
-                      Split Payment Methods <span className="text-rose-600">*</span>
-                    </div>
-                    {splitTenders.map((row, idx) => (
-                      <div
-                        key={row.key}
-                        className="grid grid-cols-1 items-start gap-1.5 min-[600px]:grid-cols-[minmax(0,1fr)_96px_auto]"
-                      >
-                        <FinancialAccountSelector
-                          ariaLabel={`Payment Method leg ${idx + 1}`}
-                          value={row.depositAccountId}
-                          onChange={acctId => {
-                            const nextMethod = deriveTenderMethodFromAccount(
-                              catalog?.depositAccounts,
-                              acctId
-                            );
-                            setSplitTenders(prev =>
-                              prev.map((r, i) =>
-                                i === idx
-                                  ? {
-                                      ...r,
-                                      depositAccountId: acctId,
-                                      tenderMethod: nextMethod,
-                                    }
-                                  : r
-                              )
-                            );
-                          }}
-                          accounts={catalog?.depositAccounts}
-                          includeCategories={['cash', 'bank', 'mobile_money', 'clearing', 'undeposited']}
-                          includeUndeposited
                           className="app-input text-xs"
+                          placeholder="Custom print or lamination description..."
+                          value={customDesc}
+                          onChange={e => setCustomDesc(e.target.value)}
+                          required
+                        />
+                        <input
+                          type="number"
+                          min="1"
+                          className="app-input app-input-mono text-right text-xs"
+                          placeholder="Qty"
+                          value={customQty}
+                          onChange={e => setCustomQty(e.target.value)}
                           required
                         />
                         <input
                           type="number"
                           min="0"
                           step="0.01"
-                          aria-label={`Split amount leg ${idx + 1}`}
-                          className="app-input app-input-mono text-right"
-                          value={row.amount}
-                          onChange={e =>
-                            setSplitTenders(prev =>
-                              prev.map((r, i) => (i === idx ? { ...r, amount: e.target.value } : r))
-                            )
-                          }
+                          className="app-input app-input-mono text-right text-xs"
+                          placeholder={`Price (${currency})`}
+                          value={customPrice}
+                          onChange={e => setCustomPrice(e.target.value)}
+                          required
                         />
-                        {splitTenders.length > 2 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSplitTenders(prev => prev.filter((_, i) => i !== idx))
-                            }
-                            aria-label={`Remove tender leg ${idx + 1}`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
+                        <button type="submit" className="btn btn-primary btn-sm whitespace-nowrap">
+                          Add Line
+                        </button>
+                      </form>
+                    )}
+
+                    {/* Section Title */}
+                    <div className="mb-3 mt-5 flex items-center justify-between gap-2">
+                      <h3 className="text-base font-bold tracking-tight text-ink-heading">
+                        {sectionHeading}
+                      </h3>
+                      {catalogTab !== 'orders' && catalogTab !== 'reports' && (
+                        <span className="text-xs tabular-nums text-ink-3">
+                          {filteredItems.length} {filteredItems.length === 1 ? 'item' : 'items'}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Active View Content */}
+                    {loading && !catalog ? (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        {Array.from({ length: 9 }).map((_, idx) => (
+                          <div
+                            key={idx}
+                            className="skeleton h-[88px] rounded-xl border border-hairline"
+                          />
+                        ))}
+                      </div>
+                    ) : catalogTab === 'reports' ? (
+                      <div className="rounded-2xl border border-hairline bg-paper p-4">
+                        <PosReportsPanel compact initialTab="X" />
+                      </div>
+                    ) : catalogTab === 'orders' ? (
+                      <div className="overflow-hidden rounded-2xl border border-hairline bg-paper">
+                        {catalog?.recentOrders.length === 0 ? (
+                          <div className="py-12 text-center text-sm text-ink-3">
+                            No POS receipts recorded yet.
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-hairline">
+                            {catalog?.recentOrders.map(ord => (
+                              <div
+                                key={ord.id}
+                                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono font-semibold text-brand-700 dark:text-brand-300">
+                                      {ord.receiptNumber}
+                                    </span>
+                                    <span className="truncate font-medium text-ink-heading">
+                                      {ord.customerName}
+                                    </span>
+                                    <span className="text-[11px] font-medium uppercase text-ink-3">
+                                      {ord.status}
+                                    </span>
+                                  </div>
+                                  <div className="mt-0.5 text-xs text-ink-3">
+                                    {ord.orderDate} · {ord.tenders.map(t => t.tenderMethod).join(' + ')}
+                                    {ord.journalTxnId ? ` · JE #${ord.journalTxnId}` : ''}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                  <span className="mr-1 font-mono text-sm font-bold tabular-nums text-ink-heading">
+                                    {formatCurrency(ord.total, currency)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePrintOrderReceipt(ord)}
+                                    className="btn btn-secondary btn-sm"
+                                    title="Print receipt"
+                                  >
+                                    <Printer className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={receiptDeliveryBusy}
+                                    onClick={() => void handleSendReceiptViaWhatsApp(ord)}
+                                    className="btn btn-secondary btn-sm"
+                                    title="Send via WhatsApp"
+                                  >
+                                    WA
+                                  </button>
+                                  {ord.status === 'completed' &&
+                                    (confirmVoidId === ord.id ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleVoidOrder(ord.id)}
+                                        className="btn btn-danger btn-sm"
+                                      >
+                                        Confirm Void
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmVoidId(ord.id)}
+                                        className="btn btn-secondary btn-sm text-rose-600 dark:text-rose-400"
+                                      >
+                                        <RotateCcw className="h-3 w-3" />
+                                        Void
+                                      </button>
+                                    ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
                         )}
                       </div>
-                    ))}
-                    <div className="flex items-center justify-between text-2xs">
+                    ) : filteredItems.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-hairline-strong bg-paper py-14 text-center">
+                        <Package className="mb-2 h-8 w-8 text-ink-4" aria-hidden="true" />
+                        <p className="text-sm font-semibold text-ink-heading">
+                          No matching items found
+                        </p>
+                        <p className="mt-0.5 text-xs text-ink-3">
+                          Try another category, clear your search, or add a custom line.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                          {filteredItems.map(item => {
+                            const qtyInCart = cartQtyByItemId.get(item.id) || 0;
+                            const hasCardPicture =
+                              showPosPictures &&
+                              (Boolean(item.imageUrl) || showMissingPicturePlaceholder);
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() =>
+                                  item.variants.length > 0
+                                    ? setVariantPickerItem(item)
+                                    : addItemToCart(item)
+                                }
+                                aria-label={
+                                  item.variants.length > 0
+                                    ? `Select variant for ${item.name}`
+                                    : `Add ${item.name} to ticket`
+                                }
+                                className={`group flex flex-col rounded-2xl border bg-paper p-3.5 text-left transition hover:border-brand-400 hover:shadow-xs focus-visible:outline-2 focus-visible:outline-brand-600 dark:hover:border-brand-400/70 ${
+                                  qtyInCart > 0
+                                    ? 'border-brand-600 ring-1 ring-brand-500/20'
+                                    : 'border-hairline'
+                                }`}
+                              >
+                                {hasCardPicture && posPictureLayout === 'card_banner' && (
+                                  <ItemThumbnail
+                                    src={item.imageUrl}
+                                    alt={item.name}
+                                    showPlaceholder={showMissingPicturePlaceholder}
+                                    size="banner"
+                                    className="mb-2.5 rounded-xl"
+                                  />
+                                )}
+                                <div className="flex w-full items-center gap-3">
+                                  {hasCardPicture && posPictureLayout !== 'card_banner' ? (
+                                    <ItemThumbnail
+                                      src={item.imageUrl}
+                                      alt={item.name}
+                                      showPlaceholder={showMissingPicturePlaceholder}
+                                      size="md"
+                                      className="rounded-xl"
+                                    />
+                                  ) : (
+                                    <ItemTypeTile itemType={item.itemType} />
+                                  )}
+                                  <div className="min-w-0 flex-1">
+                                    <div className="truncate text-sm font-semibold text-ink-heading">
+                                      {item.name}
+                                    </div>
+                                    <div className="mt-0.5 truncate text-[11px] text-ink-3">
+                                      {item.availableQty !== null
+                                        ? `${item.sku} · ${item.availableQty} in stock`
+                                        : `${item.sku} · ${item.itemType.replace(/_/g, ' ')}`}
+                                    </div>
+                                    <div className="mt-1 flex items-center justify-between gap-2">
+                                      <span className="text-sm font-bold tabular-nums text-ink-heading">
+                                        {itemPriceLabel(item)}
+                                      </span>
+                                      {qtyInCart > 0 && (
+                                        <span className="text-[11px] font-bold tabular-nums text-brand-700 dark:text-brand-300">
+                                          ×{qtyInCart}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <AiAssistPanel
+                          context={`Customer: ${activeCustomerLabel} · Total due: ${formatCurrency(totalDue, currency)}`}
+                          suggestions={[
+                            'What is our cash position today?',
+                            'Which items are low on stock?',
+                            'Summarise today’s sales',
+                          ]}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Mobile sticky footer shortcut to Invoice */}
+                  {isCompactPos && cart.length > 0 && (
+                    <div className="shrink-0 border-t border-hairline bg-paper px-4 py-2.5">
                       <button
                         type="button"
-                        onClick={() =>
-                          setSplitTenders(prev => [
-                            ...prev,
-                            {
-                              key: `st-${Date.now()}`,
-                              tenderMethod: 'Card',
-                              depositAccountId: '',
-                              amount: String(Math.max(0, splitRemaining)),
-                              referenceNumber: '',
-                            },
-                          ])
-                        }
-                        className="font-semibold text-brand-600 hover:underline dark:text-brand-400"
+                        onClick={() => setMobilePane('checkout')}
+                        className="btn btn-primary h-11 w-full justify-between rounded-xl"
                       >
-                        + Add Tender Leg
+                        <span>Review Invoice ({totalQty})</span>
+                        <span className="font-mono font-bold tabular-nums">
+                          {formatCurrency(totalDue, currency)}
+                        </span>
                       </button>
-                      <span
-                        className={`font-mono font-semibold tabular-nums ${
-                          Math.abs(splitRemaining) <= 0.01
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-rose-600 dark:text-rose-400'
-                        }`}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* RIGHT INVOICE PANEL */}
+              {(!isCompactPos || mobilePane === 'checkout') && (
+                <aside className="flex min-h-0 flex-1 flex-col border-l border-hairline bg-paper lg:w-[372px] lg:flex-none xl:w-[396px]">
+                  {/* Invoice Header */}
+                  <div className="flex shrink-0 items-center justify-between px-5 pb-3 pt-4">
+                    <h2 className="text-lg font-bold tracking-tight text-ink-heading">
+                      Invoice
+                    </h2>
+                    <div className="flex items-center gap-2">
+                      {cart.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setCart([])}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Clear
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setIsPosModalOpen(false)}
+                        aria-label="Close Point of Sale"
+                        className="hidden h-8 w-8 items-center justify-center rounded-full bg-paper-subtle text-ink-3 transition hover:bg-paper-inset hover:text-ink-heading lg:inline-flex"
                       >
-                        Remaining: {formatCurrency(splitRemaining, currency)}
-                      </span>
+                        <X className="h-4 w-4" />
+                      </button>
                     </div>
                   </div>
-                )}
 
-                <label className="flex cursor-pointer items-center gap-2 text-caption text-slate-700 dark:text-slate-200">
-                  <input
-                    type="checkbox"
-                    checked={sendWhatsAppReceipt}
-                    onChange={e => setSendWhatsAppReceipt(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 accent-brand-600"
-                  />
-                  WhatsApp receipt (if rule enabled)
-                </label>
+                  {/* Customer Selector */}
+                  <div className="shrink-0 space-y-2 px-5 pb-3">
+                    <div className="relative">
+                      <select
+                        id="pos-customer"
+                        className="h-10 w-full appearance-none rounded-xl border border-hairline bg-paper pl-3.5 pr-9 text-xs font-medium text-ink-heading outline-none transition focus:border-brand-600 focus:ring-2 focus:ring-brand-500/15"
+                        aria-label="Customer account"
+                        value={customerId}
+                        onChange={e => handleSelectCustomer(e.target.value)}
+                      >
+                        <option value="">Walk-In Cash Customer</option>
+                        {catalog?.customers.map(c => (
+                          <option key={c.id} value={String(c.id)}>
+                            {c.companyName} {c.phone ? `(${c.phone})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3"
+                        aria-hidden="true"
+                      />
+                    </div>
+                    {!customerId && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setShowWalkInDetails(v => !v)}
+                          className="text-[11px] font-medium text-ink-3 transition hover:text-brand-700 dark:hover:text-brand-300"
+                        >
+                          {showWalkInDetails ? 'Hide walk-in details' : '+ Walk-in name / WhatsApp phone'}
+                        </button>
+                        {showWalkInDetails && (
+                          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <input
+                              type="text"
+                              className="app-input text-xs"
+                              aria-label="Walk-in customer name"
+                              placeholder="Walk-in name"
+                              value={walkInName}
+                              onChange={e => setWalkInName(e.target.value)}
+                            />
+                            <input
+                              type="text"
+                              className="app-input app-input-mono text-xs"
+                              aria-label="Walk-in WhatsApp phone"
+                              placeholder="+265..."
+                              value={walkInPhone}
+                              onChange={e => setWalkInPhone(e.target.value)}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
 
-                <div>
-                  <label className="app-label" htmlFor="pos-notes">
-                    Notes
-                  </label>
-                  <input
-                    id="pos-notes"
-                    type="text"
-                    className="app-input"
-                    placeholder="Optional receipt note…"
-                    value={notes}
-                    onChange={e => setNotes(e.target.value)}
-                  />
-                </div>
-              </div>
-            </aside>
-            )}
+                  {/* Cart Table Header */}
+                  <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_88px_76px] items-center gap-2 border-b border-hairline px-5 pb-2 text-[11px] font-medium text-ink-3">
+                    <span>Item</span>
+                    <span className="text-center">Qty</span>
+                    <span className="text-right">Total</span>
+                  </div>
+
+                  {/* Scrollable Cart Items */}
+                  <div className="min-h-0 flex-1 overflow-y-auto px-5 py-2">
+                    {cart.length === 0 ? (
+                      <div className="flex h-full min-h-[160px] flex-col items-center justify-center text-center">
+                        <div className="mb-2.5 flex h-11 w-11 items-center justify-center rounded-xl bg-paper-subtle text-ink-4">
+                          <ShoppingCart className="h-5 w-5" aria-hidden="true" />
+                        </div>
+                        <p className="text-sm font-semibold text-ink-heading">No items added</p>
+                        <p className="mt-0.5 max-w-[200px] text-xs text-ink-3">
+                          Select an item from the catalog or scan a barcode
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-hairline">
+                        {cart.map((line, idx) => {
+                          const pLine = preview?.lines?.[idx];
+                          const rawPreviewLineTotal = Number(pLine?.lineTotal);
+                          const lineTotal =
+                            !line.quickPrint && !line.manualOverride && pLine && Number.isFinite(rawPreviewLineTotal)
+                              ? rawPreviewLineTotal
+                              : line.quantity * line.unitPrice;
+                          return (
+                            <div
+                              key={line.key}
+                              className="grid grid-cols-[minmax(0,1fr)_88px_76px] items-start gap-2 py-3 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate font-semibold text-ink-heading">
+                                  {line.description}
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-ink-3">
+                                  {line.quickPrint ? (
+                                    <span className="tabular-nums">
+                                      @{formatCurrency(line.unitPrice, currency)}
+                                    </span>
+                                  ) : (
+                                    <label className="inline-flex items-center gap-0.5">
+                                      <span>@</span>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        aria-label={`Rate for ${line.description}`}
+                                        value={line.unitPrice}
+                                        onChange={e =>
+                                          updateCartPrice(line.key, Number(e.target.value) || 0)
+                                        }
+                                        className="w-16 rounded border border-transparent bg-transparent px-1 py-0.5 font-mono text-[11px] tabular-nums text-ink-2 outline-none transition hover:border-hairline focus:border-brand-500 focus:bg-paper"
+                                      />
+                                    </label>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCart(prev => prev.filter(x => x.key !== line.key))
+                                    }
+                                    aria-label={`Remove ${line.description}`}
+                                    className="text-ink-4 transition hover:text-rose-600"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </div>
+                                {pLine && !line.quickPrint && pLine.appliedDiscountPct > 0 && (
+                                  <div className="mt-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                                    {pLine.appliedRuleName || pLine.appliedPriceSource.replace(/_/g, ' ')} (−{pLine.appliedDiscountPct}%)
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex justify-center pt-0.5">
+                                {line.quickPrint ? (
+                                  <span className="font-mono font-semibold tabular-nums text-ink-heading">
+                                    {line.quantity}
+                                  </span>
+                                ) : (
+                                  <div className="inline-flex items-center rounded-lg border border-hairline bg-paper-subtle">
+                                    <button
+                                      type="button"
+                                      aria-label={`Decrease quantity for ${line.description}`}
+                                      onClick={() => updateCartQty(line.key, -1)}
+                                      className="px-1.5 py-1 text-ink-2 transition hover:text-ink-heading"
+                                    >
+                                      <Minus className="h-3 w-3" />
+                                    </button>
+                                    <span className="min-w-[22px] text-center font-mono font-semibold tabular-nums text-ink-heading">
+                                      {line.quantity}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      aria-label={`Increase quantity for ${line.description}`}
+                                      onClick={() => updateCartQty(line.key, 1)}
+                                      className="px-1.5 py-1 text-ink-2 transition hover:text-ink-heading"
+                                    >
+                                      <Plus className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="pt-1 text-right font-semibold tabular-nums text-ink-heading">
+                                {formatCurrency(lineTotal, currency)}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Payment Summary Card & CTA */}
+                  <div className="shrink-0 space-y-3 border-t border-hairline bg-paper px-5 pb-5 pt-3.5">
+                    {error && !paymentModalOpen && (
+                      <div role="alert">
+                        <InlineAlert tone="error" onDismiss={() => setError(null)}>
+                          {error}
+                        </InlineAlert>
+                      </div>
+                    )}
+
+                    <div className="rounded-2xl border border-hairline bg-paper-subtle p-4">
+                      <div className="mb-2.5 text-sm font-bold text-ink-heading">
+                        Payment Summary
+                      </div>
+                      <div className="space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between text-ink-2">
+                          <span>Sub Total</span>
+                          <span className="font-semibold tabular-nums text-ink-heading">
+                            {formatCurrency(totalsForModal.grossSubtotal, currency)}
+                          </span>
+                        </div>
+                        {totalsForModal.totalDiscount > 0 && (
+                          <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400">
+                            <span>Discount</span>
+                            <span className="font-semibold tabular-nums">
+                              −{formatCurrency(totalsForModal.totalDiscount, currency)}
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between text-ink-2">
+                          <span>Tax ({isTaxExempt ? 0 : taxRate}%)</span>
+                          <span className="font-semibold tabular-nums text-ink-heading">
+                            {formatCurrency(totalsForModal.taxAmount, currency)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between border-t border-hairline pt-2 text-sm font-bold text-ink-heading">
+                          <span>Total due</span>
+                          <span className="font-bold tabular-nums">
+                            {formatCurrency(totalDue, currency)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Segmented Method Selector */}
+                      <div className="mt-3.5 grid grid-cols-3 gap-1 rounded-xl bg-paper-inset/80 p-1">
+                        {(
+                          [
+                            { id: 'cash', label: 'Cash', icon: Banknote },
+                            { id: 'mobile_money', label: 'Mobile money', icon: Smartphone },
+                            { id: 'card', label: 'Card', icon: CreditCard },
+                          ] as const
+                        ).map(opt => {
+                          const Icon = opt.icon;
+                          const active = tenderMode === opt.id;
+                          const allowed = isMethodAllowed(opt.id);
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={!allowed}
+                              aria-pressed={active}
+                              onClick={() => setTenderMode(opt.id)}
+                              className={`flex flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-2 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                                active
+                                  ? 'border border-hairline bg-paper text-brand-700 shadow-xs dark:text-brand-300'
+                                  : 'border border-transparent text-ink-2 hover:text-ink-heading'
+                              }`}
+                            >
+                              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span className="truncate">{opt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={cart.length === 0 || submitting}
+                      onClick={handleOpenPaymentModal}
+                      className="flex h-12 w-full items-center justify-center rounded-xl bg-brand-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      Complete Sale
+                    </button>
+                  </div>
+                </aside>
+              )}
+            </div>
           </div>
+        </div>
+      </ModalShell>
 
-          {error && (
-            <div
-              role="alert"
-              aria-live="assertive"
-              className="border-t border-rose-200 bg-rose-50 px-5 py-2 dark:border-rose-500/20 dark:bg-rose-500/10"
-            >
-              <InlineAlert tone="error" onDismiss={() => setError(null)}>
-                {error}
-              </InlineAlert>
-            </div>
-          )}
-
-          <footer className="modal-foot">
-            <span className="modal-status">
-              {loading && !catalog
-                ? 'Loading POS catalog…'
-                : `${cart.length} item${cart.length === 1 ? '' : 's'} · ${activeCustomerLabel} · ${formatCurrency(totalDue, currency)}`}
-            </span>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setIsPosModalOpen(false)}
-                className="btn btn-secondary modal-btn-secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={submitting || cart.length === 0 || !hasValidPaymentSelection}
-                onClick={handleCheckout}
-                className="btn modal-btn-primary"
-              >
-                {submitting
-                  ? 'Posting sale…'
-                  : `Complete sale · ${formatCurrency(totalDue, currency)}`}
-              </button>
-            </div>
-          </footer>
-        </>
-      )}
-    </ModalShell>
-
-    {variantPickerItem && (
-      <ModalShell
-        open
-        onClose={() => setVariantPickerItem(null)}
-        size="sm"
-        titleId="pos-variant-picker-title"
-        overlayZIndex={60}
-        centered
-        backdrop="dim"
-      >
-        <ModalHeader
-          titleId="pos-variant-picker-title"
-          title={`Choose variant — ${variantPickerItem.name}`}
-          subtitle="Select a variant to add it to the ticket"
-          icon={<ShoppingCart className="h-4 w-4" />}
-          tone="brand"
+      {/* Variant Picker Modal */}
+      {variantPickerItem && (
+        <ModalShell
+          open
           onClose={() => setVariantPickerItem(null)}
-        />
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
-          {showPosPictures &&
-            showPicturesInVariantPicker &&
-            (Boolean(variantPickerItem.imageUrl) || showMissingPicturePlaceholder) && (
-              <div className="mb-1 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 dark:border-white/10 dark:bg-white/[0.03]">
-                <ItemThumbnail
-                  src={variantPickerItem.imageUrl}
-                  alt={variantPickerItem.name}
-                  showPlaceholder={showMissingPicturePlaceholder}
-                  size="md"
-                />
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                    {variantPickerItem.name}
-                  </div>
-                  <div className="truncate font-mono text-2xs text-slate-500 dark:text-slate-400">
-                    {variantPickerItem.sku}
+          size="sm"
+          titleId="pos-variant-picker-title"
+          overlayZIndex={60}
+          centered
+          backdrop="dim"
+        >
+          <ModalHeader
+            titleId="pos-variant-picker-title"
+            title={`Choose variant — ${variantPickerItem.name}`}
+            subtitle="Select a variant to add it to the ticket"
+            icon={<ShoppingCart className="h-4 w-4" />}
+            tone="brand"
+            onClose={() => setVariantPickerItem(null)}
+          />
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+            {showPosPictures &&
+              showPicturesInVariantPicker &&
+              (Boolean(variantPickerItem.imageUrl) || showMissingPicturePlaceholder) && (
+                <div className="mb-1 flex items-center gap-3 rounded-xl border border-hairline bg-paper-subtle p-2.5">
+                  <ItemThumbnail
+                    src={variantPickerItem.imageUrl}
+                    alt={variantPickerItem.name}
+                    showPlaceholder={showMissingPicturePlaceholder}
+                    size="md"
+                  />
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold text-ink-heading">
+                      {variantPickerItem.name}
+                    </div>
+                    <div className="truncate font-mono text-2xs text-ink-3">
+                      {variantPickerItem.sku}
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
-          {variantPickerItem.variants.map(v => (
+              )}
+            {variantPickerItem.variants.map(v => (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => {
+                  addItemToCart(variantPickerItem, v);
+                  setVariantPickerItem(null);
+                }}
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-hairline px-3.5 py-3 text-left transition hover:border-brand-500 hover:bg-brand-50/60 focus-visible:outline-2 focus-visible:outline-brand-600 dark:hover:border-brand-400 dark:hover:bg-brand-500/10"
+                aria-label={`Add variant ${v.variantName} to ticket`}
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold text-ink-heading">
+                    {v.variantName}
+                  </span>
+                  <span className="block truncate font-mono text-2xs text-ink-3">
+                    {v.sku}
+                    {v.onHand ? ` · ${v.onHand} in stock` : ''}
+                  </span>
+                </span>
+                <span className="shrink-0 font-mono text-sm font-bold tabular-nums text-brand-700 dark:text-brand-300">
+                  {formatCurrency(v.salesPrice, currency)}
+                </span>
+              </button>
+            ))}
+          </div>
+          <footer className="modal-foot">
+            <span className="modal-status">Choose a variant to continue</span>
             <button
-              key={v.id}
               type="button"
-              onClick={() => {
-                addItemToCart(variantPickerItem, v);
-                setVariantPickerItem(null);
-              }}
-              className="flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-3 text-left transition-colors hover:border-brand-500 hover:bg-brand-50/60 focus-visible:outline-2 focus-visible:outline-brand-600 dark:border-white/10 dark:hover:border-brand-400 dark:hover:bg-brand-500/10"
-              aria-label={`Add variant ${v.variantName} to ticket`}
+              onClick={() => setVariantPickerItem(null)}
+              className="btn btn-secondary modal-btn-secondary"
             >
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold text-slate-900 dark:text-white">
-                  {v.variantName}
-                </span>
-                <span className="block truncate font-mono text-2xs text-slate-500 dark:text-slate-400">
-                  {v.sku}
-                  {v.onHand ? ` · ${v.onHand} in stock` : ''}
-                </span>
-              </span>
-              <span className="shrink-0 font-mono text-sm font-bold tabular-nums text-brand-700 dark:text-brand-300">
-                {formatCurrency(v.salesPrice, currency)}
-              </span>
+              Cancel
             </button>
-          ))}
-        </div>
-        <footer className="modal-foot">
-          <span className="modal-status">Choose a variant to continue</span>
-          <button
-            type="button"
-            onClick={() => setVariantPickerItem(null)}
-            className="btn btn-secondary modal-btn-secondary"
-          >
-            Cancel
-          </button>
-        </footer>
-      </ModalShell>
-    )}
+          </footer>
+        </ModalShell>
+      )}
 
-    <QuickPrintJobModal
-      open={isPosModalOpen && showQuickPrint}
-      onClose={() => setShowQuickPrint(false)}
-      onAdd={addQuickPrintJob}
-      targetLabel="this ticket"
-    />
+      {/* Payment Modal (Ref 2) */}
+      <PosPaymentModal
+        open={isPosModalOpen && paymentModalOpen}
+        onClose={() => setPaymentModalOpen(false)}
+        currency={currency}
+        catalog={catalog}
+        cart={cart}
+        totals={totalsForModal}
+        customerName={activeCustomerLabel}
+        customerSubtitle={
+          selectedCustomer
+            ? `Customer Account${selectedCustomer.isTaxExempt ? ' · Tax Exempt' : ''}`
+            : 'Walk-In Counter Sale'
+        }
+        customerIsCreditEligible={Boolean(selectedCustomer)}
+        customerCreditLimit={selectedCustomer?.creditLimit ?? null}
+        customerBalance={selectedCustomer?.balance ?? 0}
+        dateLabel={dateLabel}
+        timeLabel={timeLabel}
+        taxRate={taxRate}
+        onTaxRateChange={setTaxRate}
+        isTaxExempt={isTaxExempt}
+        onTaxExemptChange={setIsTaxExempt}
+        tenderMode={tenderMode}
+        setTenderMode={setTenderMode}
+        depositAccountId={depositAccountId}
+        setDepositAccountId={setDepositAccountId}
+        amountTendered={amountTendered}
+        setAmountTendered={setAmountTendered}
+        referenceNumber={paymentRef}
+        setReferenceNumber={setPaymentRef}
+        splitTenders={splitTenders}
+        setSplitTenders={setSplitTenders}
+        promoCode={promoCode}
+        setPromoCode={setPromoCode}
+        referralCode={referralCode}
+        setReferralCode={setReferralCode}
+        promoApplied={preview?.promoApplied ?? null}
+        referralApplied={preview?.referralApplied ?? null}
+        notes={notes}
+        onNotesChange={setNotes}
+        sendWhatsAppReceipt={sendWhatsAppReceipt}
+        onSendWhatsAppReceiptChange={setSendWhatsAppReceipt}
+        submitting={submitting}
+        error={error}
+        onPayNow={() => void handleCheckout()}
+      />
+
+      {/* Payment Success Modal (Ref 3) */}
+      <PosPaymentSuccessModal
+        open={isPosModalOpen && Boolean(completedOrder)}
+        order={completedOrder}
+        currency={currency}
+        paymentTimeLabel={paymentTimeLabel}
+        onNewOrder={handleStartNewSale}
+        onPrintReceipt={handlePrintOrderReceipt}
+        whatsappPhone={receiptPhoneInput}
+        onWhatsappPhoneChange={val => {
+          setReceiptPhoneInput(val);
+          setReceiptDeliveryError(null);
+        }}
+        onSendWhatsApp={(order, phone) => void handleSendReceiptViaWhatsApp(order, phone)}
+        whatsappBusy={receiptDeliveryBusy}
+        whatsappError={receiptDeliveryError}
+        whatsappState={receiptDeliveryState}
+        whatsappLaunchUrl={receiptLaunchUrl}
+        onConfirmWhatsAppSent={() => void handleConfirmPosSent()}
+        onCancelWhatsApp={() => void handleCancelPosSend()}
+        onOpenWhatsAppUrl={openWhatsAppConversation}
+      />
+
+      <QuickPrintJobModal
+        open={isPosModalOpen && showQuickPrint}
+        onClose={() => setShowQuickPrint(false)}
+        onAdd={addQuickPrintJob}
+        targetLabel="this ticket"
+      />
     </>
   );
 };

@@ -107,34 +107,38 @@ beforeEach(() => {
 });
 
 describe('PosModal', () => {
-  it('renders unified app modal structure with modal-foot actions and completes checkout', async () => {
+  it('renders redesigned POS layout, opens Payment modal on Complete Sale, and shows Payment Success modal', async () => {
     render(<PosModal />);
 
     expect(await screen.findByRole('heading', { name: 'Point of Sale' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
     const dialog = screen.getByRole('dialog');
     expect(dialog.className).toContain('modal-themed');
 
-    // Counter-ledger chrome: receipts toggle, category pills, tender methods.
+    // Redesigned catalog chrome: category cards, receipts toggle, segmented methods, summary.
     expect(screen.getByRole('button', { name: /Receipts \(0\)/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Stationery' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Stationery/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Mobile money' })).toBeInTheDocument();
     expect(screen.getByText('Total due')).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole('button', { name: /Add A4 Ream Counter Pack to ticket/i }));
     await waitFor(() => expect(smartOpsApi.previewPos).toHaveBeenCalled());
-    // Ticket ledger row appears with qty/price/amount columns.
+    // Ticket invoice row appears with qty stepper and editable rate.
     expect(screen.getByLabelText('Decrease quantity for A4 Ream Counter Pack')).toBeInTheDocument();
     expect(screen.getByLabelText('Rate for A4 Ream Counter Pack')).toBeInTheDocument();
 
-    const submitBtn = screen.getByRole('button', { name: /Complete sale/i });
+    const submitBtn = screen.getByRole('button', { name: /Complete Sale/i });
     expect(submitBtn).toBeEnabled();
     fireEvent.click(submitBtn);
 
+    // Payment modal opens with scalloped receipt details and Pay Now button
+    expect(await screen.findByRole('dialog', { name: 'Payment' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Pay Now' }));
+
     await waitFor(() => expect(smartOpsApi.checkoutPos).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText(/Sale completed — POS-00099/i)).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Payment Success!' })).toBeInTheDocument();
+    expect(screen.getByText('POS-00099')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Print Receipt/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /New POS Sale/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /New Order/i })).toBeInTheDocument();
 
     // Print Receipt carries the order's cashier and real item lines into the
     // preview model (no synthetic "POS Counter Sale" line, no System User).
@@ -189,7 +193,7 @@ describe('PosModal', () => {
     expect(lastCall.lines[0].variantId).toBe(302);
   });
 
-  it('uses unified Payment Method tiles without duplicate dropdown and preserves Split mode', async () => {
+  it('supports Split mode inside the Payment modal', async () => {
     (smartOpsApi.getPosCatalog as any).mockResolvedValue({
       ...catalogFixture,
       depositAccounts: [
@@ -199,14 +203,13 @@ describe('PosModal', () => {
     });
     render(<PosModal />);
 
-    expect(await screen.findByText('Payment Method')).toBeInTheDocument();
-    expect(screen.queryByText('Payment tender')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Payment Method')).not.toBeInTheDocument();
-
     fireEvent.click(await screen.findByRole('button', { name: /Add A4 Ream Counter Pack to ticket/i }));
     await waitFor(() => expect(smartOpsApi.previewPos).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    fireEvent.click(screen.getByRole('button', { name: /Complete Sale/i }));
+    expect(await screen.findByRole('dialog', { name: 'Payment' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Payment method'), { target: { value: 'split' } });
     expect(screen.getByText(/Split Payment Methods/i)).toBeInTheDocument();
     expect(screen.getByLabelText('Payment Method leg 1')).toBeInTheDocument();
     expect(screen.getByLabelText('Payment Method leg 2')).toBeInTheDocument();

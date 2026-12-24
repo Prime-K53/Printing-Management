@@ -18,7 +18,14 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
+    exclude: [
+      '**/node_modules/**',
+      '**/dist/**',
+      'src/shared/managementMath.test.ts',
+      'src/server/services/posReportMath.test.ts',
+    ],
     css: false,
     restoreMocks: true,
+    hookTimeout: 60000,
   },
 });

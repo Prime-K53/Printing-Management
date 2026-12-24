@@ -3,6 +3,7 @@ import { writeAuditLog } from '../audit.ts';
 import {
   AccountingError,
   ActorContext,
+  getCompanyAccountingPrefs,
   JournalLineInput,
   postJournalEntry,
 } from './accountingEngine.ts';
@@ -1420,8 +1421,9 @@ export async function recordMaterialConsumptionAndWaste(
       );
     }
 
+    const { roundingMode: consumptionRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
     const issuedAvg6 = parseDecimal6(r.issued_avg_unit_cost);
-    const wasteCost4 = divRoundBigInt(addWaste6 * issuedAvg6, 100000000n, 'HALF_EVEN');
+    const wasteCost4 = divRoundBigInt(addWaste6 * issuedAvg6, 100000000n, consumptionRoundingMode);
     addedWasteCost4 += wasteCost4;
 
     await tx.query(
@@ -1436,7 +1438,7 @@ export async function recordMaterialConsumptionAndWaste(
 
     const planned6 = parseDecimal6(r.planned_usage_qty);
     const qtyVariance6 = nextGood6 + nextWaste6 - planned6;
-    const totalUsedCost4 = divRoundBigInt((nextGood6 + nextWaste6) * issuedAvg6, 100000000n, 'HALF_EVEN');
+    const totalUsedCost4 = divRoundBigInt((nextGood6 + nextWaste6) * issuedAvg6, 100000000n, consumptionRoundingMode);
     const costVariance4 = totalUsedCost4 - parseDecimal4(r.planned_total_cost);
 
     variances.push({
@@ -1765,12 +1767,13 @@ export async function recordProductionOperation(
   }
 
   const opDate = input.operationDate ? assertIsoDate(input.operationDate, 'operationDate') : todayIsoDate();
+  const { roundingMode: opRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const actualHours4 = parseDecimal4(input.actualHours ?? 0);
   const labourRate4 = parseDecimal4(input.labourRatePerHour ?? 0);
   const labourCost4 =
     input.labourCost !== undefined
       ? parseDecimal4(input.labourCost)
-      : divRoundBigInt(actualHours4 * labourRate4, 10000n, 'HALF_EVEN');
+      : divRoundBigInt(actualHours4 * labourRate4, 10000n, opRoundingMode);
 
   const impressionsRun6 = parseDecimal6(input.impressionsRun ?? 0);
   let machineCost4 = parseDecimal4(input.machineCost ?? 0);
@@ -1783,7 +1786,7 @@ export async function recordProductionOperation(
     if (mRes.rows.length === 0) throw new AccountingError(404, 'Printing machine not found');
     if (input.machineCost === undefined && impressionsRun6 > 0n) {
       const click6 = parseDecimal6(mRes.rows[0].click_cost_per_imp);
-      machineCost4 = divRoundBigInt(impressionsRun6 * click6, 100000000n, 'HALF_EVEN');
+      machineCost4 = divRoundBigInt(impressionsRun6 * click6, 100000000n, opRoundingMode);
     }
     if (impressionsRun6 > 0n) {
       const wholeImp = Math.round(Number(formatDecimal6(impressionsRun6)));
@@ -2512,23 +2515,24 @@ export async function invoiceDeliveredJob(
   const wipAccum4 = parseDecimal4(job.wip_cost_accumulated);
   const wipRelieved4 = parseDecimal4(job.wip_cost_relieved);
 
+  const { roundingMode: invRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const isFinalTranche = nextInvoiced4 >= ordered4;
   let trancheRevenue4 = 0n;
   if (input?.unitSellingPriceOverride !== undefined) {
     const u4 = parseDecimal4(input.unitSellingPriceOverride);
-    trancheRevenue4 = divRoundBigInt(qtyToInvoice4 * u4, 10000n, 'HALF_EVEN');
+    trancheRevenue4 = divRoundBigInt(qtyToInvoice4 * u4, 10000n, invRoundingMode);
   } else {
     // Proportional tranche of job selling price
-    trancheRevenue4 = divRoundBigInt(sellingTotal4 * qtyToInvoice4, ordered4, 'HALF_EVEN');
+    trancheRevenue4 = divRoundBigInt(sellingTotal4 * qtyToInvoice4, ordered4, invRoundingMode);
     if (isFinalTranche) {
-      const priorProportional4 = divRoundBigInt(sellingTotal4 * prevInvoiced4, ordered4, 'HALF_EVEN');
+      const priorProportional4 = divRoundBigInt(sellingTotal4 * prevInvoiced4, ordered4, invRoundingMode);
       trancheRevenue4 = sellingTotal4 - priorProportional4;
     }
   }
 
   const trancheWipRelief4 = isFinalTranche
     ? wipAccum4 - wipRelieved4
-    : divRoundBigInt(wipAccum4 * qtyToInvoice4, ordered4, 'HALF_EVEN');
+    : divRoundBigInt(wipAccum4 * qtyToInvoice4, ordered4, invRoundingMode);
 
   const invoiceDate = input?.invoiceDate ? assertIsoDate(input.invoiceDate, 'invoiceDate') : todayIsoDate();
   const invRes = await createInvoiceOrSalesReceipt(tx, companyId, actor, {
@@ -3299,10 +3303,11 @@ export async function completeJobFinishedGoodsToStock(
   } else if (wipAvailable4 > 0n) {
     totalCost4 = wipAvailable4;
   } else if (payload.unitCost !== undefined && payload.unitCost !== null) {
+    const { roundingMode: outRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
     totalCost4 = divRoundBigInt(
       qty6 * parseDecimal6(payload.unitCost as string | number),
       100000000n,
-      'HALF_EVEN'
+      outRoundingMode
     );
   } else {
     totalCost4 = 0n;

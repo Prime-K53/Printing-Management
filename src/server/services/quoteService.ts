@@ -1,5 +1,5 @@
 import type { Transaction } from '@electric-sql/pglite';
-import { AccountingError, ActorContext } from './accountingEngine.ts';
+import { AccountingError, ActorContext, getCompanyAccountingPrefs } from './accountingEngine.ts';
 import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
 import { toMoneyNumber } from '../../shared/decimal.ts';
 import {
@@ -221,7 +221,8 @@ async function normalizeLines(
     if (vRes.rows.length === 0) {
       throw new AccountingError(404, `Item variant ${vid} not found or inactive`, 'VARIANT_NOT_FOUND');
     }
-    const authVarCost = await resolveAuthoritativeItemCost(tx, companyId, itemId, 'HALF_EVEN', vid);
+    const { roundingMode: varRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
+    const authVarCost = await resolveAuthoritativeItemCost(tx, companyId, itemId, varRoundingMode, vid);
     variantsByKey.set(key, {
       ...vRes.rows[0],
       authoritative_unit_cost: authVarCost.effectiveUnitCost,
@@ -765,6 +766,7 @@ export async function createQuote(
   const validUntil = input.validUntil ? assertIsoDate(input.validUntil, 'validUntil') : null;
   const taxRate = customerRow.is_tax_exempt ? 0 : (input.taxRate ?? 0);
   const lines = await normalizeLines(tx, companyId, input.lines, customerId, resolvedBranchId);
+  const { roundingMode: createQuoteRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const calc = computeDocumentDiscountsAndTotals({
     lines: lines.map(l => ({ foreignAmount4: parseDecimal4(l.amount), taxable: l.taxable })),
     discountType: input.discountType,
@@ -773,7 +775,7 @@ export async function createQuote(
     otherCharges: input.otherCharges,
     isTaxExempt: Boolean(customerRow.is_tax_exempt),
     taxRatePct6: parseDecimal6(taxRate),
-    roundingMode: 'HALF_EVEN',
+    roundingMode: createQuoteRoundingMode,
   });
   const totalCost4 = sumCosts(lines);
   if (calc.discount4 > 0n) {
@@ -892,6 +894,7 @@ export async function addQuoteVersion(
     input.discountType !== undefined ||
     input.discountValue !== undefined ||
     input.discountAmount !== undefined;
+  const { roundingMode: reviseQuoteRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const calc = computeDocumentDiscountsAndTotals({
     lines: lines.map(l => ({ foreignAmount4: parseDecimal4(l.amount), taxable: l.taxable })),
     discountType: hasExplicitDiscount ? input.discountType : quote.discount_type,
@@ -900,7 +903,7 @@ export async function addQuoteVersion(
     otherCharges: input.otherCharges !== undefined ? input.otherCharges : quote.other_charges,
     isTaxExempt: isExempt,
     taxRatePct6: parseDecimal6(taxRate ?? 0),
-    roundingMode: 'HALF_EVEN',
+    roundingMode: reviseQuoteRoundingMode,
   });
   if (calc.discount4 > 0n) {
     await enforceDocumentPricingPolicy(tx, companyId, {

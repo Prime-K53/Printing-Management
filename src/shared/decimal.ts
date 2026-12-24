@@ -54,7 +54,7 @@ export function formatDecimal4(scaled: bigint): string {
 /**
  * Rounds a 4-decimal scaled BigInt to 2-decimal cents scaled BigInt (1.00 === 100n).
  */
-export function round4ToCents(scaled4: bigint, mode: RoundingMode = 'HALF_EVEN'): bigint {
+export function round4ToCents(scaled4: bigint, mode: RoundingMode = 'HALF_UP'): bigint {
   const neg = scaled4 < 0n;
   const abs = neg ? -scaled4 : scaled4;
   const quotient = abs / 100n;
@@ -74,7 +74,7 @@ export function round4ToCents(scaled4: bigint, mode: RoundingMode = 'HALF_EVEN')
 /**
  * Formats a 4-decimal scaled BigInt rounded to 2 decimal places (e.g. "1234.56").
  */
-export function formatDecimal2(scaled4: bigint, mode: RoundingMode = 'HALF_EVEN'): string {
+export function formatDecimal2(scaled4: bigint, mode: RoundingMode = 'HALF_UP'): string {
   const cents = round4ToCents(scaled4, mode);
   const neg = cents < 0n;
   const abs = neg ? -cents : cents;
@@ -87,7 +87,7 @@ export function formatDecimal2(scaled4: bigint, mode: RoundingMode = 'HALF_EVEN'
  * Converts a 4-decimal scaled BigInt to a 2-decimal JS number strictly for JSON numeric display convenience.
  * All arithmetic MUST happen in BigInt before calling this.
  */
-export function toMoneyNumber(scaled4: bigint, mode: RoundingMode = 'HALF_EVEN'): number {
+export function toMoneyNumber(scaled4: bigint, mode: RoundingMode = 'HALF_UP'): number {
   return Number(formatDecimal2(scaled4, mode));
 }
 

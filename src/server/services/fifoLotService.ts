@@ -1,6 +1,6 @@
 import type { Transaction } from '@electric-sql/pglite';
-import { AccountingError, postJournalEntry, type ActorContext } from './accountingEngine.ts';
-import { parseDecimal4, formatDecimal4 } from '../lib/decimal.ts';
+import { AccountingError, getCompanyAccountingPrefs, postJournalEntry, type ActorContext } from './accountingEngine.ts';
+import { parseDecimal4, formatDecimal4, type RoundingMode } from '../lib/decimal.ts';
 import { parseDecimal6, formatDecimal6, divRoundBigInt } from './commercialHelpers.ts';
 import { writeAuditLog } from '../audit.ts';
 
@@ -123,23 +123,30 @@ function str(row: any, key: string): string {
   return row?.[key] === null || row?.[key] === undefined ? '' : String(row[key]);
 }
 
-function effectiveUnitCost6(row: {
-  landed_unit_cost_base: string;
-  landed_total_cost: string;
-  cost_adjustment_total: string;
-  received_qty_base: string;
-}): bigint {
+async function getRoundingMode(tx: Transaction, companyId: number): Promise<RoundingMode> {
+  return (await getCompanyAccountingPrefs(tx, companyId)).roundingMode;
+}
+
+function effectiveUnitCost6(
+  row: {
+    landed_unit_cost_base: string;
+    landed_total_cost: string;
+    cost_adjustment_total: string;
+    received_qty_base: string;
+  },
+  roundingMode: RoundingMode = 'HALF_UP'
+): bigint {
   const received6 = parseDecimal6(row.received_qty_base);
   if (received6 <= 0n) return parseDecimal6(row.landed_unit_cost_base);
   const total4 = parseDecimal4(row.landed_total_cost) + parseDecimal4(row.cost_adjustment_total);
   // 4dp total * 10^8 / 6dp qty = 6dp unit cost
-  return divRoundBigInt(total4 * SCALE_TOTAL_TO_UNIT, received6, 'HALF_EVEN');
+  return divRoundBigInt(total4 * SCALE_TOTAL_TO_UNIT, received6, roundingMode);
 }
 
-function mapLot(row: any): FifoLotRow {
+function mapLot(row: any, roundingMode: RoundingMode = 'HALF_UP'): FifoLotRow {
   const remaining6 = parseDecimal6(str(row, 'remaining_qty_base'));
-  const unit6 = effectiveUnitCost6(row);
-  const value4 = divRoundBigInt(remaining6 * unit6, SCALE_QTY_COST, 'HALF_EVEN');
+  const unit6 = effectiveUnitCost6(row, roundingMode);
+  const value4 = divRoundBigInt(remaining6 * unit6, SCALE_QTY_COST, roundingMode);
   return {
     id: num(row, 'id'),
     itemId: num(row, 'item_id'),
@@ -286,11 +293,12 @@ export async function ensureOpeningLotsForItem(
   const gap6 = onHand6 - covered6;
   if (gap6 <= 0n) return null;
 
+  const roundingMode = await getRoundingMode(tx, companyId);
   const unit6 =
     parseDecimal6(item.avg_cost ?? '0') > 0n
       ? parseDecimal6(item.avg_cost)
       : parseDecimal6(item.unit_cost ?? '0');
-  const total4 = divRoundBigInt(gap6 * unit6, SCALE_QTY_COST, 'HALF_EVEN');
+  const total4 = divRoundBigInt(gap6 * unit6, SCALE_QTY_COST, roundingMode);
   const lotNumber = await nextLotNumber(tx, companyId, itemId, 'OPEN');
   const ins = await tx.query<any>(
     `INSERT INTO inventory_lots (
@@ -322,7 +330,7 @@ export async function ensureOpeningLotsForItem(
       actor?.userId ?? null,
     ]
   );
-  return mapLot(ins.rows[0]);
+  return mapLot(ins.rows[0], roundingMode);
 }
 
 /**
@@ -375,6 +383,7 @@ export async function createLotOnReceipt(
   const safeCf6 = cf6 > 0n ? cf6 : 1_000_000n;
   const purchasePrice6 = parseDecimal6(payload.purchaseUnitPrice ?? 0);
 
+  const roundingMode = await getRoundingMode(tx, companyId);
   let landedTotal4: bigint;
   if (payload.landedTotalCost !== undefined && payload.landedTotalCost !== null) {
     landedTotal4 = parseDecimal4(payload.landedTotalCost);
@@ -385,9 +394,9 @@ export async function createLotOnReceipt(
         : 0n;
     if (unitBase6 === 0n && purchasePrice6 > 0n) {
       // purchase price per purchase unit -> cost per base inventory unit
-      unitBase6 = divRoundBigInt(purchasePrice6 * 1_000_000n, safeCf6, 'HALF_EVEN');
+      unitBase6 = divRoundBigInt(purchasePrice6 * 1_000_000n, safeCf6, roundingMode);
     }
-    landedTotal4 = divRoundBigInt(qty6 * unitBase6, SCALE_QTY_COST, 'HALF_EVEN');
+    landedTotal4 = divRoundBigInt(qty6 * unitBase6, SCALE_QTY_COST, roundingMode);
     landedTotal4 += parseDecimal4(payload.freightAllocated ?? 0);
     landedTotal4 += parseDecimal4(payload.taxAllocated ?? 0);
     landedTotal4 += parseDecimal4(payload.otherLandedCost ?? 0);
@@ -396,7 +405,7 @@ export async function createLotOnReceipt(
   if (landedTotal4 < 0n) {
     throw new AccountingError(400, 'Landed lot cost cannot be negative', 'NEGATIVE_LANDED_COST');
   }
-  const landedUnit6 = divRoundBigInt(landedTotal4 * SCALE_TOTAL_TO_UNIT, qty6, 'HALF_EVEN');
+  const landedUnit6 = divRoundBigInt(landedTotal4 * SCALE_TOTAL_TO_UNIT, qty6, roundingMode);
 
   const lotNumber =
     (payload.lotNumber || '').trim() ||
@@ -451,7 +460,7 @@ export async function createLotOnReceipt(
   );
 
   await syncItemValuationFromLots(tx, companyId, Number(payload.itemId));
-  return mapLot(ins.rows[0]);
+  return mapLot(ins.rows[0], roundingMode);
 }
 
 /**
@@ -561,11 +570,12 @@ export async function allocateFifoForIssue(
     }
   }
 
+  const roundingMode = await getRoundingMode(tx, companyId);
   const allocations: LotAllocationRow[] = [];
   let totalCost4 = 0n;
   for (const pick of picks) {
-    const unit6 = effectiveUnitCost6(pick.lot);
-    const extended4 = divRoundBigInt(pick.qty6 * unit6, SCALE_QTY_COST, 'HALF_EVEN');
+    const unit6 = effectiveUnitCost6(pick.lot, roundingMode);
+    const extended4 = divRoundBigInt(pick.qty6 * unit6, SCALE_QTY_COST, roundingMode);
     const available6 = parseDecimal6(pick.lot.remaining_qty_base);
     const next6 = available6 - pick.qty6;
     await tx.query(
@@ -608,7 +618,7 @@ export async function allocateFifoForIssue(
     quantityBase: formatDecimal6(qty6),
     totalCost: formatDecimal4(totalCost4),
     unitCostBase:
-      qty6 > 0n ? formatDecimal6(divRoundBigInt(totalCost4 * SCALE_TOTAL_TO_UNIT, qty6, 'HALF_EVEN')) : '0.000000',
+      qty6 > 0n ? formatDecimal6(divRoundBigInt(totalCost4 * SCALE_TOTAL_TO_UNIT, qty6, roundingMode)) : '0.000000',
     allocations,
   };
 }
@@ -642,9 +652,10 @@ export async function returnQtyToLot(
   if (lotRes.rows.length === 0) {
     throw new AccountingError(404, 'Inventory lot not found', 'LOT_NOT_FOUND');
   }
+  const roundingMode = await getRoundingMode(tx, companyId);
   const lot = lotRes.rows[0];
-  const unit6 = effectiveUnitCost6(lot);
-  const extended4 = divRoundBigInt(qty6 * unit6, SCALE_QTY_COST, 'HALF_EVEN');
+  const unit6 = effectiveUnitCost6(lot, roundingMode);
+  const extended4 = divRoundBigInt(qty6 * unit6, SCALE_QTY_COST, roundingMode);
   const next6 = parseDecimal6(lot.remaining_qty_base) + qty6;
   if (next6 > parseDecimal6(lot.received_qty_base)) {
     throw new AccountingError(
@@ -781,7 +792,8 @@ export async function returnQtyToOriginatingLots(
       notes: 'Controlled return lot (original lot unavailable)',
     });
     if (lot) {
-      const value4 = divRoundBigInt(remaining6 * unit6, SCALE_QTY_COST, 'HALF_EVEN');
+      const roundingMode = await getRoundingMode(tx, companyId);
+      const value4 = divRoundBigInt(remaining6 * unit6, SCALE_QTY_COST, roundingMode);
       total4 += value4;
       allocations.push({
         id: 0,
@@ -856,8 +868,9 @@ export async function restockReturnedGoods(
     );
   }
 
+  const roundingMode = await getRoundingMode(tx, companyId);
   const total4 = parseDecimal4(returned.totalCost);
-  const unit6 = divRoundBigInt(total4 * SCALE_TOTAL_TO_UNIT, qty6, 'HALF_EVEN');
+  const unit6 = divRoundBigInt(total4 * SCALE_TOTAL_TO_UNIT, qty6, roundingMode);
   const nextOnHand6 = parseDecimal6(item.on_hand) + qty6;
   await tx.query(
     `UPDATE inventory_items SET on_hand = $3::NUMERIC(19,6) WHERE company_id = $1 AND id = $2`,
@@ -1098,6 +1111,7 @@ export async function transferLotsFifo(
     params
   );
 
+  const roundingMode = await getRoundingMode(tx, companyId);
   const childLotIds: number[] = [];
   for (const lot of reseq.rows) {
     if (remaining6 <= 0n) break;
@@ -1142,7 +1156,7 @@ export async function transferLotsFifo(
           lot.conversion_factor,
           lot.purchase_unit_price,
           lot.landed_unit_cost_base,
-          formatDecimal4(divRoundBigInt(take6 * effectiveUnitCost6(lot), SCALE_QTY_COST, 'HALF_EVEN')),
+          formatDecimal4(divRoundBigInt(take6 * effectiveUnitCost6(lot, roundingMode), SCALE_QTY_COST, roundingMode)),
           lot.currency_code,
           lot.fx_rate,
           input.toLocation,
@@ -1230,14 +1244,15 @@ export async function syncItemValuationFromLots(
       WHERE company_id = $1 AND item_id = $2 AND lot_status = 'open'`,
     [companyId, itemId]
   );
+  const roundingMode = await getRoundingMode(tx, companyId);
   let qty6 = 0n;
   let value4 = 0n;
   for (const row of res.rows) {
     const r6 = parseDecimal6(row.remaining_qty_base);
     qty6 += r6;
-    value4 += divRoundBigInt(r6 * effectiveUnitCost6(row), SCALE_QTY_COST, 'HALF_EVEN');
+    value4 += divRoundBigInt(r6 * effectiveUnitCost6(row, roundingMode), SCALE_QTY_COST, roundingMode);
   }
-  const avg6 = qty6 > 0n ? divRoundBigInt(value4 * SCALE_TOTAL_TO_UNIT, qty6, 'HALF_EVEN') : 0n;
+  const avg6 = qty6 > 0n ? divRoundBigInt(value4 * SCALE_TOTAL_TO_UNIT, qty6, roundingMode) : 0n;
   await tx.query(
     `UPDATE inventory_items
         SET avg_cost = $3::NUMERIC(19,6)
@@ -1286,16 +1301,17 @@ export async function applyLandedCostAdjustment(
   }
   const remaining6 = parseDecimal6(lot.remaining_qty_base);
 
-  const prevUnit6 = effectiveUnitCost6(lot);
+  const roundingMode = await getRoundingMode(tx, companyId);
+  const prevUnit6 = effectiveUnitCost6(lot, roundingMode);
   // Split the adjustment pro-rata: the portion attached to remaining stock
   // restates carrying value; the consumed portion is a COGS/production variance.
-  const remainingPortion4 = divRoundBigInt(amount4 * remaining6, received6, 'HALF_EVEN');
+  const remainingPortion4 = divRoundBigInt(amount4 * remaining6, received6, roundingMode);
   const consumedPortion4 = amount4 - remainingPortion4;
   const nextAdjustmentTotal4 = parseDecimal4(lot.cost_adjustment_total) + amount4;
   const newUnit6 = divRoundBigInt(
     (parseDecimal4(lot.landed_total_cost) + nextAdjustmentTotal4) * SCALE_TOTAL_TO_UNIT,
     received6,
-    'HALF_EVEN'
+    roundingMode
   );
 
   await tx.query(
@@ -1570,8 +1586,9 @@ export async function getFifoSubledgerValuation(
   }>;
   lots: FifoLotRow[];
 }> {
+  const roundingMode = await getRoundingMode(tx, companyId);
   const rows = await loadLots(tx, companyId, options);
-  const lots = rows.map(mapLot);
+  const lots = rows.map(row => mapLot(row, roundingMode));
 
   const byItem = new Map<
     number,
@@ -1603,7 +1620,7 @@ export async function getFifoSubledgerValuation(
       fifoTotalValue: formatDecimal4(entry.value4),
       fifoWeightedAvgUnitCostBase:
         entry.qty6 > 0n
-          ? formatDecimal6(divRoundBigInt(entry.value4 * SCALE_TOTAL_TO_UNIT, entry.qty6, 'HALF_EVEN'))
+          ? formatDecimal6(divRoundBigInt(entry.value4 * SCALE_TOTAL_TO_UNIT, entry.qty6, roundingMode))
           : '0.000000',
       oldestOpenLotCostBase: open.length > 0 ? open[0].effectiveUnitCostBase : null,
       latestLandedUnitCostBase: open.length > 0 ? open[open.length - 1].landedUnitCostBase : null,
@@ -1664,7 +1681,7 @@ export async function getFifoSubledgerValuation(
     const unit6 = parseDecimal6(it.avg_cost ?? '0') > 0n
       ? parseDecimal6(it.avg_cost)
       : parseDecimal6(it.unit_cost ?? '0');
-    uncoveredValue4 += divRoundBigInt(gap6 * unit6, SCALE_QTY_COST, 'HALF_EVEN');
+    uncoveredValue4 += divRoundBigInt(gap6 * unit6, SCALE_QTY_COST, roundingMode);
     uncoveredItemIds.push(itemId);
   }
 
@@ -1846,8 +1863,9 @@ export async function getItemFifoLotsAndLedger(
   latestLot: FifoLotRow | null;
   valuationTotal: string;
 }> {
+  const roundingMode = await getRoundingMode(tx, companyId);
   const rows = await loadLots(tx, companyId, { itemId: Number(itemId) });
-  const lots = rows.map(mapLot);
+  const lots = rows.map(row => mapLot(row, roundingMode));
 
   const allocRes = await tx.query<any>(
     `SELECT a.*, l.lot_number
@@ -1886,8 +1904,9 @@ export async function listOpenLotsForItem(
   itemId: number,
   location?: string | null
 ): Promise<FifoLotRow[]> {
+  const roundingMode = await getRoundingMode(tx, companyId);
   const rows = await loadLots(tx, companyId, { itemId, location });
-  return rows.map(mapLot).filter(lot => parseDecimal6(lot.remainingQtyBase) > 0n);
+  return rows.map(row => mapLot(row, roundingMode)).filter(lot => parseDecimal6(lot.remainingQtyBase) > 0n);
 }
 
 export interface HistoricalValuationMissingEvidence {
@@ -2118,6 +2137,7 @@ export async function getHistoricalFifoSubledgerValuation(
     adjTotalByRoot.set(rootId, prev + parseDecimal4(adj.total_adjustment_amount));
   }
 
+  const roundingMode = await getRoundingMode(tx, companyId);
   const voidedLotIds: number[] = [];
   const voidedItemIds = new Set<number>();
   let voidedLandedTotal4 = 0n;
@@ -2160,18 +2180,18 @@ export async function getHistoricalFifoSubledgerValuation(
     const remaining6 = received6 + delta6;
     const effectiveUnit6 =
       received6 > 0n
-        ? divRoundBigInt((landedTotal4 + adj4) * SCALE_TOTAL_TO_UNIT, received6, 'HALF_EVEN')
+        ? divRoundBigInt((landedTotal4 + adj4) * SCALE_TOTAL_TO_UNIT, received6, roundingMode)
         : 0n;
 
     if (remaining6 < 0n) {
       negativeLotIds.push(lotId);
       negativeItemIds.add(itemId);
-      negativeExcess4 += divRoundBigInt(-remaining6 * effectiveUnit6, SCALE_QTY_COST, 'HALF_EVEN');
+      negativeExcess4 += divRoundBigInt(-remaining6 * effectiveUnit6, SCALE_QTY_COST, roundingMode);
     }
 
     const value4 =
       remaining6 > 0n
-        ? divRoundBigInt(remaining6 * effectiveUnit6, SCALE_QTY_COST, 'HALF_EVEN')
+        ? divRoundBigInt(remaining6 * effectiveUnit6, SCALE_QTY_COST, roundingMode)
         : 0n;
 
     if (lot.is_opening_migration && remaining6 > 0n) {
@@ -2232,7 +2252,7 @@ export async function getHistoricalFifoSubledgerValuation(
     const coveredQty6 = byItem.get(itemId)?.qty6 ?? 0n;
     if (movQty6 > 0n && coveredQty6 === 0n) {
       uncoveredItemIds.push(itemId);
-      uncoveredEst4 += divRoundBigInt(movQty6 * parseDecimal6(r.avg_cost), SCALE_QTY_COST, 'HALF_EVEN');
+      uncoveredEst4 += divRoundBigInt(movQty6 * parseDecimal6(r.avg_cost), SCALE_QTY_COST, roundingMode);
     }
   }
 
@@ -2337,7 +2357,7 @@ export async function getHistoricalFifoSubledgerValuation(
       fifoTotalValue: formatDecimal4(agg.value4),
       fifoWeightedAvgUnitCostBase:
         agg.qty6 > 0n
-          ? formatDecimal6(divRoundBigInt(agg.value4 * SCALE_TOTAL_TO_UNIT, agg.qty6, 'HALF_EVEN'))
+          ? formatDecimal6(divRoundBigInt(agg.value4 * SCALE_TOTAL_TO_UNIT, agg.qty6, roundingMode))
           : '0.000000',
       openLotCount: agg.openLotCount,
     })

@@ -163,7 +163,7 @@ export const PosReportsPanel: React.FC<PosReportsPanelProps> = ({
 
   const currency =
     (activeTab === 'X' ? xReport?.currencyCode : activeTab === 'Z' ? zReport?.currencyCode : yReport?.currencyCode) ||
-    companyProfile.currency ||
+    companyProfile?.currency ||
     'MWK';
   const fmt = (val: number | null | undefined) => formatCurrency(Number(val || 0), currency);
 

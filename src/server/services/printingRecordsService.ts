@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { Transaction } from '@electric-sql/pglite';
-import { AccountingError, postJournalEntry, type ActorContext } from './accountingEngine.ts';
+import { AccountingError, getCompanyAccountingPrefs, postJournalEntry, type ActorContext } from './accountingEngine.ts';
 import { formatDecimal4, parseDecimal4, toMoneyNumber } from '../lib/decimal.ts';
 import { writeAuditLog } from '../audit.ts';
 import {
@@ -7000,8 +7000,9 @@ export async function completeExamClassProduction(
     const fp = freshReqs.rows.find(r => r.material_role === 'paper');
     const ft = freshReqs.rows.find(r => r.material_role === 'toner');
     const jobActualMat4 = parseDecimal4(freshJob.actual_material_cost);
+    const { roundingMode: jobRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
     const rawPaperCost4 = fp
-      ? divRoundBigInt(parseDecimal6(fp.issued_usage_qty) * parseDecimal6(fp.issued_avg_unit_cost), 100000000n, 'HALF_EVEN')
+      ? divRoundBigInt(parseDecimal6(fp.issued_usage_qty) * parseDecimal6(fp.issued_avg_unit_cost), 100000000n, jobRoundingMode)
       : 0n;
     const paperCost4 = rawPaperCost4 > jobActualMat4 ? jobActualMat4 : rawPaperCost4;
     const tonerCost4 = jobActualMat4 - paperCost4;
@@ -8134,7 +8135,8 @@ export async function linkExamPapersToInvoice(
       Number(p.learners_count) * Number(p.price_per_learner)
     );
     const subjectCount = Math.max(1, Number(p.subject_count));
-    const allocation4 = divRoundBigInt(classRevenue4, BigInt(subjectCount), 'HALF_EVEN');
+    const { roundingMode: examRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
+    const allocation4 = divRoundBigInt(classRevenue4, BigInt(subjectCount), examRoundingMode);
     const billableQty = Number(p.billable_quantity ?? p.copies);
     allocations.push({
       paperId: Number(p.id),

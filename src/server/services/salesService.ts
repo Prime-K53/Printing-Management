@@ -3995,13 +3995,14 @@ export async function applyUnappliedPaymentToInvoice(
     throw new AccountingError(400, 'Allocation exceeds invoice balance due', 'ALLOCATION_EXCEEDS_INVOICE');
   }
 
+  const { roundingMode: pmtRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const invRate6 = parseDecimal6(invoice.exchange_rate);
   const appliedForeign4 =
     requested4 === balanceDue4
       ? parseDecimal4(invoice.foreign_balance_due)
       : parseDecimal4(invoice.foreign_balance_due) === balanceDue4
       ? requested4
-      : divRoundBigInt(requested4 * 1000000n, invRate6 > 0n ? invRate6 : 1000000n);
+      : divRoundBigInt(requested4 * 1000000n, invRate6 > 0n ? invRate6 : 1000000n, pmtRoundingMode);
 
   const idemKey = `apply-pmt-${paymentId}-inv-${invoiceId}-amt-${formatDecimal4(requested4)}-cb-${Boolean(input.confirmCrossBranchAllocation)}`;
   const idem = await checkRouteIdempotency<any>(tx, companyId, 'payment_apply', idemKey, {
@@ -4198,13 +4199,14 @@ export async function voidCustomerPayment(
               : nextPaid4 === 0n
                 ? 'sent'
                 : 'partial';
+      const { roundingMode: voidPmtRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
       const invRate6 = parseDecimal6(invRes.rows[0].exchange_rate || '1');
       const nextForeignBal4 =
         nextBal4 === 0n
           ? 0n
           : invRate6 === 1000000n || total4 === parseDecimal4(invRes.rows[0].foreign_total)
           ? nextBal4
-          : divRoundBigInt(nextBal4 * 1000000n, invRate6 > 0n ? invRate6 : 1000000n);
+          : divRoundBigInt(nextBal4 * 1000000n, invRate6 > 0n ? invRate6 : 1000000n, voidPmtRoundingMode);
       await tx.query(
         `UPDATE invoices
             SET amount_paid = $3::NUMERIC(19,4),
@@ -4792,13 +4794,14 @@ export async function applyCreditMemoToInvoice(
 
   const nextInvPaid4 = parseDecimal4(inv.amount_paid) + apply4;
   const nextInvBal4 = parseDecimal4(inv.total) - nextInvPaid4;
+  const { roundingMode: cmRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const invRate6 = parseDecimal6(inv.exchange_rate || '1');
   const nextForeignBal4 =
     nextInvBal4 === 0n
       ? 0n
       : invRate6 === 1000000n
       ? nextInvBal4
-      : divRoundBigInt(nextInvBal4 * 1000000n, invRate6 > 0n ? invRate6 : 1000000n);
+      : divRoundBigInt(nextInvBal4 * 1000000n, invRate6 > 0n ? invRate6 : 1000000n, cmRoundingMode);
   const todayIso = todayIsoDate();
   const nextInvStatus =
     inv.status === 'disputed' || inv.status === 'written_off'
@@ -4983,13 +4986,14 @@ export async function reverseCreditMemoApplication(
     const curPaid4 = parseDecimal4(inv.amount_paid);
     const nextPaid4 = curPaid4 >= reverseNow4 ? curPaid4 - reverseNow4 : 0n;
     const nextBal4 = total4 - nextPaid4;
+    const { roundingMode: revCmRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
     const invRate6 = parseDecimal6(inv.exchange_rate || '1');
     const nextForeignBal4 =
       nextBal4 === 0n
         ? 0n
         : invRate6 === 1000000n || total4 === parseDecimal4(inv.foreign_total)
         ? nextBal4
-        : divRoundBigInt(nextBal4 * 1000000n, invRate6 > 0n ? invRate6 : 1000000n);
+        : divRoundBigInt(nextBal4 * 1000000n, invRate6 > 0n ? invRate6 : 1000000n, revCmRoundingMode);
     const todayIso = todayIsoDate();
     const nextInvStatus =
       inv.status === 'disputed' || inv.status === 'written_off'
@@ -5857,6 +5861,7 @@ export async function convertEstimateToSalesOrder(
     for (const r of itemRes.rows) itemsById.set(Number(r.id), r);
   }
 
+  const { roundingMode: costRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const bomByItem = new Map<string, any[]>();
   const authCostByItem = new Map<string, string>();
   for (const l of normalizedLines) {
@@ -5867,7 +5872,7 @@ export async function convertEstimateToSalesOrder(
     if (!item) continue;
     const key = `${itemIdNum}:${variantIdNum == null ? 'null' : variantIdNum}`;
     if (!authCostByItem.has(key)) {
-      const auth = await resolveAuthoritativeItemCost(tx, companyId, itemIdNum, 'HALF_EVEN', variantIdNum);
+      const auth = await resolveAuthoritativeItemCost(tx, companyId, itemIdNum, costRoundingMode, variantIdNum);
       authCostByItem.set(key, auth.effectiveUnitCost);
     }
     if (Number(l.unit_cost || 0) <= 0) {
@@ -5875,7 +5880,7 @@ export async function convertEstimateToSalesOrder(
     }
     if (item.item_type === 'printed_product' || item.item_type === 'printing_service') {
       if (!bomByItem.has(key)) {
-        const bomResolved = await resolveEffectiveBom(tx, companyId, itemIdNum, variantIdNum);
+        const bomResolved = await resolveEffectiveBom(tx, companyId, itemIdNum, variantIdNum, costRoundingMode);
         bomByItem.set(
           key,
           bomResolved.components.map((b) => ({
@@ -7278,14 +7283,15 @@ export async function createRecurringInvoice(
 
   // Validate credit limit at creation against one invoice cycle
   if (customer.credit_limit !== null) {
+    const { roundingMode: recRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
     const calc = computeDocumentDiscountsAndTotals({
       lines: input.lines.map(l => ({
-        foreignAmount4: multiplyQty6ByRate4(parseDecimal6(l.quantity), parseDecimal4(l.rate), 'HALF_EVEN'),
+        foreignAmount4: multiplyQty6ByRate4(parseDecimal6(l.quantity), parseDecimal4(l.rate), recRoundingMode),
         taxable: l.taxable !== false,
       })),
       isTaxExempt: false,
       taxRatePct6: taxRate6,
-      roundingMode: 'HALF_EVEN',
+      roundingMode: recRoundingMode,
     });
     const exposure = await getCustomerCreditExposure(tx, companyId, customerId);
     const limit4 = parseDecimal4(customer.credit_limit);
@@ -7712,14 +7718,15 @@ export async function runDueRecurringInvoices(
       );
       const existingReq = existingReqRes.rows[0];
       if (!existingReq) {
+        const { roundingMode: runRecRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
         const calc = computeDocumentDiscountsAndTotals({
           lines: linesRes.rows.map(l => ({
-            foreignAmount4: multiplyQty6ByRate4(parseDecimal6(l.quantity), parseDecimal4(l.rate), 'HALF_EVEN'),
+            foreignAmount4: multiplyQty6ByRate4(parseDecimal6(l.quantity), parseDecimal4(l.rate), runRecRoundingMode),
             taxable: Boolean(l.is_taxable),
           })),
           isTaxExempt: false,
           taxRatePct6: parseDecimal6(rec.tax_rate ?? 0),
-          roundingMode: 'HALF_EVEN',
+          roundingMode: runRecRoundingMode,
         });
         const payload = {
           recurringInvoiceId: recId,

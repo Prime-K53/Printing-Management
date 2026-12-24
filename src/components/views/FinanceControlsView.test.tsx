@@ -31,6 +31,7 @@ vi.mock('../../services/financeControlsApi', () => ({
     dashboardAlerts: vi.fn().mockResolvedValue({ alerts: [], counts: {} }),
     listSchedules: vi.fn().mockResolvedValue({ schedules: [], availableReports: [] }),
     getReport: (...args: unknown[]) => getReportMock(...args),
+    getOperationalControlSummary: vi.fn().mockResolvedValue(null),
     approve: vi.fn(),
     reject: vi.fn(),
     cancelApproval: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock('../../services/commercialApi', () => ({
     listBankAccounts: vi.fn().mockResolvedValue([]),
     listAccountingControlEvents: vi.fn().mockResolvedValue([]),
     getExpenseClaimWorkspace: vi.fn().mockResolvedValue({}),
+    listStockCountLocations: vi.fn().mockResolvedValue([]),
   },
 }));
 
@@ -128,6 +130,7 @@ describe('FinanceControlsView operational reports', () => {
     render(<FinanceControlsView />);
 
     fireEvent.click(screen.getByRole('tab', { name: /Operational Reports/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Printing Job Profitability' }));
 
     await waitFor(() => {
       expect(getReportMock).toHaveBeenCalledWith('jobProfitability', {
@@ -152,6 +155,7 @@ describe('FinanceControlsView operational reports', () => {
     render(<FinanceControlsView />);
 
     fireEvent.click(screen.getByRole('tab', { name: /Operational Reports/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Printing Job Profitability' }));
     await screen.findAllByText('82.1%');
 
     fireEvent.click(screen.getByRole('button', { name: 'WIP Aging' }));

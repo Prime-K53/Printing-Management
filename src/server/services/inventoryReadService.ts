@@ -1,5 +1,5 @@
 import type { Transaction } from '@electric-sql/pglite';
-import { AccountingError } from './accountingEngine.ts';
+import { AccountingError, getCompanyAccountingPrefs } from './accountingEngine.ts';
 import { formatDecimal2, formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
 import { calcGrossMarginMetrics, divRoundBigInt } from '../../shared/costingMath.ts';
 import { deriveItemCategoryRole, getItemCapabilities, isStockManagedItem } from '../../shared/itemCapabilities.ts';
@@ -83,7 +83,8 @@ export async function getInventoryItemDetail(
 ) {
   const id = toId(itemId, 'inventory item id');
   const item = await requireItem(tx, companyId, id);
-  const authCost = await resolveAuthoritativeItemCost(tx, companyId, id);
+  const { roundingMode } = await getCompanyAccountingPrefs(tx, companyId);
+  const authCost = await resolveAuthoritativeItemCost(tx, companyId, id, roundingMode);
 
   const variants = await tx.query(
     `SELECT id, variant_name, sku,
@@ -121,7 +122,7 @@ export async function getInventoryItemDetail(
       if (!['printed_product', 'printing_service'].includes(String(item.item_type))) {
         return { ...v, bom: [], bomLines: [], bom_component_count: 0, bomComponentCount: 0 };
       }
-      const vBom = await resolveAuthoritativeBom(tx, companyId, id, 'HALF_EVEN', Number(v.id));
+      const vBom = await resolveAuthoritativeBom(tx, companyId, id, roundingMode, Number(v.id));
       const hasVariantBom = vBom.components.length > 0;
       const fallbackCost =
         item.item_type === 'printed_product' && bom.components.length > 0
@@ -189,7 +190,7 @@ export async function getInventoryItemDetail(
     const repMargin = calcGrossMarginMetrics({
       sellingPrice: repEffectivePriceStr,
       unitCost: repCostStr,
-      mode: 'HALF_EVEN',
+      mode: roundingMode,
     });
     effectiveDetailBomCost = repCostStr;
     effectiveDetailUnitCost = repCostStr;
@@ -331,7 +332,8 @@ export async function getBom(
 ) {
   const id = toId(itemId, 'inventory item id');
   await requireItem(tx, companyId, id);
-  const bom = await resolveAuthoritativeBom(tx, companyId, id, 'HALF_EVEN', variantId);
+  const { roundingMode } = await getCompanyAccountingPrefs(tx, companyId);
+  const bom = await resolveAuthoritativeBom(tx, companyId, id, roundingMode, variantId);
 
   const components = bom.components.map(c => ({
     id: c.id,
@@ -624,6 +626,7 @@ export async function getInventoryItemWorkspace(
 ) {
   const id = toId(itemId, 'inventory item id');
   const includeCosts = Boolean(opts.includeCosts);
+  const { roundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const canReadPurchasing = opts.canReadPurchasing !== false;
   const canReadSales = opts.canReadSales !== false;
   const canReadProduction = opts.canReadProduction !== false;
@@ -1168,7 +1171,7 @@ export async function getInventoryItemWorkspace(
       const vid = Number(v.id);
       let variantBom: Awaited<ReturnType<typeof resolveAuthoritativeBom>> | null = null;
       if (capabilities.bomEligible) {
-        variantBom = await resolveAuthoritativeBom(tx, companyId, id, 'HALF_EVEN', vid);
+        variantBom = await resolveAuthoritativeBom(tx, companyId, id, roundingMode, vid);
       }
       const hasVariantBom = (variantBom?.components.length ?? 0) > 0;
       const rawUnitCost4 = parseDecimal4(v.unit_cost);
@@ -1184,7 +1187,7 @@ export async function getInventoryItemWorkspace(
         ? calcGrossMarginMetrics({
             sellingPrice: formatDecimal4(vEffSalesPrice4),
             unitCost: effVarCostStr,
-            mode: 'HALF_EVEN',
+            mode: roundingMode,
           })
         : null;
 
@@ -1285,7 +1288,7 @@ export async function getInventoryItemWorkspace(
       if (prof4 < minProfit4) minProfit4 = prof4;
       if (prof4 > maxProfit4) maxProfit4 = prof4;
       if (entry.vEffSalesPrice4 > 0n) {
-        const pctScaled4 = divRoundBigInt(prof4 * 100_0000n, entry.vEffSalesPrice4, 'HALF_EVEN');
+        const pctScaled4 = divRoundBigInt(prof4 * 100_0000n, entry.vEffSalesPrice4, roundingMode);
         if (minPctScaled4 === null || pctScaled4 < minPctScaled4) minPctScaled4 = pctScaled4;
         if (maxPctScaled4 === null || pctScaled4 > maxPctScaled4) maxPctScaled4 = pctScaled4;
       }
@@ -1301,8 +1304,8 @@ export async function getInventoryItemWorkspace(
       maxUnitCost: includeCosts ? formatDecimal4(maxCost4) : null,
       minUnitProfit: includeCosts ? formatDecimal4(minProfit4) : null,
       maxUnitProfit: includeCosts ? formatDecimal4(maxProfit4) : null,
-      minMarginPct: includeCosts && minPctScaled4 !== null ? `${formatDecimal2(minPctScaled4, 'HALF_EVEN')}%` : null,
-      maxMarginPct: includeCosts && maxPctScaled4 !== null ? `${formatDecimal2(maxPctScaled4, 'HALF_EVEN')}%` : null,
+      minMarginPct: includeCosts && minPctScaled4 !== null ? `${formatDecimal2(minPctScaled4, roundingMode)}%` : null,
+      maxMarginPct: includeCosts && maxPctScaled4 !== null ? `${formatDecimal2(maxPctScaled4, roundingMode)}%` : null,
     };
   }
 

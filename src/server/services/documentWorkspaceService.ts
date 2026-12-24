@@ -1,5 +1,5 @@
 import type { Transaction } from '@electric-sql/pglite';
-import { AccountingError } from './accountingEngine.ts';
+import { AccountingError, getCompanyAccountingPrefs } from './accountingEngine.ts';
 import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
 import { resolveRawMaterialUsageUnitCost6 } from '../../shared/costingMath.ts';
 import { divRoundBigInt, formatDecimal6, parseDecimal6 } from './commercialHelpers.ts';
@@ -752,6 +752,7 @@ export async function getSalesOrderWorkspace(
   let totalInvoicedQty4 = 0n;
   let totalOutstanding4 = 0n;
 
+  const { roundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const lines = linesRes.rows.map((l: any) => {
     const qty4 = parseDecimal4(l.quantity);
     const res4 = parseDecimal4(l.qty_reserved);
@@ -818,7 +819,7 @@ export async function getSalesOrderWorkspace(
         });
         const perUnit6 = parseDecimal6(c.quantity_per_unit || '0');
         const plannedTotal6 = divRoundBigInt(activeQty6 * perUnit6, 1000000n, 'HALF_EVEN');
-        const plannedTotalCost4 = divRoundBigInt(plannedTotal6 * rmUsageCost6, 100000000n, 'HALF_EVEN');
+        const plannedTotalCost4 = divRoundBigInt(plannedTotal6 * rmUsageCost6, 100000000n, roundingMode);
         const rmOnHand6 = parseDecimal6(c.on_hand || '0');
         const rmReserved6 = parseDecimal6(c.reserved_qty || '0');
         const rmAvail6 = rmOnHand6 > rmReserved6 ? rmOnHand6 - rmReserved6 : 0n;

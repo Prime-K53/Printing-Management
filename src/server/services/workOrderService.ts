@@ -1,6 +1,6 @@
 import { Transaction } from '@electric-sql/pglite';
 import { writeAuditLog } from '../audit.ts';
-import { AccountingError, postJournalEntry, type ActorContext } from './accountingEngine.ts';
+import { AccountingError, getCompanyAccountingPrefs, postJournalEntry, type ActorContext } from './accountingEngine.ts';
 import {
   divRoundBigInt,
   formatDecimal6,
@@ -195,10 +195,11 @@ export async function completeWorkOrderFinishedGoods(
   if (payload.totalCost !== undefined && payload.totalCost !== null) {
     totalCost4 = parseDecimal4(payload.totalCost as string | number);
   } else if (payload.unitCost !== undefined && payload.unitCost !== null) {
+    const { roundingMode } = await getCompanyAccountingPrefs(tx, companyId);
     totalCost4 = divRoundBigInt(
       qty6 * parseDecimal6(payload.unitCost as string | number),
       100000000n,
-      'HALF_EVEN'
+      roundingMode
     );
   } else {
     totalCost4 = 0n;

@@ -1,7 +1,7 @@
 import type { Transaction } from '@electric-sql/pglite';
 import { writeAuditLog } from '../audit.ts';
-import { formatDecimal4, parseDecimal4, toMoneyNumber } from '../lib/decimal.ts';
-import { AccountingError, ActorContext } from './accountingEngine.ts';
+import { formatDecimal4, parseDecimal4, type RoundingMode, toMoneyNumber } from '../lib/decimal.ts';
+import { AccountingError, ActorContext, getCompanyAccountingPrefs } from './accountingEngine.ts';
 import { divRoundBigInt, todayIsoDate } from './commercialHelpers.ts';
 import { resolveAuthoritativeItemCost } from './costingService.ts';
 import { readMasterSettingsBundle } from './settingsService.ts';
@@ -381,8 +381,8 @@ export function computeProfitMetrics4(sellingPrice4: bigint, unitCost4: bigint):
   };
 }
 
-export function pctOf4(base4: bigint, pct4: bigint): bigint {
-  return divRoundBigInt(base4 * pct4, 1000000n, 'HALF_EVEN');
+export function pctOf4(base4: bigint, pct4: bigint, roundingMode: RoundingMode = 'HALF_UP'): bigint {
+  return divRoundBigInt(base4 * pct4, 1000000n, roundingMode);
 }
 
 export function computeGrossMarginFloor4(unitCost4: bigint, minMarginPct: number): bigint | null {
@@ -865,17 +865,18 @@ export async function upsertPriceList(
 
 export function computeAdjustmentDelta4(
   rule: any,
-  basePrice4: bigint
+  basePrice4: bigint,
+  roundingMode: RoundingMode = 'HALF_UP'
 ): bigint {
   const mode = String(rule.price_mode || '');
   const val4 = parseDecimal4(rule.rule_value ?? 0);
   if (val4 <= 0n) return 0n;
   if (mode === 'fixed_increase') return val4;
   if (mode === 'fixed_decrease') return -val4;
-  if (mode === 'percent_increase') return pctOf4(basePrice4, val4);
+  if (mode === 'percent_increase') return pctOf4(basePrice4, val4, roundingMode);
   if (mode === 'percent_decrease') {
     const pct4 = val4 > 1000000n ? 1000000n : val4;
-    return -pctOf4(basePrice4, pct4);
+    return -pctOf4(basePrice4, pct4, roundingMode);
   }
   return 0n;
 }
@@ -883,7 +884,8 @@ export function computeAdjustmentDelta4(
 export function computeRulePrice4(
   rule: any,
   basePrice4: bigint,
-  unitCost4: bigint
+  unitCost4: bigint,
+  roundingMode: RoundingMode = 'HALF_UP'
 ): bigint {
   const mode = String(rule.price_mode || 'percent_discount');
   const val4 = parseDecimal4(rule.rule_value ?? 0);
@@ -892,7 +894,7 @@ export function computeRulePrice4(
   }
   if (mode === 'percent_discount') {
     const pct4 = val4 > 1000000n ? 1000000n : val4 < 0n ? 0n : val4;
-    const disc4 = pctOf4(basePrice4, pct4);
+    const disc4 = pctOf4(basePrice4, pct4, roundingMode);
     return basePrice4 > disc4 ? basePrice4 - disc4 : 0n;
   }
   if (mode === 'fixed_discount') {
@@ -901,11 +903,11 @@ export function computeRulePrice4(
   }
   if (mode === 'markup_override') {
     if (unitCost4 <= 0n) return basePrice4;
-    const markup4 = pctOf4(unitCost4, val4);
+    const markup4 = pctOf4(unitCost4, val4, roundingMode);
     return unitCost4 + markup4;
   }
   if (isPriceAdjustmentMode(mode)) {
-    const next = basePrice4 + computeAdjustmentDelta4(rule, basePrice4);
+    const next = basePrice4 + computeAdjustmentDelta4(rule, basePrice4, roundingMode);
     return next > 0n ? next : 0n;
   }
   return basePrice4;
@@ -1054,6 +1056,7 @@ export async function resolveItemPrice(
 ): Promise<ResolvedPriceResult> {
   const qty = Math.max(0.0001, Number(input.quantity ?? 1) || 1);
   const asOfDate = input.asOfDate ? String(input.asOfDate).slice(0, 10) : todayIsoDate();
+  const { roundingMode } = await getCompanyAccountingPrefs(tx as Transaction, companyId);
 
   const itemRes = await tx.query<any>(
     `SELECT id, name, item_type, sales_price::text, avg_cost::text, unit_cost::text
@@ -1093,7 +1096,7 @@ export async function resolveItemPrice(
       tx as Transaction,
       companyId,
       Number(input.itemId),
-      'HALF_EVEN',
+      roundingMode,
       variantId
     );
     const authCost4 = parseDecimal4(authCost.effectiveUnitCost ?? '0');
@@ -1358,7 +1361,7 @@ export async function resolveItemPrice(
       if (qtyPolicy === 'disabled' && r.rule_type === 'volume_discount') continue;
       const minQty = Number(r.min_qty ?? 1);
       const maxQty = r.max_qty != null ? Number(r.max_qty) : null;
-      const computedPrice4 = computeRulePrice4(r, basePrice4, unitCost4);
+      const computedPrice4 = computeRulePrice4(r, basePrice4, unitCost4, roundingMode);
       scopeMatches.push({
         rule: r,
         bucket: m.bucket,
@@ -1426,7 +1429,7 @@ export async function resolveItemPrice(
       ? [sortedAdj[0]]
       : sortedAdj.filter((a, idx) => idx === 0 || a.rule.stacking_mode !== 'exclusive');
     for (const a of activeAdjs) {
-      const d4 = computeAdjustmentDelta4(a.rule, basePrice4);
+      const d4 = computeAdjustmentDelta4(a.rule, basePrice4, roundingMode);
       if (adjOrder === 'before_discount') {
         adjustmentDeltaBefore4 += d4;
       } else {
@@ -1465,7 +1468,7 @@ export async function resolveItemPrice(
     const evalMatches = adjOrder === 'before_discount' && adjustmentDeltaBefore4 !== 0n
       ? nonAdjQtyMatches.map(m => ({
           ...m,
-          computedPrice4: computeRulePrice4(m.rule, adjustedBase4, unitCost4),
+          computedPrice4: computeRulePrice4(m.rule, adjustedBase4, unitCost4, roundingMode),
         }))
       : [...nonAdjQtyMatches];
 
@@ -1511,7 +1514,7 @@ export async function resolveItemPrice(
 
     if (allowStack && win.rule.stacking_mode !== 'exclusive' && adjustedBase4 > 0n) {
       const capPct4 = parseDecimal4(Math.min(100, Math.max(0, pricingCfg.maxStackedDiscountPct ?? 35)));
-      const floorByCap4 = adjustedBase4 - pctOf4(adjustedBase4, capPct4);
+      const floorByCap4 = adjustedBase4 - pctOf4(adjustedBase4, capPct4, roundingMode);
       for (let i = 1; i < evalMatches.length; i++) {
         const extra = evalMatches[i];
         if (extra.rule.price_mode !== 'percent_discount' && extra.rule.price_mode !== 'fixed_discount') continue;
@@ -1522,7 +1525,7 @@ export async function resolveItemPrice(
           (promoCompatibility === 'stack_with_volume' && extra.bucket === 'volume_discount') ||
           stackingPolicy === 'stack_compatible';
         if (!promoAllowed) continue;
-        const nextPrice4 = computeRulePrice4(extra.rule, chosenPrice4, unitCost4);
+        const nextPrice4 = computeRulePrice4(extra.rule, chosenPrice4, unitCost4, roundingMode);
         const clamped4 = nextPrice4 < floorByCap4 ? floorByCap4 : nextPrice4;
         if (clamped4 < chosenPrice4) {
           chosenPrice4 = clamped4;
@@ -1552,7 +1555,7 @@ export async function resolveItemPrice(
     }
   } else if (policiesActive && segmentDefaultDiscountPct > 0 && adjustedBase4 > 0n) {
     const pct4 = parseDecimal4(Math.min(100, segmentDefaultDiscountPct));
-    const disc4 = pctOf4(adjustedBase4, pct4);
+    const disc4 = pctOf4(adjustedBase4, pct4, roundingMode);
     chosenPrice4 = adjustedBase4 > disc4 ? adjustedBase4 - disc4 : 0n;
     appliedSource = 'segment_default';
     appliedRuleClass = 'discount';
@@ -1571,7 +1574,7 @@ export async function resolveItemPrice(
       const mFloor = computeGrossMarginFloor4(unitCost4, pct);
       chosenPrice4 = mFloor ?? unitCost4;
     } else {
-      chosenPrice4 = unitCost4 + pctOf4(unitCost4, parseDecimal4(pct));
+      chosenPrice4 = unitCost4 + pctOf4(unitCost4, parseDecimal4(pct), roundingMode);
     }
     appliedSource = 'markup_default';
     appliedRuleClass = 'base_rate';
@@ -1635,7 +1638,7 @@ export async function resolveItemPrice(
   }
 
   const profit = computeProfitMetrics4(chosenPrice4, unitCost4);
-  const lineTotal4 = divRoundBigInt(chosenPrice4 * parseDecimal4(qty), 10000n, 'HALF_EVEN');
+  const lineTotal4 = divRoundBigInt(chosenPrice4 * parseDecimal4(qty), 10000n, roundingMode);
 
   const belowCost = unitCost4 > 0n && chosenPrice4 < unitCost4;
   const minMarginThreshold = Number(pricingCfg.defaultMinimumMarginPct ?? 0);
@@ -1690,7 +1693,7 @@ export async function resolveItemPrice(
       };
     });
 
-  const resolvedPrice = toMoneyNumber(chosenPrice4);
+  const resolvedPrice = toMoneyNumber(chosenPrice4, roundingMode);
   const nextBetter = tierCandidates.find(t => t.minQty > qty && t.unitPrice < resolvedPrice) || null;
 
   return {
@@ -1707,19 +1710,19 @@ export async function resolveItemPrice(
     segmentName,
     priceListId,
     priceListName,
-    listPrice: toMoneyNumber(basePrice4),
-    adjustedBasePrice: toMoneyNumber(adjustedBase4),
-    adjustmentAmount: toMoneyNumber(totalAdjustmentDelta4),
+    listPrice: toMoneyNumber(basePrice4, roundingMode),
+    adjustedBasePrice: toMoneyNumber(adjustedBase4, roundingMode),
+    adjustmentAmount: toMoneyNumber(totalAdjustmentDelta4, roundingMode),
     adjustmentPct: toMoneyNumber(adjustmentPct4),
-    unitCost: toMoneyNumber(unitCost4),
+    unitCost: toMoneyNumber(unitCost4, roundingMode),
     costMethod,
     resolvedPrice,
-    grossProfit: toMoneyNumber(profit.grossProfit4),
+    grossProfit: toMoneyNumber(profit.grossProfit4, roundingMode),
     grossMarginPct: profit.grossMarginPct,
     markupPct: profit.markupPct,
-    discountAmount: toMoneyNumber(disc4),
+    discountAmount: toMoneyNumber(disc4, roundingMode),
     discountPct: toMoneyNumber(discountPct4),
-    lineTotal: toMoneyNumber(lineTotal4),
+    lineTotal: toMoneyNumber(lineTotal4, roundingMode),
     appliedSource,
     ruleClass: appliedRuleClass,
     precedenceLevel: appliedLevel,

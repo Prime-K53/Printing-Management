@@ -49,13 +49,47 @@ if (selected.length === 0) {
   process.exit(1);
 }
 
+const hostedAllowed =
+  process.env.PMS_PG_TEST === '1' && process.env.PMS_ALLOW_HOSTED_PG_TEST === '1';
+const rawTargetUrl = (process.env.DATABASE_URL || process.env.SUPABASE_DB_URL || '').trim();
+let targetHost = '';
+if (rawTargetUrl) {
+  try {
+    targetHost = new URL(rawTargetUrl).hostname.toLowerCase();
+  } catch {
+    targetHost = 'invalid';
+  }
+}
+const isLocalTarget =
+  !rawTargetUrl || targetHost === 'localhost' || targetHost === '127.0.0.1' || targetHost === '::1';
+if (!isLocalTarget && !hostedAllowed) {
+  console.error(
+    `[test-isolation] Refusing to run tests with non-local DATABASE_URL/SUPABASE_DB_URL (host=${targetHost}). ` +
+      `Unset them for local PGlite tests or set PMS_PG_TEST=1 PMS_ALLOW_HOSTED_PG_TEST=1 for authorized hosted tests.`
+  );
+  process.exit(1);
+}
+const dbTargetLabel = hostedAllowed && !isLocalTarget
+  ? `hosted-pg (explicitly authorized host=${targetHost})`
+  : rawTargetUrl && isLocalTarget
+    ? `local-pg (host=${targetHost})`
+    : 'local-pglite (isolated in-memory / temp dir)';
+
 function runOne(file) {
   return new Promise((resolve) => {
     const rel = path.relative(ROOT, file).replace(/\\/g, '/');
     const started = Date.now();
+    const childEnv = { ...process.env, NODE_ENV: 'test' };
+    if (!hostedAllowed && !isLocalTarget) {
+      delete childEnv.DATABASE_URL;
+      delete childEnv.SUPABASE_DB_URL;
+    } else if (!rawTargetUrl) {
+      childEnv.DATABASE_URL = '';
+      childEnv.SUPABASE_DB_URL = '';
+    }
     const child = spawn(process.execPath, ['--import', 'tsx', file], {
       cwd: ROOT,
-      env: { ...process.env, NODE_ENV: 'test' },
+      env: childEnv,
     });
 
     let stdout = '';
@@ -88,6 +122,7 @@ function runOne(file) {
   });
 }
 
+console.log(`DB target: ${dbTargetLabel}`);
 console.log(`Running ${selected.length} test file(s) (timeout ${timeoutSec}s each)\n`);
 
 const results = [];

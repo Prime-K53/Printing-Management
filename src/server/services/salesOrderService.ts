@@ -356,7 +356,7 @@ export async function cancelSalesOrderWithCreditAndReturn(
       const foreignRate4 =
         invCurr === ctx.baseCurrency || fxRate6 <= 0n || fxRate6 === 1000000n
           ? baseRate4
-          : divRoundBigInt(baseRate4 * 1000000n, fxRate6, 'HALF_EVEN');
+          : divRoundBigInt(baseRate4 * 1000000n, fxRate6, ctx.roundingMode);
       cmLines.push({
         itemId: il.item_id != null ? Number(il.item_id) : null,
         description: il.description,
@@ -1936,8 +1936,8 @@ export async function completeAndInvoiceSalesOrder(
     let tonerCost4 = 0n;
 
     for (const n of needs) {
-      const good4 = divRoundBigInt(n.plannedGoodQty6 * n.rmUsageCost6, 100000000n, 'HALF_EVEN');
-      const waste4 = divRoundBigInt(n.wasteQty6 * n.rmUsageCost6, 100000000n, 'HALF_EVEN');
+      const good4 = divRoundBigInt(n.plannedGoodQty6 * n.rmUsageCost6, 100000000n, ctx.roundingMode);
+      const waste4 = divRoundBigInt(n.wasteQty6 * n.rmUsageCost6, 100000000n, ctx.roundingMode);
       lineGoodCost4 += good4;
       lineWasteCost4 += waste4;
       const role = inferMaterialRole({ usage_unit: n.usageUnit, name: n.materialName });
@@ -2036,7 +2036,7 @@ export async function completeAndInvoiceSalesOrder(
       }
       usedRolesForItem.add(`${n.rawMaterialItemId}:${role}`);
       const issued6 = n.plannedGoodQty6 + n.wasteQty6;
-      const plannedTotal4 = divRoundBigInt(n.plannedGoodQty6 * n.rmUsageCost6, 100000000n, 'HALF_EVEN');
+      const plannedTotal4 = divRoundBigInt(n.plannedGoodQty6 * n.rmUsageCost6, 100000000n, ctx.roundingMode);
 
       await tx.query(
         `INSERT INTO job_material_requirements (

@@ -126,7 +126,7 @@ export async function resolveAuthoritativeBom(
   tx: Transaction,
   companyId: number,
   parentItemId: number,
-  roundingMode: RoundingMode = 'HALF_EVEN',
+  roundingMode: RoundingMode = 'HALF_UP',
   parentVariantId: number | null = null
 ): Promise<{
   components: AuthoritativeBomComponent[];
@@ -223,7 +223,7 @@ export async function resolveEffectiveBom(
   companyId: number,
   parentItemId: number,
   parentVariantId: number | null = null,
-  roundingMode: RoundingMode = 'HALF_EVEN'
+  roundingMode: RoundingMode = 'HALF_UP'
 ) {
   if (parentVariantId != null && Number.isInteger(Number(parentVariantId)) && Number(parentVariantId) > 0) {
     const variantBom = await resolveAuthoritativeBom(tx, companyId, parentItemId, roundingMode, Number(parentVariantId));
@@ -238,7 +238,7 @@ export async function resolveAuthoritativeItemCost(
   tx: Transaction,
   companyId: number,
   itemId: number,
-  roundingMode: RoundingMode = 'HALF_EVEN',
+  roundingMode: RoundingMode = 'HALF_UP',
   variantId: number | null = null
 ): Promise<AuthoritativeItemCostSummary> {
   const res = await tx.query<any>(
@@ -379,7 +379,7 @@ export async function syncBomParentUnitCost(
   tx: Transaction,
   companyId: number,
   parentItemId: number,
-  roundingMode: RoundingMode = 'HALF_EVEN'
+  roundingMode: RoundingMode = 'HALF_UP'
 ): Promise<string> {
   const bom = await resolveAuthoritativeBom(tx, companyId, parentItemId, roundingMode);
   const bomCost6 = scale4To6(bom.totalBomCost4);
@@ -406,7 +406,7 @@ export async function syncVariantBomUnitCost(
   companyId: number,
   parentItemId: number,
   parentVariantId: number,
-  roundingMode: RoundingMode = 'HALF_EVEN'
+  roundingMode: RoundingMode = 'HALF_UP'
 ): Promise<string> {
   const bom = await resolveAuthoritativeBom(tx, companyId, parentItemId, roundingMode, parentVariantId);
   const bomCost6 = scale4To6(bom.totalBomCost4);
@@ -431,7 +431,7 @@ export async function refreshAffectedBomParentsForMaterial(
   tx: Transaction,
   companyId: number,
   rawMaterialItemId: number,
-  roundingMode: RoundingMode = 'HALF_EVEN'
+  roundingMode: RoundingMode = 'HALF_UP'
 ): Promise<void> {
   const parents = await tx.query<{ parent_item_id: number; parent_variant_id: number | null }>(
     `SELECT DISTINCT parent_item_id, parent_variant_id

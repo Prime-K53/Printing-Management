@@ -2,12 +2,13 @@ import crypto from 'node:crypto';
 import { Transaction } from '@electric-sql/pglite';
 import { writeAuditLog } from '../audit.ts';
 import { detectIdentitySignals, flagReferralHold } from './referralFraudService.ts';
-import { formatDecimal4, parseDecimal4, toMoneyNumber } from '../lib/decimal.ts';
+import { formatDecimal4, parseDecimal4, type RoundingMode, toMoneyNumber } from '../lib/decimal.ts';
 import {
   AccountingError,
   ActorContext,
   assertPeriodOpenForDate,
   createAccount,
+  getCompanyAccountingPrefs,
   JournalLineInput,
   postJournalEntry,
   reverseJournalEntry,
@@ -607,11 +608,12 @@ export async function evaluatePromotionDiscount4(
     throw new AccountingError(400, `No items in the cart qualify for promotion "${p.code}"`, 'PROMO_NO_ELIGIBLE_ITEMS');
   }
 
+  const { roundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const val4 = parseDecimal4(p.discount_value);
   let discount4 = 0n;
   if (p.discount_type === 'percent') {
     // val4 is scaled *10000 (e.g. 15.0000% = 150000n), divide by 100 * 10000 = 1000000n
-    discount4 = divRoundBigInt(eligibleSubtotal4 * val4, 1000000n, 'HALF_EVEN');
+    discount4 = divRoundBigInt(eligibleSubtotal4 * val4, 1000000n, roundingMode);
   } else if (p.discount_type === 'bundle' || p.discount_type === 'fixed_amount') {
     // Bundle and fixed_amount are absolute currency amounts off the order.
     discount4 = val4;
@@ -621,7 +623,7 @@ export async function evaluatePromotionDiscount4(
     for (const l of eligibleLines) {
       const freeUnits = l.quantity6 / 2000000n; // integer pairs
       if (freeUnits > 0n) {
-        const pairDisc = divRoundBigInt(freeUnits * l.rate4 * pct4, 1000000n, 'HALF_EVEN');
+        const pairDisc = divRoundBigInt(freeUnits * l.rate4 * pct4, 1000000n, roundingMode);
         discount4 += pairDisc;
       }
     }
@@ -1124,10 +1126,11 @@ export function computeReferralDiscount4(
   eligibleSubtotal4: bigint,
   type: 'percent' | 'fixed_amount',
   value4: bigint,
-  cap4: bigint | null
+  cap4: bigint | null,
+  roundingMode: RoundingMode = 'HALF_UP'
 ): bigint {
   if (eligibleSubtotal4 <= 0n) return 0n;
-  let d = type === 'percent' ? divRoundBigInt(eligibleSubtotal4 * value4, 1000000n, 'HALF_EVEN') : value4;
+  let d = type === 'percent' ? divRoundBigInt(eligibleSubtotal4 * value4, 1000000n, roundingMode) : value4;
   if (d < 0n) d = 0n;
   if (d > eligibleSubtotal4) d = eligibleSubtotal4;
   if (cap4 != null && d > cap4) d = cap4;
@@ -1139,10 +1142,11 @@ export function computeReferrerReward4(
   netEligible4: bigint,
   type: 'fixed_credit' | 'percent_commission' | 'cash_payout',
   value4: bigint,
-  cap4: bigint | null
+  cap4: bigint | null,
+  roundingMode: RoundingMode = 'HALF_UP'
 ): bigint {
   if (netEligible4 <= 0n) return 0n;
-  let r = type === 'percent_commission' ? divRoundBigInt(netEligible4 * value4, 1000000n, 'HALF_EVEN') : value4;
+  let r = type === 'percent_commission' ? divRoundBigInt(netEligible4 * value4, 1000000n, roundingMode) : value4;
   if (r < 0n) r = 0n;
   if (cap4 != null && r > cap4) r = cap4;
   return r;
@@ -1238,18 +1242,21 @@ export async function evaluateReferralForOrder(
     }
   }
 
+  const { roundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const refereeDiscount4 = computeReferralDiscount4(
     eligibleSubtotal4,
     terms.refereeDiscountType,
     terms.refereeDiscountValue4,
-    terms.maxRefereeDiscountPerOrder4
+    terms.maxRefereeDiscountPerOrder4,
+    roundingMode
   );
   const netEligible4 = eligibleSubtotal4 - refereeDiscount4;
   const referrerReward4 = computeReferrerReward4(
     netEligible4,
     terms.referrerRewardType,
     terms.referrerRewardValue4,
-    terms.maxReferrerRewardPerOrder4
+    terms.maxReferrerRewardPerOrder4,
+    roundingMode
   );
 
   return {
@@ -1464,7 +1471,8 @@ export async function recordManualReferralConversion(
   if (input.rewardAmount !== undefined && input.rewardAmount !== null && input.rewardAmount !== '') {
     reward4 = parseDecimal4(input.rewardAmount);
   } else {
-    reward4 = computeReferrerReward4(qual4, terms.referrerRewardType, terms.referrerRewardValue4, terms.maxReferrerRewardPerOrder4);
+    const { roundingMode } = await getCompanyAccountingPrefs(tx, companyId);
+    reward4 = computeReferrerReward4(qual4, terms.referrerRewardType, terms.referrerRewardValue4, terms.maxReferrerRewardPerOrder4, roundingMode);
   }
 
   const eventId = await accrueReferralEventAndJournal(tx, companyId, actor, {

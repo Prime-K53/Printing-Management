@@ -339,7 +339,7 @@ export function formatDecimal6(scaled6: bigint): string {
 export function divRoundBigInt(
   numerator: bigint,
   denominator: bigint,
-  mode: RoundingMode = 'HALF_EVEN'
+  mode: RoundingMode = 'HALF_UP'
 ): bigint {
   if (denominator === 0n) throw new AccountingError(400, 'Division by zero in financial calculation');
   const neg = (numerator < 0n) !== (denominator < 0n);
@@ -365,7 +365,7 @@ export function divRoundBigInt(
 export function multiplyQty6ByRate4(
   qty6: bigint,
   rate4: bigint,
-  mode: RoundingMode = 'HALF_EVEN'
+  mode: RoundingMode = 'HALF_UP'
 ): bigint {
   return divRoundBigInt(qty6 * rate4, 1000000n, mode);
 }
@@ -376,7 +376,7 @@ export function multiplyQty6ByRate4(
 export function convertForeign4ToBase4(
   foreign4: bigint,
   exchangeRate6: bigint,
-  mode: RoundingMode = 'HALF_EVEN'
+  mode: RoundingMode = 'HALF_UP'
 ): bigint {
   return divRoundBigInt(foreign4 * exchangeRate6, 1000000n, mode);
 }
@@ -387,7 +387,7 @@ export function convertForeign4ToBase4(
 export function computeTax4(
   taxableSubtotal4: bigint,
   taxRatePct6: bigint,
-  mode: RoundingMode = 'HALF_EVEN'
+  mode: RoundingMode = 'HALF_UP'
 ): bigint {
   if (taxableSubtotal4 <= 0n || taxRatePct6 <= 0n) return 0n;
   return divRoundBigInt(taxableSubtotal4 * taxRatePct6, 100000000n, mode);
@@ -843,6 +843,7 @@ export async function getCustomerCreditExposure(
     [companyId, customerId]
   );
 
+  const { roundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const distinctCurrencies = new Set<string>();
   let openInvoiceBalance4 = 0n;
   let reportingOpenInvoiceBalance4 = 0n;
@@ -894,7 +895,7 @@ export async function getCustomerCreditExposure(
       foreign4 = base4;
     } else {
       const r6 = parseDecimal6(docRateStr || '1');
-      foreign4 = r6 > 0n ? divRoundBigInt(base4 * 1000000n, r6, 'HALF_EVEN') : base4;
+      foreign4 = r6 > 0n ? divRoundBigInt(base4 * 1000000n, r6, roundingMode) : base4;
     }
     if (docCurr === reportingCurrencyCode) return foreign4;
     const rateAt6 = await reportingRateAt(docDate);
@@ -902,8 +903,8 @@ export async function getCustomerCreditExposure(
     // at the reporting rate effective on the document date.
     const docRate6 = docCurr === baseCurrencyCode ? 1000000n : parseDecimal6(docRateStr || '1');
     const baseEquivalent4 =
-      docRate6 === 1000000n ? foreign4 : divRoundBigInt(foreign4 * docRate6, 1000000n, 'HALF_EVEN');
-    return rateAt6 > 0n ? divRoundBigInt(baseEquivalent4 * 1000000n, rateAt6, 'HALF_EVEN') : baseEquivalent4;
+      docRate6 === 1000000n ? foreign4 : divRoundBigInt(foreign4 * docRate6, 1000000n, roundingMode);
+    return rateAt6 > 0n ? divRoundBigInt(baseEquivalent4 * 1000000n, rateAt6, roundingMode) : baseEquivalent4;
   };
 
   for (const row of openInv.rows) {
@@ -916,7 +917,7 @@ export async function getCustomerCreditExposure(
     } else if (row.foreign_balance_due !== null && docCurr !== baseCurrencyCode) {
       const f4 = parseDecimal4(row.foreign_balance_due);
       const r6 = parseDecimal6(row.exchange_rate || '1');
-      contrib4 = f4 > 0n && r6 > 0n ? convertForeign4ToBase4(f4, r6, 'HALF_EVEN') : storedBase4;
+      contrib4 = f4 > 0n && r6 > 0n ? convertForeign4ToBase4(f4, r6, roundingMode) : storedBase4;
     } else {
       contrib4 = storedBase4;
     }
@@ -945,7 +946,7 @@ export async function getCustomerCreditExposure(
     } else if (row.foreign_remaining_credit !== null && docCurr !== baseCurrencyCode) {
       const f4 = parseDecimal4(row.foreign_remaining_credit);
       const r6 = parseDecimal6(row.exchange_rate || '1');
-      contrib4 = f4 > 0n && r6 > 0n ? convertForeign4ToBase4(f4, r6, 'HALF_EVEN') : storedBase4;
+      contrib4 = f4 > 0n && r6 > 0n ? convertForeign4ToBase4(f4, r6, roundingMode) : storedBase4;
     } else {
       contrib4 = storedBase4;
     }

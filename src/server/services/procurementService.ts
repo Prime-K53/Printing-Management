@@ -3,6 +3,7 @@ import { writeAuditLog } from '../audit.ts';
 import {
   AccountingError,
   ActorContext,
+  getCompanyAccountingPrefs,
   JournalLineInput,
   postJournalEntry,
 } from './accountingEngine.ts';
@@ -222,6 +223,7 @@ export async function generateDemandRequisitions(
   actor: ActorContext,
   input?: { jobId?: number | null; preferredVendorId?: number | null; targetMultiplier?: number }
 ) {
+  const { roundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const lines: PurchaseRequisitionLineInput[] = [];
   let demandSource: 'reorder_level' | 'job_shortfall' = 'reorder_level';
   const sourceJobId = input?.jobId ? Number(input.jobId) : null;
@@ -260,7 +262,7 @@ export async function generateDemandRequisitions(
         const estPurchaseUnitCost6 =
           parseDecimal6(r.purchase_unit_cost) > 0n
             ? parseDecimal6(r.purchase_unit_cost)
-            : divRoundBigInt(parseDecimal6(r.unit_cost) * factor6, 1000000n, 'HALF_EVEN');
+            : divRoundBigInt(parseDecimal6(r.unit_cost) * factor6, 1000000n, roundingMode);
         lines.push({
           itemId: Number(r.raw_material_item_id),
           preferredVendorId: input?.preferredVendorId || null,
@@ -309,7 +311,7 @@ export async function generateDemandRequisitions(
         const estPurchaseUnitCost6 =
           parseDecimal6(item.purchase_unit_cost) > 0n
             ? parseDecimal6(item.purchase_unit_cost)
-            : divRoundBigInt(parseDecimal6(item.unit_cost) * factor6, 1000000n, 'HALF_EVEN');
+            : divRoundBigInt(parseDecimal6(item.unit_cost) * factor6, 1000000n, roundingMode);
         lines.push({
           itemId: Number(item.id),
           preferredVendorId: input?.preferredVendorId || null,
