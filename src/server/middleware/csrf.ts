@@ -87,9 +87,7 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction) 
     return next();
   }
 
-  const sessionId = String(
-    (req as any).auth?.sessionId ?? (req.headers['x-session-id'] as string) ?? ''
-  );
+  const sessionId = String((req as any).auth?.sessionId ?? '');
   const csrfToken = (req.headers['x-csrf-token'] as string) || req.body?._csrf;
 
   if (!sessionId || !csrfToken) {

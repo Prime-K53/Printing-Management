@@ -214,10 +214,33 @@ export function createDeliveryRoutes(db: ServerDatabase): Router {
       const auth = req.auth!;
       const status = req.query.status ? String(req.query.status) : undefined;
       const deliveryNoteId = req.query.deliveryNoteId ? Number(req.query.deliveryNoteId) : undefined;
+      const customerId = req.query.customerId ? Number(req.query.customerId) : undefined;
+      const branchId = req.query.branchId ? Number(req.query.branchId) : undefined;
+      const startDate = req.query.startDate ? String(req.query.startDate) : undefined;
+      const endDate = req.query.endDate ? String(req.query.endDate) : undefined;
       const disputes = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
-        deliveryService.listDeliveryDisputes(tx, auth.companyId, { status, deliveryNoteId })
+        deliveryService.listDeliveryDisputes(tx, auth.companyId, {
+          status,
+          deliveryNoteId,
+          customerId,
+          branchId,
+          startDate,
+          endDate,
+        })
       );
       return res.json({ disputes });
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.get('/delivery/disputes/:disputeId/history', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const disputeId = Number(req.params.disputeId);
+      if (!Number.isInteger(disputeId) || disputeId <= 0) return res.status(400).json({ error: 'Invalid dispute id' });
+      const history = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        deliveryService.listDeliveryDisputeHistory(tx, auth.companyId, disputeId)
+      );
+      return res.json({ history });
     } catch (err) { return handleError(res, err); }
   });
 

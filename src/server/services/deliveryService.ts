@@ -2332,14 +2332,22 @@ export interface DeliveryDispute {
   companyId: number;
   deliveryNoteId: number;
   deliveryNumber?: string;
+  deliveryStatus?: string;
+  dispatchDate?: string | null;
+  customerId?: number | null;
+  customerName?: string | null;
+  branchId?: number | null;
   deliveryNoteLineId: number | null;
   disputeType: string;
   affectedQty: string;
   reason: string;
+  evidenceNote: string | null;
   status: string;
   resolutionNote: string | null;
   reportedBy: number | null;
+  reportedByName?: string | null;
   resolvedBy: number | null;
+  resolvedByName?: string | null;
   resolvedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -2351,14 +2359,22 @@ function mapDispute(r: any): DeliveryDispute {
     companyId: Number(r.company_id),
     deliveryNoteId: Number(r.delivery_note_id),
     ...(r.delivery_number ? { deliveryNumber: String(r.delivery_number) } : {}),
+    ...(r.delivery_status ? { deliveryStatus: String(r.delivery_status) } : {}),
+    ...(r.dispatch_date !== undefined ? { dispatchDate: r.dispatch_date ? String(r.dispatch_date).slice(0, 10) : null } : {}),
+    ...(r.customer_id !== undefined ? { customerId: r.customer_id != null ? Number(r.customer_id) : null } : {}),
+    ...(r.customer_name !== undefined ? { customerName: r.customer_name ? String(r.customer_name) : null } : {}),
+    ...(r.branch_id !== undefined ? { branchId: r.branch_id != null ? Number(r.branch_id) : null } : {}),
     deliveryNoteLineId: r.delivery_note_line_id != null ? Number(r.delivery_note_line_id) : null,
     disputeType: String(r.dispute_type),
     affectedQty: String(r.affected_qty),
     reason: String(r.reason),
+    evidenceNote: r.evidence_note ? String(r.evidence_note) : null,
     status: String(r.status),
     resolutionNote: r.resolution_note ? String(r.resolution_note) : null,
     reportedBy: r.reported_by != null ? Number(r.reported_by) : null,
+    ...(r.reported_by_name !== undefined ? { reportedByName: r.reported_by_name ? String(r.reported_by_name) : null } : {}),
     resolvedBy: r.resolved_by != null ? Number(r.resolved_by) : null,
+    ...(r.resolved_by_name !== undefined ? { resolvedByName: r.resolved_by_name ? String(r.resolved_by_name) : null } : {}),
     resolvedAt: r.resolved_at ? String(r.resolved_at) : null,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
@@ -2374,11 +2390,22 @@ export async function createDeliveryDispute(
     disputeType: string;
     affectedQty?: string | number | null;
     reason: string;
+    evidenceNote?: string | null;
   },
   actor?: ActorContext
 ): Promise<DeliveryDispute> {
-  const dnRes = await tx.query<{ id: number; delivery_number: string; status: string }>(
-    `SELECT id, delivery_number, status FROM delivery_notes WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+  const dnRes = await tx.query<{
+    id: number;
+    delivery_number: string;
+    status: string;
+    customer_id: number | null;
+    branch_id: number | null;
+    dispatch_date: string | null;
+  }>(
+    `SELECT id, delivery_number, status, customer_id, branch_id, dispatch_date::text AS dispatch_date
+       FROM delivery_notes
+      WHERE company_id = $1 AND id = $2
+      FOR UPDATE`,
     [companyId, deliveryNoteId]
   );
   if (dnRes.rows.length === 0) throw new AccountingError(404, 'Delivery note not found', 'NOT_FOUND');
@@ -2395,6 +2422,7 @@ export async function createDeliveryDispute(
   if (reason.length < 3) {
     throw new AccountingError(400, 'Dispute reason is required (min 3 characters)', 'DISPUTE_REASON_REQUIRED');
   }
+  const evidenceNote = input.evidenceNote ? String(input.evidenceNote).trim() || null : null;
   const affectedQty6 = parseDecimal6(input.affectedQty ?? 0);
   if (affectedQty6 < 0n) {
     throw new AccountingError(400, 'affectedQty cannot be negative', 'INVALID_AFFECTED_QTY');
@@ -2423,13 +2451,22 @@ export async function createDeliveryDispute(
 
   const ins = await tx.query<any>(
     `INSERT INTO delivery_disputes (
-       company_id, delivery_note_id, delivery_note_line_id, dispute_type, affected_qty, reason, status, reported_by
-     ) VALUES ($1, $2, $3, $4, $5::NUMERIC(19,6), $6, 'open', $7)
+       company_id, delivery_note_id, delivery_note_line_id, dispute_type, affected_qty, reason, evidence_note, status, reported_by
+     ) VALUES ($1, $2, $3, $4, $5::NUMERIC(19,6), $6, $7, 'open', $8)
      RETURNING *`,
-    [companyId, deliveryNoteId, lineId, disputeType, formatDecimal6(affectedQty6), reason, actor?.userId ?? null]
+    [companyId, deliveryNoteId, lineId, disputeType, formatDecimal6(affectedQty6), reason, evidenceNote, actor?.userId ?? null]
   );
 
-  const dispute = mapDispute({ ...ins.rows[0], delivery_number: dnRes.rows[0].delivery_number });
+  const dn = dnRes.rows[0];
+  const dispute = mapDispute({
+    ...ins.rows[0],
+    delivery_number: dn.delivery_number,
+    delivery_status: dn.status,
+    dispatch_date: dn.dispatch_date,
+    customer_id: dn.customer_id,
+    branch_id: dn.branch_id,
+    reported_by_name: actor?.username ?? null,
+  });
 
   await writeAuditLog(tx, {
     companyId,
@@ -2440,11 +2477,13 @@ export async function createDeliveryDispute(
     recordId: dispute.id,
     newValues: {
       deliveryNoteId,
-      deliveryNumber: dnRes.rows[0].delivery_number,
+      deliveryNumber: dn.delivery_number,
       deliveryNoteLineId: lineId,
       disputeType,
       affectedQty: dispute.affectedQty,
       reason,
+      evidenceNote,
+      status: 'open',
     },
   });
 
@@ -2454,22 +2493,56 @@ export async function createDeliveryDispute(
 export async function listDeliveryDisputes(
   tx: Transaction,
   companyId: number,
-  filters: { status?: string; deliveryNoteId?: number } = {}
+  filters: {
+    status?: string;
+    deliveryNoteId?: number;
+    customerId?: number;
+    branchId?: number;
+    startDate?: string;
+    endDate?: string;
+  } = {}
 ): Promise<DeliveryDispute[]> {
   const params: any[] = [companyId];
   const clauses: string[] = ['d.company_id = $1'];
-  if (filters.status) {
+  if (filters.status && filters.status !== 'all') {
     params.push(filters.status);
     clauses.push(`d.status = $${params.length}`);
   }
-  if (filters.deliveryNoteId) {
+  if (filters.deliveryNoteId && Number.isInteger(filters.deliveryNoteId) && filters.deliveryNoteId > 0) {
     params.push(Number(filters.deliveryNoteId));
     clauses.push(`d.delivery_note_id = $${params.length}`);
   }
+  if (filters.customerId && Number.isInteger(filters.customerId) && filters.customerId > 0) {
+    params.push(Number(filters.customerId));
+    clauses.push(`dn.customer_id = $${params.length}`);
+  }
+  if (filters.branchId && Number.isInteger(filters.branchId) && filters.branchId > 0) {
+    params.push(Number(filters.branchId));
+    clauses.push(`dn.branch_id = $${params.length}`);
+  }
+  if (filters.startDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.startDate)) {
+    params.push(filters.startDate);
+    clauses.push(`d.created_at::DATE >= $${params.length}::DATE`);
+  }
+  if (filters.endDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.endDate)) {
+    params.push(filters.endDate);
+    clauses.push(`d.created_at::DATE <= $${params.length}::DATE`);
+  }
   const res = await tx.query<any>(
-    `SELECT d.*, dn.delivery_number
+    `SELECT d.*,
+            dn.delivery_number,
+            dn.status AS delivery_status,
+            dn.dispatch_date::text AS dispatch_date,
+            dn.customer_id,
+            dn.branch_id,
+            c.name AS customer_name,
+            ru.display_name AS reported_by_name,
+            rsu.display_name AS resolved_by_name
        FROM delivery_disputes d
        JOIN delivery_notes dn ON dn.company_id = d.company_id AND dn.id = d.delivery_note_id
+       LEFT JOIN customers c ON c.company_id = dn.company_id AND c.id = dn.customer_id
+       LEFT JOIN users ru ON ru.id = d.reported_by
+       LEFT JOIN users rsu ON rsu.id = d.resolved_by
       WHERE ${clauses.join(' AND ')}
       ORDER BY d.created_at DESC, d.id DESC
       LIMIT 200`,
@@ -2478,11 +2551,50 @@ export async function listDeliveryDisputes(
   return res.rows.map(mapDispute);
 }
 
+export async function listDeliveryDisputeHistory(
+  tx: Transaction,
+  companyId: number,
+  disputeId: number
+) {
+  const exists = await tx.query<{ id: number }>(
+    `SELECT id FROM delivery_disputes WHERE company_id = $1 AND id = $2`,
+    [companyId, disputeId]
+  );
+  if (exists.rows.length === 0) {
+    throw new AccountingError(404, 'Delivery dispute not found', 'DISPUTE_NOT_FOUND');
+  }
+  const res = await tx.query<any>(
+    `SELECT id, action, actor_user_id, actor_username, old_values, new_values, occurred_at::text AS created_at
+       FROM audit_log
+      WHERE company_id = $1
+        AND table_name = 'delivery_disputes'
+        AND record_id = $2
+      ORDER BY occurred_at DESC, id DESC`,
+    [companyId, disputeId]
+  );
+  return res.rows.map((r: any) => ({
+    id: Number(r.id),
+    action: String(r.action),
+    actorUserId: r.actor_user_id != null ? Number(r.actor_user_id) : null,
+    actorUsername: r.actor_username ? String(r.actor_username) : null,
+    oldValues: r.old_values ?? null,
+    newValues: r.new_values ?? null,
+    createdAt: String(r.created_at),
+  }));
+}
+
+const ALLOWED_DISPUTE_TRANSITIONS: Record<string, string[]> = {
+  open: ['investigating', 'resolved', 'rejected'],
+  investigating: ['resolved', 'rejected'],
+  resolved: [],
+  rejected: [],
+};
+
 export async function resolveDeliveryDispute(
   tx: Transaction,
   companyId: number,
   disputeId: number,
-  input: { status: string; resolutionNote?: string | null },
+  input: { status: string; resolutionNote?: string | null; evidenceNote?: string | null },
   actor?: ActorContext
 ): Promise<DeliveryDispute> {
   const status = String(input.status || '').trim();
@@ -2502,7 +2614,16 @@ export async function resolveDeliveryDispute(
   if (['resolved', 'rejected'].includes(cur.status)) {
     throw new AccountingError(409, `Delivery dispute is already '${cur.status}'`, 'DISPUTE_CLOSED');
   }
+  const allowedNext = ALLOWED_DISPUTE_TRANSITIONS[String(cur.status)] || [];
+  if (!allowedNext.includes(status)) {
+    throw new AccountingError(
+      409,
+      `Invalid dispute status transition from '${cur.status}' to '${status}'`,
+      'INVALID_DISPUTE_TRANSITION'
+    );
+  }
   const resolutionNote = String(input.resolutionNote || '').trim() || null;
+  const evidenceNote = input.evidenceNote !== undefined ? (String(input.evidenceNote || '').trim() || null) : null;
   if (['resolved', 'rejected'].includes(status) && !resolutionNote) {
     throw new AccountingError(400, 'resolutionNote is required when closing a dispute', 'RESOLUTION_NOTE_REQUIRED');
   }
@@ -2512,12 +2633,13 @@ export async function resolveDeliveryDispute(
     `UPDATE delivery_disputes
         SET status = $3,
             resolution_note = COALESCE($4, resolution_note),
+            evidence_note = COALESCE($7, evidence_note),
             resolved_by = CASE WHEN $5 THEN $6 ELSE resolved_by END,
             resolved_at = CASE WHEN $5 THEN NOW() ELSE resolved_at END,
             updated_at = NOW()
       WHERE company_id = $1 AND id = $2
       RETURNING *`,
-    [companyId, disputeId, status, resolutionNote, isTerminal, actor?.userId ?? null]
+    [companyId, disputeId, status, resolutionNote, isTerminal, actor?.userId ?? null, evidenceNote]
   );
 
   await writeAuditLog(tx, {
@@ -2527,9 +2649,28 @@ export async function resolveDeliveryDispute(
     action: 'DELIVERY_DISPUTE_UPDATED',
     tableName: 'delivery_disputes',
     recordId: disputeId,
-    oldValues: { status: cur.status },
-    newValues: { status, resolutionNote },
+    oldValues: { status: cur.status, evidenceNote: cur.evidence_note ?? null },
+    newValues: { status, resolutionNote, ...(evidenceNote !== null ? { evidenceNote } : {}) },
   });
 
-  return mapDispute(upd.rows[0]);
+  const detailRes = await tx.query<any>(
+    `SELECT d.*,
+            dn.delivery_number,
+            dn.status AS delivery_status,
+            dn.dispatch_date::text AS dispatch_date,
+            dn.customer_id,
+            dn.branch_id,
+            c.name AS customer_name,
+            ru.display_name AS reported_by_name,
+            rsu.display_name AS resolved_by_name
+       FROM delivery_disputes d
+       JOIN delivery_notes dn ON dn.company_id = d.company_id AND dn.id = d.delivery_note_id
+       LEFT JOIN customers c ON c.company_id = dn.company_id AND c.id = dn.customer_id
+       LEFT JOIN users ru ON ru.id = d.reported_by
+       LEFT JOIN users rsu ON rsu.id = d.resolved_by
+      WHERE d.company_id = $1 AND d.id = $2`,
+    [companyId, disputeId]
+  );
+
+  return mapDispute(detailRes.rows[0] || upd.rows[0]);
 }

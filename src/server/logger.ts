@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 
-const SENSITIVE_KEYS = new Set(['password', 'token', 'secret', 'authorization', 'cookie', 'session', 'key']);
+const SENSITIVE_KEYS = new Set([
+  'password', 'token', 'secret', 'authorization', 'cookie', 'session', 'key',
+  'apikey', 'privatekey', 'totp', 'otp', 'backupcode', 'backupcodes',
+  'resettoken', 'ssn', 'bankaccount', 'signature', 'passcode', 'credential',
+]);
 
 function redact(value: any, depth = 0): any {
   if (depth > 4) return '[TRUNCATED]';
@@ -9,7 +13,11 @@ function redact(value: any, depth = 0): any {
   if (Array.isArray(value)) return value.map(v => redact(v, depth + 1));
   const out: Record<string, any> = {};
   for (const [k, v] of Object.entries(value)) {
-    if (SENSITIVE_KEYS.has(k.toLowerCase()) || /password|token|secret|authorization|cookie/i.test(k)) {
+    const lower = k.toLowerCase();
+    if (
+      SENSITIVE_KEYS.has(lower) ||
+      /password|token|secret|authorization|cookie|api_?key|private_?key|totp|backup_?code|reset_?token|ssn|bank_?account|passcode|credential/i.test(k)
+    ) {
       out[k] = '[REDACTED]';
     } else {
       out[k] = redact(v, depth + 1);

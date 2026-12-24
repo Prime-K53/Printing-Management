@@ -7,6 +7,7 @@ import { allocateFifoForIssue, createLotOnReceipt, transferLotsFifo } from './fi
 import { resolveCounterAccountId } from './inventoryService.ts';
 import { getConfiguredDefaultLocation } from './settingsService.ts';
 import { consumeApprovalRequest, evaluateApprovalGate } from './approvalService.ts';
+import { hasPermission } from '../permissions.ts';
 
 /**
  * Server-side advanced inventory operations: damage write-offs, internal
@@ -692,9 +693,135 @@ export interface StockCountInput {
   lines: Array<{ itemId: number; countedQty: string | number; variantId?: number | null; unitCost?: string | number | null }>;
 }
 
+function canReviewBlindCount(actor: ActorContext): boolean {
+  return (
+    hasPermission(actor.role, 'approvals:decide') ||
+    hasPermission(actor.role, 'inventory:approve_valuation')
+  );
+}
+
+function shouldRevealCountVariances(
+  actor: ActorContext,
+  head: { blind_count: boolean; status: string }
+): boolean {
+  if (!head.blind_count) return true;
+  if (head.status === 'posted') return true;
+  if (head.status === 'submitted' && canReviewBlindCount(actor)) return true;
+  return false;
+}
+
+/**
+ * Distinct inventory locations configured or holding stock in the active company.
+ */
+export async function listStockCountLocations(
+  tx: Transaction,
+  companyId: number
+): Promise<string[]> {
+  const defaultLoc = await getConfiguredDefaultLocation(tx, companyId);
+  const res = await tx.query<{ location: string }>(
+    `SELECT DISTINCT loc AS location
+       FROM (
+         SELECT COALESCE(NULLIF(TRIM(location), ''), $2) AS loc
+           FROM stock_balances
+          WHERE company_id = $1
+         UNION
+         SELECT COALESCE(NULLIF(TRIM(location), ''), $2) AS loc
+           FROM inventory_items
+          WHERE company_id = $1
+            AND is_active = TRUE
+            AND (item_type IN ('raw_material', 'stationery') OR COALESCE(is_stock_managed, FALSE) = TRUE)
+         UNION
+         SELECT $2 AS loc
+       ) t
+      ORDER BY loc ASC`,
+    [companyId, defaultLoc]
+  );
+  return res.rows.map(r => String(r.location));
+}
+
+/**
+ * Blind-count-safe item catalog: NEVER returns on_hand, reserved_qty, unit_cost,
+ * avg_cost, or valuation. Used by blind counters to select items and enter counts.
+ */
+export async function listBlindCountCatalog(
+  tx: Transaction,
+  companyId: number,
+  location?: string | null
+) {
+  const loc = location && String(location).trim() ? normaliseLocation(location, DEFAULT_LOCATION) : null;
+  const params: unknown[] = [companyId];
+  let whereLoc = '';
+  if (loc) {
+    params.push(loc);
+    whereLoc = ` AND (
+      lower(COALESCE(NULLIF(TRIM(i.location), ''), 'Main')) = lower($2)
+      OR EXISTS (
+        SELECT 1 FROM stock_balances sb
+         WHERE sb.company_id = i.company_id
+           AND sb.item_id = i.id
+           AND COALESCE(sb.variant_id, 0) = 0
+           AND lower(sb.location) = lower($2)
+      )
+    )`;
+  }
+  const res = await tx.query(
+    `SELECT i.id, i.sku, i.name, i.item_type, i.usage_unit, i.location
+       FROM inventory_items i
+      WHERE i.company_id = $1
+        AND i.is_active = TRUE
+        AND (i.item_type IN ('raw_material', 'stationery') OR COALESCE(i.is_stock_managed, FALSE) = TRUE)
+        ${whereLoc}
+      ORDER BY i.sku ASC, i.id ASC`,
+    params
+  );
+  return res.rows.map((r: any) => ({
+    id: Number(r.id),
+    sku: String(r.sku),
+    name: String(r.name),
+    itemType: String(r.item_type),
+    usageUnit: r.usage_unit ? String(r.usage_unit) : 'Unit',
+    location: r.location ? String(r.location) : DEFAULT_LOCATION,
+  }));
+}
+
+async function resolveItemSystemQtyAtLocation(
+  tx: Transaction,
+  companyId: number,
+  item: Record<string, any>,
+  countLocation: string | null,
+  defaultLoc: string
+): Promise<bigint> {
+  let systemQty4 = parseDecimal4(item.on_hand);
+  if (countLocation) {
+    const locRes = await tx.query<{ qty: string }>(
+      `SELECT qty::text AS qty FROM stock_balances
+        WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0 AND lower(location) = lower($3)
+        LIMIT 1`,
+      [companyId, Number(item.id), countLocation]
+    );
+    if (locRes.rows.length > 0) {
+      systemQty4 = parseDecimal4(locRes.rows[0].qty);
+    } else {
+      const anyBal = await tx.query<{ cnt: string }>(
+        `SELECT COUNT(*)::text AS cnt FROM stock_balances
+          WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0`,
+        [companyId, Number(item.id)]
+      );
+      const itemLoc = String(item.location || defaultLoc);
+      systemQty4 =
+        Number(anyBal.rows[0]?.cnt ?? 0) === 0 && itemLoc.toLowerCase() === countLocation.toLowerCase()
+          ? parseDecimal4(item.on_hand)
+          : 0n;
+    }
+  }
+  return systemQty4;
+}
+
 /**
  * Creates a draft physical stock count. Nothing moves until the count is
  * posted, so the warehouse can enter figures without disturbing live stock.
+ * In blind mode, client-supplied unitCost/systemQty/variance are ignored and
+ * hidden fields are strictly redacted from the response.
  */
 export async function createStockCount(
   tx: Transaction,
@@ -732,34 +859,14 @@ export async function createStockCount(
     const counted4 = parseQty(raw.countedQty, 'Counted quantity');
 
     const item = await requireStockedItem(tx, companyId, itemId, { forUpdate: false });
-    let systemQty4 = parseDecimal4(item.on_hand);
-    if (countLocation) {
-      const locRes = await tx.query<{ qty: string }>(
-        `SELECT qty::text AS qty FROM stock_balances
-          WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0 AND lower(location) = lower($3)
-          LIMIT 1`,
-        [companyId, itemId, countLocation]
-      );
-      if (locRes.rows.length > 0) {
-        systemQty4 = parseDecimal4(locRes.rows[0].qty);
-      } else {
-        const anyBal = await tx.query<{ cnt: string }>(
-          `SELECT COUNT(*)::text AS cnt FROM stock_balances
-            WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0`,
-          [companyId, itemId]
-        );
-        const itemLoc = String((item as any).location || defaultLoc);
-        systemQty4 =
-          Number(anyBal.rows[0]?.cnt ?? 0) === 0 && itemLoc.toLowerCase() === countLocation.toLowerCase()
-            ? parseDecimal4(item.on_hand)
-            : 0n;
-      }
-    }
+    const systemQty4 = await resolveItemSystemQtyAtLocation(tx, companyId, item, countLocation, defaultLoc);
 
+    // Never allow blind counters to supply or manipulate unitCost.
+    const authoritativeCost4 = parseDecimal4(item.avg_cost) || parseDecimal4(item.unit_cost);
     const unitCost4 =
-      raw.unitCost !== undefined && raw.unitCost !== null
+      !blindCount && raw.unitCost !== undefined && raw.unitCost !== null
         ? parseDecimal4(raw.unitCost)
-        : parseDecimal4(item.avg_cost) || parseDecimal4(item.unit_cost);
+        : authoritativeCost4;
 
     const ins = await tx.query<{ id: number; variance_qty: string; variance_value: string }>(
       `INSERT INTO stock_count_lines (
@@ -782,6 +889,7 @@ export async function createStockCount(
       itemId: Number(item.id),
       sku: item.sku,
       name: item.name,
+      usageUnit: item.usage_unit || 'Unit',
       systemQty: blindCount ? null : formatDecimal4(systemQty4),
       countedQty: formatDecimal4(counted4),
       unitCost: blindCount ? null : formatDecimal4(unitCost4),
@@ -806,10 +914,451 @@ export async function createStockCount(
     countDate,
     location: countLocation,
     blindCount,
+    blindRedacted: blindCount,
+    recountRequested: false,
     status: 'draft' as const,
     lines,
-    note: 'Draft count created. Post it to apply variances to stock and the general ledger.',
+    note: 'Draft count created. Submit for review, then post authorised variances to stock and the general ledger.',
   };
+}
+
+/**
+ * Lists physical stock counts with strict blind-count redaction per caller role and status.
+ */
+export async function listStockCounts(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  filters: { status?: string; location?: string } = {}
+) {
+  const params: unknown[] = [companyId];
+  const clauses: string[] = ['sc.company_id = $1'];
+  if (filters.status && filters.status !== 'all') {
+    params.push(String(filters.status));
+    clauses.push(`sc.status = $${params.length}`);
+  }
+  if (filters.location && filters.location.trim()) {
+    params.push(filters.location.trim());
+    clauses.push(`lower(COALESCE(sc.location, '')) = lower($${params.length})`);
+  }
+
+  const res = await tx.query<any>(
+    `SELECT sc.id, sc.count_number, sc.count_date::text AS count_date, sc.status,
+            sc.location, sc.blind_count, sc.recount_requested, sc.recount_reason,
+            sc.notes, sc.review_note, sc.journal_txn_id, sc.approval_request_id,
+            sc.created_by, cu.display_name AS created_by_name,
+            sc.submitted_by, su.display_name AS submitted_by_name, sc.submitted_at::text AS submitted_at,
+            sc.reviewed_by, ru.display_name AS reviewed_by_name, sc.reviewed_at::text AS reviewed_at,
+            sc.recount_requested_by, rqu.display_name AS recount_requested_by_name, sc.recount_requested_at::text AS recount_requested_at,
+            sc.approved_by, au.display_name AS approved_by_name, sc.approved_at::text AS approved_at,
+            sc.posted_by, pu.display_name AS posted_by_name, sc.posted_at::text AS posted_at,
+            sc.created_at::text AS created_at,
+            ar.status AS approval_status,
+            ar.amount::text AS approval_amount,
+            ar.requested_by AS approval_requested_by,
+            ar.decided_by AS approval_decided_by,
+            ar.decision_note AS approval_decision_note,
+            (SELECT COUNT(*)::text FROM stock_count_lines l WHERE l.company_id = sc.company_id AND l.count_id = sc.id) AS line_count,
+            (SELECT COALESCE(SUM(l.variance_value), 0)::NUMERIC(19,4)::text FROM stock_count_lines l WHERE l.company_id = sc.company_id AND l.count_id = sc.id) AS net_variance,
+            (SELECT COUNT(*)::text FROM stock_count_lines l WHERE l.company_id = sc.company_id AND l.count_id = sc.id AND l.variance_qty <> 0) AS variance_line_count
+       FROM stock_counts sc
+       LEFT JOIN users cu ON cu.id = sc.created_by
+       LEFT JOIN users su ON su.id = sc.submitted_by
+       LEFT JOIN users ru ON ru.id = sc.reviewed_by
+       LEFT JOIN users rqu ON rqu.id = sc.recount_requested_by
+       LEFT JOIN users au ON au.id = sc.approved_by
+       LEFT JOIN users pu ON pu.id = sc.posted_by
+       LEFT JOIN approval_requests ar ON ar.company_id = sc.company_id AND ar.id = sc.approval_request_id
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY sc.count_date DESC, sc.id DESC
+      LIMIT 200`,
+    params
+  );
+
+  return res.rows.map((r: any) => {
+    const reveal = shouldRevealCountVariances(actor, { blind_count: Boolean(r.blind_count), status: String(r.status) });
+    return {
+      countId: Number(r.id),
+      countNumber: String(r.count_number),
+      countDate: toIsoDate(r.count_date),
+      status: String(r.status),
+      location: r.location ? String(r.location) : null,
+      blindCount: Boolean(r.blind_count),
+      blindRedacted: !reveal,
+      recountRequested: Boolean(r.recount_requested),
+      recountReason: r.recount_reason ? String(r.recount_reason) : null,
+      notes: r.notes ? String(r.notes) : null,
+      reviewNote: r.review_note ? String(r.review_note) : null,
+      lineCount: Number(r.line_count ?? 0),
+      varianceLineCount: reveal ? Number(r.variance_line_count ?? 0) : null,
+      netVariance: reveal ? String(r.net_variance ?? '0.0000') : null,
+      journalTransactionId: r.journal_txn_id != null ? Number(r.journal_txn_id) : null,
+      approvalRequest: r.approval_request_id != null ? {
+        id: Number(r.approval_request_id),
+        status: String(r.approval_status),
+        amount: reveal ? String(r.approval_amount ?? '0.0000') : null,
+        requestedBy: Number(r.approval_requested_by),
+        decidedBy: r.approval_decided_by != null ? Number(r.approval_decided_by) : null,
+        decisionNote: r.approval_decision_note ? String(r.approval_decision_note) : null,
+      } : null,
+      createdBy: r.created_by != null ? Number(r.created_by) : null,
+      createdByName: r.created_by_name ? String(r.created_by_name) : null,
+      submittedBy: r.submitted_by != null ? Number(r.submitted_by) : null,
+      submittedByName: r.submitted_by_name ? String(r.submitted_by_name) : null,
+      submittedAt: r.submitted_at ? String(r.submitted_at) : null,
+      reviewedBy: r.reviewed_by != null ? Number(r.reviewed_by) : null,
+      reviewedByName: r.reviewed_by_name ? String(r.reviewed_by_name) : null,
+      reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
+      recountRequestedByName: r.recount_requested_by_name ? String(r.recount_requested_by_name) : null,
+      recountRequestedAt: r.recount_requested_at ? String(r.recount_requested_at) : null,
+      approvedBy: r.approved_by != null ? Number(r.approved_by) : null,
+      approvedByName: r.approved_by_name ? String(r.approved_by_name) : null,
+      approvedAt: r.approved_at ? String(r.approved_at) : null,
+      postedBy: r.posted_by != null ? Number(r.posted_by) : null,
+      postedByName: r.posted_by_name ? String(r.posted_by_name) : null,
+      postedAt: r.posted_at ? String(r.posted_at) : null,
+      createdAt: String(r.created_at),
+    };
+  });
+}
+
+/**
+ * Fetches a single stock count header and lines with strict blind-count redaction.
+ */
+export async function getStockCountDetail(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  countId: number
+) {
+  const id = Number(countId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new AccountingError(400, 'Invalid stock count id', 'INVALID_COUNT_ID');
+  }
+  const headRes = await tx.query<any>(
+    `SELECT sc.*,
+            cu.display_name AS created_by_name,
+            su.display_name AS submitted_by_name,
+            ru.display_name AS reviewed_by_name,
+            rqu.display_name AS recount_requested_by_name,
+            au.display_name AS approved_by_name,
+            pu.display_name AS posted_by_name,
+            ar.status AS approval_status,
+            ar.amount::text AS approval_amount,
+            ar.requested_by AS approval_requested_by,
+            aru.display_name AS approval_requested_by_name,
+            ar.decided_by AS approval_decided_by,
+            adu.display_name AS approval_decided_by_name,
+            ar.decided_at::text AS approval_decided_at,
+            ar.decision_note AS approval_decision_note,
+            jt.entry_number AS journal_entry_number
+       FROM stock_counts sc
+       LEFT JOIN users cu ON cu.id = sc.created_by
+       LEFT JOIN users su ON su.id = sc.submitted_by
+       LEFT JOIN users ru ON ru.id = sc.reviewed_by
+       LEFT JOIN users rqu ON rqu.id = sc.recount_requested_by
+       LEFT JOIN users au ON au.id = sc.approved_by
+       LEFT JOIN users pu ON pu.id = sc.posted_by
+       LEFT JOIN approval_requests ar ON ar.company_id = sc.company_id AND ar.id = sc.approval_request_id
+       LEFT JOIN users aru ON aru.id = ar.requested_by
+       LEFT JOIN users adu ON adu.id = ar.decided_by
+       LEFT JOIN journal_transactions jt ON jt.company_id = sc.company_id AND jt.id = sc.journal_txn_id
+      WHERE sc.company_id = $1 AND sc.id = $2`,
+    [companyId, id]
+  );
+  if (headRes.rows.length === 0) {
+    throw new AccountingError(404, 'Stock count not found in active company', 'COUNT_NOT_FOUND');
+  }
+  const r = headRes.rows[0];
+  const reveal = shouldRevealCountVariances(actor, { blind_count: Boolean(r.blind_count), status: String(r.status) });
+
+  const lineRes = await tx.query<any>(
+    `SELECT l.id, l.item_id, l.variant_id,
+            l.system_qty::text AS system_qty,
+            l.counted_qty::text AS counted_qty,
+            l.unit_cost::text AS unit_cost,
+            l.variance_qty::text AS variance_qty,
+            l.variance_value::text AS variance_value,
+            i.sku, i.name, i.usage_unit
+       FROM stock_count_lines l
+       JOIN inventory_items i ON i.company_id = l.company_id AND i.id = l.item_id
+      WHERE l.company_id = $1 AND l.count_id = $2
+      ORDER BY l.id ASC`,
+    [companyId, id]
+  );
+
+  let netVariance4 = 0n;
+  let negativeVarianceValue4 = 0n;
+  const lines = lineRes.rows.map((row: any) => {
+    const varVal4 = parseDecimal4(row.variance_value ?? 0);
+    netVariance4 += varVal4;
+    if (varVal4 < 0n) negativeVarianceValue4 += -varVal4;
+    return {
+      lineId: Number(row.id),
+      itemId: Number(row.item_id),
+      variantId: row.variant_id != null ? Number(row.variant_id) : null,
+      sku: String(row.sku),
+      name: String(row.name),
+      usageUnit: row.usage_unit ? String(row.usage_unit) : 'Unit',
+      systemQty: reveal ? formatDecimal4(parseDecimal4(row.system_qty)) : null,
+      countedQty: formatDecimal4(parseDecimal4(row.counted_qty)),
+      unitCost: reveal ? formatDecimal4(parseDecimal4(row.unit_cost)) : null,
+      varianceQty: reveal ? formatDecimal4(parseDecimal4(row.variance_qty)) : null,
+      varianceValue: reveal ? formatDecimal4(varVal4) : null,
+    };
+  });
+
+  // Check whether inventory_writeoff approval policy is currently active for this company
+  const polRes = await tx.query<{ is_enabled: boolean; threshold_amount: string }>(
+    `SELECT is_enabled, threshold_amount::text AS threshold_amount
+       FROM approval_policies
+      WHERE company_id = $1 AND action_type = 'inventory_writeoff'
+      LIMIT 1`,
+    [companyId]
+  );
+  const policyEnabled = Boolean(polRes.rows[0]?.is_enabled);
+  const policyThreshold4 = parseDecimal4(polRes.rows[0]?.threshold_amount ?? '0');
+
+  return {
+    countId: Number(r.id),
+    countNumber: String(r.count_number),
+    countDate: toIsoDate(r.count_date),
+    status: String(r.status),
+    location: r.location ? String(r.location) : null,
+    blindCount: Boolean(r.blind_count),
+    blindRedacted: !reveal,
+    recountRequested: Boolean(r.recount_requested),
+    recountReason: r.recount_reason ? String(r.recount_reason) : null,
+    notes: r.notes ? String(r.notes) : null,
+    reviewNote: r.review_note ? String(r.review_note) : null,
+    netVariance: reveal ? formatDecimal4(netVariance4) : null,
+    negativeVarianceValue: reveal ? formatDecimal4(negativeVarianceValue4) : null,
+    approvalPolicy: reveal ? {
+      isEnabled: policyEnabled,
+      thresholdAmount: formatDecimal4(policyThreshold4),
+      requiresApproval: policyEnabled && negativeVarianceValue4 >= policyThreshold4 && negativeVarianceValue4 > 0n,
+    } : null,
+    approvalRequest: r.approval_request_id != null ? {
+      id: Number(r.approval_request_id),
+      status: String(r.approval_status),
+      amount: reveal ? String(r.approval_amount ?? '0.0000') : null,
+      requestedBy: Number(r.approval_requested_by),
+      requestedByName: r.approval_requested_by_name ? String(r.approval_requested_by_name) : null,
+      decidedBy: r.approval_decided_by != null ? Number(r.approval_decided_by) : null,
+      decidedByName: r.approval_decided_by_name ? String(r.approval_decided_by_name) : null,
+      decidedAt: r.approval_decided_at ? String(r.approval_decided_at) : null,
+      decisionNote: r.approval_decision_note ? String(r.approval_decision_note) : null,
+    } : null,
+    journalTransactionId: r.journal_txn_id != null ? Number(r.journal_txn_id) : null,
+    entryNumber: r.journal_entry_number ? String(r.journal_entry_number) : null,
+    createdBy: r.created_by != null ? Number(r.created_by) : null,
+    createdByName: r.created_by_name ? String(r.created_by_name) : null,
+    submittedBy: r.submitted_by != null ? Number(r.submitted_by) : null,
+    submittedByName: r.submitted_by_name ? String(r.submitted_by_name) : null,
+    submittedAt: r.submitted_at ? String(r.submitted_at) : null,
+    reviewedBy: r.reviewed_by != null ? Number(r.reviewed_by) : null,
+    reviewedByName: r.reviewed_by_name ? String(r.reviewed_by_name) : null,
+    reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
+    recountRequestedBy: r.recount_requested_by != null ? Number(r.recount_requested_by) : null,
+    recountRequestedByName: r.recount_requested_by_name ? String(r.recount_requested_by_name) : null,
+    recountRequestedAt: r.recount_requested_at ? String(r.recount_requested_at) : null,
+    approvedBy: r.approved_by != null ? Number(r.approved_by) : null,
+    approvedByName: r.approved_by_name ? String(r.approved_by_name) : null,
+    approvedAt: r.approved_at ? String(r.approved_at) : null,
+    postedBy: r.posted_by != null ? Number(r.posted_by) : null,
+    postedByName: r.posted_by_name ? String(r.posted_by_name) : null,
+    postedAt: r.posted_at ? String(r.posted_at) : null,
+    createdAt: String(r.created_at),
+    lines,
+  };
+}
+
+/**
+ * Updates counted quantities and notes on a draft stock count (including during recount).
+ * Hidden system_qty and unit_cost can NEVER be edited by the client.
+ */
+export async function updateStockCountDraft(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  countId: number,
+  input: { notes?: string | null; lines?: Array<{ itemId: number; countedQty: string | number; variantId?: number | null }> }
+) {
+  const id = Number(countId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new AccountingError(400, 'Invalid stock count id', 'INVALID_COUNT_ID');
+  }
+  const headRes = await tx.query<any>(
+    `SELECT id, count_number, status, location, blind_count
+       FROM stock_counts
+      WHERE company_id = $1 AND id = $2
+      FOR UPDATE`,
+    [companyId, id]
+  );
+  if (headRes.rows.length === 0) {
+    throw new AccountingError(404, 'Stock count not found in active company', 'COUNT_NOT_FOUND');
+  }
+  const head = headRes.rows[0];
+  if (head.status !== 'draft') {
+    throw new AccountingError(409, `Only draft stock counts can be edited (${head.status})`, 'COUNT_NOT_DRAFT');
+  }
+
+  if (input.notes !== undefined) {
+    await tx.query(
+      `UPDATE stock_counts SET notes = $3 WHERE company_id = $1 AND id = $2`,
+      [companyId, id, input.notes ? String(input.notes).trim() : null]
+    );
+  }
+
+  if (Array.isArray(input.lines) && input.lines.length > 0) {
+    const defaultLoc = await getConfiguredDefaultLocation(tx, companyId);
+    const countLocation = head.location ? String(head.location) : null;
+    await tx.query(`DELETE FROM stock_count_lines WHERE company_id = $1 AND count_id = $2`, [companyId, id]);
+
+    for (const raw of input.lines) {
+      const itemId = Number(raw.itemId);
+      const variantId = raw.variantId != null ? Number(raw.variantId) : null;
+      const counted4 = parseQty(raw.countedQty, 'Counted quantity');
+      const item = await requireStockedItem(tx, companyId, itemId, { forUpdate: false });
+      const systemQty4 = await resolveItemSystemQtyAtLocation(tx, companyId, item, countLocation, defaultLoc);
+      const unitCost4 = parseDecimal4(item.avg_cost) || parseDecimal4(item.unit_cost);
+      await tx.query(
+        `INSERT INTO stock_count_lines (
+           company_id, count_id, item_id, variant_id, system_qty, counted_qty, unit_cost
+         ) VALUES ($1, $2, $3, $4, $5::NUMERIC(19,6), $6::NUMERIC(19,6), $7::NUMERIC(19,6))`,
+        [
+          companyId,
+          id,
+          itemId,
+          variantId,
+          formatDecimal4(systemQty4),
+          formatDecimal4(counted4),
+          formatDecimal4(unitCost4),
+        ]
+      );
+    }
+  }
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'STOCK_COUNT_UPDATED',
+    tableName: 'stock_counts',
+    recordId: id,
+    newValues: { countNumber: head.count_number, lineCount: Array.isArray(input.lines) ? input.lines.length : undefined },
+  });
+
+  return getStockCountDetail(tx, companyId, actor, id);
+}
+
+/**
+ * Submits a draft stock count for independent review.
+ */
+export async function submitStockCount(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  countId: number,
+  notes?: string | null
+) {
+  const id = Number(countId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new AccountingError(400, 'Invalid stock count id', 'INVALID_COUNT_ID');
+  }
+  const headRes = await tx.query<any>(
+    `SELECT id, count_number, status FROM stock_counts WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, id]
+  );
+  if (headRes.rows.length === 0) {
+    throw new AccountingError(404, 'Stock count not found in active company', 'COUNT_NOT_FOUND');
+  }
+  const head = headRes.rows[0];
+  if (head.status !== 'draft') {
+    throw new AccountingError(409, `Only draft stock counts can be submitted (${head.status})`, 'COUNT_NOT_DRAFT');
+  }
+  const lineCnt = await tx.query<{ cnt: string }>(
+    `SELECT COUNT(*)::text AS cnt FROM stock_count_lines WHERE company_id = $1 AND count_id = $2`,
+    [companyId, id]
+  );
+  if (Number(lineCnt.rows[0]?.cnt ?? 0) === 0) {
+    throw new AccountingError(400, 'Cannot submit a stock count with no lines', 'EMPTY_COUNT');
+  }
+
+  await tx.query(
+    `UPDATE stock_counts
+        SET status = 'submitted',
+            submitted_by = $3,
+            submitted_at = NOW(),
+            recount_requested = FALSE,
+            notes = CASE WHEN $4::TEXT IS NOT NULL THEN $4 ELSE notes END
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, id, actor.userId, notes?.trim() || null]
+  );
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'STOCK_COUNT_SUBMITTED',
+    tableName: 'stock_counts',
+    recordId: id,
+    oldValues: { status: 'draft' },
+    newValues: { status: 'submitted', submittedBy: actor.userId, countNumber: head.count_number },
+  });
+
+  return getStockCountDetail(tx, companyId, actor, id);
+}
+
+/**
+ * Records an authorised reviewer's verification on a submitted stock count.
+ */
+export async function reviewStockCount(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  countId: number,
+  reviewNote?: string | null
+) {
+  const id = Number(countId);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new AccountingError(400, 'Invalid stock count id', 'INVALID_COUNT_ID');
+  }
+  if (!canReviewBlindCount(actor)) {
+    throw new AccountingError(403, 'Insufficient permissions to review stock count variances', 'FORBIDDEN');
+  }
+  const headRes = await tx.query<any>(
+    `SELECT id, count_number, status FROM stock_counts WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, id]
+  );
+  if (headRes.rows.length === 0) {
+    throw new AccountingError(404, 'Stock count not found in active company', 'COUNT_NOT_FOUND');
+  }
+  const head = headRes.rows[0];
+  if (head.status !== 'submitted') {
+    throw new AccountingError(409, `Only submitted stock counts can be reviewed (${head.status})`, 'COUNT_NOT_SUBMITTED');
+  }
+
+  await tx.query(
+    `UPDATE stock_counts
+        SET reviewed_by = $3,
+            reviewed_at = NOW(),
+            review_note = $4
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, id, actor.userId, reviewNote?.trim() || null]
+  );
+
+  await writeAuditLog(tx, {
+    companyId,
+    actorUserId: actor.userId,
+    actorUsername: actor.username,
+    action: 'STOCK_COUNT_REVIEWED',
+    tableName: 'stock_counts',
+    recordId: id,
+    newValues: { countNumber: head.count_number, reviewedBy: actor.userId, reviewNote: reviewNote?.trim() || null },
+  });
+
+  return getStockCountDetail(tx, companyId, actor, id);
 }
 
 export async function requestStockCountRecount(
@@ -831,15 +1380,21 @@ export async function requestStockCountRecount(
     throw new AccountingError(404, 'Stock count not found in active company', 'COUNT_NOT_FOUND');
   }
   const head = headRes.rows[0];
-  if (head.status !== 'draft') {
-    throw new AccountingError(409, `Only draft stock counts can be flagged for recount (${head.status})`, 'COUNT_NOT_DRAFT');
+  if (head.status !== 'draft' && head.status !== 'submitted') {
+    throw new AccountingError(409, `Only draft or submitted stock counts can be flagged for recount (${head.status})`, 'COUNT_NOT_DRAFT');
   }
+  const trimmedReason = reason?.trim() || null;
   await tx.query(
     `UPDATE stock_counts
-        SET recount_requested = TRUE,
+        SET status = 'draft',
+            recount_requested = TRUE,
+            recount_reason = $3,
+            recount_requested_by = $4,
+            recount_requested_at = NOW(),
+            submitted_at = NULL,
             notes = CASE WHEN $3::TEXT IS NOT NULL THEN COALESCE(notes || ' | ', '') || 'Recount: ' || $3 ELSE notes END
       WHERE company_id = $1 AND id = $2`,
-    [companyId, id, reason?.trim() || null]
+    [companyId, id, trimmedReason, actor.userId]
   );
   await writeAuditLog(tx, {
     companyId,
@@ -848,14 +1403,25 @@ export async function requestStockCountRecount(
     action: 'STOCK_COUNT_RECOUNT_REQUESTED',
     tableName: 'stock_counts',
     recordId: id,
-    newValues: { countNumber: head.count_number, reason: reason?.trim() || null },
+    oldValues: { status: head.status },
+    newValues: { countNumber: head.count_number, status: 'draft', reason: trimmedReason, requestedBy: actor.userId },
   });
-  return { countId: id, countNumber: head.count_number, status: 'draft' as const, recountRequested: true };
+  return { countId: id, countNumber: head.count_number, status: 'draft' as const, recountRequested: true, recountReason: trimmedReason };
 }
 
 /**
- * Posts a draft count: applies each variance as a `count_adjust` movement and
- * posts the net value to the shrinkage/income accounts. Re-posting is rejected.
+ * Posts a draft/submitted count: applies each variance as a `count_adjust` movement
+ * and posts the net value to the shrinkage/income accounts.
+ *
+ * Segregation of Duties:
+ * - When `inventory_writeoff` approval policy is enabled and aggregate negative
+ *   variance >= policy threshold (computed using authoritative live server costs),
+ *   an independent authorised approver MUST approve the write-off. The requester,
+ *   blind counter (`created_by`), and submitter (`submitted_by`) are all barred
+ *   from approving their own write-off.
+ * - When policy does not require separate approval, small-business posting is
+ *   preserved with complete user attribution and audit logging.
+ * - Re-posting is always rejected.
  */
 export async function postStockCount(
   tx: Transaction,
@@ -870,7 +1436,9 @@ export async function postStockCount(
   }
 
   const headRes = await tx.query(
-    `SELECT id, count_number, count_date, status, location, blind_count, created_by FROM stock_counts
+    `SELECT id, count_number, count_date, status, location, blind_count,
+            created_by, submitted_by, reviewed_by, approval_request_id
+       FROM stock_counts
       WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [companyId, id]
   );
@@ -878,7 +1446,7 @@ export async function postStockCount(
     throw new AccountingError(404, 'Stock count not found in active company', 'COUNT_NOT_FOUND');
   }
   const head = headRes.rows[0] as Record<string, any>;
-  if (head.status !== 'draft') {
+  if (head.status !== 'draft' && head.status !== 'submitted') {
     throw new AccountingError(
       409,
       `Stock count ${head.count_number} is ${head.status} and cannot be posted again`,
@@ -892,8 +1460,11 @@ export async function postStockCount(
             l.counted_qty::text AS counted_qty,
             l.unit_cost::text   AS unit_cost,
             l.variance_qty::text   AS variance_qty,
-            l.variance_value::text AS variance_value
+            l.variance_value::text AS variance_value,
+            i.avg_cost::text AS live_avg_cost,
+            i.unit_cost::text AS live_unit_cost
        FROM stock_count_lines l
+       JOIN inventory_items i ON i.company_id = l.company_id AND i.id = l.item_id
       WHERE l.company_id = $1 AND l.count_id = $2
       ORDER BY l.id ASC`,
     [companyId, id]
@@ -907,16 +1478,20 @@ export async function postStockCount(
   const countLocation: string | null = head.location ? String(head.location) : null;
   const defaultLoc = await getConfiguredDefaultLocation(tx, companyId);
 
-  // Pre-check inventory_writeoff approval policy for aggregate negative variances
+  // Pre-check inventory_writeoff approval policy using authoritative live server costs
+  // so tampered or stale client unitCost values cannot bypass approval thresholds.
   let estNegativeLoss4 = 0n;
   for (const row of lineRes.rows as Array<Record<string, any>>) {
     const varQty4 = parseDecimal4(row.counted_qty) - parseDecimal4(row.system_qty);
     if (varQty4 < 0n) {
-      estNegativeLoss4 += ((-varQty4) * parseDecimal4(row.unit_cost)) / 10000n;
+      const storedCost4 = parseDecimal4(row.unit_cost);
+      const liveCost4 = parseDecimal4(row.live_avg_cost) || parseDecimal4(row.live_unit_cost);
+      const effectiveEstCost4 = liveCost4 > storedCost4 ? liveCost4 : storedCost4;
+      estNegativeLoss4 += ((-varQty4) * effectiveEstCost4) / 10000n;
     }
   }
-  let approvalRequestId: number | null = input.approvalRequestId ?? null;
-  let approvalGateReq: { id: number } | null = null;
+  let approvalRequestId: number | null = input.approvalRequestId ?? (head.approval_request_id != null ? Number(head.approval_request_id) : null);
+  let approvalGateReq: { id: number; requested_by?: number; decided_by?: number | null; payload_json?: unknown } | null = null;
   if (estNegativeLoss4 > 0n) {
     const gate = await evaluateApprovalGate(tx, companyId, actor, {
       actionType: 'inventory_writeoff',
@@ -928,20 +1503,65 @@ export async function postStockCount(
         countNumber: String(head.count_number),
         location: countLocation,
         negativeVarianceValue: formatDecimal4(estNegativeLoss4),
+        countedBy: head.created_by != null ? Number(head.created_by) : null,
+        submittedBy: head.submitted_by != null ? Number(head.submitted_by) : null,
       },
       approvalRequestId,
       idempotencyKey: input.idempotencyKey || null,
     });
     if (gate.requiresApproval) {
+      if (gate.request?.id) {
+        await tx.query(
+          `UPDATE stock_counts SET approval_request_id = $3 WHERE company_id = $1 AND id = $2`,
+          [companyId, id, gate.request.id]
+        );
+      }
+      const redactApproval = Boolean(head.blind_count) && !canReviewBlindCount(actor);
+      const safeRequest = redactApproval && gate.request
+        ? {
+            ...gate.request,
+            amount: null,
+            payload_json: undefined,
+          }
+        : gate.request;
       return {
         approvalRequired: true as const,
-        approvalRequest: gate.request,
+        approvalRequest: safeRequest,
         countId: id,
         countNumber: String(head.count_number),
       };
     }
     approvalGateReq = gate.request;
     approvalRequestId = gate.request?.id ?? approvalRequestId;
+
+    // Defence-in-depth SoD verification when consuming an approval request
+    if (approvalGateReq) {
+      const payload = (approvalGateReq.payload_json && typeof approvalGateReq.payload_json === 'object'
+        ? approvalGateReq.payload_json
+        : {}) as Record<string, unknown>;
+      if (payload.countId != null && Number(payload.countId) !== id) {
+        throw new AccountingError(
+          409,
+          `Approval request #${approvalGateReq.id} belongs to a different stock count`,
+          'APPROVAL_ENTITY_MISMATCH'
+        );
+      }
+      const decidedBy = approvalGateReq.decided_by != null ? Number(approvalGateReq.decided_by) : null;
+      const countedBy = head.created_by != null ? Number(head.created_by) : null;
+      const submittedBy = head.submitted_by != null ? Number(head.submitted_by) : null;
+      if (
+        decidedBy == null ||
+        decidedBy === approvalGateReq.requested_by ||
+        (countedBy != null && decidedBy === countedBy) ||
+        (submittedBy != null && decidedBy === submittedBy)
+      ) {
+        throw new AccountingError(
+          403,
+          'Segregation of duties violation: write-off approval must come from an independent authorised approver',
+          'SELF_APPROVAL_FORBIDDEN'
+        );
+      }
+    }
   }
 
   let netVariance4 = 0n;
@@ -955,8 +1575,6 @@ export async function postStockCount(
     const prevOnHand4 = parseDecimal4(item.on_hand);
     const loc = countLocation || item.location || defaultLoc;
 
-    // Resolve the live balance for the counted scope (location-specific if set,
-    // otherwise company-wide on_hand).
     const balRes = await tx.query<{ id: number; qty: string }>(
       `SELECT id, qty::text FROM stock_balances
         WHERE company_id = $1 AND item_id = $2 AND COALESCE(variant_id, 0) = 0 AND lower(location) = lower($3)
@@ -1003,8 +1621,6 @@ export async function postStockCount(
       );
     }
 
-    // A negative count variance is a FIFO issue; a positive variance creates a
-    // new, explicitly costed adjustment layer.
     let effectiveUnitCost4 = unitCost4;
     let effectiveValue4: bigint | null = null;
     if (variance4 < 0n) {
@@ -1151,14 +1767,23 @@ export async function postStockCount(
   const entryNumber = journals.length > 0 ? journals[0].entryNumber : null;
   const idempotentReplay = journals.some(j => j.idempotentReplay);
 
+  const approvedByUserId = approvalGateReq?.decided_by
+    ? Number(approvalGateReq.decided_by)
+    : canReviewBlindCount(actor)
+      ? actor.userId
+      : null;
+
   await tx.query(
     `UPDATE stock_counts
         SET status = 'posted',
             journal_txn_id = $3,
             approved_by = $4,
-            approved_at = NOW()
+            approved_at = CASE WHEN $4::BIGINT IS NOT NULL THEN NOW() ELSE approved_at END,
+            posted_by = $5,
+            posted_at = NOW(),
+            approval_request_id = COALESCE($6, approval_request_id)
       WHERE company_id = $1 AND id = $2`,
-    [companyId, id, journalTransactionId, actor.userId]
+    [companyId, id, journalTransactionId, approvedByUserId, actor.userId, approvalGateReq?.id ?? null]
   );
 
   await writeAuditLog(tx, {
@@ -1174,7 +1799,11 @@ export async function postStockCount(
       lineCount: applied.length,
       netVariance: formatDecimal4(netVariance4),
       journalTransactionId,
-      approvedBy: actor.userId,
+      countedBy: head.created_by != null ? Number(head.created_by) : null,
+      submittedBy: head.submitted_by != null ? Number(head.submitted_by) : null,
+      approvedBy: approvedByUserId,
+      postedBy: actor.userId,
+      approvalRequestId: approvalGateReq?.id ?? null,
     },
   });
 
@@ -1188,6 +1817,9 @@ export async function postStockCount(
     journalTransactionId,
     entryNumber,
     idempotentReplay,
+    approvedBy: approvedByUserId,
+    postedBy: actor.userId,
+    approvalRequestId: approvalGateReq?.id ?? null,
   };
 }
 

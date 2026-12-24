@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
-import { loadServerConfig } from './src/server/config.ts';
+import { loadServerConfig, validateProductionConfig } from './src/server/config.ts';
 
 function resolveListenPort(fallbackPort: number): number {
   const idx = process.argv.findIndex(arg => arg === '--port' || arg === '-p');
@@ -16,6 +16,16 @@ function resolveListenPort(fallbackPort: number): number {
 
 async function startServer() {
   const config = loadServerConfig();
+  const validation = validateProductionConfig(config);
+  for (const w of validation.warnings) {
+    console.warn(`[config][warning] ${w}`);
+  }
+  if (!validation.ok) {
+    for (const e of validation.errors) {
+      console.error(`[config][fatal] ${e}`);
+    }
+    throw new Error(`Invalid production configuration (${validation.errors.length} error(s)).`);
+  }
   const port = resolveListenPort(config.port);
 
   const rootApp = express();

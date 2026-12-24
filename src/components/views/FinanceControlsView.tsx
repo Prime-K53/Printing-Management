@@ -41,6 +41,7 @@ import {
   PageHeader,
   Tabs,
 } from '../common/ui';
+import { OperationalControlSummaryPanel } from '../reports/OperationalControlSummaryPanel';
 import {
   FinancialAccountSelector,
   classifyFinancialAccountCategory,
@@ -82,6 +83,7 @@ const TABS: Array<{ key: TabKey; label: string; icon: React.ElementType }> = [
 ];
 
 const REPORT_OPTIONS = [
+  { key: 'operationalControlSummary', label: 'Operational Control Summary' },
   { key: 'jobProfitability', label: 'Printing Job Profitability' },
   { key: 'wipAging', label: 'WIP Aging' },
   { key: 'spoilage', label: 'Printing Spoilage' },
@@ -284,7 +286,7 @@ export const FinanceControlsView: React.FC = () => {
   const [selectedPeriodId, setSelectedPeriodId] = useState<number | null>(null);
   const [checklist, setChecklist] = useState<PeriodChecklist | null>(null);
 
-  const [reportKey, setReportKey] = useState('jobProfitability');
+  const [reportKey, setReportKey] = useState('operationalControlSummary');
   const [report, setReport] = useState<any>(null);
   const [reportStartDate, setReportStartDate] = useState('');
   const [reportEndDate, setReportEndDate] = useState('');
@@ -506,6 +508,10 @@ export const FinanceControlsView: React.FC = () => {
 
   const loadReport = async (key: string) => {
     setReportKey(key);
+    if (key === 'operationalControlSummary') {
+      setReport(null);
+      return;
+    }
     await run(async () =>
       setReport(
         await financeControlsApi.getReport(key, {
@@ -519,7 +525,7 @@ export const FinanceControlsView: React.FC = () => {
   // Auto-load the selected operational report when the tab is opened
   // (including via the Reports-view deep link).
   useEffect(() => {
-    if (activeTab === 'reports' && !report) {
+    if (activeTab === 'reports' && reportKey !== 'operationalControlSummary' && !report) {
       void loadReport(reportKey);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1073,40 +1079,48 @@ export const FinanceControlsView: React.FC = () => {
               </button>
             ))}
           </div>
-          <div className="mt-3 flex flex-wrap items-end gap-2">
-            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              From
-              <input
-                type="date"
-                value={reportStartDate}
-                onChange={e => setReportStartDate(e.target.value)}
-                className="ml-1.5 rounded border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
-                aria-label="Report start date"
-              />
-            </label>
-            <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              To
-              <input
-                type="date"
-                value={reportEndDate}
-                onChange={e => setReportEndDate(e.target.value)}
-                className="ml-1.5 rounded border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
-                aria-label="Report end date"
-              />
-            </label>
-            <button
-              type="button"
-              className="rounded border border-slate-300 px-2 py-1 text-xs font-semibold dark:border-slate-700"
-              onClick={() => void loadReport(reportKey)}
-            >
-              Apply range
-            </button>
-            <span className="text-2xs text-slate-500">
-              Blank = current year to date. WIP aging &amp; inventory valuation are as-of today.
-            </span>
-          </div>
+          {reportKey !== 'operationalControlSummary' && (
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                From
+                <input
+                  type="date"
+                  value={reportStartDate}
+                  onChange={e => setReportStartDate(e.target.value)}
+                  className="ml-1.5 rounded border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  aria-label="Report start date"
+                />
+              </label>
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                To
+                <input
+                  type="date"
+                  value={reportEndDate}
+                  onChange={e => setReportEndDate(e.target.value)}
+                  className="ml-1.5 rounded border border-slate-300 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  aria-label="Report end date"
+                />
+              </label>
+              <button
+                type="button"
+                className="rounded border border-slate-300 px-2 py-1 text-xs font-semibold dark:border-slate-700"
+                onClick={() => void loadReport(reportKey)}
+              >
+                Apply range
+              </button>
+              <span className="text-2xs text-slate-500">
+                Blank = current year to date. WIP aging &amp; inventory valuation are as-of today.
+              </span>
+            </div>
+          )}
         </div>
-        {report && (
+        {reportKey === 'operationalControlSummary' && (
+          <OperationalControlSummaryPanel
+            initialStartDate={reportStartDate}
+            initialEndDate={reportEndDate}
+          />
+        )}
+        {reportKey !== 'operationalControlSummary' && report && (
           <div className={panelClass()}>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">

@@ -44,12 +44,21 @@ function handleMigrationError(res: Response, err: unknown): Response {
   return res.status(500).json({ error: 'Internal server error' });
 }
 
-function resolveBundleFromBody(body: any): SlowBooksSourceBundle {
+function resolveBundleFromBody(body: any, allowedBaseDir: string): SlowBooksSourceBundle {
   if (body?.bundle && Array.isArray(body.bundle.companies) && Array.isArray(body.bundle.accounts)) {
     return body.bundle as SlowBooksSourceBundle;
   }
   if (typeof body?.sourceFilePath === 'string' && body.sourceFilePath.trim()) {
-    return loadSlowBooksSourceFile(body.sourceFilePath.trim()).bundle;
+    const resolvedBase = path.resolve(allowedBaseDir);
+    const resolvedPath = path.resolve(resolvedBase, body.sourceFilePath.trim());
+    if (!resolvedPath.startsWith(resolvedBase + path.sep)) {
+      throw new AccountingError(
+        400,
+        'sourceFilePath must resolve within the server attachments directory',
+        'INVALID_SOURCE_PATH'
+      );
+    }
+    return loadSlowBooksSourceFile(resolvedPath).bundle;
   }
   throw new AccountingError(
     400,
@@ -70,10 +79,8 @@ export function createMigrationRouter(db: ServerDatabase): Router {
     requirePermission('companies:settings:write'),
     async (req: Request, res: Response) => {
       try {
-        const bundle = resolveBundleFromBody(req.body);
-        const backupDir = req.body?.backupDir
-          ? path.resolve(String(req.body.backupDir))
-          : path.resolve(db.config.attachmentsDir, 'migration-backups');
+        const bundle = resolveBundleFromBody(req.body, db.config.attachmentsDir);
+        const backupDir = path.resolve(db.config.attachmentsDir, 'migration-backups');
         const result = await runSlowBooksMigration(db, bundle, toActor(req), {
           batchKey: req.body?.batchKey,
           sourceLabel: req.body?.sourceLabel,
@@ -95,10 +102,8 @@ export function createMigrationRouter(db: ServerDatabase): Router {
     requirePermission('companies:settings:write'),
     async (req: Request, res: Response) => {
       try {
-        const bundle = resolveBundleFromBody(req.body);
-        const backupDir = req.body?.backupDir
-          ? path.resolve(String(req.body.backupDir))
-          : path.resolve(db.config.attachmentsDir, 'migration-backups');
+        const bundle = resolveBundleFromBody(req.body, db.config.attachmentsDir);
+        const backupDir = path.resolve(db.config.attachmentsDir, 'migration-backups');
         const result = await runSlowBooksMigration(db, bundle, toActor(req), {
           batchKey: req.body?.batchKey,
           sourceLabel: req.body?.sourceLabel,
@@ -204,7 +209,7 @@ export function createMigrationRouter(db: ServerDatabase): Router {
     async (req: Request, res: Response) => {
       try {
         const batchId = parsePositiveIntParam(req.params.batchId, 'batch id');
-        const bundle = resolveBundleFromBody(req.body);
+        const bundle = resolveBundleFromBody(req.body, db.config.attachmentsDir);
         const auth = req.auth!;
         const reports = await db.withSystemDb(async tx => {
           await tx.exec(`SET LOCAL app.bypass_rls = 'on';`);
@@ -248,7 +253,7 @@ export function createMigrationRouter(db: ServerDatabase): Router {
     async (req: Request, res: Response) => {
       try {
         const batchId = parsePositiveIntParam(req.params.batchId, 'batch id');
-        const bundle = resolveBundleFromBody(req.body);
+        const bundle = resolveBundleFromBody(req.body, db.config.attachmentsDir);
         const result = await db.withSystemDb(tx =>
           signOffMigrationBatch(tx, toActor(req), batchId, bundle, {
             signOffNotes: req.body?.signOffNotes,

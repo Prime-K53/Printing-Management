@@ -1,5 +1,7 @@
 import fs from 'fs';
 import path from 'path';
+import type { ServerConfig } from '../config.ts';
+import { deleteCompanyFile } from './fileVault.ts';
 import { Transaction } from '@electric-sql/pglite';
 import { writeAuditLog } from '../audit.ts';
 import { parseDecimal4, toMoneyNumber } from '../lib/decimal.ts';
@@ -180,10 +182,91 @@ async function getCompanyBaseCurrency(tx: Transaction, companyId: number): Promi
   return code || DEFAULT_BASE_CURRENCY;
 }
 
+/**
+ * Resolves the owning branch_id of an attachment's parent record.
+ * Returns null for genuinely shared documents (company_vault, customer, vendor,
+ * account, etc.) or parent records that are not linked to a specific branch.
+ */
+export async function resolveAttachmentBranchScope(
+  tx: Transaction,
+  companyId: number,
+  entityType: string,
+  entityId: number
+): Promise<number | null> {
+  const norm = String(entityType || '').trim().toLowerCase();
+  if (!Number.isInteger(entityId) || entityId <= 0) return null;
+
+  let sql: string | null = null;
+  switch (norm) {
+    case 'invoice':
+    case 'invoices':
+      sql = `SELECT branch_id::text AS branch_id FROM invoices WHERE company_id = $1 AND id = $2 LIMIT 1`;
+      break;
+    case 'estimate':
+    case 'estimates':
+      sql = `SELECT branch_id::text AS branch_id FROM estimates WHERE company_id = $1 AND id = $2 LIMIT 1`;
+      break;
+    case 'quote':
+    case 'quotes':
+      sql = `SELECT branch_id::text AS branch_id FROM quotes WHERE company_id = $1 AND id = $2 LIMIT 1`;
+      break;
+    case 'payment':
+    case 'payments':
+    case 'receipt':
+      sql = `SELECT branch_id::text AS branch_id FROM payments WHERE company_id = $1 AND id = $2 LIMIT 1`;
+      break;
+    case 'delivery_note':
+    case 'delivery_notes':
+    case 'delivery':
+      sql = `SELECT branch_id::text AS branch_id FROM delivery_notes WHERE company_id = $1 AND id = $2 LIMIT 1`;
+      break;
+    case 'printing_contract':
+    case 'contract':
+    case 'contracts':
+      sql = `SELECT branch_id::text AS branch_id FROM printing_contracts WHERE company_id = $1 AND id = $2 LIMIT 1`;
+      break;
+    case 'customer_advance':
+    case 'advance':
+      sql = `SELECT receiving_branch_id::text AS branch_id FROM customer_advances WHERE company_id = $1 AND id = $2 LIMIT 1`;
+      break;
+    default:
+      // Shared company/customer/vendor records intentionally inherit no mandatory branch restriction.
+      return null;
+  }
+
+  const res = await tx.query<{ branch_id: string | null }>(sql, [companyId, entityId]);
+  const raw = res.rows[0]?.branch_id;
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+/**
+ * Throws 403 BRANCH_ACCESS_DENIED when a branch-restricted user attempts to access
+ * an attachment linked to a branch outside their allowedBranchIds.
+ */
+export async function assertAttachmentBranchAccess(
+  tx: Transaction,
+  companyId: number,
+  entityType: string,
+  entityId: number,
+  allowedBranchIds: number[] | null | undefined
+): Promise<void> {
+  if (!Array.isArray(allowedBranchIds)) return;
+  const branchId = await resolveAttachmentBranchScope(tx, companyId, entityType, entityId);
+  if (branchId !== null && !allowedBranchIds.includes(branchId)) {
+    throw new AccountingError(
+      403,
+      `Access denied: attachment belongs to branch #${branchId} outside your allowed branch scope.`,
+      'BRANCH_ACCESS_DENIED'
+    );
+  }
+}
+
 export async function listAttachments(
   tx: Transaction,
   companyId: number,
-  filters: { entityType?: string; entityId?: number } = {}
+  filters: { entityType?: string; entityId?: number; allowedBranchIds?: number[] | null } = {}
 ) {
   const conds = ['a.company_id = $1'];
   const params: unknown[] = [companyId];
@@ -229,7 +312,7 @@ export async function listAttachments(
     params
   );
 
-  return res.rows.map(r => ({
+  const items = res.rows.map(r => ({
     attachmentId: Number(r.attachment_id),
     storedFileId: Number(r.stored_file_id),
     entityType: r.entity_type,
@@ -242,6 +325,19 @@ export async function listAttachments(
     sha256Hex: r.sha256_hex,
     uploadedByUsername: r.uploaded_by,
   }));
+
+  if (!Array.isArray(filters.allowedBranchIds)) {
+    return items;
+  }
+
+  const visible = [];
+  for (const item of items) {
+    const branchId = await resolveAttachmentBranchScope(tx, companyId, item.entityType, item.entityId);
+    if (branchId === null || filters.allowedBranchIds.includes(branchId)) {
+      visible.push(item);
+    }
+  }
+  return visible;
 }
 
 export async function getAttachmentForServing(
@@ -253,6 +349,7 @@ export async function getAttachmentForServing(
     id: number;
     company_id: number;
     stored_file_id: number;
+    storage_kind: string;
     original_name: string;
     content_type: string;
     size_bytes: string;
@@ -263,7 +360,7 @@ export async function getAttachmentForServing(
     notes: string | null;
     created_at: string;
   }>(
-    `SELECT a.id, a.company_id, a.stored_file_id, f.original_name, f.content_type,
+    `SELECT a.id, a.company_id, a.stored_file_id, f.storage_kind, f.original_name, f.content_type,
             f.size_bytes::text, f.sha256_hex, f.storage_key, a.entity_type, a.entity_id,
             a.notes, a.created_at::text
        FROM attachments a
@@ -280,7 +377,9 @@ export async function deleteAttachmentRecord(
   companyId: number,
   actor: ActorContext,
   attachmentId: number,
-  attachmentsDir: string
+  attachmentsDir: string,
+  config?: ServerConfig,
+  options?: { deferFileDelete?: boolean }
 ) {
   const existing = await getAttachmentForServing(tx, companyId, attachmentId);
   if (!existing) {
@@ -297,18 +396,26 @@ export async function deleteAttachmentRecord(
     [companyId, Number(existing.stored_file_id)]
   );
   const remainingRefs = Number(refCountRes.rows[0]?.cnt || 0);
+  let pendingFileDeletion: { companyId: number; storageKey: string; storageKind: string | null } | null = null;
   if (remainingRefs === 0) {
     await tx.query(`DELETE FROM stored_files WHERE company_id = $1 AND id = $2`, [
       companyId,
       Number(existing.stored_file_id),
     ]);
-    const filePath = path.join(
-      attachmentsDir,
-      `company_${companyId}`,
-      path.basename(existing.storage_key)
-    );
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
+    if (options?.deferFileDelete) {
+      pendingFileDeletion = {
+        companyId,
+        storageKey: existing.storage_key,
+        storageKind: existing.storage_kind,
+      };
+    } else {
+      await deleteCompanyFile({
+        config,
+        attachmentsDir,
+        companyId,
+        storageKey: existing.storage_key,
+        storageKind: existing.storage_kind,
+      });
     }
   }
 
@@ -326,7 +433,7 @@ export async function deleteAttachmentRecord(
     },
   });
 
-  return { deleted: true, attachmentId };
+  return { deleted: true, attachmentId, pendingFileDeletion };
 }
 
 export async function listCompanyDocuments(
@@ -2601,7 +2708,7 @@ export async function generateInvoiceFromWorkflow(
   // isolated harness force a deterministic invoice-stage failure AFTER the job
   // and material issue have written, to prove the surrounding transaction rolls
   // back. Never active in production/dev (PMS_TEST_FAIL_INVOICE unset).
-  if (process.env.PMS_TEST_FAIL_INVOICE === '1') {
+  if (process.env.NODE_ENV !== 'production' && process.env.PMS_TEST_FAIL_INVOICE === '1') {
     throw new AccountingError(500, 'TEST: forced invoice generation failure', 'TEST_FORCED_INVOICE_FAILURE');
   }
 

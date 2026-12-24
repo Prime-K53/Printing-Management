@@ -11,6 +11,7 @@ import { AccountingError } from '../services/accountingEngine.ts';
 import * as aiService from '../services/aiService.ts';
 import * as transcriptionService from '../services/transcriptionService.ts';
 import { storeCompanyFile } from '../services/fileVault.ts';
+import { assertAttachmentBranchAccess } from '../services/documentsService.ts';
 import {
   UPLOAD_MAX_BYTES,
   UploadFormat,
@@ -107,6 +108,19 @@ export function createUploadRouter(db: ServerDatabase): Router {
         const verdict = validateUpload({ fileName, contentType, buffer });
         if (!verdict.ok) {
           return res.status(400).json({ ...verdict, ok: false });
+        }
+
+        // Enforce branch inheritance when attaching to a branch-specific parent record.
+        if (Array.isArray(auth.allowedBranchIds)) {
+          await db.withCompanyDb(auth.companyId, tx =>
+            assertAttachmentBranchAccess(
+              tx,
+              auth.companyId,
+              entityType,
+              entityId,
+              auth.allowedBranchIds
+            )
+          );
         }
 
         const format = verdict.format as UploadFormat;
@@ -281,86 +295,106 @@ export function createUploadRouter(db: ServerDatabase): Router {
           : `company_${auth.companyId}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
         storedObjectKey = storageKey;
 
-        const stored = await storeCompanyFile({
-          config: db.config,
-          companyId: auth.companyId,
-          storageKey,
-          buffer,
-          contentType: contentType || 'application/octet-stream',
-          upsert: hasIdempotencyKey,
-        });
+        const runUploadStoreAndCommit = async () => {
+          const stored = await storeCompanyFile({
+            config: db.config,
+            companyId: auth.companyId,
+            storageKey,
+            buffer,
+            contentType: contentType || 'application/octet-stream',
+            upsert: hasIdempotencyKey,
+          });
 
-        // 3. Persist file metadata, attachment record, audit entry, and completed idempotency record atomically.
-        const responseBody = await db.withCompanyDb(
-          auth.companyId,
-          async tx => {
-            const fRes = await tx.query<{ id: number }>(
-              `INSERT INTO stored_files (
-                 company_id, storage_kind, original_name, content_type, size_bytes, sha256_hex, storage_key, created_by
-               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-               RETURNING id`,
-              [
-                auth.companyId,
-                stored.storageKind,
-                fileName,
-                contentType || 'application/octet-stream',
-                buffer.length,
-                sha,
-                storageKey,
-                auth.userId,
-              ]
-            );
-            const fileId = Number(fRes.rows[0].id);
+          try {
+            // 3. Persist file metadata, attachment record, audit entry, and completed idempotency record atomically.
+            return await db.withCompanyDb(
+              auth.companyId,
+              async tx => {
+                const fRes = await tx.query<{ id: number }>(
+                  `INSERT INTO stored_files (
+                     company_id, storage_kind, original_name, content_type, size_bytes, sha256_hex, storage_key, created_by
+                   ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                   RETURNING id`,
+                  [
+                    auth.companyId,
+                    stored.storageKind,
+                    fileName,
+                    contentType || 'application/octet-stream',
+                    buffer.length,
+                    sha,
+                    storageKey,
+                    auth.userId,
+                  ]
+                );
+                const fileId = Number(fRes.rows[0].id);
 
-            const attRes = await tx.query<{ id: number }>(
-              `INSERT INTO attachments (company_id, stored_file_id, entity_type, entity_id, notes, version_no, is_current)
-               VALUES ($1, $2, $3, $4, $5, 1, TRUE) RETURNING id`,
-              [auth.companyId, fileId, entityType, entityId, notes]
-            );
-            const attachmentId = Number(attRes.rows[0].id);
+                const attRes = await tx.query<{ id: number }>(
+                  `INSERT INTO attachments (company_id, stored_file_id, entity_type, entity_id, notes, version_no, is_current)
+                   VALUES ($1, $2, $3, $4, $5, 1, TRUE) RETURNING id`,
+                  [auth.companyId, fileId, entityType, entityId, notes]
+                );
+                const attachmentId = Number(attRes.rows[0].id);
 
-            await writeAuditLog(tx, {
-              companyId: auth.companyId,
-              actorUserId: auth.userId,
-              actorUsername: auth.username,
-              action: 'ATTACHMENT_UPLOADED',
-              tableName: 'attachments',
-              recordId: attachmentId,
-              newValues: {
-                originalName: fileName,
-                entityType,
-                entityId,
-                sizeBytes: buffer.length,
-                format,
-                ...(hasIdempotencyKey ? { idempotencyKey } : {}),
-              },
-            });
-
-            const body = {
-              ok: true,
-              attachment: { attachmentId, fileId, originalName: fileName, sha256: sha, format },
-            };
-
-            if (reservedKeyId) {
-              const upd = await tx.query(
-                `UPDATE request_keys
-                    SET status_code = 201,
-                        response_json = $1::jsonb,
-                        expires_at = NOW() + ($2 || ' days')::interval
-                  WHERE company_id = $3 AND id = $4 AND status_code = 0`,
-                [JSON.stringify(body), String(IDEMPOTENCY_TTL_DAYS), auth.companyId, reservedKeyId]
-              );
-              if ((upd.rowCount ?? 0) === 0) {
-                throw Object.assign(new Error('Idempotency reservation was reclaimed before commit; please retry.'), {
-                  code: '23505',
+                await writeAuditLog(tx, {
+                  companyId: auth.companyId,
+                  actorUserId: auth.userId,
+                  actorUsername: auth.username,
+                  action: 'ATTACHMENT_UPLOADED',
+                  tableName: 'attachments',
+                  recordId: attachmentId,
+                  newValues: {
+                    originalName: fileName,
+                    entityType,
+                    entityId,
+                    sizeBytes: buffer.length,
+                    format,
+                    ...(hasIdempotencyKey ? { idempotencyKey } : {}),
+                  },
                 });
-              }
-            }
 
-            return body;
-          },
-          auth.userId
-        );
+                const body = {
+                  ok: true,
+                  attachment: { attachmentId, fileId, originalName: fileName, sha256: sha, format },
+                };
+
+                if (reservedKeyId) {
+                  const upd = await tx.query(
+                    `UPDATE request_keys
+                        SET status_code = 201,
+                            response_json = $1::jsonb,
+                            expires_at = NOW() + ($2 || ' days')::interval
+                      WHERE company_id = $3 AND id = $4 AND status_code = 0`,
+                    [JSON.stringify(body), String(IDEMPOTENCY_TTL_DAYS), auth.companyId, reservedKeyId]
+                  );
+                  if ((upd.rowCount ?? 0) === 0) {
+                    throw Object.assign(new Error('Idempotency reservation was reclaimed before commit; please retry.'), {
+                      code: '23505',
+                    });
+                  }
+                }
+
+                return body;
+              },
+              auth.userId
+            );
+          } catch (dbErr) {
+            if (stored.storageKind === 'local' && !hasIdempotencyKey) {
+              const { deleteCompanyFile } = await import('../services/fileVault.ts');
+              await deleteCompanyFile({
+                config: db.config,
+                attachmentsDir: db.config.attachmentsDir,
+                companyId: auth.companyId,
+                storageKey,
+                storageKind: 'local',
+              }).catch(() => undefined);
+            }
+            throw dbErr;
+          }
+        };
+
+        const responseBody = db.runWithAttachmentBarrier
+          ? await db.runWithAttachmentBarrier(runUploadStoreAndCommit)
+          : await runUploadStoreAndCommit();
 
         reservedKeyId = null;
         return res.status(201).json(responseBody);

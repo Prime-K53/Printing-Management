@@ -520,10 +520,31 @@ export const settingsApi = {
     const res = await requestJson<{ backups: string[] }>('/api/backups');
     return Array.isArray(res.backups) ? res.backups : [];
   },
-  async createBackup(retention = 10): Promise<{ fileName: string; sizeBytes: number; createdAt: string }> {
+  async createBackup(retention = 10): Promise<{ fileName: string; sizeBytes: number; createdAt: string; sha256?: string }> {
     return requestJson('/api/backup', {
       method: 'POST',
       body: JSON.stringify({ retention }),
+    });
+  },
+  async verifyBackup(fileName: string): Promise<{ ok: boolean; fileName: string; actualSha256: string | null; errors: string[] }> {
+    return requestJson(`/api/backups/${encodeURIComponent(fileName)}/verify`, {
+      method: 'POST',
+    });
+  },
+  async testRestoreBackup(fileName: string): Promise<{
+    ok: boolean;
+    isolated: boolean;
+    fileName: string;
+    format: string;
+    schemaMigrationVersion: string | null;
+    trialBalanceDiffUnits: string;
+    fifoNegativeLotCount: number;
+    durationMs: number;
+    checks: Record<string, boolean>;
+    errors: string[];
+  }> {
+    return requestJson(`/api/backups/${encodeURIComponent(fileName)}/test-restore`, {
+      method: 'POST',
     });
   },
   async downloadBackup(fileName: string): Promise<void> {

@@ -55,6 +55,7 @@ import {
   applyWorkspaceOfflineOverlay,
   QueuedDeliveryOp,
 } from '../../services/deliveryOfflineSync';
+import { DeliveryDisputesPanel } from '../delivery/DeliveryDisputesPanel';
 
 export interface DeliveryNoteWorkspaceProps {
   noteId: number;
@@ -94,7 +95,7 @@ export interface DeliveryNoteWorkspaceProps {
   onCancel: (note: { id: number; deliveryNumber: string; status?: string }) => void;
 }
 
-type DnTabId = 'items' | 'attempts' | 'schedules' | 'related' | 'attachments' | 'audit';
+type DnTabId = 'items' | 'attempts' | 'schedules' | 'disputes' | 'related' | 'attachments' | 'audit';
 
 function safeOsmUrl(lat: number, lng: number): string {
   const slat = encodeURIComponent(lat.toFixed(7));
@@ -123,6 +124,7 @@ export const DeliveryNoteDetailsWorkspace: React.FC<DeliveryNoteWorkspaceProps> 
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<DnTabId>('items');
   const [sendOpen, setSendOpen] = useState(false);
+  const [openDisputeCount, setOpenDisputeCount] = useState(0);
 
   const fmtMoney = useCallback(
     (v: string | number | null | undefined) => formatCurrency(Number(v ?? 0), currency),
@@ -240,11 +242,12 @@ export const DeliveryNoteDetailsWorkspace: React.FC<DeliveryNoteWorkspaceProps> 
       { id: 'items', label: 'Dispatched Items', badge: lines.length },
       { id: 'attempts', label: 'Attempts & GPS History', badge: attempts.length + statusHistory.length },
       { id: 'schedules', label: 'Schedules', badge: schedules.length },
+      { id: 'disputes', label: 'Disputes', badge: openDisputeCount },
       { id: 'related', label: 'Related Docs', badge: relatedNodes.length },
       { id: 'attachments', label: 'Attachments', badge: attachments.length },
       { id: 'audit', label: 'Audit Trail', badge: auditEntries.length },
     ],
-    [lines.length, attempts.length, statusHistory.length, schedules.length, relatedNodes.length, attachments.length, auditEntries.length]
+    [lines.length, attempts.length, statusHistory.length, schedules.length, openDisputeCount, relatedNodes.length, attachments.length, auditEntries.length]
   );
 
   if (loading && !data) {
@@ -898,6 +901,18 @@ export const DeliveryNoteDetailsWorkspace: React.FC<DeliveryNoteWorkspaceProps> 
                 Your role does not include audit log visibility for delivery notes.
               </InlineAlert>
             )
+          )}
+          {activeTab === 'disputes' && (
+            <DeliveryDisputesPanel
+              deliveryNoteId={dn.id}
+              scopedNoteLines={lines.map((l: any) => ({
+                id: l.id,
+                description: l.description,
+                quantityDispatched: Number(l.quantityDispatched ?? 0),
+              }))}
+              onChanged={setOpenDisputeCount}
+              compact
+            />
           )}
         </div>
       </div>

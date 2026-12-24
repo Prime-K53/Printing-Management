@@ -59,13 +59,20 @@ import {
   createInventoryLot,
   createStockCount,
   deactivateInventoryItem,
+  getStockCountDetail,
+  listBlindCountCatalog,
   listInventoryLots,
+  listStockCountLocations,
+  listStockCounts,
   postStockCount,
   receiveStockTransfer,
   recordScrapWriteOff,
   recordStockDamage,
   requestStockCountRecount,
+  reviewStockCount,
+  submitStockCount,
   transferStock,
+  updateStockCountDraft,
 } from '../services/inventoryOpsService.ts';
 import { runPayroll, listPayslips } from '../services/payrollService.ts';
 import {
@@ -1212,7 +1219,87 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
     }
   });
 
-  // Physical stock counts. POST creates a draft, then /:id/post applies it.
+  // Physical stock counts. Static sub-paths (/locations, /catalog) MUST come before /:id.
+  const requireAnyPermission =
+    (...perms: Array<Parameters<typeof hasPermission>[1]>) =>
+    (req: Request, res: Response, next: NextFunction) => {
+      const auth = req.auth;
+      if (!auth) return res.status(401).json({ error: 'Authentication required' });
+      if (!perms.some(p => hasPermission(auth.role, p))) {
+        return res.status(403).json({ error: `Forbidden: requires one of ${perms.join(', ')}` });
+      }
+      return next();
+    };
+
+  router.get(
+    '/stock-counts/locations',
+    requireAnyPermission('inventory:read', 'inventory:count'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const locations = await db.withCompanyDb(auth.companyId, tx =>
+          listStockCountLocations(tx, auth.companyId)
+        );
+        return res.json({ locations });
+      } catch (err) {
+        return handleProtectedError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/stock-counts/catalog',
+    requireAnyPermission('inventory:read', 'inventory:count'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const location = typeof req.query.location === 'string' ? req.query.location : null;
+        const items = await db.withCompanyDb(auth.companyId, tx =>
+          listBlindCountCatalog(tx, auth.companyId, location)
+        );
+        return res.json({ items });
+      } catch (err) {
+        return handleProtectedError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/stock-counts',
+    requireAnyPermission('inventory:read', 'inventory:count'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+        const location = typeof req.query.location === 'string' ? req.query.location : undefined;
+        const stockCounts = await db.withCompanyDb(auth.companyId, tx =>
+          listStockCounts(tx, auth.companyId, toActor(req), { status, location })
+        );
+        return res.json({ stockCounts });
+      } catch (err) {
+        return handleProtectedError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/stock-counts/:id',
+    requireAnyPermission('inventory:read', 'inventory:count'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid stock count id' });
+        const stockCount = await db.withCompanyDb(auth.companyId, tx =>
+          getStockCountDetail(tx, auth.companyId, toActor(req), id)
+        );
+        return res.json({ stockCount });
+      } catch (err) {
+        return handleProtectedError(res, err);
+      }
+    }
+  );
+
   router.post('/stock-counts', requirePermission('inventory:count'), async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
@@ -1231,19 +1318,72 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
     }
   });
 
-  router.post('/stock-counts/:id/recount', requirePermission('inventory:count'), async (req: Request, res: Response) => {
+  router.patch('/stock-counts/:id', requirePermission('inventory:count'), async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid stock count id' });
       const result = await db.withCompanyDb(auth.companyId, tx =>
-        requestStockCountRecount(tx, auth.companyId, toActor(req), id, req.body?.reason ?? null)
+        updateStockCountDraft(tx, auth.companyId, toActor(req), id, {
+          notes: req.body?.notes,
+          lines: Array.isArray(req.body?.lines) ? req.body.lines : undefined,
+        })
       );
       return res.json({ stockCount: result });
     } catch (err) {
       return handleProtectedError(res, err);
     }
   });
+
+  router.post('/stock-counts/:id/submit', requirePermission('inventory:count'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid stock count id' });
+      const result = await db.withCompanyDb(auth.companyId, tx =>
+        submitStockCount(tx, auth.companyId, toActor(req), id, req.body?.notes ?? null)
+      );
+      return res.json({ stockCount: result });
+    } catch (err) {
+      return handleProtectedError(res, err);
+    }
+  });
+
+  router.post(
+    '/stock-counts/:id/review',
+    requireAnyPermission('approvals:decide', 'inventory:approve_valuation'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid stock count id' });
+        const result = await db.withCompanyDb(auth.companyId, tx =>
+          reviewStockCount(tx, auth.companyId, toActor(req), id, req.body?.reviewNote ?? req.body?.note ?? null)
+        );
+        return res.json({ stockCount: result });
+      } catch (err) {
+        return handleProtectedError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/stock-counts/:id/recount',
+    requireAnyPermission('inventory:count', 'approvals:decide', 'inventory:approve_valuation'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid stock count id' });
+        const result = await db.withCompanyDb(auth.companyId, tx =>
+          requestStockCountRecount(tx, auth.companyId, toActor(req), id, req.body?.reason ?? null)
+        );
+        return res.json({ stockCount: result });
+      } catch (err) {
+        return handleProtectedError(res, err);
+      }
+    }
+  );
 
   router.post('/stock-counts/:id/post', requirePermission('inventory:count'), async (req: Request, res: Response) => {
     try {
@@ -1576,62 +1716,82 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
 
     const sha = crypto.createHash('sha256').update(buffer).digest('hex');
     const storageKey = `company_${auth.companyId}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
-    const stored = await storeCompanyFile({
-      config: db.config,
-      companyId: auth.companyId,
-      storageKey,
-      buffer,
-      contentType,
-    });
-
-    const record = await db.withCompanyDb(auth.companyId, async tx => {
-      const fRes = await tx.query<{ id: number }>(
-        `INSERT INTO stored_files (
-           company_id, storage_kind, original_name, content_type, size_bytes, sha256_hex, storage_key, created_by
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         RETURNING id`,
-        [auth.companyId, stored.storageKind, originalName, contentType, buffer.length, sha, storageKey, auth.userId]
-      );
-      const fileId = Number(fRes.rows[0].id);
-
-      // Versioning: a new upload either starts a fresh version chain (v1) or
-      // supersedes an existing attachment (v = parent + 1, parent no longer
-      // current). This makes listDocumentVersions meaningful.
-      const supersedesId = Number(req.body?.supersedesAttachmentId || 0);
-      let versionNo = 1;
-      let supersedesAttachmentId: number | null = null;
-      if (Number.isInteger(supersedesId) && supersedesId > 0) {
-        const parentRes = await tx.query<{ version_no: number }>(
-          `SELECT version_no FROM attachments WHERE company_id = $1 AND id = $2`,
-          [auth.companyId, supersedesId]
-        );
-        if (parentRes.rows.length > 0) {
-          versionNo = Number(parentRes.rows[0].version_no || 1) + 1;
-          supersedesAttachmentId = supersedesId;
-          await tx.query(
-            `UPDATE attachments SET is_current = FALSE WHERE company_id = $1 AND id = $2`,
-            [auth.companyId, supersedesId]
-          );
-        }
-      }
-
-      const attRes = await tx.query<{ id: number }>(
-        `INSERT INTO attachments (company_id, stored_file_id, entity_type, entity_id, notes, version_no, is_current, supersedes_attachment_id)
-         VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7) RETURNING id`,
-        [auth.companyId, fileId, entityType, entityId, notes, versionNo, supersedesAttachmentId]
-      );
-      await writeAuditLog(tx, {
+    const runVersionedUpload = async () => {
+      const stored = await storeCompanyFile({
+        config: db.config,
         companyId: auth.companyId,
-        actorUserId: auth.userId,
-        actorUsername: auth.username,
-        action: 'ATTACHMENT_UPLOADED',
-        tableName: 'attachments',
-        recordId: Number(attRes.rows[0].id),
-        newValues: { originalName, entityType, entityId, sizeBytes: buffer.length, notes },
+        storageKey,
+        buffer,
+        contentType,
       });
 
-      return { attachmentId: Number(attRes.rows[0].id), fileId, originalName, sha256: sha, notes };
-    });
+      try {
+        return await db.withCompanyDb(auth.companyId, async tx => {
+          const fRes = await tx.query<{ id: number }>(
+            `INSERT INTO stored_files (
+               company_id, storage_kind, original_name, content_type, size_bytes, sha256_hex, storage_key, created_by
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             RETURNING id`,
+            [auth.companyId, stored.storageKind, originalName, contentType, buffer.length, sha, storageKey, auth.userId]
+          );
+          const fileId = Number(fRes.rows[0].id);
+
+          // Versioning: a new upload either starts a fresh version chain (v1) or
+          // supersedes an existing attachment (v = parent + 1, parent no longer
+          // current). This makes listDocumentVersions meaningful.
+          const supersedesId = Number(req.body?.supersedesAttachmentId || 0);
+          let versionNo = 1;
+          let supersedesAttachmentId: number | null = null;
+          if (Number.isInteger(supersedesId) && supersedesId > 0) {
+            const parentRes = await tx.query<{ version_no: number }>(
+              `SELECT version_no FROM attachments WHERE company_id = $1 AND id = $2`,
+              [auth.companyId, supersedesId]
+            );
+            if (parentRes.rows.length > 0) {
+              versionNo = Number(parentRes.rows[0].version_no || 1) + 1;
+              supersedesAttachmentId = supersedesId;
+              await tx.query(
+                `UPDATE attachments SET is_current = FALSE WHERE company_id = $1 AND id = $2`,
+                [auth.companyId, supersedesId]
+              );
+            }
+          }
+
+          const attRes = await tx.query<{ id: number }>(
+            `INSERT INTO attachments (company_id, stored_file_id, entity_type, entity_id, notes, version_no, is_current, supersedes_attachment_id)
+             VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7) RETURNING id`,
+            [auth.companyId, fileId, entityType, entityId, notes, versionNo, supersedesAttachmentId]
+          );
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'ATTACHMENT_UPLOADED',
+            tableName: 'attachments',
+            recordId: Number(attRes.rows[0].id),
+            newValues: { originalName, entityType, entityId, sizeBytes: buffer.length, notes },
+          });
+
+          return { attachmentId: Number(attRes.rows[0].id), fileId, originalName, sha256: sha, notes };
+        });
+      } catch (dbErr) {
+        if (stored.storageKind === 'local') {
+          const { deleteCompanyFile } = await import('../services/fileVault.ts');
+          await deleteCompanyFile({
+            config: db.config,
+            attachmentsDir: db.config.attachmentsDir,
+            companyId: auth.companyId,
+            storageKey,
+            storageKind: 'local',
+          }).catch(() => undefined);
+        }
+        throw dbErr;
+      }
+    };
+
+    const record = db.runWithAttachmentBarrier
+      ? await db.runWithAttachmentBarrier(runVersionedUpload)
+      : await runVersionedUpload();
 
     return res.status(201).json({ attachment: record });
   });

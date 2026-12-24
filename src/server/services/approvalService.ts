@@ -602,6 +602,22 @@ function assertCanDecide(request: ApprovalRequestRow, actor: ActorContext): void
       'SELF_APPROVAL_FORBIDDEN'
     );
   }
+  // For stock-count write-offs, the physical counter and submitter also cannot
+  // approve the write-off even if a different user triggered the approval request.
+  if (request.action_type === 'inventory_writeoff' && request.entity_type === 'stock_count') {
+    const payload = (request.payload_json && typeof request.payload_json === 'object'
+      ? request.payload_json
+      : {}) as Record<string, unknown>;
+    const countedBy = payload.countedBy != null ? Number(payload.countedBy) : null;
+    const submittedBy = payload.submittedBy != null ? Number(payload.submittedBy) : null;
+    if ((countedBy && countedBy === actor.userId) || (submittedBy && submittedBy === actor.userId)) {
+      throw new AccountingError(
+        409,
+        'Segregation of duties violation: the stock counter or submitter cannot approve their own write-off',
+        'SELF_APPROVAL_FORBIDDEN'
+      );
+    }
+  }
 }
 
 export async function approveApprovalRequest(

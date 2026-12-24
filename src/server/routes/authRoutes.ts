@@ -18,8 +18,129 @@ import { getTwoFactorStatus, verifyTwoFactorLogin } from '../services/twoFactorS
 import { SqlExecutor } from '../../../db/migrator.ts';
 import { logger } from '../logger.ts';
 
-/** In-memory failed-login tracker for a lightweight per-account lockout. */
-const failedLogins = new Map<string, { count: number; first: number }>();
+/** Bounded in-memory failed-login tracker for per-IP and per-account lockout. */
+const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
+const LOCKOUT_MAX_IP_ATTEMPTS = 5;
+const LOCKOUT_MAX_ACCOUNT_ATTEMPTS = 10;
+const LOCKOUT_MAX_MAP_ENTRIES = 10_000;
+const failedLoginsByIp = new Map<string, { count: number; first: number }>();
+const failedLoginsByAccount = new Map<string, { count: number; first: number }>();
+const recoveryRequestsByEmail = new Map<string, { count: number; first: number }>();
+
+function pruneLockoutMap(map: Map<string, { count: number; first: number }>, now: number): void {
+  if (map.size < LOCKOUT_MAX_MAP_ENTRIES) return;
+  for (const [k, v] of map) {
+    if (now - v.first >= LOCKOUT_WINDOW_MS) map.delete(k);
+  }
+  if (map.size >= LOCKOUT_MAX_MAP_ENTRIES) {
+    const firstKey = map.keys().next().value;
+    if (firstKey !== undefined) map.delete(firstKey);
+  }
+}
+
+function recordTrackerFailure(map: Map<string, { count: number; first: number }>, key: string, now: number): number {
+  pruneLockoutMap(map, now);
+  const existing = map.get(key);
+  if (existing && now - existing.first < LOCKOUT_WINDOW_MS) {
+    existing.count += 1;
+    return existing.count;
+  }
+  map.set(key, { count: 1, first: now });
+  return 1;
+}
+
+function isTrackerLocked(
+  map: Map<string, { count: number; first: number }>,
+  key: string,
+  maxAttempts: number,
+  now: number
+): boolean {
+  const existing = map.get(key);
+  if (!existing) return false;
+  if (now - existing.first >= LOCKOUT_WINDOW_MS) {
+    map.delete(key);
+    return false;
+  }
+  return existing.count >= maxAttempts;
+}
+
+/**
+ * Shared cross-instance failed-login lockout check backed by the existing
+ * `login_attempts` table (no Redis required). Counts failures strictly after
+ * the most recent successful login within the lockout window so legitimate
+ * logins reset the counter cleanly across all server instances.
+ */
+async function isDbLoginLocked(
+  tx: SqlExecutor,
+  identifier: string,
+  ipAddress: string
+): Promise<boolean> {
+  const uRes = await tx.query<{ username: string }>(
+    `SELECT username FROM users
+      WHERE LOWER(username) = LOWER($1) OR LOWER(email) = LOWER($1)
+      LIMIT 1`,
+    [identifier]
+  );
+  const candidates = Array.from(
+    new Set([identifier.toLowerCase(), uRes.rows[0]?.username?.toLowerCase()].filter(Boolean) as string[])
+  );
+
+  const res = await tx.query<{ acct_fails: string; ip_fails: string }>(
+    `WITH last_ok AS (
+       SELECT COALESCE(MAX(created_at), TIMESTAMPTZ '1970-01-01 00:00:00+00') AS ts
+         FROM login_attempts
+        WHERE LOWER(username) = ANY($1::text[])
+          AND success = TRUE
+          AND created_at >= NOW() - INTERVAL '15 minutes'
+     )
+     SELECT
+       COUNT(*)::text AS acct_fails,
+       COUNT(*) FILTER (WHERE ip_address = $2)::text AS ip_fails
+     FROM login_attempts, last_ok
+     WHERE LOWER(username) = ANY($1::text[])
+       AND success = FALSE
+       AND created_at >= NOW() - INTERVAL '15 minutes'
+       AND created_at > last_ok.ts`,
+    [candidates, ipAddress]
+  );
+  const row = res.rows[0];
+  const acctFails = Number(row?.acct_fails ?? 0);
+  const ipFails = Number(row?.ip_fails ?? 0);
+  return ipFails >= LOCKOUT_MAX_IP_ATTEMPTS || acctFails >= LOCKOUT_MAX_ACCOUNT_ATTEMPTS;
+}
+
+async function auditUserSecurityEvent(
+  tx: SqlExecutor,
+  identifier: string,
+  action: string,
+  details: Record<string, unknown>
+): Promise<void> {
+  try {
+    const res = await tx.query<{ user_id: number; username: string; company_id: number }>(
+      `SELECT u.id AS user_id, u.username, m.company_id
+         FROM users u
+         JOIN company_memberships m ON m.user_id = u.id
+        WHERE (LOWER(u.username) = LOWER($1) OR LOWER(u.email) = LOWER($1))
+        ORDER BY m.is_default DESC, m.id ASC
+        LIMIT 1`,
+      [identifier]
+    );
+    if (res.rows.length > 0) {
+      const row = res.rows[0];
+      await writeAuditLog(tx, {
+        companyId: Number(row.company_id),
+        actorUserId: Number(row.user_id),
+        actorUsername: row.username,
+        action,
+        tableName: 'auth_sessions',
+        recordId: Number(row.user_id),
+        newValues: details,
+      });
+    }
+  } catch {
+    // Non-fatal: never block login error response on audit lookup.
+  }
+}
 
 async function issueServerSession(
   tx: SqlExecutor,
@@ -271,12 +392,23 @@ export function createAuthRouter(db: ServerDatabase): Router {
       return res.status(400).json({ error: 'Username/email and password are required' });
     }
 
-    // Lightweight per-account lockout (single-process deployments): 5 failed
-    // attempts within 15 minutes locks the account for 15 minutes.
-    const lockKey = `${identifier.toLowerCase()}|${ip}`;
+    // Per-IP+identifier AND per-account lockout (in-memory fast path + DB-shared across instances):
+    const accountKey = identifier.toLowerCase();
+    const lockKey = `${accountKey}|${ip}`;
     const now = Date.now();
-    const entry = failedLogins.get(lockKey);
-    if (entry && entry.count >= 5 && now - entry.first < 15 * 60 * 1000) {
+    const memLocked =
+      isTrackerLocked(failedLoginsByIp, lockKey, LOCKOUT_MAX_IP_ATTEMPTS, now) ||
+      isTrackerLocked(failedLoginsByAccount, accountKey, LOCKOUT_MAX_ACCOUNT_ATTEMPTS, now);
+    const dbLocked = memLocked
+      ? true
+      : await db.withSystemDb(tx => isDbLoginLocked(tx, identifier, ip));
+    if (dbLocked) {
+      await db.withSystemDb(tx =>
+        auditUserSecurityEvent(tx, identifier, 'FAILED_LOGIN_LOCKED', {
+          ipAddress: ip,
+          reason: memLocked ? 'lockout_active_local' : 'lockout_active_shared_db',
+        })
+      );
       return res.status(429).json({ error: 'Too many failed login attempts. Try again in 15 minutes.' });
     }
 
@@ -516,15 +648,24 @@ export function createAuthRouter(db: ServerDatabase): Router {
     });
 
     if (!result.ok) {
-      const e = failedLogins.get(lockKey);
-      if (e && now - e.first < 15 * 60 * 1000) e.count += 1;
-      else failedLogins.set(lockKey, { count: 1, first: now });
+      const ipCount = recordTrackerFailure(failedLoginsByIp, lockKey, now);
+      const acctCount = recordTrackerFailure(failedLoginsByAccount, accountKey, now);
+      const lockedNow = ipCount >= LOCKOUT_MAX_IP_ATTEMPTS || acctCount >= LOCKOUT_MAX_ACCOUNT_ATTEMPTS;
+      await db.withSystemDb(tx =>
+        auditUserSecurityEvent(
+          tx,
+          identifier,
+          lockedNow ? 'FAILED_LOGIN_LOCKED' : 'FAILED_LOGIN',
+          { ipAddress: ip, status: result.status, twoFactorRequired: Boolean((result as any).twoFactorRequired) }
+        )
+      );
       const body: Record<string, unknown> = { error: result.error };
       if ((result as any).twoFactorRequired) body.twoFactorRequired = true;
       return res.status(result.status).json(body);
     }
 
-    failedLogins.delete(lockKey);
+    failedLoginsByIp.delete(lockKey);
+    failedLoginsByAccount.delete(accountKey);
 
     return res.json({
       authenticated: true,
@@ -831,6 +972,12 @@ export function createAuthRouter(db: ServerDatabase): Router {
       return res.status(400).json({ error: 'Valid email is required' });
     }
 
+    const now = Date.now();
+    if (isTrackerLocked(recoveryRequestsByEmail, email, 5, now)) {
+      return res.status(429).json({ error: 'Too many password recovery requests. Try again later.' });
+    }
+    recordTrackerFailure(recoveryRequestsByEmail, email, now);
+
     const rawToken = generateOpaqueToken(24);
     const tokenHash = sha256Hex(rawToken);
 
@@ -843,6 +990,13 @@ export function createAuthRouter(db: ServerDatabase): Router {
         return { found: false as const };
       }
       const u = uRes.rows[0];
+      // Invalidate any prior unused recovery tokens so only the latest link works.
+      await tx.query(
+        `UPDATE password_recovery_tokens
+            SET expires_at = NOW()
+          WHERE user_id = $1 AND used_at IS NULL AND expires_at > NOW()`,
+        [u.id]
+      );
       await tx.query(
         `INSERT INTO password_recovery_tokens (user_id, email, token_hash, delivery_channel, expires_at)
          VALUES ($1, $2, $3, 'local_token', NOW() + INTERVAL '1 hour')`,
@@ -901,7 +1055,8 @@ export function createAuthRouter(db: ServerDatabase): Router {
            FROM password_recovery_tokens p
            JOIN users u ON u.id = p.user_id
           WHERE p.token_hash = $1
-          LIMIT 1`,
+          LIMIT 1
+          FOR UPDATE OF p`,
         [tokenHash]
       );
       if (r.rows.length === 0) {
@@ -958,6 +1113,93 @@ export function createAuthRouter(db: ServerDatabase): Router {
     });
 
     return res.json({ ok: true, message: 'Password updated and all prior sessions invalidated.' });
+  });
+
+  // POST /api/auth/change-password — authenticated password change, revokes ALL active sessions
+  router.post('/change-password', requireAuth, csrfProtection, async (req: Request, res: Response) => {
+    const auth = req.auth!;
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newPassword = String(req.body?.newPassword || '');
+    if (!currentPassword || newPassword.length < 8) {
+      return res.status(400).json({ error: 'Current password and new password (min 8 chars) are required' });
+    }
+    if (currentPassword === newPassword) {
+      return res.status(400).json({ error: 'New password must be different from current password' });
+    }
+
+    const newHash = hashPassword(newPassword);
+    const outcome = await db.withSystemDb(async tx => {
+      const uRes = await tx.query<{
+        id: number;
+        username: string;
+        email: string;
+        display_name: string;
+        password_hash: string;
+        supabase_uid: string | null;
+      }>(
+        `SELECT id, username, email, display_name, password_hash, supabase_uid::text
+           FROM users
+          WHERE id = $1
+          LIMIT 1
+          FOR UPDATE`,
+        [auth.userId]
+      );
+      if (uRes.rows.length === 0) {
+        return { ok: false as const, status: 404, error: 'User not found' };
+      }
+      const user = uRes.rows[0];
+      if (!verifyPassword(currentPassword, user.password_hash)) {
+        await writeAuditLog(tx, {
+          companyId: auth.companyId,
+          actorUserId: auth.userId,
+          actorUsername: auth.username,
+          action: 'PASSWORD_CHANGE_FAILED',
+          tableName: 'users',
+          recordId: auth.userId,
+          newValues: { reason: 'invalid_current_password' },
+        });
+        return { ok: false as const, status: 401, error: 'Current password is incorrect' };
+      }
+
+      await tx.query(
+        `UPDATE users
+            SET password_hash = $1,
+                session_version = session_version + 1,
+                must_change_password = FALSE,
+                last_password_change_at = NOW()
+          WHERE id = $2`,
+        [newHash, auth.userId]
+      );
+      await tx.query(
+        `UPDATE auth_sessions
+            SET revoked_at = NOW(), revoke_reason = 'password_changed'
+          WHERE user_id = $1 AND revoked_at IS NULL`,
+        [auth.userId]
+      );
+      await writeAuditLog(tx, {
+        companyId: auth.companyId,
+        actorUserId: auth.userId,
+        actorUsername: auth.username,
+        action: 'PASSWORD_CHANGED',
+        tableName: 'users',
+        recordId: auth.userId,
+        newValues: { sessionsRevoked: true },
+      });
+
+      return { ok: true as const, user };
+    });
+
+    if (!outcome.ok) return res.status(outcome.status).json({ error: outcome.error });
+
+    await syncUserToSupabaseAdmin(db.config, {
+      email: outcome.user.email,
+      password: newPassword,
+      displayName: outcome.user.display_name,
+      existingSupabaseUid: outcome.user.supabase_uid,
+    });
+
+    clearSessionCookie(res, db.config.cookieName, req);
+    return res.json({ ok: true, message: 'Password changed and all active sessions revoked. Please sign in again.' });
   });
 
   return router;

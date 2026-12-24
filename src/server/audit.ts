@@ -71,3 +71,71 @@ export async function recordLoginAttempt(
     [params.username.slice(0, 100), params.ipAddress.slice(0, 64), params.userAgent.slice(0, 500), params.success]
   );
 }
+
+export interface AuditChainVerification {
+  ok: boolean;
+  companyId: number;
+  checkedCount: number;
+  brokenLinkCount: number;
+  invalidHashCount: number;
+  firstBrokenId: number | null;
+  latestHash: string | null;
+  verificationMode: 'hash_chain_link_verification';
+  note: string;
+}
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+/**
+ * Verifies the per-company append-only audit hash chain linkage and hash format.
+ * Detects deleted rows, reordered rows, or forged prev_hash/sha256_hash values.
+ */
+export async function verifyAuditChain(
+  db: SqlExecutor,
+  companyId: number
+): Promise<AuditChainVerification> {
+  const res = await db.query<{
+    id: number;
+    sha256_hash: string | null;
+    prev_hash: string | null;
+  }>(
+    `SELECT id, sha256_hash, prev_hash
+       FROM audit_log
+      WHERE company_id = $1
+      ORDER BY id ASC`,
+    [companyId]
+  );
+
+  let expectedPrev: string | null = null;
+  let brokenLinkCount = 0;
+  let invalidHashCount = 0;
+  let firstBrokenId: number | null = null;
+
+  for (const row of res.rows) {
+    const id = Number(row.id);
+    const hash = typeof row.sha256_hash === 'string' ? row.sha256_hash : '';
+    const prev = row.prev_hash === null || row.prev_hash === undefined ? null : String(row.prev_hash);
+
+    if (!SHA256_HEX_RE.test(hash)) {
+      invalidHashCount += 1;
+      if (firstBrokenId === null) firstBrokenId = id;
+    }
+    if (prev !== expectedPrev) {
+      brokenLinkCount += 1;
+      if (firstBrokenId === null) firstBrokenId = id;
+    }
+    expectedPrev = hash || null;
+  }
+
+  return {
+    ok: brokenLinkCount === 0 && invalidHashCount === 0,
+    companyId,
+    checkedCount: res.rows.length,
+    brokenLinkCount,
+    invalidHashCount,
+    firstBrokenId,
+    latestHash: expectedPrev,
+    verificationMode: 'hash_chain_link_verification',
+    note: 'Verifies append-only hash-chain linkage and SHA-256 format. Original JSON timestamp string is not persisted separately, so full payload re-hash requires external immutable archival.',
+  };
+}

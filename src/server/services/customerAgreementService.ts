@@ -2975,9 +2975,13 @@ export async function listAgreements(
     conds.push(`a.branch_id = $${idx++}`);
     params.push(filters.branchId);
   }
-  if (Array.isArray(filters.allowedBranchIds) && filters.allowedBranchIds.length > 0) {
-    conds.push(`(a.branch_id IS NULL OR a.branch_id = ANY($${idx++}::bigint[]))`);
-    params.push(filters.allowedBranchIds);
+  if (Array.isArray(filters.allowedBranchIds)) {
+    if (filters.allowedBranchIds.length === 0) {
+      conds.push(`1 = 0`);
+    } else {
+      conds.push(`(a.branch_id IS NULL OR a.branch_id = ANY($${idx++}::bigint[]))`);
+      params.push(filters.allowedBranchIds);
+    }
   }
   if (filters.search && filters.search.trim()) {
     conds.push(`(a.contract_reference ILIKE $${idx} OR c.company_name ILIKE $${idx} OR a.title ILIKE $${idx})`);

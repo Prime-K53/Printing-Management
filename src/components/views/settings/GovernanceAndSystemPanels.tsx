@@ -136,8 +136,17 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
   const [backups, setBackups] = useState<string[]>([]);
   const [backupStatus, setBackupStatus] = useState<any>(null);
   const [restoreReadiness, setRestoreReadiness] = useState<any>(null);
+  const [securityOverview, setSecurityOverview] = useState<any>(null);
   const [loadingBackups, setLoadingBackups] = useState(false);
   const [creatingBackup, setCreatingBackup] = useState(false);
+  const [verifyingFile, setVerifyingFile] = useState<string | null>(null);
+  const [testingRestoreFile, setTestingRestoreFile] = useState<string | null>(null);
+  const [lastBackupDrill, setLastBackupDrill] = useState<{
+    fileName: string;
+    kind: 'verify' | 'restore';
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const canManageUsers = hasPermission('users:list');
@@ -214,14 +223,16 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
   const loadBackups = useCallback(async () => {
     setLoadingBackups(true);
     try {
-      const [list, status, readiness] = await Promise.all([
+      const [list, status, readiness, overview] = await Promise.all([
         settingsApi.listBackups().catch(() => [] as string[]),
         adminApi.backupStatus().catch(() => null),
         adminApi.restoreReadiness().catch(() => null),
+        adminApi.securityOverview().catch(() => null),
       ]);
       setBackups(list);
       setBackupStatus(status);
       setRestoreReadiness(readiness);
+      setSecurityOverview(overview);
     } finally {
       setLoadingBackups(false);
     }
@@ -306,6 +317,65 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
       triggerShortcutNotice(`Downloading ${fileName}`, 'success');
     } catch (err: any) {
       triggerShortcutNotice(err?.message || 'Download failed', 'error');
+    }
+  };
+
+  const handleVerifyBackup = async (fileName: string) => {
+    setVerifyingFile(fileName);
+    try {
+      const res = await settingsApi.verifyBackup(fileName);
+      setLastBackupDrill({
+        fileName,
+        kind: 'verify',
+        ok: res.ok,
+        message: res.ok
+          ? `SHA-256 verified (${String(res.actualSha256 || '').slice(0, 12)}…)`
+          : res.errors.join('; ') || 'Verification failed',
+      });
+      triggerShortcutNotice(
+        res.ok ? `Backup integrity verified: ${fileName}` : `Verification failed: ${fileName}`,
+        res.ok ? 'success' : 'error'
+      );
+    } catch (err: any) {
+      setLastBackupDrill({
+        fileName,
+        kind: 'verify',
+        ok: false,
+        message: err?.message || 'Verification request failed',
+      });
+      triggerShortcutNotice(err?.message || 'Verification failed', 'error');
+    } finally {
+      setVerifyingFile(null);
+    }
+  };
+
+  const handleTestRestore = async (fileName: string) => {
+    setTestingRestoreFile(fileName);
+    try {
+      const res = await settingsApi.testRestoreBackup(fileName);
+      setLastBackupDrill({
+        fileName,
+        kind: 'restore',
+        ok: res.ok,
+        message: res.ok
+          ? `Isolated restore passed in ${res.durationMs}ms (migration ${res.schemaMigrationVersion || 'n/a'}, TB diff ${res.trialBalanceDiffUnits}, negative FIFO lots ${res.fifoNegativeLotCount})`
+          : res.errors.join('; ') || 'Isolated restore failed',
+      });
+      triggerShortcutNotice(
+        res.ok ? `Isolated restore passed: ${fileName}` : `Isolated restore failed: ${fileName}`,
+        res.ok ? 'success' : 'error'
+      );
+      await loadBackups();
+    } catch (err: any) {
+      setLastBackupDrill({
+        fileName,
+        kind: 'restore',
+        ok: false,
+        message: err?.message || 'Isolated restore failed',
+      });
+      triggerShortcutNotice(err?.message || 'Isolated restore failed', 'error');
+    } finally {
+      setTestingRestoreFile(null);
     }
   };
 
@@ -1188,8 +1258,27 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
                 Backup Engine Status
               </div>
               <div className="mt-1">
-                <StatusBadge tone={backupStatus?.healthy !== false ? 'success' : 'warning'} showIcon>
-                  {backupStatus?.mode || (backupStatus?.healthy !== false ? 'Ready' : 'Check Logs')}
+                <StatusBadge
+                  tone={
+                    backupStatus?.ok === true
+                      ? 'success'
+                      : backupStatus?.status === 'external_managed_unverified' || backupStatus?.status === 'stale'
+                        ? 'warning'
+                        : 'danger'
+                  }
+                  showIcon
+                >
+                  {backupStatus?.status === 'external_managed_unverified'
+                    ? 'External PITR Unverified'
+                    : backupStatus?.status === 'stale'
+                      ? 'Stale Backup'
+                      : backupStatus?.status === 'missing'
+                        ? 'No Backups Found'
+                        : backupStatus?.ok === true
+                          ? backupStatus?.mode === 'cloud-postgres'
+                            ? 'Snapshot Verified'
+                            : 'Healthy'
+                          : 'Unknown'}
                 </StatusBadge>
               </div>
             </div>
@@ -1198,16 +1287,112 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
                 Restore Readiness
               </div>
               <div className="mt-1">
-                <StatusBadge tone={restoreReadiness?.ready !== false ? 'success' : 'warning'} showIcon>
-                  {restoreReadiness?.ready !== false ? 'Verified Ready' : 'Attention Required'}
+                <StatusBadge tone={restoreReadiness?.canRestore === true ? 'success' : 'warning'} showIcon>
+                  {restoreReadiness?.canRestore === true ? 'Ready for Drill' : 'Attention Required'}
                 </StatusBadge>
               </div>
             </div>
           </div>
 
+          {backupStatus && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+              <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.02]">
+                <div className="text-2xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Local vs Off-Site
+                </div>
+                <div className="mt-1 text-xs font-medium text-slate-800 dark:text-slate-200">
+                  Local: {backupStatus.local?.status ?? backupStatus.status} · Remote:{' '}
+                  {backupStatus.remote?.status ?? 'unconfigured'}
+                </div>
+              </div>
+              <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.02]">
+                <div className="text-2xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Attachment Snapshot
+                </div>
+                <div className="mt-1 font-mono text-xs text-slate-800 dark:text-slate-200">
+                  {backupStatus.attachments?.snapshotPresent
+                    ? `${backupStatus.attachments.archivedFileCount ?? 0} file(s) archived`
+                    : 'Not captured yet'}
+                </div>
+              </div>
+              <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.02]">
+                <div className="text-2xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Last Verification
+                </div>
+                <div className="mt-1 font-mono text-xs text-slate-800 dark:text-slate-200">
+                  {backupStatus.verification?.lastVerifiedAt
+                    ? `${backupStatus.verification.lastVerifiedOk ? 'Verified' : 'Failed'} (${new Date(backupStatus.verification.lastVerifiedAt).toLocaleString()})`
+                    : 'Pending first check'}
+                </div>
+              </div>
+              <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.02]">
+                <div className="text-2xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Automated Schedule
+                </div>
+                <div className="mt-1 text-xs text-slate-800 dark:text-slate-200">
+                  {backupStatus.scheduler?.enabled
+                    ? `Every ${backupStatus.scheduler.intervalHours}h${backupStatus.scheduler.consecutiveFailures > 0 ? ` · ${backupStatus.scheduler.consecutiveFailures} failure(s)` : ''}`
+                    : 'Disabled'}
+                </div>
+              </div>
+              {backupStatus.storageDurability && (
+                <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.02]">
+                  <div className="text-2xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Storage Durability
+                  </div>
+                  <div className="mt-1 text-xs text-slate-800 dark:text-slate-200">
+                    {backupStatus.storageDurability.overallStatus === 'ok'
+                      ? 'Verified persistent mounts'
+                      : backupStatus.storageDurability.overallStatus === 'error'
+                        ? 'Storage error — check mounts'
+                        : 'Unverified mount (verify host)'}
+                  </div>
+                </div>
+              )}
+              {backupStatus.databaseLock && (
+                <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.02]">
+                  <div className="text-2xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Instance Lock
+                  </div>
+                  <div className="mt-1 text-xs text-slate-800 dark:text-slate-200">
+                    {!backupStatus.databaseLock.active
+                      ? 'External / in-memory'
+                      : backupStatus.databaseLock.ownershipLost
+                        ? 'Ownership lost'
+                        : backupStatus.databaseLock.heartbeatHealthy
+                          ? `Healthy (PID ${backupStatus.databaseLock.pid})`
+                          : 'Heartbeat degraded'}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {backupStatus?.scheduler?.stateCorrupted && (
+            <InlineAlert tone="error">
+              Backup state file was corrupted and recovered conservatively:{' '}
+              {backupStatus.scheduler.stateCorruptionReason || 'Verify latest backup manually.'}
+            </InlineAlert>
+          )}
+
+          {backupStatus?.scheduler?.lastFailureReason && (
+            <InlineAlert tone="error">
+              Last backup failure ({backupStatus.scheduler.lastFailureAt ? new Date(backupStatus.scheduler.lastFailureAt).toLocaleString() : 'recent'}):{' '}
+              {backupStatus.scheduler.lastFailureReason}
+            </InlineAlert>
+          )}
+
+          {lastBackupDrill && (
+            <InlineAlert tone={lastBackupDrill.ok ? 'success' : 'error'}>
+              <span className="font-mono font-semibold">{lastBackupDrill.fileName}</span>
+              {' — '}
+              {lastBackupDrill.message}
+            </InlineAlert>
+          )}
+
           {backups.length === 0 ? (
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              No server backup archives found yet. Click “Create Server Snapshot” to generate an archive.
+              No server backup archives found yet. Click “Create Server Snapshot” to generate an archive with a SHA-256 integrity manifest.
             </p>
           ) : (
             <div className="surface overflow-hidden">
@@ -1216,7 +1401,7 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
                   <thead>
                     <tr>
                       <th>Archive File</th>
-                      <th className="text-right">Action</th>
+                      <th className="text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1224,15 +1409,35 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
                       <tr key={fileName}>
                         <td className="font-mono text-slate-800 dark:text-slate-200">{fileName}</td>
                         <td className="text-right">
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            disabled={!canWriteAdmin}
-                            onClick={() => void handleDownloadBackup(fileName)}
-                            icon={<Download className="h-3.5 w-3.5" />}
-                          >
-                            Download
-                          </Button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={!canWriteAdmin}
+                              loading={verifyingFile === fileName}
+                              onClick={() => void handleVerifyBackup(fileName)}
+                            >
+                              Verify
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={!canWriteAdmin}
+                              loading={testingRestoreFile === fileName}
+                              onClick={() => void handleTestRestore(fileName)}
+                            >
+                              Test Restore
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={!canWriteAdmin}
+                              onClick={() => void handleDownloadBackup(fileName)}
+                              icon={<Download className="h-3.5 w-3.5" />}
+                            >
+                              Download
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1301,6 +1506,126 @@ export const GovernanceAndSystemPanels: React.FC<SettingsPanelProps> = ({
             onSave={() => void onSaveSection('systemAdmin', sysForm)}
           />
         </SectionCard>
+
+        {(canWriteAdmin || canReadAudit) && securityOverview && (
+          <SectionCard
+            title="System Continuity, Security & Operational Health"
+            subtitle="Live checks distinguishing Informational, Warning, Critical, Confirmed Financial Discrepancies, and Unresolved Historical Exceptions."
+          >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+              <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.02]">
+                <div className="text-2xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Audit Hash Chain
+                </div>
+                <div className="mt-1">
+                  <StatusBadge tone={securityOverview.auditChain?.ok ? 'success' : 'danger'} showIcon>
+                    {securityOverview.auditChain?.ok
+                      ? `${securityOverview.auditChain.checkedCount} verified`
+                      : `${securityOverview.auditChain?.brokenLinkCount ?? 0} broken`}
+                  </StatusBadge>
+                </div>
+              </div>
+              <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.02]">
+                <div className="text-2xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Schema Migrations
+                </div>
+                <div className="mt-1">
+                  <StatusBadge tone={securityOverview.migrations?.ok ? 'success' : 'danger'} showIcon>
+                    {securityOverview.migrations?.appliedCount ?? 0}/{securityOverview.migrations?.diskCount ?? 0} synced
+                  </StatusBadge>
+                </div>
+              </div>
+              <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.02]">
+                <div className="text-2xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Failed Jobs / Email
+                </div>
+                <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  {securityOverview.jobs?.emailQueue?.failed ?? 0} email · {securityOverview.jobs?.recurringFailuresRecent ?? 0} recurring
+                </div>
+              </div>
+              <div className="rounded-md border border-slate-200 bg-slate-50/70 p-3 dark:border-white/10 dark:bg-white/[0.02]">
+                <div className="text-2xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Failed Logins (24h)
+                </div>
+                <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  {securityOverview.jobs?.failedLoginAttempts24h ?? 0}
+                </div>
+              </div>
+            </div>
+
+            {securityOverview.reconciliation?.classification === 'historical_exception' && (
+              <InlineAlert tone="warning">
+                <strong>Unresolved Historical Exception:</strong> {securityOverview.reconciliation.detail}
+              </InlineAlert>
+            )}
+            {securityOverview.reconciliation?.classification === 'discrepancy' && (
+              <InlineAlert tone="error">
+                <strong>Confirmed Financial Discrepancy:</strong> {securityOverview.reconciliation.detail}
+              </InlineAlert>
+            )}
+
+            <div className="surface overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="data-table data-table-compact">
+                  <thead>
+                    <tr>
+                      <th>Check</th>
+                      <th>Classification</th>
+                      <th>Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(securityOverview.health?.checks || []).map((c: any) => (
+                      <tr key={c.name}>
+                        <td className="font-mono text-xs text-slate-800 dark:text-slate-200">{c.name}</td>
+                        <td>
+                          <StatusBadge
+                            tone={
+                              c.severity === 'critical'
+                                ? 'danger'
+                                : c.severity === 'warning' || c.severity === 'historical_exception'
+                                  ? 'warning'
+                                  : 'success'
+                            }
+                            showIcon
+                          >
+                            {c.severity === 'historical_exception'
+                              ? 'Historical Exception'
+                              : c.severity === 'critical'
+                                ? 'Critical'
+                                : c.severity === 'warning'
+                                  ? 'Warning'
+                                  : 'Informational'}
+                          </StatusBadge>
+                        </td>
+                        <td className="text-xs text-slate-600 dark:text-slate-300">{c.detail}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 border-t border-slate-200 pt-3 dark:border-white/10 md:grid-cols-2">
+              <div className="text-xs text-slate-600 dark:text-slate-300">
+                <div className="font-semibold text-slate-800 dark:text-slate-100">Available Offline</div>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                  {(securityOverview.offlineCapabilities?.supported || []).map((item: string) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300">
+                <div className="font-semibold text-slate-800 dark:text-slate-100">Requires Server Connection</div>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                  {(securityOverview.offlineCapabilities?.requiresConnection || []).map((item: string) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </SectionCard>
+        )}
 
         <SectionCard
           title="Browser Read Snapshot & Preferences (Non-Authoritative)"

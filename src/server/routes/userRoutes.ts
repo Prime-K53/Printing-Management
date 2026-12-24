@@ -228,7 +228,8 @@ export function createUserRouter(db: ServerDatabase): Router {
                 expires_on::text, invite_expires_at::text, status, invited_by
            FROM user_invitations
           WHERE token_hash = $1
-          LIMIT 1`,
+          LIMIT 1
+          FOR UPDATE`,
         [tokenHash]
       );
       if (invRes.rows.length === 0) {
@@ -239,7 +240,8 @@ export function createUserRouter(db: ServerDatabase): Router {
         return { ok: false as const, status: 400, error: 'Invitation has already been used, revoked, or expired' };
       }
 
-      // Create user or attach membership if email already exists globally
+      // Security guard: NEVER overwrite the global password of an existing user
+      // via an invitation token issued by another company administrator.
       let userId: number;
       let existingUid: string | null = null;
       const uLookup = await tx.query<{ id: number; supabase_uid: string | null }>(
@@ -247,12 +249,11 @@ export function createUserRouter(db: ServerDatabase): Router {
         [inv.email]
       );
       if (uLookup.rows.length > 0) {
-        userId = Number(uLookup.rows[0].id);
-        existingUid = uLookup.rows[0].supabase_uid;
-        await tx.query(
-          `UPDATE users SET password_hash = $1, is_active = TRUE, last_password_change_at = NOW() WHERE id = $2`,
-          [passHash, userId]
-        );
+        return {
+          ok: false as const,
+          status: 409,
+          error: 'An account with this email already exists. Invitation acceptance cannot reset an existing password.',
+        };
       } else {
         // Deduplicate username if collision exists across companies
         let candidateUsername = inv.username;
@@ -427,6 +428,18 @@ export function createUserRouter(db: ServerDatabase): Router {
           oldValues: { role: cur.role, isActive: cur.is_active, expiresOn: cur.expires_on },
           newValues: { role: effectiveRole, isActive: effectiveActive },
         });
+        if (effectiveRole !== cur.role) {
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'USER_ROLE_CHANGED',
+            tableName: 'company_memberships',
+            recordId: Number(cur.id),
+            oldValues: { role: cur.role, targetUserId },
+            newValues: { role: effectiveRole, targetUserId },
+          });
+        }
 
         return { ok: true as const, membership: updated.rows[0] };
       });

@@ -46,6 +46,7 @@ import {
   retryFailedSyncOps,
 } from '../../services/deliveryOfflineSync';
 import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
+import { DeliveryDisputesPanel } from './DeliveryDisputesPanel';
 
 interface DeliveryNoteLine {
   id?: number;
@@ -136,6 +137,8 @@ export const DeliveryNotesView: React.FC = () => {
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortBy, setSortBy] = useState<'date_desc' | 'date_asc' | 'number_asc' | 'customer_asc'>('date_desc');
+  const [activeSection, setActiveSection] = useState<'notes' | 'disputes'>('notes');
+  const [openDisputeCount, setOpenDisputeCount] = useState<number>(0);
   const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
   const [workspaceRefresh, setWorkspaceRefresh] = useState(0);
   const lastRowClickRef = useRef<{ id: number; at: number }>({ id: 0, at: 0 });
@@ -218,10 +221,11 @@ export const DeliveryNotesView: React.FC = () => {
       setLoading(true);
     }
     try {
-      const [nRes, vRes, dRes] = await Promise.all([
+      const [nRes, vRes, dRes, dspRes] = await Promise.all([
         deliveryApi.notes(),
         deliveryApi.vehicles(),
         deliveryApi.drivers(),
+        deliveryApi.disputes().catch(() => ({ disputes: [] })),
       ]);
       const nextNotes = nRes.deliveryNotes || [];
       const nextVehicles = vRes.vehicles || [];
@@ -229,6 +233,10 @@ export const DeliveryNotesView: React.FC = () => {
       setNotes(nextNotes);
       setVehicles(nextVehicles);
       setDrivers(nextDrivers);
+      const openDisputes = (dspRes.disputes || []).filter(
+        (d: any) => d.status === 'open' || d.status === 'investigating'
+      ).length;
+      setOpenDisputeCount(openDisputes);
       setViewCache(
         'delivery-notes:list',
         { notes: nextNotes, vehicles: nextVehicles, drivers: nextDrivers },
@@ -1131,6 +1139,45 @@ export const DeliveryNotesView: React.FC = () => {
         </div>
       )}
 
+      {/* Section switch: Delivery Notes vs Delivery Disputes */}
+      <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs font-semibold w-fit">
+        <button
+          type="button"
+          onClick={() => setActiveSection('notes')}
+          className={`px-3 py-1.5 rounded-md transition-colors ${
+            activeSection === 'notes'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          Delivery Notes ({mergedNotes.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSection('disputes')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md transition-colors ${
+            activeSection === 'disputes'
+              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <span>Disputes</span>
+          {openDisputeCount > 0 && (
+            <span className="inline-flex items-center justify-center rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+              {openDisputeCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeSection === 'disputes' ? (
+        <DeliveryDisputesPanel
+          deliveryNotes={mergedNotes as any}
+          onOpenDeliveryNote={id => openNoteWorkspace(id)}
+          onChanged={setOpenDisputeCount}
+        />
+      ) : (
+      <>
       {/* KPI Cards — PrimeERPsystem Rounding Analytics card design */}
       <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-3">
         {[
@@ -1587,6 +1634,8 @@ export const DeliveryNotesView: React.FC = () => {
         )}
         </ContentReveal>
       </div>
+      </>
+      )}
 
       {/* Create Delivery Note Modal */}
       {showCreateModal && (

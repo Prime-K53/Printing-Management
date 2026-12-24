@@ -813,9 +813,13 @@ export async function listSigAuthorisations(
     conds.push(`s.branch_id = $${idx++}`);
     params.push(filters.branchId);
   }
-  if (Array.isArray(filters.allowedBranchIds) && filters.allowedBranchIds.length > 0) {
-    conds.push(`(s.branch_id IS NULL OR s.branch_id = ANY($${idx++}::bigint[]))`);
-    params.push(filters.allowedBranchIds);
+  if (Array.isArray(filters.allowedBranchIds)) {
+    if (filters.allowedBranchIds.length === 0) {
+      conds.push(`1 = 0`);
+    } else {
+      conds.push(`(s.branch_id IS NULL OR s.branch_id = ANY($${idx++}::bigint[]))`);
+      params.push(filters.allowedBranchIds);
+    }
   }
   if (filters.agreementId) {
     conds.push(`s.agreement_id = $${idx++}`);

@@ -183,3 +183,190 @@ export function loadServerConfig(): ServerConfig {
     twilioWhatsAppFrom: (process.env.TWILIO_WHATSAPP_FROM || '').trim() || null,
   };
 }
+
+export interface ProductionConfigValidation {
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+const WEAK_SECRET_PATTERNS = [
+  /^(change[-_]?me|changeme|secret|password|dev|test|example|placeholder)/i,
+  /^my[-_]/i,
+  /your[-_]/i,
+];
+
+function isLocalhostHost(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates critical runtime configuration before starting in production.
+ * Never includes secret values in error or warning messages.
+ */
+export function validateProductionConfig(
+  config: ServerConfig,
+  env: NodeJS.ProcessEnv = process.env
+): ProductionConfigValidation {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  if (!config.isProduction) {
+    return { ok: true, errors, warnings };
+  }
+
+  const rawSessionSecret = (env.AUTH_SESSION_SECRET || '').trim();
+  const rawSupabaseSecret = (env.SUPABASE_SECRET_KEY || '').trim();
+  const rawTotpKey = (env.TOTP_ENC_KEY || '').trim();
+  const rawBackupEncKey = (env.BACKUP_ENCRYPTION_KEY || '').trim();
+  const rawBackupRemoteDir = (env.BACKUP_REMOTE_DIR || '').trim();
+
+  // Always enforce session secret strength in production (embedded PGlite or PostgreSQL).
+  if (config.databaseUrl) {
+    if (!rawSessionSecret) {
+      errors.push('AUTH_SESSION_SECRET must be set explicitly in production with PostgreSQL (DATABASE_URL).');
+    } else if (rawSessionSecret.length < 32) {
+      errors.push('AUTH_SESSION_SECRET must be at least 32 characters in production.');
+    } else if (WEAK_SECRET_PATTERNS.some(re => re.test(rawSessionSecret))) {
+      errors.push('AUTH_SESSION_SECRET appears to use a placeholder or weak value.');
+    }
+
+    if (rawSessionSecret && rawSupabaseSecret && rawSessionSecret === rawSupabaseSecret) {
+      errors.push('AUTH_SESSION_SECRET must not reuse SUPABASE_SECRET_KEY.');
+    }
+
+    if (!config.databaseUrl.startsWith('postgres://') && !config.databaseUrl.startsWith('postgresql://')) {
+      errors.push('DATABASE_URL must use the postgres:// or postgresql:// scheme.');
+    }
+
+    if (!isLocalhostHost(config.databaseUrl)) {
+      const sslReject = (env.DATABASE_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase();
+      if (config.databaseSsl === 'disable') {
+        errors.push('DATABASE_SSL=disable is not permitted for non-local production PostgreSQL connections.');
+      } else if (sslReject !== 'true') {
+        warnings.push(
+          'DATABASE_SSL_REJECT_UNAUTHORIZED is not set to "true"; remote TLS certificates will not be strictly verified.'
+        );
+      }
+    }
+  } else if (rawSessionSecret) {
+    if (rawSessionSecret.length < 32) {
+      errors.push('AUTH_SESSION_SECRET must be at least 32 characters in production.');
+    } else if (WEAK_SECRET_PATTERNS.some(re => re.test(rawSessionSecret))) {
+      errors.push('AUTH_SESSION_SECRET appears to use a placeholder or weak value.');
+    }
+  } else {
+    warnings.push(
+      'AUTH_SESSION_SECRET is not set explicitly; using persisted runtime secret file inside PMS_PG_DATA_DIR.'
+    );
+  }
+
+  if (!rawTotpKey) {
+    warnings.push(
+      'TOTP_ENC_KEY is not set; rotating AUTH_SESSION_SECRET will break decryption of stored TOTP and API secrets.'
+    );
+  } else if (rawTotpKey.length < 32) {
+    warnings.push('TOTP_ENC_KEY is shorter than 32 characters; replace with a 32+ byte random secret.');
+  }
+
+  for (const optKey of ['CONTRACT_SIGNING_SECRET', 'DOCUMENT_SHARE_SECRET', 'QR_TOKEN_KEY'] as const) {
+    const val = (env[optKey] || '').trim();
+    if (val && (val.length < 32 || WEAK_SECRET_PATTERNS.some(re => re.test(val)))) {
+      warnings.push(`${optKey} is set but shorter than 32 characters or matches a placeholder pattern.`);
+    }
+  }
+
+  // Validate persistent storage paths in ALL production modes (embedded PGlite & PostgreSQL).
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const publicDir = path.resolve(process.cwd(), 'public');
+  const tmpRoots = ['/tmp', '/var/tmp'];
+  const backupDirRaw = (env.BACKUP_DIR || env.PMS_BACKUP_DIR || '').trim();
+  const resolvedBackupDir = backupDirRaw
+    ? path.resolve(backupDirRaw)
+    : path.resolve(process.cwd(), '.data', 'backups');
+
+  const checkDir = (label: string, dirPath: string) => {
+    const resolved = path.resolve(dirPath);
+    if (
+      resolved === distDir ||
+      resolved.startsWith(distDir + path.sep) ||
+      resolved === publicDir ||
+      resolved.startsWith(publicDir + path.sep)
+    ) {
+      errors.push(`${label} must not reside inside web-served dist/ or public/ directories.`);
+    }
+    if (tmpRoots.some(t => resolved === t || resolved.startsWith(t + path.sep))) {
+      errors.push(`${label} must not point to ephemeral temporary storage (${resolved}).`);
+    }
+  };
+
+  if (!config.databaseUrl) {
+    checkDir('PMS_PG_DATA_DIR', config.dbDataDir);
+  }
+  checkDir('PMS_ATTACHMENTS_DIR', config.attachmentsDir);
+  checkDir('BACKUP_DIR', resolvedBackupDir);
+
+  // Provider-neutral encrypted off-site replication key validation.
+  if (rawBackupRemoteDir) {
+    checkDir('BACKUP_REMOTE_DIR', rawBackupRemoteDir);
+    if (!rawBackupEncKey || rawBackupEncKey.length < 32) {
+      errors.push('BACKUP_ENCRYPTION_KEY (>=32 characters) is required when BACKUP_REMOTE_DIR is configured.');
+    } else if (WEAK_SECRET_PATTERNS.some(re => re.test(rawBackupEncKey))) {
+      errors.push('BACKUP_ENCRYPTION_KEY appears to use a placeholder or weak value.');
+    } else if (
+      (rawSessionSecret && rawBackupEncKey === rawSessionSecret) ||
+      (rawTotpKey && rawBackupEncKey === rawTotpKey)
+    ) {
+      errors.push('BACKUP_ENCRYPTION_KEY must be independent from AUTH_SESSION_SECRET and TOTP_ENC_KEY.');
+    }
+  } else if (rawBackupEncKey && (rawBackupEncKey.length < 32 || WEAK_SECRET_PATTERNS.some(re => re.test(rawBackupEncKey)))) {
+    warnings.push('BACKUP_ENCRYPTION_KEY is set but shorter than 32 characters or matches a placeholder pattern.');
+  }
+
+  // Partial Supabase configuration check (optional integration; fail only when half-configured).
+  if (config.supabaseUrl && !config.supabaseSecretKey) {
+    warnings.push('SUPABASE_URL is set without SUPABASE_SECRET_KEY; Supabase Storage and admin auth sync are disabled.');
+  }
+  if (config.supabaseStorageBucket && (!config.supabaseUrl || !config.supabaseSecretKey)) {
+    errors.push('SUPABASE_STORAGE_BUCKET requires both SUPABASE_URL and SUPABASE_SECRET_KEY.');
+  }
+
+  // Optional SMTP configuration check (only checked when SMTP_HOST is set).
+  const smtpHost = (env.SMTP_HOST || '').trim();
+  if (smtpHost) {
+    const smtpPort = Number(env.SMTP_PORT || 587);
+    if (!Number.isInteger(smtpPort) || smtpPort <= 0 || smtpPort > 65535) {
+      errors.push('SMTP_PORT must be a valid TCP port (1-65535) when SMTP_HOST is set.');
+    }
+    const hasUser = Boolean((env.SMTP_USER || '').trim());
+    const hasPass = Boolean((env.SMTP_PASS || '').trim());
+    if (hasUser !== hasPass) {
+      errors.push('SMTP_USER and SMTP_PASS must both be set (or both omitted) when SMTP_HOST is configured.');
+    }
+  }
+
+  const trustProxy = (env.TRUST_PROXY || '').trim().toLowerCase();
+  if (trustProxy !== '1' && trustProxy !== 'true') {
+    warnings.push(
+      'TRUST_PROXY is not set to "1" or "true"; behind a reverse proxy, auth IP lockouts will see the proxy IP while Express req.ip trusts hop 1.'
+    );
+  }
+
+  if (!config.appUrl || isLocalhostHost(config.appUrl) || config.appUrl.startsWith('http://')) {
+    warnings.push('APP_URL should be set to the production HTTPS origin for strict CORS and verification links.');
+  }
+
+  if (config.supabaseUrl && !config.supabaseStorageBucket) {
+    warnings.push(
+      'SUPABASE_URL is set without SUPABASE_STORAGE_BUCKET; attachments will remain on local container disk.'
+    );
+  }
+
+  return { ok: errors.length === 0, errors, warnings };
+}
+

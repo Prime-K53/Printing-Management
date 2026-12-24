@@ -99,6 +99,20 @@ async function ensurePostgresRuntimeRoles(client: PgPoolClient): Promise<boolean
           GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO pms_app_role;
           GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO pms_app_role;
           GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO pms_app_role;
+          -- Preserve 0160 & 0123 least-privilege boundaries even in fallback mode:
+          IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'migration_batches') THEN
+            REVOKE ALL ON TABLE public.migration_batches FROM pms_app_role;
+          END IF;
+          IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'customers') THEN
+            REVOKE UPDATE ON TABLE public.customers FROM pms_app_role;
+            GRANT UPDATE (
+              name, company_name, customer_type, email, phone, billing_address, shipping_address,
+              terms_label, credit_limit, is_tax_exempt, notes, is_active, customer_status, currency_code,
+              tax_registration_number, tax_jurisdiction, exemption_certificate_number,
+              exemption_certificate_expiry_date, withholding_tax_classification, balance,
+              opening_balance_invoice_id, updated_at
+            ) ON TABLE public.customers TO pms_app_role;
+          END IF;
         EXCEPTION WHEN OTHERS THEN NULL;
         END;
       END $$;

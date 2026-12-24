@@ -1,4 +1,4 @@
-import fs from 'fs';
+import crypto from 'node:crypto';
 import path from 'path';
 import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
@@ -7,6 +7,7 @@ import { csrfProtection } from '../middleware/csrf.ts';
 import { hasPermission } from '../permissions.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
+  assertAttachmentBranchAccess,
   deleteAttachmentRecord,
   generateInvoiceFromWorkflow,
   getAttachmentForServing,
@@ -15,6 +16,8 @@ import {
   listCompanyDocuments,
   UnifiedDocumentKind,
 } from '../services/documentsService.ts';
+import { writeAuditLog } from '../audit.ts';
+import { deleteCompanyFile, loadCompanyFileBuffer } from '../services/fileVault.ts';
 import { renderContractToRenderModel } from '../services/contractRenderService.ts';
 import * as documentQrService from '../services/documentQrService.ts';
 import { resolveDocumentRegistryEntry } from '../../shared/documentRegistry.ts';
@@ -477,14 +480,18 @@ ${preview.notes ? `<div class="notes"><strong>Notes & Terms:</strong> ${esc(prev
     }
   );
 
-  // List stored file attachments in active company
+  // List stored file attachments in active company (branch-scoped when caller is restricted)
   router.get('/attachments', requirePermission('attachments:read'), async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
       const entityType = req.query.entityType ? String(req.query.entityType) : undefined;
       const entityId = req.query.entityId ? Number(req.query.entityId) : undefined;
       const attachments = await db.withCompanyDb(auth.companyId, tx =>
-        listAttachments(tx, auth.companyId, { entityType, entityId })
+        listAttachments(tx, auth.companyId, {
+          entityType,
+          entityId,
+          allowedBranchIds: auth.allowedBranchIds ?? null,
+        })
       );
       return res.json({ companyId: auth.companyId, attachments });
     } catch (err) {
@@ -504,36 +511,82 @@ ${preview.notes ? `<div class="notes"><strong>Notes & Terms:</strong> ${esc(prev
           return res.status(400).json({ error: 'Invalid attachment id' });
         }
 
-        const fileRow = await db.withCompanyDb(auth.companyId, tx =>
-          getAttachmentForServing(tx, auth.companyId, attachmentId)
-        );
+        const fileRow = await db.withCompanyDb(auth.companyId, async tx => {
+          const row = await getAttachmentForServing(tx, auth.companyId, attachmentId);
+          if (!row) return null;
+          try {
+            await assertAttachmentBranchAccess(
+              tx,
+              auth.companyId,
+              row.entity_type,
+              Number(row.entity_id),
+              auth.allowedBranchIds ?? null
+            );
+          } catch (branchErr) {
+            await writeAuditLog(tx, {
+              companyId: auth.companyId,
+              actorUserId: auth.userId,
+              actorUsername: auth.username,
+              action: 'PERMISSION_DENIED',
+              tableName: 'attachments',
+              recordId: attachmentId,
+              newValues: {
+                reason: 'branch_access_denied',
+                entityType: row.entity_type,
+                entityId: Number(row.entity_id),
+              },
+            }).catch(() => undefined);
+            throw branchErr;
+          }
+          return row;
+        });
         if (!fileRow) {
           return res.status(404).json({ error: 'Attachment not found in active company' });
         }
 
-        const filePath = path.join(
-          db.config.attachmentsDir,
-          `company_${auth.companyId}`,
-          path.basename(fileRow.storage_key)
-        );
-        if (!fs.existsSync(filePath)) {
-          return res.status(404).json({ error: 'Attachment payload missing from company vault' });
+        const buffer = await loadCompanyFileBuffer({
+          config: db.config,
+          companyId: auth.companyId,
+          storageKey: fileRow.storage_key,
+          storageKind: fileRow.storage_kind,
+        });
+        if (!buffer) {
+          return res.status(404).json({
+            error: 'Attachment payload missing from company vault',
+            code: 'ATTACHMENT_PAYLOAD_MISSING',
+          });
         }
 
+        if (fileRow.sha256_hex && /^[0-9a-f]{64}$/i.test(fileRow.sha256_hex)) {
+          const actualSha = crypto.createHash('sha256').update(buffer).digest('hex');
+          if (actualSha !== fileRow.sha256_hex.toLowerCase()) {
+            console.error('[Documents] Attachment checksum mismatch', {
+              companyId: auth.companyId,
+              attachmentId,
+              expected: fileRow.sha256_hex,
+              actual: actualSha,
+            });
+            return res.status(500).json({
+              error: 'Attachment integrity check failed (checksum mismatch)',
+              code: 'ATTACHMENT_CORRUPTED',
+            });
+          }
+        }
+
+        const safeFileName = path
+          .basename(String(fileRow.original_name || 'attachment'))
+          .replace(/[\r\n"\\]/g, '_');
         res.setHeader('Content-Type', fileRow.content_type || 'application/octet-stream');
         res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader(
-          'Content-Disposition',
-          `inline; filename="${path.basename(fileRow.original_name)}"`
-        );
-        return res.send(fs.readFileSync(filePath));
+        res.setHeader('Content-Disposition', `inline; filename="${safeFileName}"`);
+        return res.send(buffer);
       } catch (err) {
         return handleDocumentsError(res, err);
       }
     }
   );
 
-  // Delete an uploaded attachment (audited)
+  // Delete an uploaded attachment (audited + branch-scoped)
   router.delete(
     '/attachments/:id',
     requirePermission('attachments:write'),
@@ -545,15 +598,44 @@ ${preview.notes ? `<div class="notes"><strong>Notes & Terms:</strong> ${esc(prev
           return res.status(400).json({ error: 'Invalid attachment id' });
         }
 
-        const result = await db.withCompanyDb(auth.companyId, tx =>
-          deleteAttachmentRecord(
-            tx,
-            auth.companyId,
-            toActor(req),
-            attachmentId,
-            db.config.attachmentsDir
-          )
-        );
+        const runDelete = async () => {
+          const result = await db.withCompanyDb(auth.companyId, async tx => {
+            const existing = await getAttachmentForServing(tx, auth.companyId, attachmentId);
+            if (existing) {
+              await assertAttachmentBranchAccess(
+                tx,
+                auth.companyId,
+                existing.entity_type,
+                Number(existing.entity_id),
+                auth.allowedBranchIds ?? null
+              );
+            }
+            return deleteAttachmentRecord(
+              tx,
+              auth.companyId,
+              toActor(req),
+              attachmentId,
+              db.config.attachmentsDir,
+              db.config,
+              { deferFileDelete: true }
+            );
+          });
+          if (result.pendingFileDeletion) {
+            await deleteCompanyFile({
+              config: db.config,
+              attachmentsDir: db.config.attachmentsDir,
+              companyId: result.pendingFileDeletion.companyId,
+              storageKey: result.pendingFileDeletion.storageKey,
+              storageKind: result.pendingFileDeletion.storageKind,
+            });
+          }
+          const { pendingFileDeletion: _ignored, ...publicResult } = result;
+          return publicResult;
+        };
+
+        const result = db.runWithAttachmentBarrier
+          ? await db.runWithAttachmentBarrier(runDelete)
+          : await runDelete();
         return res.json(result);
       } catch (err) {
         return handleDocumentsError(res, err);

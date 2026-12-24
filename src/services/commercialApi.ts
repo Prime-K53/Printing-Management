@@ -2316,10 +2316,48 @@ export const commercialApi = {
     return d.transfer;
   },
 
+  /** Distinct locations available for stock counts. */
+  async listStockCountLocations(): Promise<string[]> {
+    const d = await requestJson<{ locations: string[] }>('/api/stock-counts/locations');
+    return d.locations;
+  },
+
+  /** Blind-count-safe item catalog (never exposes quantities or costs). */
+  async getBlindCountCatalog(location?: string | null): Promise<Array<{
+    id: number;
+    sku: string;
+    name: string;
+    itemType: string;
+    usageUnit: string;
+    location: string;
+  }>> {
+    const qs = location && location.trim() ? `?location=${encodeURIComponent(location.trim())}` : '';
+    const d = await requestJson<{ items: any[] }>(`/api/stock-counts/catalog${qs}`);
+    return d.items;
+  },
+
+  /** List stock counts (redacted server-side for blind counters). */
+  async listStockCounts(filters?: { status?: string; location?: string }): Promise<any[]> {
+    const q = new URLSearchParams();
+    if (filters?.status && filters.status !== 'all') q.set('status', filters.status);
+    if (filters?.location && filters.location.trim()) q.set('location', filters.location.trim());
+    const qs = q.toString();
+    const d = await requestJson<{ stockCounts: any[] }>(`/api/stock-counts${qs ? `?${qs}` : ''}`);
+    return d.stockCounts;
+  },
+
+  /** Fetch a single stock count with lines (redacted server-side for blind counters). */
+  async getStockCount(id: number): Promise<any> {
+    const d = await requestJson<{ stockCount: any }>(`/api/stock-counts/${id}`);
+    return d.stockCount;
+  },
+
   /** Create a draft physical stock count. */
   async createStockCount(payload: {
     countDate?: string | null;
     notes?: string | null;
+    location?: string | null;
+    blindCount?: boolean;
     lines: Array<{
       itemId: number;
       countedQty: string | number;
@@ -2335,21 +2373,71 @@ export const commercialApi = {
     return d.stockCount;
   },
 
-  /** Post a draft stock count, applying variances to stock and the ledger. */
+  /** Update counted quantities and notes on a draft stock count. */
+  async updateStockCount(
+    id: number,
+    payload: {
+      notes?: string | null;
+      lines?: Array<{ itemId: number; countedQty: string | number; variantId?: number | null }>;
+    }
+  ) {
+    const d = await requestJson<{ stockCount: any }>(`/api/stock-counts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    emitAccountingUpdated();
+    return d.stockCount;
+  },
+
+  /** Submit a draft stock count for independent variance review. */
+  async submitStockCount(id: number, notes?: string | null) {
+    const d = await requestJson<{ stockCount: any }>(`/api/stock-counts/${id}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ notes: notes ?? null }),
+    });
+    emitAccountingUpdated();
+    return d.stockCount;
+  },
+
+  /** Record an authorised reviewer's verification on a submitted count. */
+  async reviewStockCount(id: number, reviewNote?: string | null) {
+    const d = await requestJson<{ stockCount: any }>(`/api/stock-counts/${id}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ reviewNote: reviewNote ?? null }),
+    });
+    emitAccountingUpdated();
+    return d.stockCount;
+  },
+
+  /** Flag a draft or submitted stock count for physical recount. */
+  async recountStockCount(id: number, reason?: string | null) {
+    const d = await requestJson<{ stockCount: any }>(`/api/stock-counts/${id}/recount`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason ?? null }),
+    });
+    emitAccountingUpdated();
+    return d.stockCount;
+  },
+
+  /** Post a draft or submitted stock count, applying variances to stock and the ledger. */
   async postStockCount(
     id: number,
     payload?: {
       counterAccountId?: number | null;
       notes?: string | null;
       idempotencyKey?: string;
+      approvalRequestId?: number | null;
     }
   ) {
-    const d = await requestJson<{ stockCount: any }>(`/api/stock-counts/${id}/post`, {
-      method: 'POST',
-      body: JSON.stringify(payload ?? {}),
-    });
+    const d = await requestJson<{ stockCount?: any; approvalRequired?: boolean; approvalRequest?: any; message?: string }>(
+      `/api/stock-counts/${id}/post`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload ?? {}),
+      }
+    );
     emitAccountingUpdated();
-    return d.stockCount;
+    return d;
   },
 
   /** Create an employee in the server-owned HR directory. */

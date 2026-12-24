@@ -458,13 +458,14 @@ async function main() {
       const res = await admin.request('GET', '/api/reports/operational-control-summary?startDate=2026-01-01&endDate=2026-12-31');
       assert.equal(res.status, 200, res.text);
       const r = res.json.report;
-      // Pre-existing demo seed (db.ts) opens RM-TONER-K (12800) without GL 1200 debit and credits 2150 without inventory_items deduction = 14950.0000.
+      // OB-2026 now includes RM-TONER-K (12800.0000), eliminating the opening gap.
+      // Only INV-PEP-1001's unbacked 2150.0000 GL 1200 credit (no invoice_lines / inventory_movements) remains.
       // All operational transactions executed in this suite must introduce 0.0000 variance.
-      assert.equal(r.inventory.difference, '14950.0000', `Unexpected inventory-to-GL delta: fifo=${r.inventory.stockValueFifo} gl=${r.inventory.generalLedgerInventory} diff=${r.inventory.difference}`);
+      assert.equal(r.inventory.difference, '2150.0000', `Unexpected inventory-to-GL delta: fifo=${r.inventory.stockValueFifo} gl=${r.inventory.generalLedgerInventory} diff=${r.inventory.difference}`);
       assert.equal(r.purchasing.partiallyReceivedPoCount, 1);
       assert.equal(r.production.customerChargedReprintCount, 1);
       assert.equal(r.delivery.openDisputeCount, 0);
-      return `FIFO=${r.inventory.stockValueFifo} GL=${r.inventory.generalLedgerInventory} diff=${r.inventory.difference} (0.0000 operational drift beyond pre-existing demo seed)`;
+      return `FIFO=${r.inventory.stockValueFifo} GL=${r.inventory.generalLedgerInventory} diff=${r.inventory.difference} (0.0000 operational drift; OB-2026 balanced)`;
     });
 
     // 11. Global invariants

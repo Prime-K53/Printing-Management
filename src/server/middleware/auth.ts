@@ -8,6 +8,7 @@ import {
   verifySupabaseJwt,
 } from '../supabaseAuth.ts';
 import { writeAuditLog } from '../audit.ts';
+import { logger } from '../logger.ts';
 
 export interface AuthContext {
   sessionId: number | null;
@@ -674,6 +675,32 @@ export function createAuthMiddleware(db: ServerDatabase) {
         return res.status(401).json({ error: 'Authentication required' });
       }
       if (!hasPermission(auth.role, permission)) {
+        logger.warn('permission_denied', {
+          companyId: auth.companyId,
+          userId: auth.userId,
+          role: auth.role,
+          permission,
+          method: req.method,
+          path: req.originalUrl,
+        });
+        if (/^(admin:|users:|audit:|accounts:rebuild|fiscal:|companies:settings)/.test(permission)) {
+          void db.withCompanyDb(auth.companyId, tx =>
+            writeAuditLog(tx, {
+              companyId: auth.companyId,
+              actorUserId: auth.userId,
+              actorUsername: auth.username,
+              action: 'PERMISSION_DENIED',
+              tableName: 'security_guard',
+              recordId: auth.userId,
+              newValues: {
+                role: auth.role,
+                permission,
+                method: req.method,
+                path: req.originalUrl,
+              },
+            })
+          ).catch(() => {});
+        }
         return res.status(403).json({
           error: `Role '${auth.role}' lacks required permission '${permission}'`,
         });

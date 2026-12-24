@@ -13,6 +13,7 @@ import {
 } from './services/notificationEngineService.ts';
 import { runDueRecurringInvoices, syncOverdueInvoices } from './services/salesService.ts';
 import { runContractRecoveryTickForCompany } from './services/contractRecoveryService.ts';
+import { runScheduledBackupTick, ScheduledBackupResult } from './services/backupService.ts';
 
 let nodemailer: any = null;
 try {
@@ -256,7 +257,8 @@ async function getTenantSchedulerActor(db: ServerDatabase, companyId: number) {
 async function acquireTenantLease(
   db: ServerDatabase,
   companyId: number,
-  ttlMs = DEFAULT_LEASE_TTL_MS
+  ttlMs = DEFAULT_LEASE_TTL_MS,
+  ownerId = SCHEDULER_OWNER_ID
 ): Promise<boolean> {
   return db.withSystemDb(async (tx: any) => {
     const res = await tx.query(
@@ -269,7 +271,7 @@ async function acquireTenantLease(
         WHERE scheduler_leases.lease_expires_at < NOW()
            OR scheduler_leases.lease_owner = EXCLUDED.lease_owner
        RETURNING company_id`,
-      [companyId, SCHEDULER_OWNER_ID, ttlMs]
+      [companyId, ownerId, ttlMs]
     );
     return res.rows.length > 0;
   });
@@ -278,7 +280,8 @@ async function acquireTenantLease(
 async function releaseTenantLease(
   db: ServerDatabase,
   companyId: number,
-  lastError: string | null
+  lastError: string | null,
+  ownerId = SCHEDULER_OWNER_ID
 ): Promise<void> {
   try {
     await db.withSystemDb(async (tx: any) => {
@@ -289,7 +292,7 @@ async function releaseTenantLease(
                 last_error = $3,
                 updated_at = NOW()
           WHERE company_id = $1 AND lease_owner = $2`,
-        [companyId, SCHEDULER_OWNER_ID, lastError]
+        [companyId, ownerId, lastError]
       );
     });
   } catch (err) {
@@ -525,6 +528,7 @@ export interface SchedulerHandle {
   stop(): void;
   refresh(): Promise<void>;
   runTenantNow(companyId: number): Promise<TenantTickResult>;
+  runBackupNow(options?: { force?: boolean }): Promise<ScheduledBackupResult>;
 }
 
 /**
@@ -679,9 +683,20 @@ export function notifyTenantScheduler(companyId: number): void {
   void activeScheduler.rescheduleTenant(companyId);
 }
 
+export interface StartSchedulerOptions {
+  backupDir?: string;
+  backupStartupDelayMs?: number;
+  backupCheckIntervalMs?: number;
+  backupLeaseTtlMs?: number;
+  backupEnabled?: boolean;
+  backupIntervalHours?: number;
+  backupOwnerId?: string;
+}
+
 export function startScheduler(
   db: ServerDatabase,
-  discoveryIntervalMs = DEFAULT_DISCOVERY_INTERVAL_MS
+  discoveryIntervalMs = DEFAULT_DISCOVERY_INTERVAL_MS,
+  options?: StartSchedulerOptions
 ): SchedulerHandle {
   if (activeScheduler) activeScheduler.stop();
   const scheduler = new TenantScheduler(db);
@@ -699,8 +714,98 @@ export function startScheduler(
   const recoveryTimer = setInterval(runRecovery, 30 * 60 * 1000);
   if (typeof (recoveryTimer as any).unref === 'function') (recoveryTimer as any).unref();
 
+  // Automated daily backup check reusing the existing scheduler_leases table
+  // with a dedicated backup owner token and active lease renewal heartbeat so
+  // backups lasting longer than the lease TTL never lose exclusivity.
+  const backupOwnerId = options?.backupOwnerId || `${SCHEDULER_OWNER_ID}:backup`;
+  const backupLeaseTtlMs = Math.max(
+    1_000,
+    options?.backupLeaseTtlMs ??
+      Math.max(DEFAULT_LEASE_TTL_MS, Number(process.env.BACKUP_LEASE_TTL_MS || 5 * 60_000))
+  );
+  const backupRenewIntervalMs = Math.max(500, Math.floor(backupLeaseTtlMs / 3));
+
+  const runBackupTick = async (force = false): Promise<ScheduledBackupResult> => {
+    const companyIds = await listActiveCompanyIds(db).catch(() => [] as number[]);
+    const leaseCompanyId = companyIds[0];
+    if (!leaseCompanyId) {
+      return {
+        ran: false,
+        skippedReason: 'disabled',
+        ok: true,
+        fileName: null,
+        verified: false,
+        offsiteStatus: 'unconfigured',
+        error: null,
+      };
+    }
+    const leased = await acquireTenantLease(db, leaseCompanyId, backupLeaseTtlMs, backupOwnerId);
+    if (!leased) {
+      return {
+        ran: false,
+        skippedReason: 'in_progress',
+        ok: true,
+        fileName: null,
+        verified: false,
+        offsiteStatus: 'unconfigured',
+        error: null,
+      };
+    }
+    const renewTimer = setInterval(() => {
+      void acquireTenantLease(db, leaseCompanyId, backupLeaseTtlMs, backupOwnerId).catch(err =>
+        console.error('[Scheduler] backup lease renewal failed:', (err as any)?.message || err)
+      );
+    }, backupRenewIntervalMs);
+    renewTimer.unref?.();
+
+    let lastError: string | null = null;
+    try {
+      const res = await runScheduledBackupTick(db, {
+        backupDir: options?.backupDir,
+        enabled: options?.backupEnabled,
+        intervalHours: options?.backupIntervalHours,
+        force,
+        auditCompanyId: leaseCompanyId,
+        attachmentsDir: db.config.attachmentsDir,
+      });
+      if (!res.ok) lastError = res.error || 'Scheduled backup failed';
+      return res;
+    } catch (err: any) {
+      lastError = String(err?.message || err);
+      throw err;
+    } finally {
+      clearInterval(renewTimer);
+      await releaseTenantLease(db, leaseCompanyId, lastError, backupOwnerId);
+    }
+  };
+
+  // Run an initial due-check shortly after startup (non-blocking) and check hourly.
+  const backupStartupDelayMs = Math.max(
+    100,
+    options?.backupStartupDelayMs ?? Number(process.env.BACKUP_STARTUP_DELAY_MS || 15_000)
+  );
+  const backupStartupTimer = setTimeout(() => {
+    void runBackupTick(false).catch(err =>
+      console.error('[Scheduler] scheduled backup tick failed:', (err as any)?.message || err)
+    );
+  }, backupStartupDelayMs);
+  backupStartupTimer.unref?.();
+
+  const backupIntervalMs = Math.max(
+    1_000,
+    options?.backupCheckIntervalMs ?? Number(process.env.BACKUP_CHECK_INTERVAL_MS || 60 * 60 * 1000)
+  );
+  const backupTimer = setInterval(() => {
+    void runBackupTick(false).catch(err =>
+      console.error('[Scheduler] scheduled backup tick failed:', (err as any)?.message || err)
+    );
+  }, backupIntervalMs);
+  backupTimer.unref?.();
+
   return {
     stop() {
+      clearTimeout(backupStartupTimer);
+      clearInterval(backupTimer);
       clearInterval(recoveryTimer);
       scheduler.stop();
       if (activeScheduler === scheduler) activeScheduler = null;
@@ -710,6 +815,9 @@ export function startScheduler(
     },
     async runTenantNow(companyId: number) {
       return runTenantTick(db, companyId);
+    },
+    async runBackupNow(options?: { force?: boolean }) {
+      return runBackupTick(Boolean(options?.force));
     },
   };
 }

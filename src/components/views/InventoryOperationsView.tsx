@@ -8,8 +8,9 @@ import { commercialApi } from '../../services/commercialApi';
 import { Loader2, Package, Settings } from 'lucide-react';
 import { Button, InlineAlert, MobileRecordCard, PageHeader, PageShell, Tabs } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import { StockCountWorkspace } from '../inventory/StockCountWorkspace';
 
-type Tab = 'movements' | 'ledger' | 'bom' | 'consumption' | 'suppliers' | 'actions';
+type Tab = 'movements' | 'ledger' | 'bom' | 'consumption' | 'suppliers' | 'actions' | 'counts';
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'movements', label: 'Movements' },
@@ -18,6 +19,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'consumption', label: 'Consumption' },
   { id: 'suppliers', label: 'Supplier History' },
   { id: 'actions', label: 'Adjust / Transfer' },
+  { id: 'counts', label: 'Stock Counts' },
 ];
 
 /**
@@ -56,6 +58,11 @@ export const InventoryOperationsView: React.FC = () => {
   const selectedItem = useMemo(() => inventoryItems.find(i => String(i.id) === selectedId), [inventoryItems, selectedId]);
 
   const loadTab = useCallback(async () => {
+    if (tab === 'counts') {
+      setData(null);
+      setLoading(false);
+      return;
+    }
     if (!backendId) {
       setData(null);
       return;
@@ -175,8 +182,8 @@ export const InventoryOperationsView: React.FC = () => {
         </InlineAlert>
       )}
 
-      {/* Reorder levels */}
-      {reorder && Array.isArray(reorder.items) && reorder.items.length > 0 && (
+      {/* Reorder levels (hidden during blind stock counts so counters do not see on-hand quantities) */}
+      {tab !== 'counts' && reorder && Array.isArray(reorder.items) && reorder.items.length > 0 && (
         <div className="surface overflow-hidden">
           <div className="surface-header">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Below Reorder Point</h3>
@@ -225,22 +232,28 @@ export const InventoryOperationsView: React.FC = () => {
 
       {/* Item selector + tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex w-full min-[600px]:w-auto flex-wrap items-center gap-2">
-          <label htmlFor="inv-ops-item" className="text-xs font-semibold text-slate-600 dark:text-slate-300">Item:</label>
-          <select
-            id="inv-ops-item"
-            value={selectedId}
-            onChange={e => setSelectedId(e.target.value)}
-            className="app-input w-full min-[600px]:!w-auto min-[600px]:min-w-[240px] text-xs font-semibold"
-          >
-            {inventoryItems.length === 0 && <option value="">(no inventory items)</option>}
-            {inventoryItems.map(i => (
-              <option key={i.id} value={i.id}>
-                {i.sku} — {i.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        {tab !== 'counts' ? (
+          <div className="flex w-full min-[600px]:w-auto flex-wrap items-center gap-2">
+            <label htmlFor="inv-ops-item" className="text-xs font-semibold text-slate-600 dark:text-slate-300">Item:</label>
+            <select
+              id="inv-ops-item"
+              value={selectedId}
+              onChange={e => setSelectedId(e.target.value)}
+              className="app-input w-full min-[600px]:!w-auto min-[600px]:min-w-[240px] text-xs font-semibold"
+            >
+              {inventoryItems.length === 0 && <option value="">(no inventory items)</option>}
+              {inventoryItems.map(i => (
+                <option key={i.id} value={i.id}>
+                  {i.sku} — {i.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            Location-scoped blind stock counts &amp; write-off approvals
+          </div>
+        )}
 
         <Tabs
           ariaLabel="Inventory operation views"
@@ -250,6 +263,9 @@ export const InventoryOperationsView: React.FC = () => {
         />
       </div>
 
+      {tab === 'counts' ? (
+        <StockCountWorkspace />
+      ) : (
       <ContentReveal
         loading={loading && data == null}
         fallback={
@@ -529,6 +545,7 @@ export const InventoryOperationsView: React.FC = () => {
         </div>
       )}
       </ContentReveal>
+      )}
     </PageShell>
   );
 };

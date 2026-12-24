@@ -43,10 +43,14 @@ async function main() {
     if (error) {
       console.log(`[Storage] FAILED: ${error.message}`);
     } else {
-      const exists = (buckets || []).some(b => b.name === config.supabaseStorageBucket);
+      const bucket = (buckets || []).find(b => b.name === config.supabaseStorageBucket);
       console.log(
-        `[Storage] Bucket "${config.supabaseStorageBucket}": ${exists ? 'FOUND' : 'NOT CREATED YET'}`
+        `[Storage] Bucket "${config.supabaseStorageBucket}": ${bucket ? `FOUND (public=${Boolean(bucket.public)})` : 'NOT CREATED YET'}`
       );
+      if (bucket?.public) {
+        console.log('  [FAIL] Bucket MUST be private (public=false) to protect confidential ERP attachments!');
+        process.exitCode = 1;
+      }
     }
   } else {
     console.log('[Storage] Skipping bucket check (add SUPABASE_SECRET_KEY to .env first).');
@@ -74,6 +78,10 @@ async function main() {
   });
 
   try {
+    const verRes = await pool.query(`SELECT version() AS ver, current_user AS usr`);
+    console.log(`\n[Database] Connected as "${verRes.rows[0]?.usr}"`);
+    console.log(`  Version: ${verRes.rows[0]?.ver}`);
+
     const tablesRes = await pool.query(
       `SELECT tablename
          FROM pg_tables
@@ -81,23 +89,85 @@ async function main() {
         ORDER BY tablename ASC`
     );
     const tables: string[] = tablesRes.rows.map((r: { tablename: string }) => r.tablename);
-    console.log(`\n[Database] Connected! Public tables found: ${tables.length}`);
+    console.log(`  Public tables found: ${tables.length}`);
 
     if (tables.length === 0) {
       console.log(
         `  Database is empty and ready for the ${loadMigrations().length} migrations in db/migrations/.`
       );
-      console.log(
-        '  Start the app (npm run dev / npm start) once you approve applying migrations, and they will run automatically.'
-      );
-    } else {
-      console.log(`  Sample tables: ${tables.slice(0, 10).join(', ')}`);
-      const firstTable = tables[0];
-      const safeIdent = quotePublicTableIdent(firstTable);
-      const countRes = await pool.query(`SELECT COUNT(*)::text AS cnt FROM ${safeIdent}`);
-      console.log(`  Row count in "${firstTable}": ${countRes.rows[0]?.cnt ?? '0'}`);
-      console.log('  (Read-only check completed — no tables or rows were changed.)');
+      return;
     }
+
+    // Read-only security & schema governance audit
+    const migRes = await pool.query(
+      `SELECT COUNT(*)::int AS cnt, MAX(version) AS latest FROM schema_migrations`
+    ).catch(() => ({ rows: [{ cnt: 0, latest: null }] }));
+    console.log(
+      `  schema_migrations: applied=${migRes.rows[0]?.cnt}, latest=${migRes.rows[0]?.latest}, disk=${loadMigrations().length}`
+    );
+
+    const rlsAudit = await pool.query(`
+      SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+             EXISTS (
+               SELECT 1 FROM information_schema.columns col
+                WHERE col.table_schema = 'public' AND col.table_name = c.relname AND col.column_name = 'company_id'
+             ) AS has_company_id,
+             (SELECT COUNT(*)::int FROM pg_policy p WHERE p.polrelid = c.oid) AS policy_count
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relkind = 'r'
+    `);
+    const tenantNoRls = rlsAudit.rows.filter((r: any) => r.has_company_id && !r.relrowsecurity).map((r: any) => r.relname);
+    const tenantNoForce = rlsAudit.rows.filter((r: any) => r.has_company_id && !r.relforcerowsecurity).map((r: any) => r.relname);
+    const tenantNoPolicy = rlsAudit.rows.filter((r: any) => r.has_company_id && r.policy_count === 0).map((r: any) => r.relname);
+    console.log(`  Tenant tables missing RLS: ${tenantNoRls.length}${tenantNoRls.length ? ' -> ' + tenantNoRls.join(', ') : ''}`);
+    console.log(`  Tenant tables missing FORCE RLS: ${tenantNoForce.length}${tenantNoForce.length ? ' -> ' + tenantNoForce.join(', ') : ''}`);
+    console.log(`  Tenant tables missing policies: ${tenantNoPolicy.length}${tenantNoPolicy.length ? ' -> ' + tenantNoPolicy.join(', ') : ''}`);
+
+    const exposedGrants = await pool.query(`
+      SELECT grantee, table_name, COUNT(*)::int AS privs
+        FROM information_schema.role_table_grants
+       WHERE table_schema = 'public' AND grantee IN ('anon', 'authenticated')
+       GROUP BY grantee, table_name
+    `);
+    console.log(`  Direct anon/authenticated table grants: ${exposedGrants.rows.length}`);
+
+    const mbGrants = await pool.query(`
+      SELECT grantee, privilege_type
+        FROM information_schema.role_table_grants
+       WHERE table_schema = 'public' AND table_name = 'migration_batches' AND grantee = 'pms_app_role'
+    `);
+    console.log(`  pms_app_role grants on migration_batches: ${mbGrants.rows.length}`);
+
+    const secDefs = await pool.query(`
+      SELECT p.proname, p.proconfig
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'public' AND p.prosecdef = TRUE
+       ORDER BY p.proname
+    `);
+    const badSecDef = secDefs.rows.filter(
+      (f: any) => !Array.isArray(f.proconfig) || !f.proconfig.some((c: string) => c.startsWith('search_path='))
+    );
+    console.log(`  SECURITY DEFINER functions: ${secDefs.rows.length} (missing search_path: ${badSecDef.length})`);
+
+    const hasFailures =
+      tenantNoRls.length > 0 ||
+      tenantNoForce.length > 0 ||
+      tenantNoPolicy.length > 0 ||
+      exposedGrants.rows.length > 0 ||
+      mbGrants.rows.length > 0 ||
+      badSecDef.length > 0;
+    if (hasFailures) {
+      console.log('  [FAIL] One or more PostgreSQL security checks failed.');
+      process.exitCode = 1;
+    } else {
+      console.log('  [PASS] All read-only RLS, grant, SECURITY DEFINER, and migration_batches checks passed.');
+    }
+
+    const firstTable = tables[0];
+    const safeIdent = quotePublicTableIdent(firstTable);
+    const countRes = await pool.query(`SELECT COUNT(*)::text AS cnt FROM ${safeIdent}`);
+    console.log(`  Sample table "${firstTable}" row count: ${countRes.rows[0]?.cnt ?? '0'}`);
+    console.log('  (Read-only check completed — no tables or rows were changed.)');
   } finally {
     await pool.end();
   }

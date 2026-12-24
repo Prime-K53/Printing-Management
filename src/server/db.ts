@@ -4,6 +4,8 @@ import { PGlite, Transaction } from '@electric-sql/pglite';
 import { migrateUp, SqlExecutor } from '../../db/migrator.ts';
 import { ServerConfig } from './config.ts';
 import { CompanyRole } from './permissions.ts';
+import { acquireDatabaseInstanceLock, AcquiredInstanceLock, InstanceLockHealthStatus } from './lib/instanceLock.ts';
+import { verifyExistingDatabaseLayout } from './lib/storageProbe.ts';
 import { hashPassword } from './supabaseAuth.ts';
 import { writeAuditLog } from './audit.ts';
 import { postJournalEntry, postOpeningBalances } from './services/accountingEngine.ts';
@@ -66,6 +68,10 @@ export interface ServerDatabase {
     makeDefault?: boolean;
   }): Promise<{ companyId: number; membershipId: number; slug: string }>;
   close(): Promise<void>;
+  /** Runs maintenance work (e.g. consistent backup snapshot) serialized against DB transactions. */
+  runExclusiveMaintenance?<T>(fn: () => Promise<T>): Promise<T>;
+  runWithAttachmentBarrier?<T>(fn: () => Promise<T>): Promise<T>;
+  getLockStatus?(): InstanceLockHealthStatus;
 }
 
 function slugify(name: string): string {
@@ -422,6 +428,12 @@ export async function seedDemoWorkspaceIfEmpty(db: ServerDatabase): Promise<void
     const accountantActor = { userId: accountantId, username: 'accountant', role: 'Accountant' as const };
     const acA = compA.accountsByCode;
 
+    // Opening inventory breakdown from seeded stocked items above:
+    //   RM-A4-80G:  60,000 sheets × 0.290000     = 17,400.0000
+    //   RM-TONER-K: 400,000 impressions × 0.032  = 12,800.0000
+    //   ST-PEN-BOX: 48 boxes × 18.000000         =    864.0000
+    //   Total opening GL 1200 Inventory Asset    = 31,064.0000
+    // (Prior seed omitted RM-TONER-K = 12,800.0000 from OB-2026.)
     await postOpeningBalances(tx, compA.companyId, adminActor, {
       txnDate: '2026-01-01',
       description: 'FY 2026 Opening Balances — Prime Educational Press Ltd',
@@ -430,11 +442,11 @@ export async function seedDemoWorkspaceIfEmpty(db: ServerDatabase): Promise<void
       idempotencyKey: 'seed-ob-comp-a',
       lines: [
         { accountId: acA['1010'], amount: '85000.0000' },
-        { accountId: acA['1200'], amount: '18264.0000' },
+        { accountId: acA['1200'], amount: '31064.0000' },
         { accountId: acA['1500'], amount: '140000.0000' },
         { accountId: acA['1590'], amount: '-24000.0000' },
         { accountId: acA['2500'], amount: '45000.0000' },
-        { accountId: acA['3000'], amount: '174264.0000' },
+        { accountId: acA['3000'], amount: '187064.0000' },
       ],
     });
 
@@ -808,13 +820,46 @@ export async function createServerDatabase(
   }
 
   let pg: PGlite;
+  let instanceLock: AcquiredInstanceLock | null = null;
   if (options.inMemory) {
     pg = new PGlite();
   } else {
+    const resolvedDbDir = path.resolve(config.dbDataDir);
+    const resolvedAttDir = path.resolve(config.attachmentsDir);
+
+    if (process.env.PMS_REQUIRE_EXISTING_DB === '1') {
+      const layout = verifyExistingDatabaseLayout(resolvedDbDir);
+      if (!layout.ok) {
+        throw new Error(
+          `Required existing database directory is missing or uninitialized at "${resolvedDbDir}" (missing: ${layout.missing.join(', ')}; PMS_REQUIRE_EXISTING_DB=1). Refuse to create an empty replacement database.`
+        );
+      }
+    }
+
+    // Verify persistent database & attachment directories are accessible and writable before opening PGlite.
+    try {
+      fs.mkdirSync(resolvedDbDir, { recursive: true, mode: 0o700 });
+      fs.accessSync(resolvedDbDir, fs.constants.R_OK | fs.constants.W_OK);
+    } catch (err: any) {
+      throw new Error(
+        `Database directory "${resolvedDbDir}" is unavailable or not writable: ${err?.message || err}`
+      );
+    }
+    try {
+      fs.mkdirSync(resolvedAttDir, { recursive: true, mode: 0o700 });
+      fs.accessSync(resolvedAttDir, fs.constants.R_OK | fs.constants.W_OK);
+    } catch (err: any) {
+      throw new Error(
+        `Attachments directory "${resolvedAttDir}" is unavailable or not writable: ${err?.message || err}`
+      );
+    }
+
+    // Acquire process-safe exclusive ownership lock BEFORE touching postmaster.pid or PGlite.
+    instanceLock = acquireDatabaseInstanceLock(resolvedDbDir);
+
     const openAndMigrateDiskDb = async () => {
-      fs.mkdirSync(config.dbDataDir, { recursive: true });
       let hadStalePid = false;
-      if (fs.existsSync(path.join(config.dbDataDir, 'PG_VERSION'))) {
+      if (fs.existsSync(path.join(resolvedDbDir, 'PG_VERSION'))) {
         const requiredRuntimeDirs = [
           'pg_commit_ts',
           'pg_dynshmem',
@@ -836,15 +881,15 @@ export async function createServerDatabase(
           'pg_xact',
         ];
         for (const rel of requiredRuntimeDirs) {
-          fs.mkdirSync(path.join(config.dbDataDir, rel), { recursive: true });
+          fs.mkdirSync(path.join(resolvedDbDir, rel), { recursive: true });
         }
-        const stalePid = path.join(config.dbDataDir, 'postmaster.pid');
+        const stalePid = path.join(resolvedDbDir, 'postmaster.pid');
         if (fs.existsSync(stalePid)) {
           hadStalePid = true;
           fs.rmSync(stalePid, { force: true });
         }
       }
-      const instance = new PGlite(config.dbDataDir);
+      const instance = new PGlite(resolvedDbDir);
       try {
         await instance.waitReady;
         const migResult = await migrateUp(instance);
@@ -863,13 +908,25 @@ export async function createServerDatabase(
       pg = await openAndMigrateDiskDb();
     } catch (err: any) {
       if (config.isProduction) {
+        instanceLock?.release();
+        instanceLock = null;
         throw err;
       }
       console.warn(
-        `[db] Dev PGlite directory at ${config.dbDataDir} failed to initialize (${err?.message || err}); resetting dev database cleanly.`
+        `[db] Dev PGlite directory at ${resolvedDbDir} failed to initialize (${err?.message || err}); resetting dev database cleanly.`
       );
-      fs.rmSync(config.dbDataDir, { recursive: true, force: true });
-      pg = await openAndMigrateDiskDb();
+      try {
+        // Preserve the active instance lock file while clearing corrupt dev PGlite data.
+        for (const entry of fs.readdirSync(resolvedDbDir)) {
+          if (entry === '.pms-instance.lock' || entry === '.auth-session-secret') continue;
+          fs.rmSync(path.join(resolvedDbDir, entry), { recursive: true, force: true });
+        }
+        pg = await openAndMigrateDiskDb();
+      } catch (retryErr) {
+        instanceLock?.release();
+        instanceLock = null;
+        throw retryErr;
+      }
     }
   }
 
@@ -891,6 +948,44 @@ export async function createServerDatabase(
     );
     return next;
   }
+
+  // Reader/writer barrier coordinating attachment filesystem mutations with
+  // exclusive backup snapshots. Lock order invariant: barrier -> serialized (no deadlock).
+  let activeAttachmentOps = 0;
+  let exclusiveWaiting = 0;
+  let exclusiveActive = false;
+  const barrierWaiters: Array<() => void> = [];
+  const wakeBarrierWaiters = () => {
+    while (barrierWaiters.length > 0) {
+      const next = barrierWaiters.shift()!;
+      next();
+    }
+  };
+  const acquireSharedAttachmentSlot = async () => {
+    while (exclusiveActive || exclusiveWaiting > 0) {
+      await new Promise<void>(resolve => barrierWaiters.push(resolve));
+    }
+    activeAttachmentOps += 1;
+  };
+  const releaseSharedAttachmentSlot = () => {
+    activeAttachmentOps = Math.max(0, activeAttachmentOps - 1);
+    if (activeAttachmentOps === 0) wakeBarrierWaiters();
+  };
+  const acquireExclusiveBarrier = async () => {
+    exclusiveWaiting += 1;
+    try {
+      while (exclusiveActive || activeAttachmentOps > 0) {
+        await new Promise<void>(resolve => barrierWaiters.push(resolve));
+      }
+      exclusiveActive = true;
+    } finally {
+      exclusiveWaiting = Math.max(0, exclusiveWaiting - 1);
+    }
+  };
+  const releaseExclusiveBarrier = () => {
+    exclusiveActive = false;
+    wakeBarrierWaiters();
+  };
 
   const db: ServerDatabase = {
     pg: pg as unknown as DatabaseDriver,
@@ -927,11 +1022,47 @@ export async function createServerDatabase(
         })
       );
     },
+    async runWithAttachmentBarrier<T>(fn: () => Promise<T>): Promise<T> {
+      await acquireSharedAttachmentSlot();
+      try {
+        return await fn();
+      } finally {
+        releaseSharedAttachmentSlot();
+      }
+    },
+    async runExclusiveMaintenance<T>(fn: () => Promise<T>): Promise<T> {
+      await acquireExclusiveBarrier();
+      try {
+        return await serialized(fn);
+      } finally {
+        releaseExclusiveBarrier();
+      }
+    },
+    getLockStatus(): InstanceLockHealthStatus {
+      if (instanceLock) return instanceLock.getStatus();
+      return {
+        active: false,
+        lockPath: null,
+        instanceId: null,
+        pid: null,
+        hostname: null,
+        heartbeatHealthy: true,
+        lastHeartbeatAt: null,
+        lastHeartbeatError: null,
+        consecutiveHeartbeatFailures: 0,
+        ownershipLost: false,
+      };
+    },
     async close() {
-      await serialized(async () => {
-        await pg.exec(`CHECKPOINT;`).catch(() => undefined);
-        await pg.close();
-      });
+      try {
+        await serialized(async () => {
+          await pg.exec(`CHECKPOINT;`).catch(() => undefined);
+          await pg.close();
+        });
+      } finally {
+        instanceLock?.release();
+        instanceLock = null;
+      }
     },
   };
 

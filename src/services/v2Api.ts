@@ -549,6 +549,10 @@ export const adminApi = {
   health: () => requestJson<SystemHealth>('/api/admin/health'),
   backupStatus: () => requestJson<any>('/api/admin/backup/status'),
   restoreReadiness: () => requestJson<any>('/api/admin/restore/readiness'),
+  auditVerify: () => requestJson<any>('/api/admin/audit/verify'),
+  jobsStatus: () => requestJson<any>('/api/admin/jobs/status'),
+  migrationsStatus: () => requestJson<any>('/api/admin/migrations/status'),
+  securityOverview: () => requestJson<any>('/api/admin/security/overview'),
   metrics: () => requestJson<{ metrics: AdminMetrics }>('/api/admin/metrics'),
   integrations: () => requestJson<{ integrations: Integration[] }>('/api/admin/integrations'),
   createIntegration: (payload: { name: string; type: string; config?: unknown }) =>
@@ -904,6 +908,52 @@ export const deliveryApi = {
   cancelNote: (id: number, payload: { reason: string; clientOpId?: string }) =>
     requestJson<{ deliveryNote: any }>(`/api/delivery/notes/${id}/cancel`, {
       method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  disputes: (filters?: {
+    status?: string;
+    deliveryNoteId?: number;
+    customerId?: number;
+    branchId?: number;
+    startDate?: string;
+    endDate?: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (filters?.status && filters.status !== 'all') q.set('status', filters.status);
+    if (filters?.deliveryNoteId) q.set('deliveryNoteId', String(filters.deliveryNoteId));
+    if (filters?.customerId) q.set('customerId', String(filters.customerId));
+    if (filters?.branchId) q.set('branchId', String(filters.branchId));
+    if (filters?.startDate) q.set('startDate', filters.startDate);
+    if (filters?.endDate) q.set('endDate', filters.endDate);
+    const qs = q.toString();
+    return requestJson<{ disputes: any[] }>(`/api/delivery/disputes${qs ? `?${qs}` : ''}`);
+  },
+  disputeHistory: (disputeId: number) =>
+    requestJson<{ history: any[] }>(`/api/delivery/disputes/${disputeId}/history`),
+  createDispute: (
+    deliveryNoteId: number,
+    payload: {
+      deliveryNoteLineId?: number | null;
+      disputeType: 'short_delivery' | 'damaged' | 'wrong_item' | 'rejected' | 'late_delivery' | 'other';
+      affectedQty?: number;
+      reason: string;
+      evidenceNote?: string | null;
+    }
+  ) =>
+    requestJson<{ dispute: any }>(`/api/delivery/notes/${deliveryNoteId}/disputes`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDispute: (
+    disputeId: number,
+    payload: {
+      status: 'open' | 'investigating' | 'resolved' | 'rejected';
+      resolutionNote?: string | null;
+      evidenceNote?: string | null;
+    }
+  ) =>
+    requestJson<{ dispute: any }>(`/api/delivery/disputes/${disputeId}`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     }),
 };

@@ -201,7 +201,20 @@ export const financeControlsApi = {
   async runDueSchedules(): Promise<{ results: Array<{ scheduleId: number; status: string }> }> {
     return requestJson('/api/report-schedules/run-due', { method: 'POST', body: '{}' });
   },
-  async getReport(key: string, range?: { startDate?: string; endDate?: string }): Promise<any> {
+  async getOperationalControlSummary(params?: {
+    startDate?: string;
+    endDate?: string;
+    location?: string;
+  }): Promise<any> {
+    const q = new URLSearchParams();
+    if (params?.startDate) q.set('startDate', params.startDate);
+    if (params?.endDate) q.set('endDate', params.endDate);
+    if (params?.location && params.location.trim()) q.set('location', params.location.trim());
+    const qs = q.toString();
+    const data = await requestJson<{ report: any }>(`/api/reports/operational-control-summary${qs ? `?${qs}` : ''}`);
+    return data.report;
+  },
+  async getReport(key: string, range?: { startDate?: string; endDate?: string; location?: string }): Promise<any> {
     const map: Record<string, string> = {
       jobProfitability: '/api/reports/printing-job-profitability',
       wipAging: '/api/reports/wip-aging',
@@ -209,12 +222,14 @@ export const financeControlsApi = {
       estimateVsActual: '/api/reports/estimate-vs-actual',
       inventoryValuation: '/api/reports/inventory-valuation',
       cogsReconciliation: '/api/reports/cogs-reconciliation',
+      operationalControlSummary: '/api/reports/operational-control-summary',
     };
     const url = map[key];
     if (!url) throw new Error(`Unknown report ${key}`);
     const params = new URLSearchParams();
     if (range?.startDate) params.set('startDate', range.startDate);
     if (range?.endDate) params.set('endDate', range.endDate);
+    if (range?.location && range.location.trim()) params.set('location', range.location.trim());
     const qs = params.toString();
     const data = await requestJson<{ report: any }>(qs ? `${url}?${qs}` : url);
     return data.report;
