@@ -187,6 +187,25 @@ test('Customer wallet subledger: migration, deposit, allocation, invoice payment
     assert.equal(contract.status, 'draft');
     const contractId = Number(contract.contractId);
 
+    // Default new contracts require an eligible Customer Advance receipt (preserve rule).
+    await assert.rejects(
+      () =>
+        db.withCompanyDb(companyId, tx =>
+          fundContractFromWallet(tx, companyId, actor, contractId, {
+            idempotencyKey: 'wallet-test-fund-reject',
+          })
+        ),
+      (err: any) => err instanceof AccountingError && err.code === 'ADVANCE_REQUIRED_FOR_CONTRACT_FUNDING'
+    );
+
+    // Mark this fixture contract as historical legacy_wallet to test the preserved wallet path.
+    await db.withCompanyDb(companyId, async tx => {
+      await tx.query(
+        `UPDATE printing_contracts SET funding_source = 'legacy_wallet' WHERE company_id = $1 AND id = $2`,
+        [companyId, contractId]
+      );
+    });
+
     // Wallet-funded activation (D-1): fund before activating.
     await db.withCompanyDb(companyId, tx =>
       fundContractFromWallet(tx, companyId, actor, contractId, {

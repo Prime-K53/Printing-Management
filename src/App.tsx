@@ -5,6 +5,8 @@ import { SpotlightProvider } from './components/animation';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AuthPortal } from './components/auth/AuthPortal';
 import { PublicContractSigningPage } from './components/contracts/PublicContractSigningPage';
+import { PublicCataloguePage } from './components/portal/PublicCataloguePage';
+import { CustomerPortalPage } from './components/portal/CustomerPortalPage';
 import { AppDialogHost } from './design-system';
 import { InstallAppPrompt } from './pwa/InstallAppPrompt';
 import {
@@ -258,6 +260,20 @@ export default function App() {
     return (
       <AppErrorBoundary>
         <PublicContractSigningPage token={decodeURIComponent(signMatch[1])} />
+      </AppErrorBoundary>
+    );
+  }
+  if (/^\/catalogue\/?$/.test(pathname)) {
+    return (
+      <AppErrorBoundary>
+        <PublicCataloguePage />
+      </AppErrorBoundary>
+    );
+  }
+  if (/^\/portal\/?$/.test(pathname)) {
+    return (
+      <AppErrorBoundary>
+        <CustomerPortalPage />
       </AppErrorBoundary>
     );
   }

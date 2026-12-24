@@ -67,6 +67,10 @@ import { createNavigationRoutes } from './routes/navigationRoutes.ts';
 import { createExcelMasterDataRoutes } from './routes/excelMasterDataRoutes.ts';
 import { createTransportReserveRouter } from './routes/transportReserveRoutes.ts';
 import { createSalesExchangeRouter } from './routes/salesExchangeRoutes.ts';
+import {
+  createPortalAndCatalogueAdminRoutes,
+  createPublicCatalogueRoutes,
+} from './routes/portalAndCatalogueRoutes.ts';
 import { csrfProtection, generateCsrfToken } from './middleware/csrf.ts';
 import { createAuthMiddleware } from './middleware/auth.ts';
 import { validateTwilioSignature, twilioRequestUrl } from './services/twilioSignature.ts';
@@ -114,7 +118,11 @@ export function createApiExpressApp(db: ServerDatabase): Express {
     res.setHeader('x-request-id', cid);
     const start = Date.now();
     res.on('finish', () => {
-      logger.info('http_request', { method: req.method, path: req.path, status: res.statusCode, durationMs: Date.now() - start }, cid);
+      const reqPath = req.originalUrl || req.path || '';
+      const isApi = reqPath.startsWith('/api/');
+      if (isApi || res.statusCode >= 400) {
+        logger.info('http_request', { method: req.method, path: req.path, status: res.statusCode, durationMs: Date.now() - start }, cid);
+      }
       if (
         req.auth?.companyId &&
         res.statusCode >= 200 &&
@@ -145,6 +153,7 @@ export function createApiExpressApp(db: ServerDatabase): Express {
   app.get('/verify', verifyPageLimiter, renderPublicVerifyPageHandler(db));
   app.get('/verify/contract', verifyPageLimiter, renderPublicContractVerifyPageHandler(db));
   app.use('/api', createPublicCustomerAgreementRoutes(db));
+  app.use('/api', createPublicCatalogueRoutes(db));
 
   app.post('/api/twilio-webhook', (req: Request, res: Response) => {
     const ok = validateTwilioSignature({
@@ -349,6 +358,7 @@ export function createApiExpressApp(db: ServerDatabase): Express {
   app.use('/api', createMigrationRouter(db));
   app.use('/api', createTransportReserveRouter(db));
   app.use('/api', createSalesExchangeRouter(db));
+  app.use('/api', createPortalAndCatalogueAdminRoutes(db));
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API route not found' });

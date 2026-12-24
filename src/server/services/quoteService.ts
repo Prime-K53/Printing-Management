@@ -987,6 +987,156 @@ export async function addQuoteVersion(
   return getQuote(tx, companyId, quoteId);
 }
 
+/**
+ * Revision-deduplicated quotation pipeline metrics.
+ * Counts distinct `quotes.id` rows (NEVER `quote_versions` rows) so revising a
+ * quotation does not inflate pipeline value or distort conversion rates.
+ */
+export async function getQuotePipelineSummary(
+  tx: Transaction,
+  companyId: number,
+  options: { startDate?: string; endDate?: string; expiringSoonDays?: number } = {}
+) {
+  await expireOverdueQuotes(tx, companyId);
+  const expiringSoonDays = Math.max(1, Math.min(60, Number(options.expiringSoonDays || 7)));
+  const conds = ['company_id = $1'];
+  const params: unknown[] = [companyId];
+  if (options.startDate) {
+    params.push(assertIsoDate(options.startDate, 'startDate'));
+    conds.push(`created_at::date >= $${params.length}::date`);
+  }
+  if (options.endDate) {
+    params.push(assertIsoDate(options.endDate, 'endDate'));
+    conds.push(`created_at::date <= $${params.length}::date`);
+  }
+
+  const byStatusRes = await tx.query<{ status: string; cnt: string; total_value: string }>(
+    `SELECT status,
+            COUNT(*)::text AS cnt,
+            COALESCE(SUM(total), 0)::text AS total_value
+       FROM quotes
+      WHERE ${conds.join(' AND ')}
+      GROUP BY status`,
+    params
+  );
+
+  const expiringRes = await tx.query<{
+    id: number;
+    quote_number: string;
+    title: string;
+    customer_id: number;
+    customer_name: string;
+    valid_until: string;
+    total: string;
+    currency_code: string;
+    current_version: number;
+  }>(
+    `SELECT q.id, q.quote_number, q.title, q.customer_id, c.company_name AS customer_name,
+            q.valid_until::text AS valid_until, q.total::text AS total,
+            COALESCE(q.currency_code, c.currency_code) AS currency_code,
+            q.current_version
+       FROM quotes q
+       JOIN customers c ON c.company_id = q.company_id AND c.id = q.customer_id
+      WHERE q.company_id = $1
+        AND q.status IN ('draft', 'sent')
+        AND q.valid_until IS NOT NULL
+        AND q.valid_until <= CURRENT_DATE + ($2::int)
+      ORDER BY q.valid_until ASC, q.id ASC
+      LIMIT 25`,
+    [companyId, expiringSoonDays]
+  );
+
+  const revisionRes = await tx.query<{ total_versions: string; total_quotes: string }>(
+    `SELECT COUNT(qv.id)::text AS total_versions,
+            COUNT(DISTINCT q.id)::text AS total_quotes
+       FROM quotes q
+       LEFT JOIN quote_versions qv ON qv.company_id = q.company_id AND qv.quote_id = q.id
+      WHERE q.company_id = $1`,
+    [companyId]
+  );
+
+  const stageCounts: Record<string, { count: number; value4: bigint }> = {
+    draft: { count: 0, value4: 0n },
+    sent: { count: 0, value4: 0n },
+    accepted: { count: 0, value4: 0n },
+    declined: { count: 0, value4: 0n },
+    expired: { count: 0, value4: 0n },
+    converted_to_sales_order: { count: 0, value4: 0n },
+    converted: { count: 0, value4: 0n },
+  };
+  let totalQuotes = 0;
+  let totalValue4 = 0n;
+  for (const r of byStatusRes.rows) {
+    const cnt = Number(r.cnt || 0);
+    const v4 = parseDecimal4(r.total_value || 0);
+    stageCounts[r.status] = { count: cnt, value4: v4 };
+    totalQuotes += cnt;
+    totalValue4 += v4;
+  }
+
+  const decidedCount =
+    stageCounts.accepted.count +
+    stageCounts.converted_to_sales_order.count +
+    stageCounts.converted.count +
+    stageCounts.declined.count +
+    stageCounts.expired.count;
+  const wonCount =
+    stageCounts.accepted.count +
+    stageCounts.converted_to_sales_order.count +
+    stageCounts.converted.count;
+  const convertedCount =
+    stageCounts.converted_to_sales_order.count + stageCounts.converted.count;
+
+  const pct = (num: number, den: number): string | null => {
+    if (den <= 0) return null;
+    const scaled = (BigInt(num) * 10000n + BigInt(den) / 2n) / BigInt(den);
+    return `${scaled / 100n}.${String(scaled % 100n).padStart(2, '0')}`;
+  };
+
+  const openValue4 = stageCounts.draft.value4 + stageCounts.sent.value4;
+  const wonValue4 =
+    stageCounts.accepted.value4 +
+    stageCounts.converted_to_sales_order.value4 +
+    stageCounts.converted.value4;
+
+  return {
+    deduplicatedBy: 'quote_id',
+    totalQuotes,
+    totalVersionsRecorded: Number(revisionRes.rows[0]?.total_versions || 0),
+    openPipelineCount: stageCounts.draft.count + stageCounts.sent.count,
+    openPipelineValue: Number(openValue4 / 100n) / 100,
+    wonCount,
+    wonValue: Number(wonValue4 / 100n) / 100,
+    convertedCount,
+    declinedCount: stageCounts.declined.count,
+    expiredCount: stageCounts.expired.count,
+    totalValue: Number(totalValue4 / 100n) / 100,
+    winRatePct: pct(wonCount, decidedCount),
+    overallConversionRatePct: pct(convertedCount, totalQuotes),
+    stages: Object.entries(stageCounts).map(([status, v]) => ({
+      status,
+      count: v.count,
+      value: Number(v.value4 / 100n) / 100,
+      valueFormatted: formatDecimal4(v.value4),
+    })),
+    expiringSoonDays,
+    expiringSoon: expiringRes.rows.map(r => ({
+      id: Number(r.id),
+      quoteNumber: r.quote_number,
+      title: r.title,
+      customerId: Number(r.customer_id),
+      customerName: r.customer_name,
+      validUntil: String(r.valid_until).slice(0, 10),
+      total: Number(parseDecimal4(r.total || 0) / 100n) / 100,
+      currencyCode: r.currency_code || 'MWK',
+      currentVersion: Number(r.current_version || 1),
+    })),
+    governanceNote:
+      'Conversion rates count distinct quotations (never revision rows). Link clicks or WhatsApp delivery do NOT count as quotation acceptance.',
+  };
+}
+
+
 export async function setQuoteStatus(
   tx: Transaction,
   companyId: number,
@@ -1027,29 +1177,43 @@ export async function approveQuote(
   companyId: number,
   actor: ActorContext,
   id: number,
-  note?: string
+  note?: string,
+  options: { acceptanceSource?: 'staff_recorded' | 'customer_portal' | 'signed_document'; requireSentStatus?: boolean } = {}
 ) {
   const quoteId = toId(id, 'quote id');
   const quote = await loadQuote(tx, companyId, quoteId, true);
-  if (quote.status === 'accepted' || quote.status === 'converted') {
+  if (quote.status === 'accepted' || quote.status === 'converted' || quote.status === 'converted_to_sales_order') {
     return getQuote(tx, companyId, quoteId);
   }
-  if (quote.status !== 'draft' && quote.status !== 'sent') {
-    throw new AccountingError(409, `Quote ${quote.quote_number} in status "${quote.status}" cannot be approved`, 'INVALID_QUOTE_TRANSITION');
+  const allowedStatuses = options.requireSentStatus ? ['sent'] : ['draft', 'sent'];
+  if (!allowedStatuses.includes(quote.status)) {
+    throw new AccountingError(
+      409,
+      `Quote ${quote.quote_number} in status "${quote.status}" cannot be accepted${options.requireSentStatus ? ' (must be sent first)' : ''}`,
+      'INVALID_QUOTE_TRANSITION'
+    );
   }
+  const acceptanceSource = options.acceptanceSource || 'staff_recorded';
   await tx.query(
     `UPDATE quotes SET status = 'accepted', decided_at = NOW(), updated_at = NOW() WHERE company_id = $1 AND id = $2`,
     [companyId, quoteId]
   );
   await writeAuditLog(tx, {
     companyId,
-    actorUserId: actor.userId,
+    actorUserId: actor.userId && actor.userId > 0 ? actor.userId : null,
     actorUsername: actor.username,
     action: 'quote.approve',
     tableName: 'quotes',
     recordId: quoteId,
+    source: acceptanceSource,
     oldValues: { status: quote.status },
-    newValues: { status: 'accepted', note: note || null },
+    newValues: {
+      status: 'accepted',
+      acceptanceSource,
+      acceptedVersionNo: Number(quote.current_version),
+      acceptedTotal: quote.total,
+      note: note || null,
+    },
   });
   return getQuote(tx, companyId, quoteId);
 }

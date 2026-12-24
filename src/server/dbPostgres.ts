@@ -25,7 +25,11 @@ interface PgPoolInstance {
 const PgPool = (pg as unknown as { Pool: new (config: Record<string, unknown>) => PgPoolInstance }).Pool;
 
 class PgTransaction implements DatabaseTransaction {
-  constructor(private readonly client: PgPoolClient) {}
+  private readonly client: PgPoolClient;
+
+  constructor(client: PgPoolClient) {
+    this.client = client;
+  }
 
   async query<T = any>(sql: string, params?: unknown[]): Promise<{ rows: T[]; rowCount: number | null }> {
     const res = await this.client.query(sql, params as any[]);

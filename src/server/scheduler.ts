@@ -13,6 +13,7 @@ import {
 } from './services/notificationEngineService.ts';
 import { runDueRecurringInvoices, syncOverdueInvoices } from './services/salesService.ts';
 import { runContractRecoveryTickForCompany } from './services/contractRecoveryService.ts';
+import { runPhase2FollowUpSweep } from './services/phase2AutomationService.ts';
 import { runScheduledBackupTick, ScheduledBackupResult } from './services/backupService.ts';
 
 let nodemailer: any = null;
@@ -493,6 +494,14 @@ export async function runTenantTick(
     } catch (err) {
       console.error('[Scheduler] contract SIG recovery tick failed for company', companyId, err);
     }
+    // Phase 2 idempotent CRM follow-up sweep (flags expiring quotes & new enquiries; never posts financials).
+    try {
+      await db.withCompanyDb(companyId, (tx: any) =>
+        runPhase2FollowUpSweep(tx, companyId, { queueExternalReminders: false })
+      );
+    } catch (err) {
+      console.error('[Scheduler] Phase 2 follow-up sweep failed for company', companyId, err);
+    }
     email = await processQueuedEmailsForCompany(db, companyId);
   } catch (err: any) {
     error = err?.message || String(err);
@@ -545,7 +554,11 @@ class TenantScheduler {
   private stopped = false;
   private discoveryTimer: NodeJS.Timeout | null = null;
 
-  constructor(private readonly db: ServerDatabase) {}
+  private readonly db: ServerDatabase;
+
+  constructor(db: ServerDatabase) {
+    this.db = db;
+  }
 
   start(discoveryIntervalMs: number): void {
     this.stopped = false;

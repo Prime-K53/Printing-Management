@@ -79,6 +79,24 @@ export function createQuoteRouter(db: ServerDatabase): Router {
     }
   });
 
+  router.get('/quotes/pipeline', requirePermission('estimates:read'), async (req: Request, res: Response) => {
+    try {
+      const startDate = req.query.startDate ? String(req.query.startDate) : undefined;
+      const endDate = req.query.endDate ? String(req.query.endDate) : undefined;
+      const expiringSoonDays = req.query.expiringSoonDays ? Number(req.query.expiringSoonDays) : undefined;
+      const pipeline = await db.withCompanyDb(req.auth!.companyId, (tx: Transaction) =>
+        quoteService.getQuotePipelineSummary(tx, req.auth!.companyId, {
+          startDate,
+          endDate,
+          expiringSoonDays,
+        })
+      );
+      return res.json(pipeline);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
   router.get('/quotes/:id', requirePermission('estimates:read'), async (req: Request, res: Response) => {
     try {
       const id = parsePositiveIntParam(req.params.id, 'quote id');

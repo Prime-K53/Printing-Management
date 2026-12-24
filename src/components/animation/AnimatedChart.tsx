@@ -106,10 +106,15 @@ export const AnimatedSvgBar: React.FC<AnimatedSvgBarProps> = ({
     return <rect y={y} height={height} style={style} {...rest} />;
   }
 
+  const safeY = typeof y === 'number' && Number.isFinite(y) ? y : 0;
+  const safeHeight = typeof height === 'number' && Number.isFinite(height) ? Math.max(0, height) : 0;
+
   return (
     <motion.rect
-      initial={{ scaleY: 0, opacity: 0.45 }}
-      animate={{ scaleY: 1, opacity: 1, y, height }}
+      y={safeY}
+      height={safeHeight}
+      initial={{ scaleY: 0, opacity: 0.45, y: safeY, height: safeHeight }}
+      animate={{ scaleY: 1, opacity: 1, y: safeY, height: safeHeight }}
       transition={{
         scaleY: {
           duration,

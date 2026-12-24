@@ -91,7 +91,7 @@ export async function getKpiScorecard(
     tx.query<any>(`SELECT COUNT(*)::text AS cnt, COALESCE(SUM(total), 0)::text AS total, COALESCE(SUM(total_cost), 0)::text AS cost FROM invoices WHERE company_id = $1 AND status NOT IN ('voided', 'draft')${df.clause}`, [companyId, ...df.params]),
     tx.query<any>(`SELECT COUNT(*)::text AS cnt FROM customers WHERE company_id = $1 AND is_active = TRUE`, [companyId]),
     tx.query<any>(`SELECT COUNT(*)::text AS cnt FROM inventory_items WHERE company_id = $1 AND is_active = TRUE`, [companyId]),
-    tx.query<any>(`SELECT COALESCE(SUM(balance_due), 0)::text AS total FROM invoices WHERE company_id = $1 AND balance_due > 0${df.clause}`, [companyId, ...df.params]),
+    tx.query<any>(`SELECT COALESCE(SUM(balance_due), 0)::text AS total FROM invoices WHERE company_id = $1 AND balance_due > 0 AND status NOT IN ('voided', 'draft', 'cancelled', 'written_off')${df.clause}`, [companyId, ...df.params]),
     tx.query<any>(`SELECT target_value::text AS target FROM bi_kpi_targets WHERE company_id = $1 AND kpi_key = 'revenue' ORDER BY effective_from DESC LIMIT 1`, [companyId]),
   ]);
   const revenue = Number(inv.rows[0].total);
@@ -236,22 +236,46 @@ export interface ArAgeingBucket {
   amount: string;
 }
 
-export async function getArAgeing(tx: Transaction, companyId: number): Promise<ArAgeingBucket[]> {
+export async function getArAgeing(
+  tx: Transaction,
+  companyId: number,
+  options?: { allowedBranchIds?: number[] | null; branchId?: number | null }
+): Promise<ArAgeingBucket[]> {
+  const params: unknown[] = [companyId];
+  let branchClause = '';
+  const allowed = options?.allowedBranchIds;
+  if (options?.branchId && Number.isInteger(options.branchId) && options.branchId > 0) {
+    params.push(options.branchId);
+    branchClause = ` AND branch_id = $${params.length}`;
+  } else if (Array.isArray(allowed)) {
+    if (allowed.length === 0) {
+      return (['current', '1-30', '31-60', '61-90', '90+'] as const).map(bucket => ({
+        bucket,
+        count: 0,
+        amount: '0',
+      }));
+    }
+    params.push(allowed);
+    branchClause = ` AND branch_id = ANY($${params.length}::bigint[])`;
+  }
+
   const res = await tx.query<{ bucket: string; count: string; amount: string }>(
     `SELECT
        CASE
-         WHEN invoice_date >= CURRENT_DATE THEN 'current'
-         WHEN invoice_date >= CURRENT_DATE - 30 THEN '1-30'
-         WHEN invoice_date >= CURRENT_DATE - 60 THEN '31-60'
-         WHEN invoice_date >= CURRENT_DATE - 90 THEN '61-90'
+         WHEN COALESCE(due_date, invoice_date) >= CURRENT_DATE THEN 'current'
+         WHEN COALESCE(due_date, invoice_date) >= CURRENT_DATE - 30 THEN '1-30'
+         WHEN COALESCE(due_date, invoice_date) >= CURRENT_DATE - 60 THEN '31-60'
+         WHEN COALESCE(due_date, invoice_date) >= CURRENT_DATE - 90 THEN '61-90'
          ELSE '90+'
        END AS bucket,
        COUNT(*)::text AS count,
        COALESCE(SUM(balance_due), 0)::text AS amount
      FROM invoices
-    WHERE company_id = $1 AND balance_due > 0 AND status NOT IN ('voided', 'draft')
+    WHERE company_id = $1
+      AND balance_due > 0
+      AND status NOT IN ('voided', 'draft', 'cancelled', 'written_off')${branchClause}
     GROUP BY 1`,
-    [companyId]
+    params
   );
   const order: ArAgeingBucket['bucket'][] = ['current', '1-30', '31-60', '61-90', '90+'];
   const byBucket = new Map(res.rows.map(r => [r.bucket, r]));
@@ -640,4 +664,6 @@ export async function getPayrollCostAnalysis(
 }
 
 export * from './biForecastingService.ts';
+export * from './biManagementService.ts';
+
 

@@ -447,7 +447,8 @@ export const biApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
-  arAgeing: () => requestJson<{ buckets: ArAgeingBucket[] }>('/api/bi/ar-ageing'),
+  arAgeing: (params?: { branchId?: string }) =>
+    requestJson<{ buckets: ArAgeingBucket[] }>(`/api/bi/ar-ageing${buildQuery(params || {})}`),
   salesSplit: (params?: { startDate?: string; endDate?: string }) =>
     requestJson<SalesSplit>(`/api/bi/sales-split${buildQuery(params || {})}`),
   stockValuation: () => requestJson<{ items: StockValuationItem[] }>('/api/bi/stock-valuation'),
@@ -467,8 +468,13 @@ export const biApi = {
     requestJson<{
       cashiers: Array<{ cashier: string; orderCount: number; totalSales: string }>;
     }>('/api/bi/pos-cashier-performance'),
-  cashFlowForecast: (horizonDays = 90) =>
-    requestJson<CashFlowForecast>(`/api/bi/cash-flow-forecast${buildQuery({ horizonDays })}`),
+  cashFlowForecast: (horizonDays = 90, collectionRatePct?: number) =>
+    requestJson<EnhancedCashFlowForecast>(
+      `/api/bi/cash-flow-forecast${buildQuery({
+        horizonDays,
+        ...(collectionRatePct !== undefined ? { collectionRatePct } : {}),
+      })}`
+    ),
   productionDemandForecast: (horizonDays = 60) =>
     requestJson<ProductionDemandForecast>(
       `/api/bi/production-demand-forecast${buildQuery({ horizonDays })}`
@@ -486,7 +492,538 @@ export const biApi = {
       method: 'POST',
       body: JSON.stringify(input),
     }),
+
+  // Phase B–K Management Intelligence
+  branches: () =>
+    requestJson<{ branches: AccessibleBranchOption[]; isRestricted: boolean }>('/api/bi/branches'),
+  executiveSummary: (params?: { preset?: string; startDate?: string; endDate?: string; branchId?: string }) =>
+    requestJson<ExecutiveManagementSummary>(`/api/bi/executive-summary${buildQuery(params || {})}`),
+  branchComparison: (params?: { preset?: string; startDate?: string; endDate?: string }) =>
+    requestJson<BranchPerformanceComparison>(`/api/bi/branch-comparison${buildQuery(params || {})}`),
+  productProfitability: (params?: { preset?: string; startDate?: string; endDate?: string; branchId?: string }) =>
+    requestJson<ProductProfitabilityReport>(`/api/bi/product-profitability${buildQuery(params || {})}`),
+  customerIntelligence: (params?: { preset?: string; startDate?: string; endDate?: string; branchId?: string }) =>
+    requestJson<CustomerIntelligenceReport>(`/api/bi/customer-intelligence${buildQuery(params || {})}`),
+  salesForecast: (params?: { horizonMonths?: number; branchId?: string }) =>
+    requestJson<SalesForecastReport>(`/api/bi/sales-forecast${buildQuery(params || {})}`),
+  stockIntelligence: () =>
+    requestJson<StockInvestmentReport>('/api/bi/stock-intelligence'),
+  productionWastage: (params?: { preset?: string; startDate?: string; endDate?: string; branchId?: string }) =>
+    requestJson<ProductionWastageReport>(`/api/bi/production-wastage${buildQuery(params || {})}`),
+  budgetVsActual: (params?: { fiscalYear?: number; startMonth?: number; endMonth?: number }) =>
+    requestJson<BudgetVsActualIntelligence>(`/api/bi/budget-vs-actual${buildQuery(params || {})}`),
+  exceptions: (params?: { status?: string; category?: string }) =>
+    requestJson<ManagementExceptionsResponse>(`/api/bi/exceptions${buildQuery(params || {})}`),
+  refreshExceptions: () =>
+    requestJson<{ refreshedAlerts: number }>('/api/bi/exceptions/refresh', { method: 'POST' }),
+  updateExceptionStatus: (id: number, status: 'open' | 'acknowledged' | 'resolved' | 'dismissed') =>
+    requestJson<{ alert: unknown }>(`/api/bi/exceptions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  customerRetention: (params?: { inactiveDays?: number; branchId?: string }) =>
+    requestJson<CustomerRetentionAndGrowthReport>(`/api/bi/customer-retention${buildQuery(params || {})}`),
 };
+
+export interface CustomerRetentionAndGrowthReport {
+  asOfDate: string;
+  inactiveThresholdDays: number;
+  lifetimeRevenueDefinition: string;
+  summary: {
+    activeOrderingCustomers: number;
+    repeatCustomers: number;
+    repeatRatePct: string | null;
+    retentionRate90dPct: string | null;
+    inactiveCustomersCount: number;
+    decliningFrequencyCount: number;
+    averageOrderValue: number;
+    totalLifetimeRevenue: number;
+    openQuoteOpportunitiesCount: number;
+    openQuoteOpportunitiesValue: number;
+  };
+  salesByProductCategory: Array<{
+    itemType: string;
+    revenue: number;
+    invoiceLines: number;
+  }>;
+  customers: Array<{
+    customerId: number;
+    companyName: string;
+    customerType: string;
+    totalOrders: number;
+    lifetimeRevenue: number;
+    averageOrderValue: number;
+    lastOrderDate: string | null;
+    daysSinceLastOrder: number | null;
+    ordersLast90d: number;
+    ordersPrev90d: number;
+    isRepeatCustomer: boolean;
+    isInactive: boolean;
+    isDecliningFrequency: boolean;
+    openQuotesCount: number;
+    openQuotesValue: number;
+    recommendedDraftAction: string | null;
+  }>;
+  governanceNote: string;
+}
+
+// ─── Phase B–K Management Intelligence Types ──────────────────────────────
+
+export interface AccessibleBranchOption {
+  id: number | null;
+  code: string;
+  name: string;
+  customerName: string | null;
+  isHeadOffice: boolean;
+}
+
+export interface ExecutivePeriodMeta {
+  preset: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+  days: number;
+  prevLabel: string;
+  prevStartDate: string;
+  prevEndDate: string;
+  prevDays: number;
+  isEqualLength: boolean;
+}
+
+export interface ExecutiveKpiCard {
+  key: string;
+  label: string;
+  unit: 'currency' | 'percent' | 'count' | 'unit';
+  provenance: 'actual' | 'calculated' | 'estimated';
+  sourceLabel: string;
+  drilldownRoute: string;
+  periodLabel: string;
+  hint?: string;
+  current: string;
+  currentNumber: number;
+  previous: string;
+  previousNumber: number;
+  changeAbs: string;
+  changeAbsNumber: number;
+  changePct: string | null;
+}
+
+export interface ExecutiveManagementSummary {
+  period: ExecutivePeriodMeta;
+  scope: {
+    mode: 'all' | 'head_office' | 'single' | 'subset';
+    selectedBranchId: number | null;
+    isBranchRestricted: boolean;
+    companyWideGlVisible: boolean;
+    basis: 'accrual';
+    note: string;
+  };
+  financialBasisDistinction: {
+    accrualRevenue: string;
+    accrualRevenueNumber: number;
+    cashReceivedInPeriod: string;
+    cashReceivedInPeriodNumber: number;
+    accrualNetProfit: string;
+    accrualNetProfitNumber: number;
+    receivablesBalance: string;
+    receivablesBalanceNumber: number;
+    availableCashAndBank: string;
+    availableCashAndBankNumber: number;
+    customerAdvancesLiability: string;
+    customerAdvancesLiabilityNumber: number;
+    fifoInventoryValue: string;
+    fifoInventoryValueNumber: number;
+  };
+  liquidBalances: {
+    cash: string;
+    cashNumber: number;
+    bank: string;
+    bankNumber: number;
+    mobileMoney: string;
+    mobileMoneyNumber: number;
+    total: string;
+    totalNumber: number;
+    accounts: Array<{
+      id: number;
+      code: string;
+      name: string;
+      bucket: 'cash' | 'bank' | 'mobile_money' | 'credit_card';
+      balance: string;
+      balanceNumber: number;
+    }>;
+  };
+  financialKpis: ExecutiveKpiCard[];
+  operationalKpis: ExecutiveKpiCard[];
+  glReconciliationOk: boolean;
+  glReconciliationDiff: string;
+}
+
+export interface BranchStatementRow {
+  branchKey: string;
+  branchId: number | null;
+  branchCode: string;
+  branchName: string;
+  isHeadOffice: boolean;
+  revenue: string;
+  revenueNumber: number;
+  costOfSales: string;
+  costOfSalesNumber: number;
+  grossProfit: string;
+  grossProfitNumber: number;
+  grossMarginPct: string;
+  operatingExpenses: string | null;
+  operatingExpensesNumber: number | null;
+  operatingProfit: string | null;
+  operatingProfitNumber: number | null;
+  invoiceCount: number;
+  averageTransactionValue: string;
+  averageTransactionValueNumber: number;
+  cashCollected: string;
+  cashCollectedNumber: number;
+  outstandingReceivables: string;
+  outstandingReceivablesNumber: number;
+  collectionEfficiencyPct: string;
+  customerCount: number;
+  newCustomersInPeriod: number;
+  jobsCompleted: number;
+  wastageCost: string;
+  wastageCostNumber: number;
+  reprintCount: number;
+  drilldownRoute: string;
+}
+
+export interface BranchPerformanceComparison {
+  period: ExecutivePeriodMeta;
+  isRestricted: boolean;
+  headOffice: BranchStatementRow | null;
+  branches: BranchStatementRow[];
+  consolidated: BranchStatementRow | null;
+  unallocatedCosts: {
+    operatingExpenses: string;
+    operatingExpensesNumber: number;
+    note: string;
+  } | null;
+  rankings: {
+    byRevenue: Array<{ branchName: string; value: number; formatted: string }>;
+    byProfitability: Array<{ branchName: string; value: number; formatted: string }>;
+    byCollectionEfficiency: Array<{ branchName: string; value: number; formatted: string }>;
+    byProductionEfficiency: Array<{ branchName: string; jobsCompleted: number; wastageCost: number }>;
+  };
+  eliminationNote: string;
+}
+
+export interface ProductProfitabilityRow {
+  itemId: number;
+  sku: string;
+  name: string;
+  itemType: 'raw_material' | 'printed_product' | 'stationery' | 'printing_service';
+  unitsSold: number;
+  salesRevenue: string;
+  salesRevenueNumber: number;
+  discounts: string;
+  discountsNumber: number;
+  returns: string;
+  returnsNumber: number;
+  actualMaterialAndCogs: string;
+  actualMaterialAndCogsNumber: number;
+  wastageAndReprintCost: string;
+  wastageAndReprintCostNumber: number;
+  directLabourAndMachineCost: string;
+  directLabourAndMachineCostNumber: number;
+  grossProfit: string;
+  grossProfitNumber: number;
+  grossMarginPct: string;
+  netContribution: string;
+  netContributionNumber: number;
+  prevRevenueNumber: number;
+  prevUnitCostNumber: number;
+  currentUnitCostNumber: number;
+  costBasis: 'fifo_actual' | 'invoice_line_cost' | 'job_actual';
+  drilldownRoute: string;
+}
+
+export interface ProductProfitabilityReport {
+  period: ExecutivePeriodMeta;
+  summary: {
+    totalRevenue: string;
+    totalRevenueNumber: number;
+    totalCogs: string;
+    totalCogsNumber: number;
+    totalGrossProfit: string;
+    totalGrossProfitNumber: number;
+    overallMarginPct: string;
+    totalWastageAndReprint: string;
+    totalWastageAndReprintNumber: number;
+  };
+  byItemType: Array<{
+    itemType: string;
+    revenue: number;
+    cogs: number;
+    grossProfit: number;
+    marginPct: string;
+    itemCount: number;
+  }>;
+  items: ProductProfitabilityRow[];
+  insights: {
+    mostProfitable: Array<{ itemId: number; name: string; value: number; drilldownRoute: string }>;
+    highestRevenue: Array<{ itemId: number; name: string; value: number; drilldownRoute: string }>;
+    lowMargin: Array<{ itemId: number; name: string; marginPct: string; drilldownRoute: string }>;
+    lossMaking: Array<{ itemId: number; name: string; netContribution: number; drilldownRoute: string }>;
+    increasingCosts: Array<{ itemId: number; name: string; prevUnitCost: number; currentUnitCost: number; drilldownRoute: string }>;
+    fallingSales: Array<{ itemId: number; name: string; prevRevenue: number; currentRevenue: number; drilldownRoute: string }>;
+    highWastage: Array<{ itemId: number; name: string; wastageCost: number; drilldownRoute: string }>;
+  };
+}
+
+export interface CustomerIntelligenceRow {
+  customerId: number;
+  customerName: string;
+  customerType: string;
+  invoicedRevenue: number;
+  actualCogs: number;
+  grossProfit: number;
+  grossMarginPct: string;
+  discounts: number;
+  creditNotes: number;
+  customerAdvances: number;
+  netContribution: number;
+  costCoverageComplete: boolean;
+  totalReceived: number;
+  outstandingBalance: number;
+  overdueAmount: number;
+  avgPaymentDelayDays: number | null;
+  latePaymentCount: number;
+  openDisputeCount: number;
+  agingBuckets: {
+    current: number;
+    '1-30': number;
+    '31-60': number;
+    '61-90': number;
+    '90+': number;
+  };
+  flags: Array<{ code: string; label: string; reason: string; tone: 'success' | 'warning' | 'danger' | 'info' }>;
+  drilldownRoute: string;
+}
+
+export interface CustomerIntelligenceReport {
+  period: ExecutivePeriodMeta;
+  asOfDate: string;
+  totals: {
+    totalRevenue: number;
+    totalCogs: number;
+    totalGrossProfit: number;
+    totalReceivables: number;
+    totalOverdue: number;
+    totalAdvances: number;
+  };
+  customers: CustomerIntelligenceRow[];
+  policyNote: string;
+}
+
+export interface SalesForecastReport {
+  horizonMonths: number;
+  branchScope: string;
+  funnel: {
+    quotesTotal: number;
+    quotesConverted: number;
+    quoteToOrderRatePct: string;
+    salesOrdersTotal: number;
+    salesOrdersFulfilled: number;
+    orderToInvoiceRatePct: string;
+  };
+  forecast: {
+    method: string;
+    methodologySummary: string;
+    historicalPeriods: number;
+    insufficientData: boolean;
+    dataQualityWarning: string | null;
+    hasSeasonalPattern: boolean;
+    series: Array<{
+      period: string;
+      kind: 'actual' | 'forecast';
+      value: number;
+      lowerBound: number | null;
+      upperBound: number | null;
+      seasonalIndex: number | null;
+    }>;
+  };
+}
+
+export interface EnhancedCashFlowForecast extends CashFlowForecast {
+  collectionRateAssumptionPct?: number;
+  adjustedExpectedInflows?: string;
+  adjustedProjectedEndingCash?: string;
+  adjustedLowestProjectedCash?: string;
+  adjustedCashShortfallRisk?: boolean;
+  liquidBreakdown?: {
+    cash: string;
+    bank: string;
+    mobileMoney: string;
+    total: string;
+  };
+  customerAdvancesLiabilityDisclosure?: {
+    unallocatedBalance: string;
+    note: string;
+  };
+  postingSideEffects?: 'none';
+}
+
+export interface StockInvestmentReport {
+  asOfDate: string;
+  totals: {
+    totalValue: number;
+    rawMaterialValue: number;
+    finishedGoodsValue: number;
+    stationeryValue: number;
+    reservedValueEstimate: number;
+    fifoIsReconciled: boolean;
+    fifoGlVariance: string;
+  };
+  byCategory: Array<{ categoryName: string; itemCount: number; value: number }>;
+  items: Array<{
+    itemId: number;
+    sku: string;
+    name: string;
+    itemType: string;
+    categoryName: string;
+    usageUnit: string;
+    onHand: number;
+    reservedQty: number;
+    availableQty: number;
+    reorderPoint: number;
+    incomingPoQty: number;
+    suggestedReorderQty: number;
+    unitCost: number;
+    fifoValue: number;
+    lastMovementDate: string | null;
+    daysSinceMovement: number | null;
+    isSlowMoving: boolean;
+    isStrategicRawMaterial: boolean;
+    isOverstocked: boolean;
+    needsReorder: boolean;
+    oldestLotDate: string | null;
+    expiringLotCount: number;
+    drilldownRoute: string;
+  }>;
+  expiringLots: Array<{
+    lotId: number;
+    itemId: number;
+    itemName: string;
+    lotNumber: string;
+    receiptDate: string | null;
+    expiryDate: string;
+    qtyOnHand: number;
+    daysToExpiry: number;
+  }>;
+  reorderPolicyNote: string;
+}
+
+export interface ProductionWastageReport {
+  period: ExecutivePeriodMeta;
+  summary: {
+    jobsReceived: number;
+    jobsCompleted: number;
+    jobsDelayed: number;
+    avgTurnaroundDays: number | null;
+    turnaroundIsEstimated?: boolean;
+    turnaroundBasisNote?: string;
+    totalMaterialCost: number;
+    totalWasteCost: number;
+    reprintCount: number;
+    reprintCostInternal: number;
+    reprintCostCustomerCharged: number;
+    reprintCostUnclassified: number;
+  };
+  materialVarianceByUnit: Array<{
+    itemId: number;
+    itemName: string;
+    materialRole: string;
+    usageUnit: string;
+    plannedQty: number;
+    issuedQty: number;
+    actualGoodQty: number;
+    wasteQty: number;
+    varianceQty: number;
+    wastePct: string;
+  }>;
+  wastageByReason: Array<{ reason: string; jobCount: number; wasteCost: number }>;
+  wastageByBranch: Array<{ branchName: string; jobCount: number; wasteCost: number }>;
+  flaggedJobs: Array<{
+    jobId: number;
+    jobNumber: string;
+    title: string;
+    status: string;
+    dueDate: string | null;
+    isDelayed: boolean;
+    isReprint: boolean;
+    reprintChargeType: string | null;
+    totalCost: number;
+    wasteCost: number;
+    revenue: number;
+    marginPct: string;
+    drilldownRoute: string;
+  }>;
+  unitIntegrityNote: string;
+}
+
+export interface BudgetVsActualIntelligence {
+  fiscalYear: number;
+  startMonth: number;
+  endMonth: number;
+  startDate: string;
+  endDate: string;
+  basis: 'accrual';
+  summary: {
+    budgetedRevenue: number;
+    actualRevenue: number;
+    revenueVariancePct: string | null;
+    budgetedExpenses: number;
+    actualExpenses: number;
+    expenseVariancePct: string | null;
+    budgetedGrossProfit: number;
+    actualGrossProfit: number;
+    budgetedOperatingProfit: number;
+    actualOperatingProfit: number;
+    utilizationPct: string | null;
+  };
+  lines: Array<{
+    accountId: number;
+    code: string;
+    name: string;
+    accountType: string;
+    budget: number;
+    actual: number;
+    variance: number;
+    variancePct: string | null;
+    utilizationPct: string | null;
+    favorable: boolean;
+    exceptionFlag: 'none' | 'overspending' | 'underperforming_revenue' | 'budget_exhaustion';
+  }>;
+  exceptions: Array<{ code: string; accountName: string; message: string; severity: 'warning' | 'critical' }>;
+  branchBudgetScopeNote: string;
+}
+
+export interface ManagementExceptionItem {
+  id: string;
+  alertId: number | null;
+  category: 'financial' | 'inventory' | 'production' | 'sales' | 'operations';
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  title: string;
+  description: string;
+  evidence: string;
+  impact: string;
+  recommendedAction: string;
+  detectedAt: string;
+  status: 'open' | 'acknowledged' | 'resolved' | 'dismissed';
+  drilldownRoute: string;
+  source: 'persisted_alert' | 'live_check';
+}
+
+export interface ManagementExceptionsResponse {
+  counts: { critical: number; high: number; medium: number; low: number; total: number };
+  exceptions: ManagementExceptionItem[];
+  supportedStatuses: string[];
+}
 
 // ─── WS-9 System administration ────────────────────────────────────────────
 

@@ -14,8 +14,8 @@ function handleError(res: Response, err: unknown): Response {
 
 export function createBiRoutes(db: ServerDatabase): Router {
   const router = Router();
-  const { requireAuth, requireReadOrWrite } = createAuthMiddleware(db);
-  router.use('/bi', requireAuth, csrfProtection);
+  const { requireAuth, requirePermission, requireReadOrWrite, rejectCrossCompanyParams } = createAuthMiddleware(db);
+  router.use('/bi', requireAuth, csrfProtection, rejectCrossCompanyParams);
   router.use('/bi', requireReadOrWrite('bi:read', 'bi:write'));
 
   router.get('/bi/sales-trends', async (req: Request, res: Response) => {
@@ -83,8 +83,15 @@ export function createBiRoutes(db: ServerDatabase): Router {
   router.get('/bi/ar-ageing', async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
+      const scope = biService.resolveBranchScope({
+        allowedBranchIds: auth.allowedBranchIds ?? null,
+        branchIdParam: req.query.branchId ? String(req.query.branchId) : null,
+      });
       const buckets = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
-        biService.getArAgeing(tx, auth.companyId)
+        biService.getArAgeing(tx, auth.companyId, {
+          allowedBranchIds: auth.allowedBranchIds ?? null,
+          branchId: scope.selectedBranchId,
+        })
       );
       return res.json({ buckets });
     } catch (err) { return handleError(res, err); }
@@ -172,8 +179,11 @@ export function createBiRoutes(db: ServerDatabase): Router {
     try {
       const auth = req.auth!;
       const horizonDays = req.query.horizonDays ? Number(req.query.horizonDays) : 90;
+      const collectionRatePct = req.query.collectionRatePct ? Number(req.query.collectionRatePct) : undefined;
       const forecast = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
-        biService.getCashFlowForecast(tx, auth.companyId, horizonDays)
+        collectionRatePct !== undefined
+          ? biService.getEnhancedCashFlowForecast(tx, auth.companyId, { horizonDays, collectionRatePct })
+          : biService.getEnhancedCashFlowForecast(tx, auth.companyId, { horizonDays, collectionRatePct: 100 })
       );
       return res.json(forecast);
     } catch (err) { return handleError(res, err); }
@@ -229,6 +239,229 @@ export function createBiRoutes(db: ServerDatabase): Router {
         biService.runPricingProfitabilityScenario(tx, auth.companyId, req.body || {})
       );
       return res.json(scenario);
+    } catch (err) { return handleError(res, err); }
+  });
+
+  // ─── Phase B–K Management Intelligence Endpoints ──────────────────────────
+
+  router.get('/bi/branches', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const branches = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.listAccessibleBranches(tx, auth.companyId, auth.allowedBranchIds ?? null)
+      );
+      return res.json({
+        branches,
+        isRestricted: Array.isArray(auth.allowedBranchIds),
+      });
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.get('/bi/executive-summary', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const preset = req.query.preset ? String(req.query.preset) : undefined;
+      const startDate = req.query.startDate ? String(req.query.startDate) : undefined;
+      const endDate = req.query.endDate ? String(req.query.endDate) : undefined;
+      const branchIdParam = req.query.branchId ? String(req.query.branchId) : null;
+      const summary = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.getExecutiveManagementSummary(tx, auth.companyId, {
+          preset,
+          startDate,
+          endDate,
+          allowedBranchIds: auth.allowedBranchIds ?? null,
+          branchIdParam,
+        })
+      );
+      return res.json(summary);
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.get('/bi/branch-comparison', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const preset = req.query.preset ? String(req.query.preset) : undefined;
+      const startDate = req.query.startDate ? String(req.query.startDate) : undefined;
+      const endDate = req.query.endDate ? String(req.query.endDate) : undefined;
+      const report = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.getBranchPerformanceComparison(tx, auth.companyId, {
+          preset,
+          startDate,
+          endDate,
+          allowedBranchIds: auth.allowedBranchIds ?? null,
+        })
+      );
+      return res.json(report);
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.get('/bi/product-profitability', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const preset = req.query.preset ? String(req.query.preset) : undefined;
+      const startDate = req.query.startDate ? String(req.query.startDate) : undefined;
+      const endDate = req.query.endDate ? String(req.query.endDate) : undefined;
+      const branchIdParam = req.query.branchId ? String(req.query.branchId) : null;
+      const report = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.getProductProfitability(tx, auth.companyId, {
+          preset,
+          startDate,
+          endDate,
+          allowedBranchIds: auth.allowedBranchIds ?? null,
+          branchIdParam,
+        })
+      );
+      return res.json(report);
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.get('/bi/customer-intelligence', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const preset = req.query.preset ? String(req.query.preset) : undefined;
+      const startDate = req.query.startDate ? String(req.query.startDate) : undefined;
+      const endDate = req.query.endDate ? String(req.query.endDate) : undefined;
+      const branchIdParam = req.query.branchId ? String(req.query.branchId) : null;
+      const report = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.getCustomerProfitabilityAndBehaviour(tx, auth.companyId, {
+          preset,
+          startDate,
+          endDate,
+          allowedBranchIds: auth.allowedBranchIds ?? null,
+          branchIdParam,
+        })
+      );
+      return res.json(report);
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.get('/bi/sales-forecast', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const horizonMonths = req.query.horizonMonths ? Number(req.query.horizonMonths) : 3;
+      const branchIdParam = req.query.branchId ? String(req.query.branchId) : null;
+      const report = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.getSalesForecastAndTrends(tx, auth.companyId, {
+          horizonMonths,
+          allowedBranchIds: auth.allowedBranchIds ?? null,
+          branchIdParam,
+        })
+      );
+      return res.json(report);
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.get('/bi/stock-intelligence', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const report = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.getStockInvestmentIntelligence(tx, auth.companyId)
+      );
+      return res.json(report);
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.get('/bi/production-wastage', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const preset = req.query.preset ? String(req.query.preset) : undefined;
+      const startDate = req.query.startDate ? String(req.query.startDate) : undefined;
+      const endDate = req.query.endDate ? String(req.query.endDate) : undefined;
+      const branchIdParam = req.query.branchId ? String(req.query.branchId) : null;
+      const report = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.getProductionWastageIntelligence(tx, auth.companyId, {
+          preset,
+          startDate,
+          endDate,
+          allowedBranchIds: auth.allowedBranchIds ?? null,
+          branchIdParam,
+        })
+      );
+      return res.json(report);
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.get('/bi/budget-vs-actual', requirePermission('budgets:read'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const fiscalYear = req.query.fiscalYear ? Number(req.query.fiscalYear) : undefined;
+      const startMonth = req.query.startMonth ? Number(req.query.startMonth) : undefined;
+      const endMonth = req.query.endMonth ? Number(req.query.endMonth) : undefined;
+      const report = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.getBudgetVsActualIntelligence(tx, auth.companyId, {
+          fiscalYear,
+          startMonth,
+          endMonth,
+        })
+      );
+      return res.json(report);
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.get('/bi/exceptions', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const status = req.query.status ? String(req.query.status) : undefined;
+      const category = req.query.category ? String(req.query.category) : undefined;
+      const report = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.getManagementExceptions(tx, auth.companyId, {
+          status,
+          category,
+          allowedBranchIds: auth.allowedBranchIds ?? null,
+        })
+      );
+      return res.json(report);
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.post('/bi/exceptions/refresh', requirePermission('bi:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const result = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.refreshManagementExceptions(tx, auth.companyId, {
+          userId: auth.userId,
+          username: auth.username,
+          role: auth.role,
+        })
+      );
+      return res.json(result);
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.patch('/bi/exceptions/:id', requirePermission('bi:write'), async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'Invalid exception alert id' });
+      }
+      const status = String(req.body?.status || '');
+      const updated = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.updateManagementExceptionStatus(
+          tx,
+          auth.companyId,
+          { userId: auth.userId, username: auth.username, role: auth.role },
+          id,
+          status
+        )
+      );
+      return res.json({ alert: updated });
+    } catch (err) { return handleError(res, err); }
+  });
+
+  router.get('/bi/customer-retention', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const inactiveDays = req.query.inactiveDays ? Number(req.query.inactiveDays) : undefined;
+      const branchIdParam = req.query.branchId ? String(req.query.branchId) : null;
+      const report = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        biService.getCustomerRetentionAndGrowthBI(tx, auth.companyId, {
+          inactiveDays,
+          allowedBranchIds: auth.allowedBranchIds ?? null,
+          branchIdParam,
+        })
+      );
+      return res.json(report);
     } catch (err) { return handleError(res, err); }
   });
 

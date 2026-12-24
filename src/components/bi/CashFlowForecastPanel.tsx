@@ -7,7 +7,7 @@ import {
   RefreshCw,
   Wallet,
 } from 'lucide-react';
-import { biApi, CashFlowForecast } from '../../services/v2Api';
+import { biApi, EnhancedCashFlowForecast } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { EmptyState, InlineAlert, Panel, StatCard, StatusBadge } from '../common/ui';
@@ -19,7 +19,8 @@ export const CashFlowForecastPanel: React.FC = () => {
   const currency = companyProfile.currency || 'K';
 
   const [horizonDays, setHorizonDays] = useState<number>(90);
-  const [data, setData] = useState<CashFlowForecast | null>(null);
+  const [collectionRatePct, setCollectionRatePct] = useState<number>(100);
+  const [data, setData] = useState<EnhancedCashFlowForecast | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [directionFilter, setDirectionFilter] = useState<'all' | 'inflow' | 'outflow'>('all');
@@ -31,14 +32,17 @@ export const CashFlowForecastPanel: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await biApi.cashFlowForecast(horizonDays);
+      const res =
+        collectionRatePct === 100
+          ? await biApi.cashFlowForecast(horizonDays)
+          : await biApi.cashFlowForecast(horizonDays, collectionRatePct);
       setData(res);
     } catch (err: any) {
       setError(err?.message || 'Failed to load cash-flow forecast');
     } finally {
       setLoading(false);
     }
-  }, [horizonDays]);
+  }, [horizonDays, collectionRatePct]);
 
   useEffect(() => {
     load();
@@ -137,10 +141,21 @@ export const CashFlowForecastPanel: React.FC = () => {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <select
+              aria-label="Collection rate assumption"
+              value={collectionRatePct}
+              onChange={e => setCollectionRatePct(Number(e.target.value))}
+              className="h-8 w-full rounded-lg border border-slate-300/80 bg-white px-2.5 text-xs font-medium text-slate-800 shadow-2xs outline-none transition focus:border-[#0f4c4a] focus:ring-2 focus:ring-[#0f4c4a]/15 dark:border-white/10 dark:bg-slate-900 dark:text-slate-100 sm:w-auto"
+            >
+              <option value={100}>100% Ageing-Weighted</option>
+              <option value={85}>85% Conservative</option>
+              <option value={70}>70% Stress Test</option>
+              <option value={50}>50% Severe Stress</option>
+            </select>
+            <select
               aria-label="Forecast horizon"
               value={horizonDays}
               onChange={e => setHorizonDays(Number(e.target.value))}
-              className="app-input w-auto py-1.5 text-xs"
+              className="h-8 w-full rounded-lg border border-slate-300/80 bg-white px-2.5 text-xs font-medium text-slate-800 shadow-2xs outline-none transition focus:border-[#0f4c4a] focus:ring-2 focus:ring-[#0f4c4a]/15 dark:border-white/10 dark:bg-slate-900 dark:text-slate-100 sm:w-auto"
             >
               <option value={30}>30 Days</option>
               <option value={60}>60 Days</option>
@@ -151,7 +166,7 @@ export const CashFlowForecastPanel: React.FC = () => {
               type="button"
               onClick={load}
               disabled={loading}
-              className="btn btn-secondary py-1.5 text-xs"
+              className="btn btn-secondary h-8 py-0 text-xs"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
@@ -159,6 +174,46 @@ export const CashFlowForecastPanel: React.FC = () => {
           </div>
         }
       >
+        {(data?.liquidBreakdown || data?.customerAdvancesLiabilityDisclosure) && (
+          <div className="mb-4 grid grid-cols-1 gap-3 rounded-lg border border-slate-200/70 bg-[#faf8f4] p-3 text-xs dark:border-white/[0.06] dark:bg-white/[0.03] sm:grid-cols-2 lg:grid-cols-4">
+            {data.liquidBreakdown && (
+              <>
+                <div>
+                  <span className="text-[10px] font-semibold uppercase text-slate-500">Cash on Hand</span>
+                  <div className="font-mono font-bold tabular-nums">{formatCurrency(Number(data.liquidBreakdown.cash), currency)}</div>
+                </div>
+                <div>
+                  <span className="text-[10px] font-semibold uppercase text-slate-500">Bank Accounts</span>
+                  <div className="font-mono font-bold tabular-nums">{formatCurrency(Number(data.liquidBreakdown.bank), currency)}</div>
+                </div>
+                <div>
+                  <span className="text-[10px] font-semibold uppercase text-slate-500">Mobile Money</span>
+                  <div className="font-mono font-bold tabular-nums">{formatCurrency(Number(data.liquidBreakdown.mobileMoney), currency)}</div>
+                </div>
+              </>
+            )}
+            {data.customerAdvancesLiabilityDisclosure && (
+              <div>
+                <span className="text-[10px] font-semibold uppercase text-slate-500">Advances Liability (2320)</span>
+                <div className="font-mono font-bold tabular-nums text-amber-700 dark:text-amber-400">
+                  {formatCurrency(Number(data.customerAdvancesLiabilityDisclosure.unallocatedBalance), currency)}
+                </div>
+                <div className="text-[10px] text-slate-500">Excluded from revenue & inflows</div>
+              </div>
+            )}
+          </div>
+        )}
+        {collectionRatePct < 100 && data?.adjustedProjectedEndingCash && (
+          <div className="mb-4">
+            <InlineAlert tone={data.adjustedCashShortfallRisk ? 'warning' : 'info'}>
+              <strong>{collectionRatePct}% Collection Assumption:</strong> Adjusted inflows{' '}
+              <span className="font-mono font-semibold">{formatCurrency(Number(data.adjustedExpectedInflows || 0), currency)}</span>{' '}
+              · Adjusted ending balance{' '}
+              <span className="font-mono font-semibold">{formatCurrency(Number(data.adjustedProjectedEndingCash), currency)}</span>{' '}
+              (no journals or payments created).
+            </InlineAlert>
+          </div>
+        )}
         {weekly.length === 0 ? (
           <EmptyState
             title="No cash-flow projection points"
@@ -356,7 +411,7 @@ export const CashFlowForecastPanel: React.FC = () => {
             aria-label="Filter cash items"
             value={directionFilter}
             onChange={e => setDirectionFilter(e.target.value as any)}
-            className="app-input w-auto py-1 text-xs"
+            className="h-8 w-full rounded-lg border border-slate-300/80 bg-white px-2.5 text-xs font-medium text-slate-800 shadow-2xs outline-none transition focus:border-[#0f4c4a] focus:ring-2 focus:ring-[#0f4c4a]/15 dark:border-white/10 dark:bg-slate-900 dark:text-slate-100 sm:w-auto"
           >
             <option value="all">All items</option>
             <option value="inflow">Expected Receipts</option>

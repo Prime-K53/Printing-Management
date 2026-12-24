@@ -12,10 +12,14 @@ import {
   Layers,
   Award,
   Sliders,
+  Building2,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   biApi,
+  AccessibleBranchOption,
   ArAgeingBucket,
+  ExecutiveManagementSummary,
   GroupedSalesTrend,
   KpiScorecard,
   KpiTarget,
@@ -47,23 +51,47 @@ import { CustomerTrendsPanel } from './CustomerTrendsPanel';
 import { SupplierPerformancePanel } from './SupplierPerformancePanel';
 import { MachineEfficiencyPanel } from './MachineEfficiencyPanel';
 import { PricingScenarioPanel } from './PricingScenarioPanel';
+import { ExecutiveOverviewPanel } from './ExecutiveOverviewPanel';
+import { BranchComparisonPanel } from './BranchComparisonPanel';
+import { ProductProfitabilityPanel } from './ProductProfitabilityPanel';
+import { StockIntelligencePanel } from './StockIntelligencePanel';
+import { ProductionWastagePanel } from './ProductionWastagePanel';
+import { BudgetVsActualPanel } from './BudgetVsActualPanel';
+import { ManagementExceptionsPanel } from './ManagementExceptionsPanel';
+import { SalesForecastPanel } from './SalesForecastPanel';
+import { CustomerRetentionPanel } from './CustomerRetentionPanel';
 
 type TrendPeriod = 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly';
+type ReportingPreset = 'today' | 'week' | 'month' | 'quarter' | 'fy' | 'previous_period' | 'custom';
 type GroupBy = 'product' | 'category' | 'customer';
 type BiTab =
   | 'overview'
+  | 'branches'
+  | 'products'
   | 'cashflow'
+  | 'stock'
+  | 'production'
   | 'demand'
   | 'customers'
+  | 'retention'
+  | 'budget'
+  | 'exceptions'
   | 'suppliers'
   | 'machines'
   | 'scenario';
 
 const BI_TABS: ReadonlyArray<TabOption<BiTab>> = [
   { id: 'overview', label: 'Executive Overview', icon: <TrendingUp className="h-3.5 w-3.5" /> },
-  { id: 'cashflow', label: 'Cash-Flow Forecast', icon: <Wallet className="h-3.5 w-3.5" /> },
-  { id: 'demand', label: 'Production Demand', icon: <Layers className="h-3.5 w-3.5" /> },
+  { id: 'branches', label: 'Branch Comparison', icon: <Building2 className="h-3.5 w-3.5" /> },
+  { id: 'products', label: 'Product Profitability', icon: <Package className="h-3.5 w-3.5" /> },
   { id: 'customers', label: 'Customer Trends', icon: <Users className="h-3.5 w-3.5" /> },
+  { id: 'retention', label: 'Retention & Growth', icon: <Users className="h-3.5 w-3.5" /> },
+  { id: 'cashflow', label: 'Cash-Flow Forecast', icon: <Wallet className="h-3.5 w-3.5" /> },
+  { id: 'stock', label: 'Stock Intelligence', icon: <Package className="h-3.5 w-3.5" /> },
+  { id: 'production', label: 'Production & Wastage', icon: <Printer className="h-3.5 w-3.5" /> },
+  { id: 'budget', label: 'Budget vs Actual', icon: <Target className="h-3.5 w-3.5" /> },
+  { id: 'exceptions', label: 'Exceptions', icon: <ShieldAlert className="h-3.5 w-3.5" /> },
+  { id: 'demand', label: 'Production Demand', icon: <Layers className="h-3.5 w-3.5" /> },
   { id: 'suppliers', label: 'Supplier Scoring', icon: <Award className="h-3.5 w-3.5" /> },
   { id: 'machines', label: 'Machine Efficiency', icon: <Gauge className="h-3.5 w-3.5" /> },
   { id: 'scenario', label: 'Pricing Simulator', icon: <Sliders className="h-3.5 w-3.5" /> },
@@ -84,6 +112,12 @@ export const BiDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<BiTab>('overview');
   const [period, setPeriod] = useState<TrendPeriod>('monthly');
   const [groupBy, setGroupBy] = useState<GroupBy | ''>('');
+  const [preset, setPreset] = useState<ReportingPreset>('fy');
+  const [customStart, setCustomStart] = useState<string>('');
+  const [customEnd, setCustomEnd] = useState<string>('');
+  const [branchId, setBranchId] = useState<string>('');
+  const [branches, setBranches] = useState<AccessibleBranchOption[]>([]);
+  const [execSummary, setExecSummary] = useState<ExecutiveManagementSummary | null>(null);
 
   const cachedOverview = getViewCache<{
     kpis: KpiScorecard;
@@ -114,18 +148,39 @@ export const BiDashboard: React.FC = () => {
   const [newTargetKey, setNewTargetKey] = useState('revenue');
   const [newTargetValue, setNewTargetValue] = useState('');
 
+  useEffect(() => {
+    if (!biApi.branches) return;
+    biApi
+      .branches()
+      .then(res => setBranches(res.branches || []))
+      .catch(() => {});
+  }, [activeCompany?.id]);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [k, a, s, st, j, p, t] = await Promise.all([
-        biApi.kpiScorecard(),
-        biApi.arAgeing(),
-        biApi.salesSplit(),
+      const dateParams =
+        preset === 'custom' && customStart && customEnd
+          ? { startDate: customStart, endDate: customEnd }
+          : {};
+      const [k, a, s, st, j, p, t, ex] = await Promise.all([
+        biApi.kpiScorecard(dateParams),
+        branchId ? biApi.arAgeing({ branchId }) : biApi.arAgeing(),
+        biApi.salesSplit(dateParams),
         biApi.stockValuation(),
         biApi.jobEfficiency(),
         biApi.payrollCost(),
         biApi.kpiTargets(),
+        biApi.executiveSummary
+          ? biApi
+              .executiveSummary({
+                preset,
+                ...dateParams,
+                ...(branchId ? { branchId } : {}),
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
       ]);
       const payload = {
         kpis: k.kpis,
@@ -143,13 +198,14 @@ export const BiDashboard: React.FC = () => {
       setJobs(payload.jobs);
       setPayrollCost(payload.payrollCost);
       setTargets(payload.targets);
+      setExecSummary(ex);
       setViewCache('bi:overview', payload, activeCompany?.id);
     } catch (err: any) {
       setError(err?.message || 'Failed to load BI data');
     } finally {
       setLoading(false);
     }
-  }, [activeCompany?.id]);
+  }, [activeCompany?.id, preset, customStart, customEnd, branchId]);
 
   const loadTrends = useCallback(async () => {
     const cached = getViewCache<{ trends: SalesTrend[]; grouped: GroupedSalesTrend[] }>(trendCacheKey);
@@ -246,10 +302,112 @@ export const BiDashboard: React.FC = () => {
         ariaLabel="Business Intelligence Modules"
       />
 
+      {/* Unified Reporting Period & Branch Filter Bar */}
+      {['overview', 'branches', 'products', 'customers', 'production'].includes(activeTab) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-slate-200/80 bg-[#faf8f4] px-3.5 py-2 text-xs dark:border-white/[0.07] dark:bg-slate-900/50">
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="bi-period-preset" className="font-semibold uppercase tracking-wide text-slate-500">
+              Period
+            </label>
+            <select
+              id="bi-period-preset"
+              aria-label="Reporting period preset"
+              value={preset}
+              onChange={e => setPreset(e.target.value as ReportingPreset)}
+              className="h-8 rounded-lg border border-slate-300/80 bg-white px-2.5 text-xs font-medium text-slate-800 shadow-2xs outline-none transition focus:border-[#0f4c4a] focus:ring-2 focus:ring-[#0f4c4a]/15 dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
+            >
+              <option value="today">Today</option>
+              <option value="week">This Week</option>
+              <option value="month">This Month (MTD)</option>
+              <option value="quarter">This Quarter (QTD)</option>
+              <option value="fy">Financial Year (YTD)</option>
+              <option value="previous_period">Previous Month</option>
+              <option value="custom">Custom Range</option>
+            </select>
+            {preset === 'custom' && (
+              <>
+                <input
+                  type="date"
+                  aria-label="Custom start date"
+                  value={customStart}
+                  onChange={e => setCustomStart(e.target.value)}
+                  className="h-8 rounded-lg border border-slate-300/80 bg-white px-2 text-xs text-slate-800 outline-none focus:border-[#0f4c4a] focus:ring-2 focus:ring-[#0f4c4a]/15 dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
+                />
+                <span className="text-slate-400">to</span>
+                <input
+                  type="date"
+                  aria-label="Custom end date"
+                  value={customEnd}
+                  onChange={e => setCustomEnd(e.target.value)}
+                  className="h-8 rounded-lg border border-slate-300/80 bg-white px-2 text-xs text-slate-800 outline-none focus:border-[#0f4c4a] focus:ring-2 focus:ring-[#0f4c4a]/15 dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
+                />
+              </>
+            )}
+          </div>
+          {activeTab !== 'branches' && branches.length > 0 && (
+            <div className="flex items-center gap-2">
+              <label htmlFor="bi-branch-filter" className="font-semibold uppercase tracking-wide text-slate-500">
+                Branch
+              </label>
+              <select
+                id="bi-branch-filter"
+                aria-label="Branch filter"
+                value={branchId}
+                onChange={e => setBranchId(e.target.value)}
+                className="h-8 max-w-[260px] rounded-lg border border-slate-300/80 bg-white px-2.5 text-xs font-medium text-slate-800 shadow-2xs outline-none transition focus:border-[#0f4c4a] focus:ring-2 focus:ring-[#0f4c4a]/15 dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
+              >
+                <option value="">All Accessible</option>
+                {branches.map(b => (
+                  <option key={b.isHeadOffice ? 'head_office' : String(b.id)} value={b.isHeadOffice ? 'head_office' : String(b.id)}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+
       <PageTransition viewKey={activeTab} yOffset={6} className="space-y-5">
+      {activeTab === 'branches' && (
+        <BranchComparisonPanel
+          preset={preset}
+          startDate={customStart || undefined}
+          endDate={customEnd || undefined}
+        />
+      )}
+      {activeTab === 'products' && (
+        <ProductProfitabilityPanel
+          preset={preset}
+          startDate={customStart || undefined}
+          endDate={customEnd || undefined}
+          branchId={branchId || undefined}
+        />
+      )}
       {activeTab === 'cashflow' && <CashFlowForecastPanel />}
+      {activeTab === 'stock' && <StockIntelligencePanel />}
+      {activeTab === 'production' && (
+        <ProductionWastagePanel
+          preset={preset}
+          startDate={customStart || undefined}
+          endDate={customEnd || undefined}
+          branchId={branchId || undefined}
+        />
+      )}
+      {activeTab === 'budget' && <BudgetVsActualPanel />}
+      {activeTab === 'exceptions' && <ManagementExceptionsPanel />}
       {activeTab === 'demand' && <ProductionDemandPanel />}
-      {activeTab === 'customers' && <CustomerTrendsPanel />}
+      {activeTab === 'customers' && (
+        <CustomerTrendsPanel
+          preset={preset}
+          startDate={customStart || undefined}
+          endDate={customEnd || undefined}
+          branchId={branchId || undefined}
+        />
+      )}
+      {activeTab === 'retention' && (
+        <CustomerRetentionPanel currency={currency} branchId={branchId || undefined} />
+      )}
       {activeTab === 'suppliers' && <SupplierPerformancePanel />}
       {activeTab === 'machines' && <MachineEfficiencyPanel />}
       {activeTab === 'scenario' && <PricingScenarioPanel />}
@@ -261,6 +419,14 @@ export const BiDashboard: React.FC = () => {
           {error}
         </InlineAlert>
       )}
+
+      <ExecutiveOverviewPanel
+        summary={execSummary}
+        currency={currency}
+        loading={loading}
+      />
+
+      <SalesForecastPanel branchId={branchId || undefined} />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard

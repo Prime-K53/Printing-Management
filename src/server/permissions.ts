@@ -202,7 +202,9 @@ export type Permission =
   | 'customer_advances:request_refunds'
   | 'customer_advances:approve_refunds'
   | 'customer_advances:disburse_refunds'
-  | 'customer_advances:reconcile';
+  | 'customer_advances:reconcile'
+  | 'portal:manage'
+  | 'catalogue:manage';
 
 export interface RoleDefinition {
   role: CompanyRole;
@@ -403,6 +405,8 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'customer_advances:approve_refunds',
       'customer_advances:disburse_refunds',
       'customer_advances:reconcile',
+      'portal:manage',
+      'catalogue:manage',
     ],
   },
   Bookkeeper: {
@@ -498,6 +502,8 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'customer_advances:allocate',
       'customer_advances:request_transfers',
       'customer_advances:request_refunds',
+      'portal:manage',
+      'catalogue:manage',
     ],
   },
   Accountant: {

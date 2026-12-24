@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, Repeat, TrendingDown, TrendingUp, Users } from 'lucide-react';
-import { biApi, CustomerPurchasingTrendRow, CustomerPurchasingTrends } from '../../services/v2Api';
+import {
+  biApi,
+  CustomerIntelligenceReport,
+  CustomerPurchasingTrendRow,
+  CustomerPurchasingTrends,
+} from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
 import { formatCurrency } from '../../utils/currency';
 import { EmptyState, InlineAlert, Panel, StatCard, StatusBadge } from '../common/ui';
@@ -14,13 +19,26 @@ const TREND_TONE: Record<CustomerPurchasingTrendRow['trend'], 'success' | 'info'
   dormant: 'danger',
 };
 
-export const CustomerTrendsPanel: React.FC = () => {
+interface CustomerTrendsPanelProps {
+  preset?: string;
+  startDate?: string;
+  endDate?: string;
+  branchId?: string;
+}
+
+export const CustomerTrendsPanel: React.FC<CustomerTrendsPanelProps> = ({
+  preset = 'fy',
+  startDate,
+  endDate,
+  branchId,
+}) => {
   const { companyProfile } = useAccounting();
   const currency = companyProfile.currency || 'K';
 
   const [months, setMonths] = useState<number>(12);
   const [trendFilter, setTrendFilter] = useState<string>('all');
   const [data, setData] = useState<CustomerPurchasingTrends | null>(null);
+  const [intel, setIntel] = useState<CustomerIntelligenceReport | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,14 +46,26 @@ export const CustomerTrendsPanel: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await biApi.customerTrends(months);
+      const [res, ci] = await Promise.all([
+        biApi.customerTrends(months),
+        biApi.customerIntelligence
+          ? biApi
+              .customerIntelligence({
+                preset,
+                ...(preset === 'custom' && startDate && endDate ? { startDate, endDate } : {}),
+                ...(branchId ? { branchId } : {}),
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
       setData(res);
+      setIntel(ci);
     } catch (err: any) {
       setError(err?.message || 'Failed to load customer purchasing trends');
     } finally {
       setLoading(false);
     }
-  }, [months]);
+  }, [months, preset, startDate, endDate, branchId]);
 
   useEffect(() => {
     load();
@@ -253,6 +283,81 @@ export const CustomerTrendsPanel: React.FC = () => {
           </div>
         )}
       </Panel>
+      {intel && (
+        <Panel
+          title="Customer Profitability, Advances & Payment Behaviour"
+          description={`${intel.period.label} (${intel.period.startDate} to ${intel.period.endDate}). ${intel.policyNote}`}
+        >
+          {intel.customers.length === 0 ? (
+            <EmptyState title="No customer invoices in period" description="Select another period or branch to inspect customer profitability and aging." />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Customer</th>
+                    <th className="text-right">Revenue</th>
+                    <th className="text-right">COGS</th>
+                    <th className="text-right">Gross Profit</th>
+                    <th className="text-right">Credits/Disc</th>
+                    <th className="text-right">Advances</th>
+                    <th className="text-right">AR / Overdue</th>
+                    <th className="text-right">Avg Delay</th>
+                    <th>Flags</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {intel.customers.map(c => (
+                    <tr key={`intel-${c.customerId}`}>
+                      <td>
+                        <a href={c.drilldownRoute} className="font-medium hover:underline">
+                          {c.customerName}
+                        </a>
+                        {!c.costCoverageComplete && (
+                          <div className="text-[10px] text-amber-600">Partial cost attribution</div>
+                        )}
+                      </td>
+                      <td className="text-right font-mono tabular-nums">{formatCurrency(c.invoicedRevenue, currency)}</td>
+                      <td className="text-right font-mono tabular-nums">{formatCurrency(c.actualCogs, currency)}</td>
+                      <td className="text-right font-mono font-semibold tabular-nums">
+                        {formatCurrency(c.grossProfit, currency)}{' '}
+                        <span className="text-[10px] text-slate-400">({c.grossMarginPct}%)</span>
+                      </td>
+                      <td className="text-right font-mono text-xs tabular-nums text-slate-500">
+                        {formatCurrency(c.creditNotes + c.discounts, currency)}
+                      </td>
+                      <td className="text-right font-mono text-xs tabular-nums text-[#0f4c4a] dark:text-teal-300">
+                        {formatCurrency(c.customerAdvances, currency)}
+                      </td>
+                      <td className="text-right font-mono text-xs tabular-nums">
+                        {formatCurrency(c.outstandingBalance, currency)}
+                        {c.overdueAmount > 0 && (
+                          <div className="text-[10px] text-rose-600">
+                            {formatCurrency(c.overdueAmount, currency)} overdue
+                          </div>
+                        )}
+                      </td>
+                      <td className="text-right font-mono text-xs tabular-nums">
+                        {c.avgPaymentDelayDays !== null ? `${c.avgPaymentDelayDays}d` : '—'}
+                      </td>
+                      <td>
+                        <div className="flex flex-wrap gap-1">
+                          {c.flags.map(f => (
+                            <span key={f.code} title={f.reason}>
+                              <StatusBadge tone={f.tone}>{f.label}</StatusBadge>
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+      )}
     </div>
   );
 };
+

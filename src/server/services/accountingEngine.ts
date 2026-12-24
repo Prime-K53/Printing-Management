@@ -12,13 +12,18 @@ import {
 import { formatUnifiedDocumentNumber, normalizeUnifiedDesign } from '../../shared/settingsSchema.ts';
 
 export class AccountingError extends Error {
+  public readonly statusCode: number;
+  public readonly code: string;
+
   constructor(
-    public readonly statusCode: number,
+    statusCode: number,
     message: string,
-    public readonly code: string = 'ACCOUNTING_ERROR'
+    code: string = 'ACCOUNTING_ERROR'
   ) {
     super(message);
     this.name = 'AccountingError';
+    this.statusCode = statusCode;
+    this.code = code;
   }
 }
 

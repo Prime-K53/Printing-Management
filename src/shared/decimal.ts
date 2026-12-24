@@ -1,6 +1,6 @@
 export type RoundingMode = 'HALF_EVEN' | 'HALF_UP';
 
-const SCALE4 = 10000n;
+export const SCALE4 = 10000n;
 
 /**
  * Parses a decimal string, number, or bigint into an exact 4-decimal scaled BigInt (1.0000 === 10000n).
@@ -100,3 +100,18 @@ export function sumDecimal4(values: Iterable<bigint>): bigint {
 export function absBigInt(v: bigint): bigint {
   return v < 0n ? -v : v;
 }
+
+/**
+ * Exact integer division rounded using HALF_UP semantics (ties round away from zero).
+ */
+export function roundDivHalfUp(numerator: bigint, denominator: bigint): bigint {
+  if (denominator === 0n) return 0n;
+  const neg = (numerator < 0n) !== (denominator < 0n);
+  const absNum = numerator < 0n ? -numerator : numerator;
+  const absDen = denominator < 0n ? -denominator : denominator;
+  const q = absNum / absDen;
+  const r = absNum % absDen;
+  const rounded = r * 2n >= absDen ? q + 1n : q;
+  return neg ? -rounded : rounded;
+}
+
