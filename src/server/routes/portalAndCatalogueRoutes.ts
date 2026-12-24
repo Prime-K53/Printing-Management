@@ -39,9 +39,27 @@ function setPortalCookie(res: Response, token: string, maxAgeSec: number, isProd
     'Path=/',
     'HttpOnly',
     `Max-Age=${maxAgeSec}`,
-    isProduction ? 'SameSite=None; Secure' : 'SameSite=Lax',
+    isProduction ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax',
   ];
   res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function portalOriginGuard(req: Request, res: Response, next: NextFunction) {
+  // Non-cookie bearer header (x-portal-token) is immune to CSRF.
+  if (req.get('x-portal-token')) return next();
+  const origin = req.get('origin');
+  if (!origin) return next();
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const expectedHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim().toLowerCase();
+    const appUrlHost = process.env.APP_URL ? new URL(process.env.APP_URL).host.toLowerCase() : '';
+    if (originHost === expectedHost || (appUrlHost && originHost === appUrlHost)) {
+      return next();
+    }
+    return res.status(403).json({ error: 'Cross-origin portal request blocked', code: 'PORTAL_CSRF_BLOCKED' });
+  } catch {
+    return res.status(403).json({ error: 'Invalid request origin', code: 'PORTAL_CSRF_BLOCKED' });
+  }
 }
 
 async function resolveDefaultStoreCompanyId(db: ServerDatabase, requested?: string | number | null): Promise<number> {
@@ -68,6 +86,24 @@ export function createPublicCatalogueRoutes(db: ServerDatabase): Router {
   const submitLimiter = rateLimit({
     windowMs: 60 * 1000,
     max: db.config.isProduction ? 15 : 500,
+  });
+
+  router.get('/public/catalogue/health', publicLimiter, async (_req: Request, res: Response) => {
+    try {
+      const ok = await db.withSystemDb(async tx => {
+        const r = await tx.query<{ cnt: string }>(`SELECT COUNT(*)::text AS cnt FROM companies WHERE is_active = TRUE`);
+        return Number(r.rows[0]?.cnt || 0) >= 0;
+      });
+      return res.json({
+        status: ok ? 'ok' : 'degraded',
+        service: 'public-catalogue-and-portal',
+        catalogueAvailable: ok,
+        portalEnabled: ok,
+        database: ok ? 'ok' : 'error',
+      });
+    } catch {
+      return res.status(503).json({ status: 'degraded', service: 'public-catalogue-and-portal', database: 'error' });
+    }
   });
 
   router.get('/public/catalogue', publicLimiter, async (req: Request, res: Response) => {
@@ -152,7 +188,7 @@ export function createPublicCatalogueRoutes(db: ServerDatabase): Router {
     }
   });
 
-  router.post('/portal/auth/logout', async (req: Request, res: Response) => {
+  router.post('/portal/auth/logout', portalOriginGuard, async (req: Request, res: Response) => {
     try {
       const token = extractPortalToken(req);
       if (token) {
@@ -195,7 +231,7 @@ export function createPublicCatalogueRoutes(db: ServerDatabase): Router {
     }
   });
 
-  router.post('/portal/quotes/:id/accept', requirePortalAuth, async (req: Request, res: Response) => {
+  router.post('/portal/quotes/:id/accept', portalOriginGuard, requirePortalAuth, async (req: Request, res: Response) => {
     try {
       const auth = (req as any).portalAuth as portalService.PortalAuthContext;
       const quoteId = parsePositiveIntParam(req.params.id, 'quote id');
@@ -226,7 +262,19 @@ export function createPublicCatalogueRoutes(db: ServerDatabase): Router {
     }
   });
 
-  router.post('/portal/enquiries', requirePortalAuth, async (req: Request, res: Response) => {
+  router.get('/portal/enquiries', requirePortalAuth, async (req: Request, res: Response) => {
+    try {
+      const auth = (req as any).portalAuth as portalService.PortalAuthContext;
+      const enquiries = await db.withCompanyDb(auth.companyId, tx =>
+        portalService.listPortalEnquiries(tx, auth)
+      );
+      return res.json({ enquiries });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/portal/enquiries', portalOriginGuard, requirePortalAuth, async (req: Request, res: Response) => {
     try {
       const auth = (req as any).portalAuth as portalService.PortalAuthContext;
       const idempotencyKey =
@@ -247,7 +295,7 @@ export function createPublicCatalogueRoutes(db: ServerDatabase): Router {
     }
   });
 
-  router.post('/portal/payment-notifications', requirePortalAuth, async (req: Request, res: Response) => {
+  router.post('/portal/payment-notifications', portalOriginGuard, requirePortalAuth, async (req: Request, res: Response) => {
     try {
       const auth = (req as any).portalAuth as portalService.PortalAuthContext;
       const idempotencyKey =

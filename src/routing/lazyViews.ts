@@ -211,6 +211,11 @@ export const QuotesView = lazyWithRetry(() =>
 export const ComplianceView = lazyWithRetry(() =>
   import('../components/views/ComplianceView').then(m => ({ default: m.ComplianceView }))
 );
+export const GrowthPortalDeskView = lazyWithRetry(() =>
+  import('../components/views/GrowthPortalDeskView').then(m => ({
+    default: m.GrowthPortalDeskView,
+  }))
+);
 
 const VIEW_PRELOAD_MAP: Record<string, Array<PreloadableComponent<any>>> = {
   dashboard: [DashboardView],
@@ -231,6 +236,7 @@ const VIEW_PRELOAD_MAP: Record<string, Array<PreloadableComponent<any>>> = {
   customers: [CustomersView],
   'segments-pricing': [SegmentsPriceListsView],
   'customer-contracts': [CustomerContractsAdminView],
+  'growth-portal': [GrowthPortalDeskView],
   bills: [BillsView],
   'purchase-orders': [PurchaseOrdersView],
   'auto-replenish': [AutoReplenishView],

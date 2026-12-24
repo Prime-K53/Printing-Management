@@ -22,6 +22,7 @@ import {
   FolderOpen,
   Gauge,
   Gift,
+  Globe,
   Image as ImageIcon,
   Landmark,
   Layers,
@@ -282,6 +283,15 @@ export const BUSINESS_HUBS: BusinessHubDefinition[] = [
         icon: FileCheck2,
         routeViewId: 'customer-contracts',
         aliases: ['payment agreement', 'contracts', 'digital signing', 'pay forward', 'SIG agreement'],
+      },
+      {
+        id: 'growth-portal',
+        hubId: 'hub-customers',
+        label: 'Catalogue & Portal',
+        description: 'Public online catalogue, incoming enquiries, customer portal accounts, and manual payment claim reviews.',
+        icon: Globe,
+        routeViewId: 'growth-portal',
+        aliases: ['online catalogue', 'customer portal', 'enquiries', 'storefront', 'payment claims'],
       },
       {
         id: 'vendors',

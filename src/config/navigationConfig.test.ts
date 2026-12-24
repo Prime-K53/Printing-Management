@@ -153,6 +153,7 @@ describe('navigationConfig', () => {
     ]);
     expect(hubs[1].modules.map(m => m.id)).toEqual([
       'customers',
+      'growth-portal',
       'customer-statement',
     ]);
 

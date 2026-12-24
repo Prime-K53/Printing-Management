@@ -19,6 +19,7 @@ export interface ServerConfig {
   supabaseSecretKey: string;
   supabaseJwksUrl: string;
   supabaseStorageBucket: string | null;
+  supabasePublicCatalogBucket?: string | null;
   authSessionSecret: string;
   sessionTtlSeconds: number;
   idleTimeoutSeconds: number;
@@ -171,6 +172,7 @@ export function loadServerConfig(): ServerConfig {
       (supabaseUrl ? `${supabaseUrl}/auth/v1/.well-known/jwks.json` : '')
     ).trim(),
     supabaseStorageBucket: (process.env.SUPABASE_STORAGE_BUCKET || '').trim() || null,
+    supabasePublicCatalogBucket: (process.env.SUPABASE_PUBLIC_CATALOG_BUCKET || '').trim() || null,
     authSessionSecret,
     sessionTtlSeconds: parsePositiveInt(process.env.AUTH_SESSION_TTL_SECONDS, 60 * 60 * 12),
     idleTimeoutSeconds: parsePositiveInt(process.env.AUTH_IDLE_TIMEOUT_SECONDS, 60 * 60 * 2),
@@ -334,6 +336,28 @@ export function validateProductionConfig(
   }
   if (config.supabaseStorageBucket && (!config.supabaseUrl || !config.supabaseSecretKey)) {
     errors.push('SUPABASE_STORAGE_BUCKET requires both SUPABASE_URL and SUPABASE_SECRET_KEY.');
+  }
+  if (config.supabasePublicCatalogBucket && (!config.supabaseUrl || !config.supabaseSecretKey)) {
+    errors.push('SUPABASE_PUBLIC_CATALOG_BUCKET requires both SUPABASE_URL and SUPABASE_SECRET_KEY.');
+  }
+  if (
+    config.supabaseStorageBucket &&
+    config.supabasePublicCatalogBucket &&
+    config.supabaseStorageBucket === config.supabasePublicCatalogBucket
+  ) {
+    errors.push(
+      'SUPABASE_PUBLIC_CATALOG_BUCKET must be distinct from private SUPABASE_STORAGE_BUCKET to prevent exposing confidential documents.'
+    );
+  }
+  if (
+    config.databaseUrl &&
+    config.databaseUrl.includes('pooler.supabase.com') &&
+    /:6543(\/|$|\?)/.test(config.databaseUrl) &&
+    (env.SKIP_DB_MIGRATIONS || '').trim() !== '1'
+  ) {
+    warnings.push(
+      'DATABASE_URL targets Supabase transaction pooler (:6543) while SKIP_DB_MIGRATIONS is not "1". Run schema migrations over a direct/session connection (:5432).'
+    );
   }
 
   // Optional SMTP configuration check (only checked when SMTP_HOST is set).

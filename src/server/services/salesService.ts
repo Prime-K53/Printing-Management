@@ -7,6 +7,7 @@ import { reverseAdvanceAllocationsForInvoiceVoid } from './customerAdvanceServic
 import {
   AccountingError,
   ActorContext,
+  getCompanyAccountingPrefs,
   JournalLineInput,
   postJournalEntry,
   reverseJournalEntry,
@@ -5410,6 +5411,7 @@ export async function createEstimate(
     throw new AccountingError(400, 'At least one estimate line is required');
   }
 
+  const { roundingMode: estRoundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   let totalCost4 = 0n;
   const prepared: Array<any> = [];
 
@@ -5417,9 +5419,9 @@ export async function createEstimate(
     const raw = input.lines[i];
     const qty6 = parseDecimal6(raw.quantity);
     const rate4 = parseDecimal4(raw.rate);
-    const amount4 = multiplyQty6ByRate4(qty6, rate4, 'HALF_EVEN');
+    const amount4 = multiplyQty6ByRate4(qty6, rate4, estRoundingMode);
     const unitCost6 = parseDecimal6(raw.unitCost ?? 0);
-    const lineCost4 = divRoundBigInt(qty6 * unitCost6, 100000000n, 'HALF_EVEN');
+    const lineCost4 = divRoundBigInt(qty6 * unitCost6, 100000000n, estRoundingMode);
 
     totalCost4 += lineCost4;
 
@@ -5445,7 +5447,7 @@ export async function createEstimate(
     otherCharges: input.otherCharges,
     isTaxExempt: false,
     taxRatePct6: taxRate6,
-    roundingMode: 'HALF_EVEN',
+    roundingMode: estRoundingMode,
   });
   const subtotal4 = calc.netSubtotal4;
   const tax4 = calc.tax4;

@@ -33,7 +33,7 @@ export const ReferralProgramPanels: React.FC<SettingsPanelProps> = ({
     return (
       <div className="space-y-5">
         <InlineAlert tone="info">
-          <strong className="font-semibold">Locked Program Policy:</strong> Prime Printing ERP enforces fixed commercial referral terms: <strong>5%</strong> new-customer referee discount,{' '}
+          <strong className="font-semibold">Locked Program Policy:</strong> Prime Printing enforces fixed commercial referral terms: <strong>5%</strong> new-customer referee discount,{' '}
           <strong>5%</strong> referrer wallet reward, and strictly <strong>spend-only, non-withdrawable</strong> customer wallet credits (GL 2310).
         </InlineAlert>
 

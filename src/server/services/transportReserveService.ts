@@ -2541,7 +2541,7 @@ export async function exportTransportReserveReportExcel(
   });
 
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'Prime Printing ERP';
+  wb.creator = 'Prime PRINTING';
   wb.created = new Date();
 
   const compRes = await tx.query<{ name: string }>(

@@ -46,12 +46,15 @@ export interface CustomerInteraction {
 export interface TimelineEntry {
   id: string;
   eventType:
+    | 'customer_created'
     | 'quote'
     | 'sales_order'
     | 'invoice'
+    | 'credit_memo'
     | 'payment'
     | 'advance'
     | 'delivery'
+    | 'delivery_dispute'
     | 'whatsapp'
     | 'interaction'
     | 'payment_notification';
@@ -79,6 +82,7 @@ export interface CustomerAttentionFlags {
   hasOpenFollowUps: boolean;
   openFollowUpsCount: number;
   overdueFollowUpsCount: number;
+  openDisputesCount: number;
   pendingPaymentNotifications: number;
   doNotContact: boolean;
   needsAttention: boolean;
@@ -344,77 +348,116 @@ export async function getCustomerTimeline(
   customerId: number,
   limit = 60
 ): Promise<TimelineEntry[]> {
-  await ensureCustomerExists(tx, companyId, customerId);
+  const customer = await ensureCustomerExists(tx, companyId, customerId);
   const safeLimit = Math.min(200, Math.max(10, Number(limit || 60)));
   const perSource = Math.min(40, safeLimit);
 
-  const [quotes, salesOrders, invoices, payments, advances, deliveries, whatsapp, interactions, payNotifs] =
-    await Promise.all([
-      tx.query<any>(
-        `SELECT id, quote_number, title, status, total::text AS total, currency_code, created_at::text AS ts
-           FROM quotes WHERE company_id = $1 AND customer_id = $2
-          ORDER BY created_at DESC LIMIT $3`,
-        [companyId, customerId, perSource]
-      ),
-      tx.query<any>(
-        `SELECT id, sales_order_number, status, total::text AS total, currency_code, created_at::text AS ts
-           FROM sales_orders WHERE company_id = $1 AND customer_id = $2
-          ORDER BY created_at DESC LIMIT $3`,
-        [companyId, customerId, perSource]
-      ),
-      tx.query<any>(
-        `SELECT id, invoice_number, status, is_sales_receipt, total::text AS total, currency_code,
-                COALESCE(invoice_date::text, created_at::text) AS ts, created_at::text AS created_ts
-           FROM invoices WHERE company_id = $1 AND customer_id = $2
-          ORDER BY created_at DESC LIMIT $3`,
-        [companyId, customerId, perSource]
-      ),
-      tx.query<any>(
-        `SELECT id, payment_number, payment_method, amount::text AS amount, is_voided, created_at::text AS ts
-           FROM payments WHERE company_id = $1 AND customer_id = $2
-          ORDER BY created_at DESC LIMIT $3`,
-        [companyId, customerId, perSource]
-      ),
-      tx.query<any>(
-        `SELECT id, advance_number, status, amount::text AS amount, currency_code, created_at::text AS ts
-           FROM customer_advances WHERE company_id = $1 AND customer_id = $2
-          ORDER BY created_at DESC LIMIT $3`,
-        [companyId, customerId, perSource]
-      ),
-      tx.query<any>(
-        `SELECT id, delivery_number, status, recipient_name, created_at::text AS ts
-           FROM delivery_notes WHERE company_id = $1 AND customer_id = $2
-          ORDER BY created_at DESC LIMIT $3`,
-        [companyId, customerId, perSource]
-      ),
-      tx.query<any>(
-        `SELECT id, document_kind, document_number, state, recipient_phone, prepared_at::text AS ts
-           FROM whatsapp_deliveries
-          WHERE company_id = $1
-            AND (
-              (document_kind = 'quote' AND document_id IN (SELECT id FROM quotes WHERE company_id = $1 AND customer_id = $2))
-              OR (document_kind = 'sales_order' AND document_id IN (SELECT id FROM sales_orders WHERE company_id = $1 AND customer_id = $2))
-              OR (document_kind = 'invoice' AND document_id IN (SELECT id FROM invoices WHERE company_id = $1 AND customer_id = $2))
-              OR (document_kind = 'delivery_note' AND document_id IN (SELECT id FROM delivery_notes WHERE company_id = $1 AND customer_id = $2))
-            )
-          ORDER BY prepared_at DESC LIMIT $3`,
-        [companyId, customerId, perSource]
-      ),
-      tx.query<any>(
-        `SELECT id, interaction_type, direction, subject, status, created_at::text AS ts
-           FROM customer_interactions WHERE company_id = $1 AND customer_id = $2
-          ORDER BY created_at DESC LIMIT $3`,
-        [companyId, customerId, perSource]
-      ),
-      tx.query<any>(
-        `SELECT id, reference_number, payment_method, amount_claimed::text AS amount, currency_code, status, created_at::text AS ts
-           FROM customer_payment_notifications WHERE company_id = $1 AND customer_id = $2
-          ORDER BY created_at DESC LIMIT $3`,
-        [companyId, customerId, perSource]
-      ),
-    ]);
+  const [
+    quotes,
+    salesOrders,
+    invoices,
+    creditMemos,
+    payments,
+    advances,
+    deliveries,
+    disputes,
+    whatsapp,
+    interactions,
+    payNotifs,
+  ] = await Promise.all([
+    tx.query<any>(
+      `SELECT id, quote_number, title, status, total::text AS total, currency_code, created_at::text AS ts
+         FROM quotes WHERE company_id = $1 AND customer_id = $2
+        ORDER BY created_at DESC LIMIT $3`,
+      [companyId, customerId, perSource]
+    ),
+    tx.query<any>(
+      `SELECT id, sales_order_number, status, total::text AS total, currency_code, created_at::text AS ts
+         FROM sales_orders WHERE company_id = $1 AND customer_id = $2
+        ORDER BY created_at DESC LIMIT $3`,
+      [companyId, customerId, perSource]
+    ),
+    tx.query<any>(
+      `SELECT id, invoice_number, status, is_sales_receipt, total::text AS total, currency_code,
+              COALESCE(invoice_date::text, created_at::text) AS ts, created_at::text AS created_ts
+         FROM invoices WHERE company_id = $1 AND customer_id = $2
+        ORDER BY created_at DESC LIMIT $3`,
+      [companyId, customerId, perSource]
+    ),
+    tx.query<any>(
+      `SELECT id, credit_number, status, total::text AS total, created_at::text AS ts
+         FROM credit_memos WHERE company_id = $1 AND customer_id = $2
+        ORDER BY created_at DESC LIMIT $3`,
+      [companyId, customerId, perSource]
+    ).catch(() => ({ rows: [] as any[] })),
+    tx.query<any>(
+      `SELECT id, payment_number, payment_method, amount::text AS amount, is_voided, created_at::text AS ts
+         FROM payments WHERE company_id = $1 AND customer_id = $2
+        ORDER BY created_at DESC LIMIT $3`,
+      [companyId, customerId, perSource]
+    ),
+    tx.query<any>(
+      `SELECT id, advance_number, status, amount::text AS amount, currency_code, created_at::text AS ts
+         FROM customer_advances WHERE company_id = $1 AND customer_id = $2
+        ORDER BY created_at DESC LIMIT $3`,
+      [companyId, customerId, perSource]
+    ),
+    tx.query<any>(
+      `SELECT id, delivery_number, status, recipient_name, created_at::text AS ts
+         FROM delivery_notes WHERE company_id = $1 AND customer_id = $2
+        ORDER BY created_at DESC LIMIT $3`,
+      [companyId, customerId, perSource]
+    ),
+    tx.query<any>(
+      `SELECT dd.id, dd.dispute_type, dd.status, dd.reason, dn.delivery_number, dd.created_at::text AS ts
+         FROM delivery_disputes dd
+         JOIN delivery_notes dn ON dn.company_id = dd.company_id AND dn.id = dd.delivery_note_id
+        WHERE dd.company_id = $1 AND dn.customer_id = $2
+        ORDER BY dd.created_at DESC LIMIT $3`,
+      [companyId, customerId, perSource]
+    ).catch(() => ({ rows: [] as any[] })),
+    tx.query<any>(
+      `SELECT id, document_kind, document_number, state, recipient_phone, prepared_at::text AS ts
+         FROM whatsapp_deliveries
+        WHERE company_id = $1
+          AND (
+            (document_kind = 'quote' AND document_id IN (SELECT id FROM quotes WHERE company_id = $1 AND customer_id = $2))
+            OR (document_kind = 'sales_order' AND document_id IN (SELECT id FROM sales_orders WHERE company_id = $1 AND customer_id = $2))
+            OR (document_kind = 'invoice' AND document_id IN (SELECT id FROM invoices WHERE company_id = $1 AND customer_id = $2))
+            OR (document_kind = 'delivery_note' AND document_id IN (SELECT id FROM delivery_notes WHERE company_id = $1 AND customer_id = $2))
+          )
+        ORDER BY prepared_at DESC LIMIT $3`,
+      [companyId, customerId, perSource]
+    ),
+    tx.query<any>(
+      `SELECT id, interaction_type, direction, subject, status, created_at::text AS ts
+         FROM customer_interactions WHERE company_id = $1 AND customer_id = $2
+        ORDER BY created_at DESC LIMIT $3`,
+      [companyId, customerId, perSource]
+    ),
+    tx.query<any>(
+      `SELECT id, reference_number, payment_method, amount_claimed::text AS amount, currency_code, status, created_at::text AS ts
+         FROM customer_payment_notifications WHERE company_id = $1 AND customer_id = $2
+        ORDER BY created_at DESC LIMIT $3`,
+      [companyId, customerId, perSource]
+    ),
+  ]);
 
   const entries: TimelineEntry[] = [];
+  if (customer.created_at) {
+    entries.push({
+      id: `cust-created-${customerId}`,
+      eventType: 'customer_created',
+      timestamp: String(customer.created_at),
+      reference: customer.customer_code || `CUST-${customerId}`,
+      title: `Customer account created: ${customer.company_name || customer.name}`,
+      status: customer.is_active ? 'active' : 'inactive',
+      amount: null,
+      currencyCode: null,
+      linkRoute: '#/workspace/customers',
+      entityId: customerId,
+    });
+  }
   for (const r of quotes.rows) {
     entries.push({
       id: `quote-${r.id}`,
@@ -457,6 +500,20 @@ export async function getCustomerTimeline(
       entityId: Number(r.id),
     });
   }
+  for (const r of creditMemos.rows) {
+    entries.push({
+      id: `cm-${r.id}`,
+      eventType: 'credit_memo',
+      timestamp: String(r.ts),
+      reference: r.credit_number,
+      title: `Credit Memo ${r.credit_number}`,
+      status: r.status,
+      amount: formatDecimal2(parseDecimal4(r.total || 0), 'HALF_UP'),
+      currencyCode: customer.currency_code || 'MWK',
+      linkRoute: '#/workspace/credit-memos',
+      entityId: Number(r.id),
+    });
+  }
   for (const r of payments.rows) {
     entries.push({
       id: `pay-${r.id}`,
@@ -465,8 +522,8 @@ export async function getCustomerTimeline(
       reference: r.payment_number,
       title: `Payment (${r.payment_method})${r.is_voided ? ' — Voided' : ''}`,
       status: r.is_voided ? 'voided' : 'posted',
-      amount: formatDecimal2(parseDecimal4(r.amount || 0)),
-      currencyCode: 'MWK',
+      amount: formatDecimal2(parseDecimal4(r.amount || 0), 'HALF_UP'),
+      currencyCode: customer.currency_code || 'MWK',
       linkRoute: '#/workspace/payments',
       entityId: Number(r.id),
     });
@@ -479,7 +536,7 @@ export async function getCustomerTimeline(
       reference: r.advance_number,
       title: `Customer Advance ${r.advance_number}`,
       status: r.status,
-      amount: formatDecimal2(parseDecimal4(r.amount || 0)),
+      amount: formatDecimal2(parseDecimal4(r.amount || 0), 'HALF_UP'),
       currencyCode: r.currency_code || 'MWK',
       linkRoute: '#/workspace/customer-advances',
       entityId: Number(r.id),
@@ -495,7 +552,21 @@ export async function getCustomerTimeline(
       status: r.status,
       amount: null,
       currencyCode: null,
-      linkRoute: '#/workspace/delivery',
+      linkRoute: '#/workspace/delivery-notes',
+      entityId: Number(r.id),
+    });
+  }
+  for (const r of disputes.rows) {
+    entries.push({
+      id: `disp-${r.id}`,
+      eventType: 'delivery_dispute',
+      timestamp: String(r.ts),
+      reference: r.delivery_number || `DISP-${r.id}`,
+      title: `Dispute (${String(r.dispute_type).replace(/_/g, ' ')}): ${String(r.reason || '').slice(0, 80)}`,
+      status: r.status,
+      amount: null,
+      currencyCode: null,
+      linkRoute: '#/workspace/delivery-notes',
       entityId: Number(r.id),
     });
   }
@@ -555,7 +626,7 @@ export async function getCustomerCenter360(
   const customer = await ensureCustomerExists(tx, companyId, customerId);
   const inactiveThreshold = Math.max(15, Math.min(365, Number(options.inactiveDays || 90)));
 
-  const [exposure, invStats, quoteStats, followUpStats, consents, timeline, interactions, pendingClaims] =
+  const [exposure, invStats, quoteStats, followUpStats, consents, timeline, interactions, pendingClaims, openDisputes] =
     await Promise.all([
       getCustomerCreditExposure(tx, companyId, customerId),
       tx.query<{
@@ -602,6 +673,13 @@ export async function getCustomerCenter360(
           WHERE company_id = $1 AND customer_id = $2 AND status = 'pending_verification'`,
         [companyId, customerId]
       ),
+      tx.query<{ cnt: string }>(
+        `SELECT COUNT(*)::text AS cnt
+           FROM delivery_disputes dd
+           JOIN delivery_notes dn ON dn.company_id = dd.company_id AND dn.id = dd.delivery_note_id
+          WHERE dd.company_id = $1 AND dn.customer_id = $2 AND dd.status IN ('open', 'investigating')`,
+        [companyId, customerId]
+      ).catch(() => ({ rows: [{ cnt: '0' }] })),
     ]);
 
   const inv = invStats.rows[0];
@@ -620,6 +698,7 @@ export async function getCustomerCenter360(
   const expiringQuotesCount = Number(qs?.expiring_count || 0);
   const openFollowUpsCount = Number(fs?.open_count || 0);
   const overdueFollowUpsCount = Number(fs?.overdue_count || 0);
+  const openDisputesCount = Number(openDisputes.rows[0]?.cnt || 0);
   const pendingPaymentNotifications = Number(pendingClaims.rows[0]?.cnt || 0);
   const inactiveCustomer = daysSinceLastOrder !== null ? daysSinceLastOrder >= inactiveThreshold : false;
 
@@ -644,12 +723,14 @@ export async function getCustomerCenter360(
     hasOpenFollowUps: openFollowUpsCount > 0,
     openFollowUpsCount,
     overdueFollowUpsCount,
+    openDisputesCount,
     pendingPaymentNotifications,
     doNotContact: Boolean(customer.do_not_contact),
     needsAttention:
       overdueInvoicesCount > 0 ||
       overdueFollowUpsCount > 0 ||
       expiringQuotesCount > 0 ||
+      openDisputesCount > 0 ||
       pendingPaymentNotifications > 0 ||
       inactiveCustomer,
   };
@@ -680,8 +761,8 @@ export async function getCustomerCenter360(
       createdAt: customer.created_at,
     },
     lifetimeRevenue: {
-      amount: toMoneyNumber(lifetimeNet4),
-      formatted: formatDecimal2(lifetimeNet4),
+      amount: toMoneyNumber(lifetimeNet4, 'HALF_UP'),
+      formatted: formatDecimal2(lifetimeNet4, 'HALF_UP'),
       definition: 'Posted non-voided, non-draft invoices minus non-voided credit memos',
     },
     communicationPreferences: {
@@ -723,7 +804,11 @@ export async function getCrmAttentionQueue(
                 AND ci.status = 'open' AND ci.follow_up_due_at IS NOT NULL AND ci.follow_up_due_at < NOW()) AS overdue_follow_ups,
             (SELECT COUNT(*)::int FROM customer_payment_notifications pn
               WHERE pn.company_id = c.company_id AND pn.customer_id = c.id
-                AND pn.status = 'pending_verification') AS pending_claims
+                AND pn.status = 'pending_verification') AS pending_claims,
+            (SELECT COUNT(*)::int FROM delivery_disputes dd
+               JOIN delivery_notes dn ON dn.company_id = dd.company_id AND dn.id = dd.delivery_note_id
+              WHERE dd.company_id = c.company_id AND dn.customer_id = c.id
+                AND dd.status IN ('open', 'investigating')) AS open_disputes
        FROM customers c
       WHERE c.company_id = $1 AND c.is_active = TRUE
       ORDER BY c.id ASC
@@ -742,10 +827,12 @@ export async function getCrmAttentionQueue(
     const openQuotes = Number(r.open_quotes || 0);
     const overdueFollowUps = Number(r.overdue_follow_ups || 0);
     const pendingClaims = Number(r.pending_claims || 0);
+    const openDisputes = Number(r.open_disputes || 0);
     const ordersCount = Number(r.orders_count || 0);
 
     const reasons: string[] = [];
     if (pendingClaims > 0) reasons.push(`${pendingClaims} payment claim(s) pending manual verification`);
+    if (openDisputes > 0) reasons.push(`${openDisputes} open delivery dispute(s)`);
     if (overdueInvoices > 0) reasons.push(`${overdueInvoices} overdue invoice(s)`);
     if (overdueFollowUps > 0) reasons.push(`${overdueFollowUps} overdue follow-up(s)`);
     if (openQuotes > 0) reasons.push(`${openQuotes} open quotation(s)`);
@@ -759,7 +846,7 @@ export async function getCrmAttentionQueue(
       phone: r.phone ?? null,
       email: r.email ?? null,
       currencyCode: r.currency_code || 'MWK',
-      balance: formatDecimal2(parseDecimal4(r.balance || 0)),
+      balance: formatDecimal2(parseDecimal4(r.balance || 0), 'HALF_UP'),
       repeatCustomer: ordersCount >= 2,
       ordersCount,
       lastInvoiceDate: lastDate,
@@ -767,6 +854,7 @@ export async function getCrmAttentionQueue(
       overdueInvoices,
       openQuotes,
       overdueFollowUps,
+      openDisputes,
       pendingClaims,
       doNotContact: Boolean(r.do_not_contact),
       reasons,

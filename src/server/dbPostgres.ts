@@ -110,11 +110,13 @@ async function ensurePostgresRuntimeRoles(client: PgPoolClient): Promise<boolean
           IF EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'customers') THEN
             REVOKE UPDATE ON TABLE public.customers FROM pms_app_role;
             GRANT UPDATE (
-              name, company_name, customer_type, email, phone, billing_address, shipping_address,
+              name, company_name, customer_type, customer_segment_id, price_list_id,
+              email, phone, billing_address, shipping_address,
               terms_label, credit_limit, is_tax_exempt, notes, is_active, customer_status, currency_code,
               tax_registration_number, tax_jurisdiction, exemption_certificate_number,
               exemption_certificate_expiry_date, withholding_tax_classification, balance,
-              opening_balance_invoice_id, updated_at
+              opening_balance_invoice_id, date_joined, referred_by_customer_id, updated_at,
+              district_id, zone_id, location_verified_at, location_verified_by
             ) ON TABLE public.customers TO pms_app_role;
           END IF;
         EXCEPTION WHEN OTHERS THEN NULL;
@@ -172,6 +174,11 @@ export async function createPostgresServerDatabase(
         await bootClient.query(`SELECT set_config('search_path', $1, false)`, [`${options.schema}, public`]);
       }
       if (options.runMigrations) {
+        if (options.connectionString.includes('pooler.supabase.com') && /:6543(\/|$|\?)/.test(options.connectionString)) {
+          console.warn(
+            '[dbPostgres] Running migrations over Supabase transaction pooler (:6543). Prefer direct/session connection (:5432) for DDL migrations or set SKIP_DB_MIGRATIONS=1.'
+          );
+        }
         const pinnedExecutor: SqlExecutor = {
           async exec(sql: string) {
             await bootClient.query(sql);

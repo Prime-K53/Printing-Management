@@ -77,6 +77,7 @@ import {
   SalesTrendsView,
   SegmentsPriceListsView,
   CustomerContractsAdminView,
+  GrowthPortalDeskView,
   SettingsView,
   SmartOperationsView,
   SubscriptionManager,
@@ -614,6 +615,8 @@ const AppContent: React.FC = () => {
         return <SegmentsPriceListsView />;
       case 'customer-contracts':
         return <CustomerContractsAdminView />;
+      case 'growth-portal':
+        return <GrowthPortalDeskView />;
       case 'bills':
         return <BillsView />;
       case 'purchase-orders':

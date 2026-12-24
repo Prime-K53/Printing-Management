@@ -87,7 +87,7 @@ export function renderPublicVerifyPageHandler(db: ServerDatabase) {
       const result = await db.withSystemDb((tx: Transaction) =>
         documentQrService.verifyQrToken(tx, token)
       );
-      const companyName = result.companyName || 'Prime ERP';
+      const companyName = result.companyName || 'Prime PRINTING';
       const html = renderPublicVerifyHtml(result, companyName, { doc, num });
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       return res.send(html);
@@ -259,7 +259,7 @@ export function createDocumentQrRoutes(db: ServerDatabase): Router {
       const result = await db.withSystemDb((tx: Transaction) =>
         documentQrService.verifyQrToken(tx, token)
       );
-      return res.json(result);
+      return res.json(buildPublicVerificationProjection(result));
     } catch (err) {
       return handleError(res, err, { verifyEndpoint: true });
     }

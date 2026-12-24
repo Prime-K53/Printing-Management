@@ -1,6 +1,7 @@
 import type { Transaction } from '@electric-sql/pglite';
 import { AccountingError, ActorContext } from './accountingEngine.ts';
 import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
+import { toMoneyNumber } from '../../shared/decimal.ts';
 import {
   assertIsoDate,
   buildPaginationMeta,
@@ -1099,24 +1100,119 @@ export async function getQuotePipelineSummary(
     stageCounts.converted_to_sales_order.value4 +
     stageCounts.converted.value4;
 
+  // Include upstream enquiry funnel (distinct intake rows, never inflated by revisions)
+  const enqRes = await tx.query<{ status: string; cnt: string }>(
+    `SELECT status, COUNT(*)::text AS cnt
+       FROM public_enquiries
+      WHERE company_id = $1
+      GROUP BY status`,
+    [companyId]
+  ).catch(() => ({ rows: [] as Array<{ status: string; cnt: string }> }));
+  const enqCounts: Record<string, number> = {
+    new: 0,
+    reviewing: 0,
+    quoted: 0,
+    converted: 0,
+    closed: 0,
+    rejected: 0,
+  };
+  for (const r of enqRes.rows) {
+    enqCounts[r.status] = Number(r.cnt || 0);
+  }
+
+  // Time-based comparison: equal-length current vs immediately preceding window (default 30 days)
+  const endIso = options.endDate ? assertIsoDate(options.endDate, 'endDate') : todayIsoDate();
+  const startIso = options.startDate
+    ? assertIsoDate(options.startDate, 'startDate')
+    : new Date(new Date(`${endIso}T00:00:00Z`).getTime() - 29 * 86_400_000).toISOString().slice(0, 10);
+  const windowDays = Math.max(
+    1,
+    Math.floor((new Date(`${endIso}T00:00:00Z`).getTime() - new Date(`${startIso}T00:00:00Z`).getTime()) / 86_400_000) + 1
+  );
+  const prevEndIso = new Date(new Date(`${startIso}T00:00:00Z`).getTime() - 86_400_000).toISOString().slice(0, 10);
+  const prevStartIso = new Date(new Date(`${prevEndIso}T00:00:00Z`).getTime() - (windowDays - 1) * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+
+  const compRes = await tx.query<{
+    bucket: string;
+    total_quotes: string;
+    won_quotes: string;
+    decided_quotes: string;
+    won_value: string;
+  }>(
+    `SELECT CASE
+              WHEN created_at::date >= $2::date AND created_at::date <= $3::date THEN 'current'
+              ELSE 'previous'
+            END AS bucket,
+            COUNT(*)::text AS total_quotes,
+            COUNT(*) FILTER (WHERE status IN ('accepted','converted_to_sales_order','converted'))::text AS won_quotes,
+            COUNT(*) FILTER (WHERE status IN ('accepted','converted_to_sales_order','converted','declined','expired'))::text AS decided_quotes,
+            COALESCE(SUM(total) FILTER (WHERE status IN ('accepted','converted_to_sales_order','converted')), 0)::text AS won_value
+       FROM quotes
+      WHERE company_id = $1
+        AND created_at::date >= $4::date
+        AND created_at::date <= $3::date
+      GROUP BY bucket`,
+    [companyId, startIso, endIso, prevStartIso]
+  );
+  const bucketMap: Record<string, { total: number; won: number; decided: number; wonValue4: bigint }> = {
+    current: { total: 0, won: 0, decided: 0, wonValue4: 0n },
+    previous: { total: 0, won: 0, decided: 0, wonValue4: 0n },
+  };
+  for (const r of compRes.rows) {
+    bucketMap[r.bucket] = {
+      total: Number(r.total_quotes || 0),
+      won: Number(r.won_quotes || 0),
+      decided: Number(r.decided_quotes || 0),
+      wonValue4: parseDecimal4(r.won_value || 0),
+    };
+  }
+
   return {
     deduplicatedBy: 'quote_id',
     totalQuotes,
     totalVersionsRecorded: Number(revisionRes.rows[0]?.total_versions || 0),
     openPipelineCount: stageCounts.draft.count + stageCounts.sent.count,
-    openPipelineValue: Number(openValue4 / 100n) / 100,
+    openPipelineValue: toMoneyNumber(openValue4, 'HALF_UP'),
     wonCount,
-    wonValue: Number(wonValue4 / 100n) / 100,
+    wonValue: toMoneyNumber(wonValue4, 'HALF_UP'),
     convertedCount,
     declinedCount: stageCounts.declined.count,
     expiredCount: stageCounts.expired.count,
-    totalValue: Number(totalValue4 / 100n) / 100,
+    totalValue: toMoneyNumber(totalValue4, 'HALF_UP'),
     winRatePct: pct(wonCount, decidedCount),
     overallConversionRatePct: pct(convertedCount, totalQuotes),
+    enquiries: {
+      newCount: enqCounts.new,
+      reviewingCount: enqCounts.reviewing,
+      quotedCount: enqCounts.quoted,
+      convertedCount: enqCounts.converted,
+      lostCount: enqCounts.rejected + enqCounts.closed,
+    },
+    periodComparison: {
+      windowDays,
+      currentPeriod: {
+        startDate: startIso,
+        endDate: endIso,
+        totalQuotes: bucketMap.current.total,
+        wonCount: bucketMap.current.won,
+        winRatePct: pct(bucketMap.current.won, bucketMap.current.decided),
+        wonValue: toMoneyNumber(bucketMap.current.wonValue4, 'HALF_UP'),
+      },
+      previousPeriod: {
+        startDate: prevStartIso,
+        endDate: prevEndIso,
+        totalQuotes: bucketMap.previous.total,
+        wonCount: bucketMap.previous.won,
+        winRatePct: pct(bucketMap.previous.won, bucketMap.previous.decided),
+        wonValue: toMoneyNumber(bucketMap.previous.wonValue4, 'HALF_UP'),
+      },
+    },
     stages: Object.entries(stageCounts).map(([status, v]) => ({
       status,
       count: v.count,
-      value: Number(v.value4 / 100n) / 100,
+      value: toMoneyNumber(v.value4, 'HALF_UP'),
       valueFormatted: formatDecimal4(v.value4),
     })),
     expiringSoonDays,
@@ -1127,12 +1223,12 @@ export async function getQuotePipelineSummary(
       customerId: Number(r.customer_id),
       customerName: r.customer_name,
       validUntil: String(r.valid_until).slice(0, 10),
-      total: Number(parseDecimal4(r.total || 0) / 100n) / 100,
+      total: toMoneyNumber(parseDecimal4(r.total || 0), 'HALF_UP'),
       currencyCode: r.currency_code || 'MWK',
       currentVersion: Number(r.current_version || 1),
     })),
     governanceNote:
-      'Conversion rates count distinct quotations (never revision rows). Link clicks or WhatsApp delivery do NOT count as quotation acceptance.',
+      'Conversion rates are deduplicated and count distinct quotations (never revision rows). Link clicks or WhatsApp delivery do NOT count as quotation acceptance.',
   };
 }
 

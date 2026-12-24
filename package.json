@@ -40,7 +40,8 @@
     "test:documents": "tsx tests/documents/documents-and-invoicing.test.ts",
     "migrate:slowbooks": "tsx scripts/migrate-slowbooks.ts",
     "verify:quoted": "tsx scripts/verify-quoted.tsx",
-    "supabase:check": "tsx scripts/check-supabase.ts"
+    "supabase:check": "tsx scripts/check-supabase.ts",
+    "supabase:migrate": "tsx scripts/supabase-migrate.ts"
   },
   "dependencies": {
     "@axe-core/playwright": "^4.14.1",

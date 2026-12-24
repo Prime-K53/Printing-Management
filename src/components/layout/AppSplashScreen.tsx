@@ -249,7 +249,7 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({
           >
             <div
               role="status"
-              aria-label="Prime ERP System is loading"
+              aria-label="Prime PRINTING is loading"
               className="flex flex-col items-center text-center"
             >
               {/* Brand mark: gradient disc with the Prime initial and a soft
@@ -269,8 +269,7 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({
 
               <h1 className="mt-9 font-sans text-4xl font-semibold leading-[1.08] tracking-tight text-balance sm:text-5xl">
                 <span className="text-brand-700">Prime</span>{' '}
-                <span className="text-emerald-600">ERP</span>{' '}
-                <span className="text-brand-700">System</span>
+                <span className="text-emerald-600">PRINTING</span>
               </h1>
 
               <p className="mt-3.5 text-[11px] font-medium uppercase tracking-[0.35em] text-slate-400">

@@ -450,8 +450,8 @@ export async function getPortalOverview(tx: Transaction, auth: PortalAuthContext
       balance: toMoneyNumber(parseDecimal4(c.balance || 0)),
     })),
     summary: {
-      balanceDue: toMoneyNumber(totalBalanceDue4),
-      balanceDueFormatted: formatDecimal2(totalBalanceDue4),
+      balanceDue: toMoneyNumber(totalBalanceDue4, 'HALF_UP'),
+      balanceDueFormatted: formatDecimal2(totalBalanceDue4, 'HALF_UP'),
       openQuotes: quotes.rows.filter(q => ['draft', 'sent'].includes(q.status)).length,
       activeOrders: orders.rows.filter(o => !['cancelled', 'closed'].includes(o.status)).length,
       pendingPaymentClaims: claims.rows.filter(c => c.status === 'pending_verification').length,
@@ -522,6 +522,13 @@ export async function acceptQuoteViaPortal(
   quoteId: number,
   note?: string
 ) {
+  if (auth.portalRole === 'department_viewer') {
+    throw new AccountingError(
+      403,
+      'Department viewers cannot formally accept quotations. Contact your account administrator.',
+      'PORTAL_ROLE_FORBIDDEN'
+    );
+  }
   const qRes = await tx.query<{ customer_id: number; status: string }>(
     `SELECT customer_id, status FROM quotes WHERE company_id = $1 AND id = $2 LIMIT 1`,
     [auth.companyId, quoteId]
@@ -544,6 +551,30 @@ export async function acceptQuoteViaPortal(
     acceptanceSource: 'customer_portal',
     requireSentStatus: true,
   });
+}
+
+export async function listPortalEnquiries(tx: Transaction, auth: PortalAuthContext) {
+  const res = await tx.query<any>(
+    `SELECT id, enquiry_number, enquiry_type, source_channel, status, message,
+            requested_items_json, converted_quote_id, created_at::text AS created_at, updated_at::text AS updated_at
+       FROM public_enquiries
+      WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])
+      ORDER BY created_at DESC, id DESC
+      LIMIT 40`,
+    [auth.companyId, auth.allowedCustomerIds]
+  );
+  return res.rows.map(r => ({
+    id: Number(r.id),
+    enquiryNumber: r.enquiry_number,
+    enquiryType: r.enquiry_type,
+    sourceChannel: r.source_channel,
+    status: r.status,
+    message: r.message ?? null,
+    requestedItems: Array.isArray(r.requested_items_json) ? r.requested_items_json : [],
+    convertedQuoteId: r.converted_quote_id != null ? Number(r.converted_quote_id) : null,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }));
 }
 
 /**
@@ -742,10 +773,20 @@ export async function getPortalCustomerStatement(
     username: `portal:${auth.email}`,
     role: 'Read-Only',
   };
-  return generateCustomerStatement(tx, auth.companyId, actor, {
+  const stmt = await generateCustomerStatement(tx, auth.companyId, actor, {
     customerId: targetCustomerId,
     periodStart,
     periodEnd,
     saveSnapshot: false,
   });
+  await writeAuditLog(tx, {
+    companyId: auth.companyId,
+    actorUsername: `portal:${auth.email}`,
+    action: 'PORTAL_STATEMENT_VIEWED',
+    tableName: 'customers',
+    recordId: targetCustomerId,
+    source: 'customer_portal',
+    newValues: { periodStart, periodEnd },
+  });
+  return stmt;
 }

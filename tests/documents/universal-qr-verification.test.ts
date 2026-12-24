@@ -51,9 +51,10 @@ async function main() {
   console.log('=== Universal QR & Public Document Verification — Full Acceptance Suite ===\n');
 
   // 1. Registry Completeness & Privacy Contract Audit
-  assert.ok(
-    REGISTERED_PDF_DOCUMENT_TYPES.length >= 34,
-    `Expected all PDF document types to be registered, found ${REGISTERED_PDF_DOCUMENT_TYPES.length}`
+  assert.equal(
+    REGISTERED_PDF_DOCUMENT_TYPES.length,
+    39,
+    `Expected all 39 PDF document types to be registered, found ${REGISTERED_PDF_DOCUMENT_TYPES.length}`
   );
   for (const entry of REGISTERED_PDF_DOCUMENT_TYPES) {
     assert.ok(entry.kind, 'Registry entry must have a canonical kind');
@@ -102,11 +103,27 @@ async function main() {
     let empId = 0;
 
     await db.withCompanyDb(companyId, async tx => {
-      const custRes = await tx.query<{ id: number }>(
-        `INSERT INTO customers (company_id, customer_code, customer_type, name, company_name, email, phone, billing_address)
-         VALUES ($1, 'CUST-UQR-1', 'school', 'Zomba Grammar School', 'Zomba Grammar School', 'secret-bursar@zomba.example', '+265999000111', 'Secret PO Box 99')
+      // Valid district & zone satisfying enforce_school_customer_location() without weakening the trigger
+      const distRes = await tx.query<{ id: number }>(
+        `INSERT INTO school_districts (company_id, code, name, region)
+         VALUES ($1, 'ZMB-UQR', 'Zomba Urban', 'Southern')
          RETURNING id`,
         [companyId]
+      );
+      const districtId = Number(distRes.rows[0].id);
+      const zoneRes = await tx.query<{ id: number }>(
+        `INSERT INTO school_zones (company_id, district_id, code, name)
+         VALUES ($1, $2, 'ZMB-UQR-Z1', 'Zomba Central Zone')
+         RETURNING id`,
+        [companyId, districtId]
+      );
+      const zoneId = Number(zoneRes.rows[0].id);
+
+      const custRes = await tx.query<{ id: number }>(
+        `INSERT INTO customers (company_id, customer_code, customer_type, name, company_name, email, phone, billing_address, district_id, zone_id)
+         VALUES ($1, 'CUST-UQR-1', 'school', 'Zomba Grammar School', 'Zomba Grammar School', 'secret-bursar@zomba.example', '+265999000111', 'Secret PO Box 99', $2, $3)
+         RETURNING id`,
+        [companyId, districtId, zoneId]
       );
       const custId = Number(custRes.rows[0].id);
 
@@ -649,7 +666,82 @@ async function main() {
     // Public PDF/print endpoints remain auth-protected
     const unauthPrint = await anon.request('GET', `/api/documents/invoice/${ids.invoice}/print`);
     assert.equal(unauthPrint.status, 401, 'Public users must not be authorized to download/print PDFs directly');
-    console.log('✓ Privacy allow-list & non-disclosure enforced across JSON & HTML verification + download permission');
+
+    // Internal transport reserve snapshot verification MUST expose only allow-listed safe fields
+    const trEnsure = await admin.request('POST', '/api/documents/qr/ensure', {
+      documentKind: 'fiscal_report',
+      documentNumber: 'TR-FUND-STATEMENT-2026-12-24',
+      docType: 'FISCAL_REPORT',
+      snapshot: true,
+      metadata: {
+        reportType: 'fund-statement',
+        internalOnly: true,
+        customerName: 'SecretSchoolTransportCust',
+        allocationPercent: '7.25%',
+        transportReserveAmount: '987654.32',
+        closingBalance: '1234567.89',
+        txnReference: 'TRF-SECRET-999',
+        invoiceNumber: 'INV-SECRET-888',
+        expenseCategory: 'Fuel Secret Allocation',
+      },
+    });
+    assert.ok(trEnsure.status === 200 || trEnsure.status === 201, `Transport reserve QR ensure failed: ${trEnsure.text}`);
+    assert.ok(String(trEnsure.json.verifyUrl).includes('/verify?'), 'Transport reserve QR must point to signed /verify URL');
+    assert.ok(
+      String(trEnsure.json.verifyUrl).includes(encodeURIComponent(trEnsure.json.token)),
+      'Transport reserve verification URL must include server-issued token'
+    );
+
+    const trVerifyJson = await anon.request('GET', `/api/qr-verify/${encodeURIComponent(trEnsure.json.token)}`);
+    assert.equal(trVerifyJson.status, 200);
+    assert.equal(trVerifyJson.json.valid, true);
+    assert.equal(trVerifyJson.json.downloadAuthorized, false);
+    const allowedKeys = new Set([
+      'valid',
+      'verificationState',
+      'documentType',
+      'documentKind',
+      'documentId',
+      'documentNumber',
+      'companyName',
+      'issueDate',
+      'status',
+      'documentVersion',
+      'integrityStatus',
+      'revoked',
+      'voided',
+      'cancelled',
+      'superseded',
+      'downloadAuthorized',
+      'verifiedAt',
+    ]);
+    for (const k of Object.keys(trVerifyJson.json)) {
+      assert.ok(allowedKeys.has(k), `Unexpected non-allow-listed field in public transport reserve response: ${k}`);
+    }
+    const trJsonStr = JSON.stringify(trVerifyJson.json);
+    const trVerifyHtml = await anon.request('GET', `/verify?tok=${encodeURIComponent(trEnsure.json.token)}`);
+    for (const secret of [
+      'SecretSchoolTransportCust',
+      '7.25%',
+      '987654.32',
+      '1234567.89',
+      'TRF-SECRET-999',
+      'INV-SECRET-888',
+      'Fuel Secret Allocation',
+      'transportReserveAmount',
+      'allocationPercent',
+      'closingBalance',
+    ]) {
+      assert.ok(!trJsonStr.includes(secret), `Public transport reserve JSON leaked confidential detail: ${secret}`);
+      assert.ok(!trVerifyHtml.text.includes(secret), `Public transport reserve HTML leaked confidential detail: ${secret}`);
+    }
+
+    // Confirm TransportReserveReportDoc enforces unverifiableDraft when server QR is absent
+    const trPdfSrc = fs.readFileSync(path.resolve('src/pdf/transportReservePdf.tsx'), 'utf8');
+    assert.ok(trPdfSrc.includes('unverifiableDraft={!hasServerQr}'), 'Transport reserve PDF must mark missing server QR as unverifiableDraft');
+    assert.ok(trPdfSrc.includes('INTERNAL DOCUMENT — NOT FOR EXTERNAL DISTRIBUTION'), 'Transport reserve PDF must carry internal notice');
+
+    console.log('✓ Privacy allow-list & non-disclosure enforced across JSON & HTML verification (incl. internal transport reserve) + download permission');
 
     // 5. Tamper Detection (Integrity Mismatch) vs Legitimate Status Update
     await db.withCompanyDb(companyId, async tx => {

@@ -28,6 +28,7 @@ export const VIEW_REQUIRED_PERMISSION: Record<string, string | null> = {
   customers: 'customers:read',
   'segments-pricing': 'pricing:read',
   'customer-contracts': 'contracts:read',
+  'growth-portal': 'customers:read',
   'smart-operations': 'smart_ops:read',
   bills: 'bills:read',
   expenses: 'expenses:read',

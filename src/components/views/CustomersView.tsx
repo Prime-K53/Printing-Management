@@ -43,6 +43,7 @@ import type { ActionEligibilityContext, AdvancedActionDefinition } from '../../a
 import { CustomerContactsTab } from '../customers/CustomerContactsTab';
 import { CustomerBranchesTab } from '../customers/CustomerBranchesTab';
 import { CustomerPricingTab } from '../customers/pricing/CustomerPricingTab';
+import { CustomerCrm360Tab } from '../customers/CustomerCrm360Tab';
 import { CustomerCommunicationHistoryPanel } from '../notifications/CustomerCommunicationHistoryPanel';
 import { SecureUploadModal } from '../modals/SecureUploadModal';
 import { SendDocumentModal, type SendDocumentPayload } from '../modals/SendDocumentModal';
@@ -106,7 +107,7 @@ import {
 
 import { CustomerContractsTab } from '../customers/CustomerContractsTab';
 
-type DetailTab = 'invoices' | 'statements' | 'open' | 'contacts_branches' | 'communications' | 'permits_fx' | 'pricing' | 'contracts';
+type DetailTab = 'invoices' | 'statements' | 'open' | 'crm_360' | 'contacts_branches' | 'communications' | 'permits_fx' | 'pricing' | 'contracts';
 type ListFilter = 'all' | 'active' | 'balance' | 'hold';
 
 function initialsFor(name: string): string {
@@ -2516,6 +2517,7 @@ export const CustomersView: React.FC = () => {
                     { id: 'invoices', label: 'Invoices', badge: customerInvoices.length },
                     { id: 'statements', label: 'Statement of Account', badge: statements.length },
                     { id: 'open', label: 'Open Invoices', badge: openInvoices.length },
+                    { id: 'crm_360', label: 'Activity & CRM' },
                     { id: 'contacts_branches', label: 'Contacts & Addresses', badge: customerBranches.length },
                     { id: 'pricing', label: 'Pricing' },
                     { id: 'contracts', label: 'Contracts' },
@@ -3020,6 +3022,18 @@ export const CustomersView: React.FC = () => {
               </div>
             )}
 
+            {detailTab === 'crm_360' && (
+              <CustomerCrm360Tab
+                customerId={Number(selectedCustomer.id)}
+                customerType={selectedCustomer.customerType ?? undefined}
+                accountRole={(selectedCustomer as any).accountRole}
+                currency={selectedCustomer.currencyCode || currency}
+                canWrite={hasPermission('customers:write')}
+                onNavigateRoute={hash => {
+                  window.location.hash = hash;
+                }}
+              />
+            )}
             {detailTab === 'contacts_branches' && (
               <div className="p-4 space-y-5">
                 <CustomerContactsTab customerId={selectedCustomer.id} />

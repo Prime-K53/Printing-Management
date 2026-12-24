@@ -428,7 +428,7 @@ export async function exportMasterDataWorkbook(
   entity: ExcelMasterEntity
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'Prime Printing ERP';
+  wb.creator = 'Prime PRINTING';
   wb.created = new Date();
 
   if (entity === 'customers') {
@@ -720,7 +720,7 @@ export async function exportMasterDataWorkbook(
 
 export async function buildTemplateWorkbook(entity: ExcelMasterEntity): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'Prime Printing ERP';
+  wb.creator = 'Prime PRINTING';
   wb.created = new Date();
 
   if (entity === 'customers') {

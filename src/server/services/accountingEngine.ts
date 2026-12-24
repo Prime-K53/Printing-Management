@@ -380,7 +380,7 @@ export async function getCompanyAccountingPrefs(
   );
   if (res.rows.length === 0) {
     return {
-      roundingMode: 'HALF_EVEN',
+      roundingMode: 'HALF_UP',
       fiscalYearStartMonth: 1,
       accountingMethod: 'accrual',
       currencySymbol: 'K',
@@ -388,7 +388,7 @@ export async function getCompanyAccountingPrefs(
   }
   const r = res.rows[0];
   return {
-    roundingMode: r.rounding_mode === 'HALF_UP' ? 'HALF_UP' : 'HALF_EVEN',
+    roundingMode: r.rounding_mode === 'HALF_EVEN' ? 'HALF_EVEN' : 'HALF_UP',
     fiscalYearStartMonth: Number(r.fiscal_year_start_month) || 1,
     accountingMethod: r.accounting_method === 'cash' ? 'cash' : 'accrual',
     currencySymbol: r.currency_symbol || 'K',

@@ -184,7 +184,7 @@ export const StatementTemplate: React.FC<{ data: StatementData; configOverride?:
   const templateSettings = resolvePrimeTemplateSettings(config);
   const fontScale = templateSettings.bodyFontSize / 12;
   const issuer = resolveIssuerIdentity(config, data as any);
-  const companyName = issuer.companyName || 'Prime ERP';
+  const companyName = issuer.companyName || 'Prime PRINTING';
   const currency = resolveDocumentCurrency(data, config);
   const logo = resolvePdfLogoSource(config, templateSettings.showCompanyLogo);
   const qrSource = resolvePdfQrCodeSource(data.securityQrCodeDataUrl);

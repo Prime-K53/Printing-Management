@@ -63,7 +63,7 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
     fontSize: templateSettings.bodyFontSize,
   };
   const issuer = resolveIssuerIdentity(config, dataAny);
-  const companyName = issuer.companyName || 'Prime ERP';
+  const companyName = issuer.companyName || 'Prime PRINTING';
   const logo = resolvePdfLogoSource(config, templateSettings.showCompanyLogo);
   const fontScale = templateSettings.bodyFontSize / 12;
   const isUnverifiableDraft =
@@ -119,7 +119,7 @@ export const StatementSummaryTemplate: React.FC<{ data: StatementDoc; configOver
       title={`Statement - ${data.customerName}`}
       author={companyName}
       subject="Account Statement Summary"
-      creator="Prime ERP System"
+      creator="Prime PRINTING"
     >
       <Page
         size="A4"

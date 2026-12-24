@@ -1776,8 +1776,8 @@ async function applySalesOrderFulfillmentForDelivery(
   for (const line of linesRes.rows) {
     const solId = line.sales_order_line_id == null ? null : Number(line.sales_order_line_id);
     if (solId == null) continue;
-    const qty = Number(line.quantity_dispatched);
-    if (!Number.isFinite(qty) || qty <= 0) continue;
+    const qty6 = parseDecimal6(line.quantity_dispatched);
+    if (qty6 <= 0n) continue;
 
     const solRes = await tx.query<any>(
       `SELECT sol.*, so.status AS so_status
@@ -1791,17 +1791,18 @@ async function applySalesOrderFulfillmentForDelivery(
     const sol = solRes.rows[0];
     touchedSoIds.add(Number(sol.sales_order_id));
 
-    const ordered = Math.max(0, Number(sol.quantity) - Number(sol.qty_cancelled ?? 0));
-    const delivered = Number(sol.qty_delivered);
-    const remainingToRecord = Math.max(0, ordered - delivered);
-    if (remainingToRecord <= 1e-9) {
+    const orderedRaw6 = parseDecimal6(sol.quantity) - parseDecimal6(sol.qty_cancelled ?? 0);
+    const ordered6 = orderedRaw6 > 0n ? orderedRaw6 : 0n;
+    const delivered6 = parseDecimal6(sol.qty_delivered);
+    const remainingToRecord6 = ordered6 > delivered6 ? ordered6 - delivered6 : 0n;
+    if (remainingToRecord6 <= 0n) {
       // Already fulfilled (e.g. SO completed/invoiced prior to physical POD capture)
       continue;
     }
-    if (qty > remainingToRecord + 1e-9) {
+    if (qty6 > remainingToRecord6) {
       throw new AccountingError(
         409,
-        `Over-delivery on sales order line ${solId}: delivered ${delivered}+${qty} > ordered ${ordered}`,
+        `Over-delivery on sales order line ${solId}: delivered ${formatDecimal6(delivered6)}+${formatDecimal6(qty6)} > ordered ${formatDecimal6(ordered6)}`,
         'OVER_DELIVERY'
       );
     }
@@ -1810,7 +1811,7 @@ async function applySalesOrderFulfillmentForDelivery(
     // already deducted on_hand + stock_balances once; release any remaining reservation cleanly
     // without double-deducting on_hand.
     if (sol.fulfillment_type === 'stock' && sol.item_id != null) {
-      let remainingToConsume = qty;
+      let remainingToConsume6 = qty6;
       const resRes = await tx.query<any>(
         `SELECT * FROM stock_reservations
           WHERE company_id = $1 AND sales_order_line_id = $2 AND status IN ('active','partially_consumed')
@@ -1818,13 +1819,13 @@ async function applySalesOrderFulfillmentForDelivery(
         [companyId, solId]
       );
       for (const r of resRes.rows) {
-        if (remainingToConsume <= 1e-9) break;
-        const reserved = Number(r.quantity_reserved);
-        const released = Number(r.quantity_released);
-        const consumed = Number(r.quantity_consumed);
-        const availableToConsume = reserved - released - consumed;
-        if (availableToConsume <= 1e-9) continue;
-        const take = Math.min(availableToConsume, remainingToConsume);
+        if (remainingToConsume6 <= 0n) break;
+        const reserved6 = parseDecimal6(r.quantity_reserved);
+        const released6 = parseDecimal6(r.quantity_released);
+        const consumed6 = parseDecimal6(r.quantity_consumed);
+        const availableToConsume6 = reserved6 - released6 - consumed6;
+        if (availableToConsume6 <= 0n) continue;
+        const take6 = availableToConsume6 < remainingToConsume6 ? availableToConsume6 : remainingToConsume6;
 
         const itemRes = await tx.query<any>(
           `SELECT id, on_hand::text, COALESCE(reserved_qty,0)::text AS reserved_qty
@@ -1833,12 +1834,16 @@ async function applySalesOrderFulfillmentForDelivery(
         );
         if (itemRes.rows.length === 0) throw new AccountingError(404, `Inventory item ${r.item_id} not found`, 'ITEM_NOT_FOUND');
         const item = itemRes.rows[0];
-        const nextOnHand = alreadyInvoiced ? Number(item.on_hand) : Number(item.on_hand) - take;
-        const nextReserved = Math.max(0, Number(item.reserved_qty) - take);
-        if (!alreadyInvoiced && nextOnHand < -1e-9) throw new AccountingError(409, 'Delivery would make stock negative', 'NEGATIVE_STOCK');
+        const itemOnHand6 = parseDecimal6(item.on_hand);
+        const itemReserved6 = parseDecimal6(item.reserved_qty);
+        const nextOnHand6 = alreadyInvoiced ? itemOnHand6 : itemOnHand6 - take6;
+        const nextReserved6 = itemReserved6 > take6 ? itemReserved6 - take6 : 0n;
+        if (!alreadyInvoiced && nextOnHand6 < 0n) {
+          throw new AccountingError(409, 'Delivery would make stock negative', 'NEGATIVE_STOCK');
+        }
         await tx.query(
           `UPDATE inventory_items SET on_hand = $3::NUMERIC(19,6), reserved_qty = $4::NUMERIC(19,6) WHERE company_id = $1 AND id = $2`,
-          [companyId, Number(r.item_id), nextOnHand.toFixed(6), nextReserved.toFixed(6)]
+          [companyId, Number(r.item_id), formatDecimal6(nextOnHand6), formatDecimal6(nextReserved6)]
         );
         if (r.variant_id != null) {
           const vRes = await tx.query<any>(
@@ -1848,45 +1853,51 @@ async function applySalesOrderFulfillmentForDelivery(
           );
           if (vRes.rows.length > 0) {
             const v = vRes.rows[0];
-            const vNextOnHand = alreadyInvoiced ? Number(v.on_hand) : Number(v.on_hand) - take;
-            const vNextReserved = Math.max(0, Number(v.reserved_qty) - take);
-            if (!alreadyInvoiced && vNextOnHand < -1e-9) throw new AccountingError(409, 'Delivery would make variant stock negative', 'NEGATIVE_STOCK');
+            const vOnHand6 = parseDecimal6(v.on_hand);
+            const vReserved6 = parseDecimal6(v.reserved_qty);
+            const vNextOnHand6 = alreadyInvoiced ? vOnHand6 : vOnHand6 - take6;
+            const vNextReserved6 = vReserved6 > take6 ? vReserved6 - take6 : 0n;
+            if (!alreadyInvoiced && vNextOnHand6 < 0n) {
+              throw new AccountingError(409, 'Delivery would make variant stock negative', 'NEGATIVE_STOCK');
+            }
             await tx.query(
               `UPDATE item_variants SET on_hand = $4::NUMERIC(19,6), reserved_qty = $5::NUMERIC(19,6) WHERE company_id = $1 AND item_id = $2 AND id = $3`,
-              [companyId, Number(r.item_id), Number(r.variant_id), vNextOnHand.toFixed(6), vNextReserved.toFixed(6)]
+              [companyId, Number(r.item_id), Number(r.variant_id), formatDecimal6(vNextOnHand6), formatDecimal6(vNextReserved6)]
             );
           }
         }
 
-        const newConsumed = consumed + take;
-        const newStatus = newConsumed + released >= reserved - 1e-9 ? 'consumed' : 'partially_consumed';
+        const newConsumed6 = consumed6 + take6;
+        const newStatus = newConsumed6 + released6 >= reserved6 ? 'consumed' : 'partially_consumed';
         await tx.query(
           `UPDATE stock_reservations
               SET quantity_consumed = $3::NUMERIC(19,6), status = $4, consumed_at = NOW(), updated_at = NOW()
             WHERE company_id = $1 AND id = $2`,
-          [companyId, Number(r.id), newConsumed.toFixed(6), newStatus]
+          [companyId, Number(r.id), formatDecimal6(newConsumed6), newStatus]
         );
-        remainingToConsume -= take;
+        remainingToConsume6 -= take6;
       }
-      if (!alreadyInvoiced && remainingToConsume > 1e-9) {
+      if (!alreadyInvoiced && remainingToConsume6 > 0n) {
         const itemRes = await tx.query<any>(
           `SELECT id, on_hand::text, COALESCE(reserved_qty,0)::text AS reserved_qty FROM inventory_items WHERE company_id = $1 AND id = $2 FOR UPDATE`,
           [companyId, Number(sol.item_id)]
         );
         if (itemRes.rows.length > 0) {
           const item = itemRes.rows[0];
-          const nextOnHand = Number(item.on_hand) - remainingToConsume;
-          if (nextOnHand < -1e-9) throw new AccountingError(409, 'Insufficient stock to deliver unreserved quantity', 'INSUFFICIENT_STOCK');
+          const nextOnHand6 = parseDecimal6(item.on_hand) - remainingToConsume6;
+          if (nextOnHand6 < 0n) {
+            throw new AccountingError(409, 'Insufficient stock to deliver unreserved quantity', 'INSUFFICIENT_STOCK');
+          }
           await tx.query(
             `UPDATE inventory_items SET on_hand = $3::NUMERIC(19,6) WHERE company_id = $1 AND id = $2`,
-            [companyId, Number(sol.item_id), nextOnHand.toFixed(6)]
+            [companyId, Number(sol.item_id), formatDecimal6(nextOnHand6)]
           );
         }
       }
     }
 
-    const newDelivered = delivered + qty;
-    const newStatus = newDelivered >= ordered - 1e-9 ? 'delivered' : 'partially_delivered';
+    const newDelivered6 = delivered6 + qty6;
+    const newStatus = newDelivered6 >= ordered6 ? 'delivered' : 'partially_delivered';
     await tx.query(
       `UPDATE sales_order_lines
           SET qty_delivered = $3::NUMERIC(19,6),
@@ -1895,7 +1906,7 @@ async function applySalesOrderFulfillmentForDelivery(
               status = $4,
               updated_at = NOW()
         WHERE company_id = $1 AND id = $2`,
-      [companyId, solId, newDelivered.toFixed(6), newStatus, qty.toFixed(6)]
+      [companyId, solId, formatDecimal6(newDelivered6), newStatus, formatDecimal6(qty6)]
     );
 
     if (line.work_order_id != null) {
@@ -1906,10 +1917,10 @@ async function applySalesOrderFulfillmentForDelivery(
       );
       if (woRes.rows.length > 0) {
         const wo = woRes.rows[0];
-        const woDelivered = Number(wo.quantity_delivered) + qty;
-        const woOrdered = Number(wo.quantity_ordered);
-        if (woDelivered <= woOrdered + 1e-9) {
-          const woStatus = woDelivered >= woOrdered - 1e-9 ? 'delivered' : 'partially_delivered';
+        const woDelivered6 = parseDecimal6(wo.quantity_delivered) + qty6;
+        const woOrdered6 = parseDecimal6(wo.quantity_ordered);
+        if (woDelivered6 <= woOrdered6) {
+          const woStatus = woDelivered6 >= woOrdered6 ? 'delivered' : 'partially_delivered';
           await tx.query(
             `UPDATE work_orders
                 SET quantity_delivered = $3::NUMERIC(19,6),
@@ -1917,7 +1928,7 @@ async function applySalesOrderFulfillmentForDelivery(
                     status = $4,
                     updated_at = NOW()
               WHERE company_id = $1 AND id = $2`,
-            [companyId, woId, woDelivered.toFixed(6), woStatus]
+            [companyId, woId, formatDecimal6(woDelivered6), woStatus]
           );
         }
       }

@@ -405,7 +405,7 @@ export async function readMasterSettingsBundle(
       baseCurrency: c.base_currency || 'MWK',
       currencySymbol: c.currency_symbol || 'K',
       decimalPlaces: (Number(c.decimal_places || 2) as 2 | 3 | 4),
-      roundingMode: (c.rounding_mode === 'HALF_UP' ? 'HALF_UP' : 'HALF_EVEN'),
+      roundingMode: (c.rounding_mode === 'HALF_EVEN' ? 'HALF_EVEN' : 'HALF_UP'),
       accountingMethod: (c.accounting_method === 'cash' ? 'cash' : 'accrual'),
     },
     chartOfAccounts: {

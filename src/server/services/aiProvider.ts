@@ -455,7 +455,7 @@ export async function embedContent(
  * Build a system prompt with tenant context and guardrails.
  */
 export function buildSystemPrompt(companyName: string, userRole: string): string {
-  return `You are Prime ERP Assistant, an AI assistant for ${companyName}.
+  return `You are Prime Printing Assistant, an AI assistant for ${companyName}.
 You are helping a user with role: ${userRole}.
 Rules:
 1. Only answer questions based on the company's actual data.

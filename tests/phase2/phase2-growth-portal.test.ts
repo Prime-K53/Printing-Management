@@ -247,6 +247,7 @@ async function main() {
       const tl = await c.request('GET', `/api/customers/${custA}/timeline`);
       assert.equal(tl.status, 200, tl.text);
       assert.ok(tl.json.timeline.some((e: any) => e.eventType === 'interaction' && e.entityId === ixId));
+      assert.ok(tl.json.timeline.some((e: any) => e.eventType === 'customer_created'), 'Expected customer_created timeline event');
 
       const queue = await c.request('GET', '/api/customers/crm/attention-queue');
       assert.equal(queue.status, 200, queue.text);
@@ -289,15 +290,34 @@ async function main() {
     const quoteSentA = await mkQuote(custA, 'Alpha Sent Quote', 5000);
     const quoteSentB = await mkQuote(custB, 'Beta Sent Quote', 7000);
 
-    // Send quoteSentA and quoteSentB
-    const sendA = await c.request('POST', `/api/quotes/${quoteSentA}/send`, { headers: csrf, body: {} });
+    // Send quoteSentA and quoteSentB via the authoritative status route
+    const sendA = await c.request('POST', `/api/quotes/${quoteSentA}/status`, { headers: csrf, body: { status: 'sent' } });
     assert.equal(sendA.status, 200, sendA.text);
-    const sendB = await c.request('POST', `/api/quotes/${quoteSentB}/send`, { headers: csrf, body: {} });
+    const sendB = await c.request('POST', `/api/quotes/${quoteSentB}/status`, { headers: csrf, body: { status: 'sent' } });
     assert.equal(sendB.status, 200, sendB.text);
 
+    // Public integration health endpoint check
+    await check('Public catalogue & portal health endpoint reports ok without secrets', async () => {
+      const anon = createCookieClient(srv.baseUrl);
+      const h = await anon.request('GET', '/api/public/catalogue/health');
+      assert.equal(h.status, 200, h.text);
+      assert.equal(h.json.status, 'ok');
+      assert.equal(h.json.database, 'ok');
+    });
+
+    // Convert enquiry into a draft quotation
+    await check('Admin can convert public enquiry into a draft quotation', async () => {
+      const conv = await c.request('POST', `/api/enquiries/${enquiryId}/convert-to-quote`, {
+        headers: csrf,
+        body: { customerId: custA },
+      });
+      assert.equal(conv.status, 201, conv.text);
+      assert.equal(conv.json.quote.status, 'draft');
+    });
+
     // Pipeline endpoint check
-    await check('Quote pipeline deduplicates revisions and reports governance note', async () => {
-      const rev = await c.request('POST', `/api/quotes/${quoteDraftA}/revise`, {
+    await check('Quote pipeline deduplicates revisions, includes enquiry funnel and period comparison', async () => {
+      const rev = await c.request('POST', `/api/quotes/${quoteDraftA}/versions`, {
         headers: csrf,
         body: { title: 'Alpha Draft Quote v2', lines: [{ description: 'Printed Booklets v2', quantity: 12, rate: 2500 }] },
       });
@@ -305,8 +325,10 @@ async function main() {
 
       const p = await c.request('GET', '/api/quotes/pipeline');
       assert.equal(p.status, 200, p.text);
-      assert.ok(p.json.pipeline.totalQuotes >= 3);
-      assert.ok(String(p.json.pipeline.governanceNote).toLowerCase().includes('deduplicated'));
+      assert.ok(p.json.totalQuotes >= 3);
+      assert.ok(String(p.json.governanceNote).toLowerCase().includes('deduplicated'));
+      assert.ok(p.json.enquiries && typeof p.json.enquiries.quotedCount === 'number');
+      assert.ok(p.json.periodComparison && p.json.periodComparison.currentPeriod);
     });
 
     // Create invoice for custA and custB for payment notification testing
@@ -332,7 +354,7 @@ async function main() {
         email: 'bursar@alpha.phase2.test',
         fullName: 'Alpha Bursar',
         password: 'StrongPortalPassword!2026',
-        portalRole: 'approver',
+        portalRole: 'customer_admin',
         canViewConsolidated: false,
       },
     });
@@ -408,6 +430,46 @@ async function main() {
       );
       assert.equal(auditCheck.rows[0].actor_user_id, null, 'Portal approval must store NULL actor_user_id');
       assert.equal(auditCheck.rows[0].source, 'customer_portal');
+
+      // Portal customer can list own enquiries and submit new portal enquiry
+      const ownEnq = await portalClient.request('POST', '/api/portal/enquiries', {
+        body: { enquiryType: 'quote_request', message: 'Need 500 brochures' },
+      });
+      assert.equal(ownEnq.status, 201, ownEnq.text);
+      const enqList = await portalClient.request('GET', '/api/portal/enquiries');
+      assert.equal(enqList.status, 200, enqList.text);
+      assert.ok(enqList.json.enquiries.length >= 1);
+
+      // Cross-origin mutation blocked by portalOriginGuard
+      const csrfBad = await portalClient.request('POST', '/api/portal/enquiries', {
+        headers: { Origin: 'https://evil.example.com' },
+        body: { message: 'Blocked CSRF probe' },
+      });
+      assert.equal(csrfBad.status, 403, 'Cross-origin cookie-authenticated portal POST must be blocked');
+    });
+
+    // 7b. Department viewer role cannot formally accept quotes
+    await check('Portal department_viewer role is blocked from formally accepting quotations', async () => {
+      const viewerCreate = await c.request('POST', '/api/portal/admin/users', {
+        headers: csrf,
+        body: {
+          customerId: custB,
+          email: 'viewer@beta.phase2.test',
+          fullName: 'Beta Viewer',
+          password: 'ViewerPassword!2026',
+          portalRole: 'department_viewer',
+        },
+      });
+      assert.equal(viewerCreate.status, 201, viewerCreate.text);
+      const viewerClient = createCookieClient(srv.baseUrl);
+      const vLogin = await viewerClient.request('POST', '/api/portal/auth/login', {
+        body: { companyId, email: 'viewer@beta.phase2.test', password: 'ViewerPassword!2026' },
+      });
+      assert.equal(vLogin.status, 200, vLogin.text);
+      const vAccept = await viewerClient.request('POST', `/api/portal/quotes/${quoteSentB}/accept`, {
+        body: {},
+      });
+      assert.equal(vAccept.status, 403, vAccept.text);
     });
 
     // 8. Portal Payment Notification NEVER auto-posts GL, payments, or reduces invoice balance_due
@@ -481,6 +543,16 @@ async function main() {
         runPhase2FollowUpSweep(tx, companyId, { quoteExpiringDays: 7, queueExternalReminders: false })
       );
       assert.equal(run2.expiringQuotesFlagged, 0, 'Second sweep must be idempotent');
+
+      // Opt-out enforcement: mark custA do_not_contact and backdate invoice due date -> must skip WhatsApp queueing
+      await srv.db.withSystemDb(async tx => {
+        await tx.query(`UPDATE customers SET do_not_contact = TRUE WHERE company_id = $1 AND id = $2`, [companyId, custA]);
+        await tx.query(`UPDATE invoices SET status = 'overdue', due_date = CURRENT_DATE - 10 WHERE company_id = $1 AND id = $2`, [companyId, invIdA]);
+      });
+      const optSweep = await srv.db.withCompanyDb(companyId, tx =>
+        runPhase2FollowUpSweep(tx, companyId, { quoteExpiringDays: 7, queueExternalReminders: true })
+      );
+      assert.ok(optSweep.skippedOptOutCount >= 1, 'Expected do_not_contact customer to be skipped');
     });
 
     // 11. Customer Retention & Sales Growth BI endpoint

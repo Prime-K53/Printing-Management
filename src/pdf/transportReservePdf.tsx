@@ -4,6 +4,7 @@ import { downloadBlob } from '../services/http';
 import { formatCurrency } from '../utils/currency';
 import type { TransportReserveReportType } from '../services/transportReserveApi';
 import { getStoredCompanyConfig, resolvePrimeTemplateSettings } from './templateSettings';
+import { VerificationFooterBox } from './VerificationFooter';
 
 const styles = StyleSheet.create({
   page: {
@@ -118,6 +119,11 @@ interface PdfExportOptions {
   startDate?: string;
   endDate?: string;
   reportData: any;
+  documentNumber?: string;
+  documentHash?: string | null;
+  sealedAt?: string | null;
+  securityQrCodeDataUrl?: string;
+  verificationUrl?: string;
 }
 
 export const TransportReserveReportDoc: React.FC<PdfExportOptions> = ({
@@ -127,11 +133,17 @@ export const TransportReserveReportDoc: React.FC<PdfExportOptions> = ({
   startDate,
   endDate,
   reportData,
+  documentNumber,
+  documentHash,
+  sealedAt,
+  securityQrCodeDataUrl,
+  verificationUrl,
 }) => {
   const rows: any[] = Array.isArray(reportData?.rows) ? reportData.rows : [];
   const generated = new Date().toISOString().slice(0, 10);
   const periodLabel = `${startDate || 'Beginning'} to ${endDate || 'Latest'}`;
   const fmt = (n: number) => formatCurrency(Number(n || 0), currency);
+  const hasServerQr = Boolean(String(verificationUrl || '').trim() || String(securityQrCodeDataUrl || '').trim());
 
   const summaryItems: Array<{ label: string; value: string }> = [];
   if (reportType === 'fund-statement' && reportData?.overallSummary) {
@@ -187,8 +199,11 @@ export const TransportReserveReportDoc: React.FC<PdfExportOptions> = ({
       <Page size="A4" orientation="landscape" style={[styles.page, { fontFamily: ts.fontFamily, fontSize: 8.5 * fontScale }]}>
         <View style={styles.header}>
           <View>
-            <Text style={[styles.companyName, { fontFamily: boldFont, fontSize: 13 * fontScale }]}>{companyName}</Text>
+            <Text style={[styles.companyName, { fontFamily: boldFont, fontSize: 13 * fontScale }]}>{companyName || 'Prime PRINTING'}</Text>
             <Text style={[styles.reportTitle, { fontFamily: boldFont, fontSize: 11 * fontScale }]}>{REPORT_TITLES[reportType]}</Text>
+            <Text style={{ fontSize: 7, color: '#991b1b', fontFamily: boldFont, marginTop: 2 }}>
+              INTERNAL DOCUMENT — NOT FOR EXTERNAL DISTRIBUTION
+            </Text>
           </View>
           <View style={styles.metaRight}>
             <Text>Period: {periodLabel}</Text>
@@ -329,8 +344,22 @@ export const TransportReserveReportDoc: React.FC<PdfExportOptions> = ({
           </>
         )}
 
+        <View style={{ marginTop: 12 }} wrap={false}>
+          <VerificationFooterBox
+            companyName={companyName || 'Prime PRINTING'}
+            documentNumber={documentNumber || `TR-${reportType.toUpperCase()}-${generated}`}
+            documentHash={documentHash ?? null}
+            sealedAt={sealedAt ?? null}
+            qrDataUrl={securityQrCodeDataUrl}
+            verificationUrl={verificationUrl}
+            unverifiableDraft={!hasServerQr}
+            variant="compact"
+            fontScale={fontScale}
+          />
+        </View>
+
         <View style={styles.footer} fixed>
-          <Text>Internal Transport Reserve &amp; Allocation Module</Text>
+          <Text>Internal Document — Prime PRINTING Transport Reserve &amp; Allocation Module</Text>
           <Text render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} />
         </View>
       </Page>

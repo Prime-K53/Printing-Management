@@ -4,8 +4,10 @@ import { createClient } from '@supabase/supabase-js';
 import { loadServerConfig, resolveDatabaseSsl } from '../src/server/config.ts';
 import { loadMigrations } from '../db/migrator.ts';
 import {
+  detectSupabasePoolMode,
   evaluateSupabaseReadiness,
   quotePublicTableIdent,
+  validateDistinctBuckets,
 } from '../src/server/lib/supabaseCheck.ts';
 
 const PgPool = (pg as unknown as { Pool: new (config: Record<string, unknown>) => any }).Pool;
@@ -17,6 +19,15 @@ async function main() {
   console.log('--- Supabase Configuration Readiness ---');
   for (const [key, state] of Object.entries(readiness)) {
     console.log(`  ${key}: ${state}`);
+  }
+  console.log(`  poolMode: ${detectSupabasePoolMode(config.databaseUrl)}`);
+  const bucketCheck = validateDistinctBuckets(
+    config.supabaseStorageBucket,
+    config.supabasePublicCatalogBucket
+  );
+  if (!bucketCheck.ok) {
+    console.log(`  [FAIL] ${bucketCheck.reason}`);
+    process.exitCode = 1;
   }
 
   // 1. Check public HTTPS Auth & JWKS endpoints (non-secret).

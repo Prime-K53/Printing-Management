@@ -1,5 +1,5 @@
 import { Transaction } from '@electric-sql/pglite';
-import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
+import { absBigInt, formatDecimal2, formatDecimal4, parseDecimal4, type RoundingMode } from '../../shared/decimal.ts';
 import { parseDecimal6 } from './commercialHelpers.ts';
 import { getFifoSubledgerValuation } from './fifoLotService.ts';
 
@@ -155,75 +155,120 @@ export interface BiReconciliation {
   glRevenue: string;
   invoiceReceivables: string;
   glReceivables: string;
+  unappliedCreditMemos?: string;
+  netReceivablesSubledger?: string;
   checks: BiReconciliationCheck[];
 }
 
 /**
- * Reconcile BI totals against authoritative GL balances.
- * Uses account codes (4xxx revenue, 1200 receivables) rather than a
- * parallel revenue calculation.
+ * Reconcile BI totals against authoritative GL balances using exact BigInt SCALE4.
+ *
+ * - Revenue check compares posted non-void/non-draft invoices against posted
+ *   invoice-sourced GL 4xxx movements (including reversals).
+ * - Receivables check compares open invoice balances minus unapplied open credit
+ *   memos against ALL posted GL AR control account movements
+ *   (detail_type 'accounts_receivable' or account_type 'AccountsReceivable',
+ *   standard code '1100' — NEVER Inventory Asset code '1200'), capturing
+ *   invoices, payments, credit memos, customer advance allocations, and
+ *   reversals without double-counting.
  */
 export async function getBiReconciliation(
   tx: Transaction,
   companyId: number
 ): Promise<BiReconciliation> {
-  const inv = await tx.query<{ revenue: string; ar: string }>(
-    `SELECT COALESCE(SUM(total), 0)::text AS revenue,
-            COALESCE(SUM(balance_due), 0)::text AS ar
-       FROM invoices
-      WHERE company_id = $1 AND status NOT IN ('voided', 'draft')`,
-    [companyId]
-  );
+  const [companyRes, inv, rev, cm, ar] = await Promise.all([
+    tx.query<{ rounding_mode: string }>(
+      `SELECT rounding_mode FROM companies WHERE id = $1 LIMIT 1`,
+      [companyId]
+    ),
+    tx.query<{ revenue: string; ar: string }>(
+      `SELECT COALESCE(SUM(total), 0)::text AS revenue,
+              COALESCE(SUM(CASE WHEN status NOT IN ('cancelled', 'written_off') THEN balance_due ELSE 0 END), 0)::text AS ar
+         FROM invoices
+        WHERE company_id = $1 AND status NOT IN ('voided', 'draft')`,
+      [companyId]
+    ),
+    tx.query<{ total: string }>(
+      `SELECT COALESCE(SUM(jl.credit - jl.debit), 0)::text AS total
+         FROM journal_lines jl
+         JOIN accounts a ON a.company_id = jl.company_id AND a.id = jl.account_id
+         JOIN journal_transactions jt ON jt.company_id = jl.company_id AND jt.id = jl.transaction_id
+        WHERE jl.company_id = $1
+          AND jt.is_posted = TRUE
+          AND jt.status IN ('posted', 'voided')
+          AND a.code LIKE '4%'
+          AND (
+            jt.source_type = 'invoice'
+            OR (jt.source_type = 'reversal' AND EXISTS (
+              SELECT 1 FROM journal_transactions orig
+               WHERE orig.company_id = jt.company_id
+                 AND orig.id = jt.reverses_transaction_id
+                 AND orig.source_type = 'invoice'
+            ))
+          )`,
+      [companyId]
+    ),
+    tx.query<{ total: string }>(
+      `SELECT COALESCE(SUM(remaining_credit), 0)::text AS total
+         FROM credit_memos
+        WHERE company_id = $1 AND status = 'open'`,
+      [companyId]
+    ),
+    tx.query<{ total: string }>(
+      `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::text AS total
+         FROM journal_lines jl
+         JOIN accounts a ON a.company_id = jl.company_id AND a.id = jl.account_id
+         JOIN journal_transactions jt ON jt.company_id = jl.company_id AND jt.id = jl.transaction_id
+        WHERE jl.company_id = $1
+          AND jt.is_posted = TRUE
+          AND jt.status IN ('posted', 'voided')
+          AND (a.detail_type = 'accounts_receivable' OR a.account_type = 'AccountsReceivable')`,
+      [companyId]
+    ),
+  ]);
 
-  const rev = await tx.query<{ total: string }>(
-    `SELECT COALESCE(SUM(jl.credit - jl.debit), 0)::text AS total
-       FROM journal_lines jl
-       JOIN accounts a ON a.company_id = jl.company_id AND a.id = jl.account_id
-       JOIN journal_transactions jt ON jt.company_id = jl.company_id AND jt.id = jl.transaction_id
-      WHERE jl.company_id = $1 AND a.code LIKE '4%' AND jt.source_type = 'invoice'`,
-    [companyId]
-  );
+  const roundingMode: RoundingMode =
+    companyRes.rows[0]?.rounding_mode === 'HALF_EVEN' ? 'HALF_EVEN' : 'HALF_UP';
 
-  const ar = await tx.query<{ total: string }>(
-    `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::text AS total
-       FROM journal_lines jl
-       JOIN accounts a ON a.company_id = jl.company_id AND a.id = jl.account_id
-       JOIN journal_transactions jt ON jt.company_id = jl.company_id AND jt.id = jl.transaction_id
-      WHERE jl.company_id = $1 AND a.code = '1200' AND jt.source_type = 'invoice'`,
-    [companyId]
-  );
+  const invoiceRevenue4 = parseDecimal4(inv.rows[0]?.revenue ?? '0');
+  const glRevenue4 = parseDecimal4(rev.rows[0]?.total ?? '0');
+  const revenueDiff4 = invoiceRevenue4 - glRevenue4;
 
-  const invoiceRevenue = Number(inv.rows[0]?.revenue ?? 0);
-  const glRevenue = Number(rev.rows[0]?.total ?? 0);
-  const invoiceReceivables = Number(inv.rows[0]?.ar ?? 0);
-  const glReceivables = Number(ar.rows[0]?.total ?? 0);
-  const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
+  const invoiceReceivables4 = parseDecimal4(inv.rows[0]?.ar ?? '0');
+  const unappliedCredits4 = parseDecimal4(cm.rows[0]?.total ?? '0');
+  const netSubledgerAr4 = invoiceReceivables4 - unappliedCredits4;
+  const glReceivables4 = parseDecimal4(ar.rows[0]?.total ?? '0');
+  const arDiff4 = netSubledgerAr4 - glReceivables4;
+
+  const fmt = (v: bigint) => formatDecimal2(v, roundingMode);
 
   const checks: BiReconciliationCheck[] = [
     {
       name: 'revenue_invoices_equal_gl',
-      ok: near(invoiceRevenue, glRevenue),
+      ok: absBigInt(revenueDiff4) === 0n,
       gated: true,
-      invoice: invoiceRevenue.toFixed(2),
-      gl: glRevenue.toFixed(2),
-      difference: (invoiceRevenue - glRevenue).toFixed(2),
+      invoice: fmt(invoiceRevenue4),
+      gl: fmt(glRevenue4),
+      difference: fmt(revenueDiff4),
     },
     {
       name: 'receivables_informational',
-      ok: near(invoiceReceivables, glReceivables),
+      ok: absBigInt(arDiff4) === 0n,
       gated: false,
-      invoice: invoiceReceivables.toFixed(2),
-      gl: glReceivables.toFixed(2),
-      difference: (invoiceReceivables - glReceivables).toFixed(2),
+      invoice: fmt(netSubledgerAr4),
+      gl: fmt(glReceivables4),
+      difference: fmt(arDiff4),
     },
   ];
 
   return {
     balanced: checks.filter(c => c.gated).every(c => c.ok),
-    invoiceRevenue: invoiceRevenue.toFixed(2),
-    glRevenue: glRevenue.toFixed(2),
-    invoiceReceivables: invoiceReceivables.toFixed(2),
-    glReceivables: glReceivables.toFixed(2),
+    invoiceRevenue: fmt(invoiceRevenue4),
+    glRevenue: fmt(glRevenue4),
+    invoiceReceivables: fmt(invoiceReceivables4),
+    glReceivables: fmt(glReceivables4),
+    unappliedCreditMemos: fmt(unappliedCredits4),
+    netReceivablesSubledger: fmt(netSubledgerAr4),
     checks,
   };
 }

@@ -5,6 +5,7 @@ import {
   AccountingError,
   ActorContext,
   assertPeriodOpenForDate,
+  getCompanyAccountingPrefs,
   JournalLineInput,
   postJournalEntry,
   reverseJournalEntry,
@@ -146,12 +147,22 @@ export async function getPosCatalogAndOrders(tx: Transaction, companyId: number)
                      WHERE vb.company_id = v.company_id AND vb.parent_item_id = v.item_id AND vb.parent_variant_id = v.id
                   ) THEN (
                     SELECT COALESCE(ROUND(SUM(
-                      (CASE
-                        WHEN vr.avg_cost > 0 THEN vr.avg_cost
-                        WHEN vr.purchase_unit_cost > 0 AND vr.conversion_factor > 0
-                          THEN vr.purchase_unit_cost / vr.conversion_factor
-                        ELSE vr.unit_cost
-                      END) * vb.quantity_per_unit
+                      (COALESCE(
+                        (SELECT (il.landed_total_cost + COALESCE(il.cost_adjustment_total, 0)) / NULLIF(il.received_qty_base, 0)
+                           FROM inventory_lots il
+                          WHERE il.company_id = vr.company_id
+                            AND il.item_id = vr.id
+                            AND il.lot_status = 'open'
+                            AND il.remaining_qty_base > 0
+                          ORDER BY il.receipt_seq ASC, il.id ASC
+                          LIMIT 1),
+                        CASE
+                          WHEN vr.avg_cost > 0 THEN vr.avg_cost
+                          WHEN vr.purchase_unit_cost > 0 AND vr.conversion_factor > 0
+                            THEN vr.purchase_unit_cost / vr.conversion_factor
+                          ELSE vr.unit_cost
+                        END
+                      )) * vb.quantity_per_unit
                     ), 4), 0)::text
                     FROM item_bom_components vb
                     JOIN inventory_items vr
@@ -163,12 +174,22 @@ export async function getPosCatalogAndOrders(tx: Transaction, companyId: number)
                      WHERE pb.company_id = v.company_id AND pb.parent_item_id = v.item_id AND pb.parent_variant_id IS NULL
                   ) THEN (
                     SELECT COALESCE(ROUND(SUM(
-                      (CASE
-                        WHEN pr.avg_cost > 0 THEN pr.avg_cost
-                        WHEN pr.purchase_unit_cost > 0 AND pr.conversion_factor > 0
-                          THEN pr.purchase_unit_cost / pr.conversion_factor
-                        ELSE pr.unit_cost
-                      END) * pb.quantity_per_unit
+                      (COALESCE(
+                        (SELECT (il.landed_total_cost + COALESCE(il.cost_adjustment_total, 0)) / NULLIF(il.received_qty_base, 0)
+                           FROM inventory_lots il
+                          WHERE il.company_id = pr.company_id
+                            AND il.item_id = pr.id
+                            AND il.lot_status = 'open'
+                            AND il.remaining_qty_base > 0
+                          ORDER BY il.receipt_seq ASC, il.id ASC
+                          LIMIT 1),
+                        CASE
+                          WHEN pr.avg_cost > 0 THEN pr.avg_cost
+                          WHEN pr.purchase_unit_cost > 0 AND pr.conversion_factor > 0
+                            THEN pr.purchase_unit_cost / pr.conversion_factor
+                          ELSE pr.unit_cost
+                        END
+                      )) * pb.quantity_per_unit
                     ), 4), 0)::text
                     FROM item_bom_components pb
                     JOIN inventory_items pr
@@ -449,6 +470,7 @@ async function computePosPricing(
   }
 
   const { settings: masterSettings } = await readMasterSettingsBundle(tx, companyId);
+  const { roundingMode } = await getCompanyAccountingPrefs(tx, companyId);
   const allowPriceOverride =
     Boolean(masterSettings.salesPos?.allowPriceOverrideInPos) &&
     masterSettings.pricingRules?.allowManualPriceOverrides !== false;
@@ -548,7 +570,7 @@ async function computePosPricing(
       }
     }
 
-    const grossAmount4 = multiplyQty6ByRate4(qty6, rate4, 'HALF_EVEN');
+    const grossAmount4 = multiplyQty6ByRate4(qty6, rate4, roundingMode);
 
     grossSubtotal4 += grossAmount4;
     preparedLines.push({
@@ -622,7 +644,7 @@ async function computePosPricing(
   if (totalDiscount4 > 0n) {
     const estCost4 = preparedLines.reduce((sum, l) => {
       if (!l.resolvedUnitCost || l.resolvedUnitCost <= 0) return sum;
-      return sum + multiplyQty6ByRate4(l.quantity6, parseDecimal4(l.resolvedUnitCost), 'HALF_EVEN');
+      return sum + multiplyQty6ByRate4(l.quantity6, parseDecimal4(l.resolvedUnitCost), roundingMode);
     }, 0n);
     await enforceDocumentPricingPolicy(tx, companyId, {
       channel: 'pos',
@@ -642,7 +664,7 @@ async function computePosPricing(
       if (i === preparedLines.length - 1) {
         lineDisc4 = totalDiscount4 - allocatedDisc4;
       } else {
-        lineDisc4 = divRoundBigInt(l.grossAmount4 * totalDiscount4, grossSubtotal4, 'HALF_EVEN');
+        lineDisc4 = divRoundBigInt(l.grossAmount4 * totalDiscount4, grossSubtotal4, roundingMode);
       }
       if (lineDisc4 > l.grossAmount4) lineDisc4 = l.grossAmount4;
       allocatedDisc4 += lineDisc4;
@@ -658,7 +680,7 @@ async function computePosPricing(
 
   const taxRatePct6 = input.isTaxExempt ? 0n : parseDecimal6(input.taxRate ?? 0);
   const netTaxable4 = preparedLines.filter(l => l.taxable).reduce((s, l) => s + l.netAmount4, 0n);
-  const taxAmount4 = computeTax4(netTaxable4, taxRatePct6, 'HALF_EVEN');
+  const taxAmount4 = computeTax4(netTaxable4, taxRatePct6, roundingMode);
   const total4 = netSubtotal4 + taxAmount4;
 
   return {
@@ -1030,10 +1052,10 @@ export async function checkoutPosOrder(
     totalCost4 += lineTotalCost4;
     grossRevenueByAcct.set(incomeAcctId, (grossRevenueByAcct.get(incomeAcctId) ?? 0n) + l.grossAmount4);
 
-    const netRate4 = l.quantity6 > 0n ? divRoundBigInt(l.netAmount4 * 1000000n, l.quantity6, 'HALF_EVEN') : l.rate4;
+    const netRate4 = l.quantity6 > 0n ? divRoundBigInt(l.netAmount4 * 1000000n, l.quantity6, ctx.roundingMode) : l.rate4;
     const unitCostAtSale4 =
       unitCost6 > 0n
-        ? divRoundBigInt(unitCost6, 100n, 'HALF_EVEN')
+        ? divRoundBigInt(unitCost6, 100n, ctx.roundingMode)
         : l.resolvedUnitCost !== null
         ? parseDecimal4(l.resolvedUnitCost)
         : null;
@@ -1041,7 +1063,7 @@ export async function checkoutPosOrder(
       lineTotalCost4 > 0n
         ? l.netAmount4 - lineTotalCost4
         : unitCostAtSale4 !== null && unitCostAtSale4 > 0n
-        ? l.netAmount4 - multiplyQty6ByRate4(l.quantity6, unitCostAtSale4, 'HALF_EVEN')
+        ? l.netAmount4 - multiplyQty6ByRate4(l.quantity6, unitCostAtSale4, ctx.roundingMode)
         : null;
     const grossMarginAtSale =
       grossProfitAtSale4 !== null && l.netAmount4 > 0n

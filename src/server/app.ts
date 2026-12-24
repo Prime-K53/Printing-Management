@@ -2,7 +2,13 @@ import express, { Express, Request, Response, NextFunction } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import { ServerDatabase } from './db.ts';
-import { evaluateSupabaseReadiness } from './lib/supabaseCheck.ts';
+import {
+  detectSupabasePoolMode,
+  evaluateSupabaseReadiness,
+  validateDistinctBuckets,
+} from './lib/supabaseCheck.ts';
+import { loadMigrations } from '../../db/migrator.ts';
+import { captureReconciliationSnapshot } from './services/supabaseMigrationService.ts';
 import { logger, newCorrelationId } from './logger.ts';
 import {
   publishTenantChange,
@@ -252,6 +258,7 @@ export function createApiExpressApp(db: ServerDatabase): Express {
 
     res.json({
       databaseDriver,
+      poolMode: detectSupabasePoolMode(db.config.databaseUrl),
       publicTablesCount,
       migrationsApplied,
       companiesCount,
@@ -259,6 +266,272 @@ export function createApiExpressApp(db: ServerDatabase): Express {
       storageBucketStatus,
       readiness,
     });
+  });
+
+  // Development-only, read-only, secret-free live verification audit for Supabase Postgres & Storage.
+  app.get('/api/supabase/audit', async (_req: Request, res: Response) => {
+    if (db.config.isProduction) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+    const readiness = evaluateSupabaseReadiness(db.config);
+    const poolMode = detectSupabasePoolMode(db.config.databaseUrl);
+    const bucketSeparation = validateDistinctBuckets(
+      db.config.supabaseStorageBucket,
+      db.config.supabasePublicCatalogBucket
+    );
+
+    const report: Record<string, unknown> = {
+      databaseDriver: db.config.databaseUrl ? 'postgres' : 'pglite',
+      poolMode,
+      readiness,
+      bucketSeparation,
+    };
+
+    try {
+      await db.withSystemDb(async (tx: any) => {
+        const meta = await tx.query(
+          `SELECT current_user AS current_user,
+                  current_database() AS current_database,
+                  version() AS version,
+                  (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()) AS ssl_active`
+        ).catch(async () =>
+          tx.query(
+            `SELECT current_user AS current_user,
+                    current_database() AS current_database,
+                    version() AS version,
+                    NULL::boolean AS ssl_active`
+          )
+        );
+        report.connection = meta.rows[0] ?? null;
+
+        const exts = await tx.query(
+          `SELECT extname, extversion FROM pg_extension ORDER BY extname ASC`
+        );
+        report.extensions = exts.rows;
+
+        // Compare applied schema_migrations against all disk migrations
+        const diskMigs = loadMigrations();
+        const appMigs = await tx.query(
+          `SELECT version, name, checksum_sha256 FROM schema_migrations ORDER BY version ASC`
+        );
+        const appMap = new Map<string, string>(
+          appMigs.rows.map((r: any) => [String(r.version), String(r.checksum_sha256).trim()])
+        );
+        const missingOnTarget = diskMigs.filter(m => !appMap.has(m.version)).map(m => m.version);
+        const checksumMismatches = diskMigs
+          .filter(m => {
+            const rec = appMap.get(m.version);
+            return rec && rec !== m.checksumSha256 && rec !== m.checksumSha256Normalized;
+          })
+          .map(m => m.version);
+        report.migrations = {
+          diskCount: diskMigs.length,
+          appliedCount: appMigs.rows.length,
+          latestApplied: appMigs.rows.length ? appMigs.rows[appMigs.rows.length - 1].version : null,
+          missingOnTarget,
+          checksumMismatches,
+        };
+
+        // RLS audit across all public tenant tables
+        const rlsAudit = await tx.query(`
+          SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+                 EXISTS (
+                   SELECT 1 FROM information_schema.columns col
+                    WHERE col.table_schema = 'public' AND col.table_name = c.relname AND col.column_name = 'company_id'
+                 ) AS has_company_id,
+                 (SELECT COUNT(*)::int FROM pg_policy p WHERE p.polrelid = c.oid) AS policy_count
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind = 'r'
+        `);
+        const tenantNoRls = rlsAudit.rows
+          .filter((r: any) => r.has_company_id && !r.relrowsecurity)
+          .map((r: any) => r.relname);
+        const tenantNoForce = rlsAudit.rows
+          .filter((r: any) => r.has_company_id && !r.relforcerowsecurity)
+          .map((r: any) => r.relname);
+        const tenantNoPolicy = rlsAudit.rows
+          .filter((r: any) => r.has_company_id && Number(r.policy_count) === 0)
+          .map((r: any) => r.relname);
+
+        const exposedGrants = await tx.query(`
+          SELECT grantee, table_name, COUNT(*)::int AS privs
+            FROM information_schema.role_table_grants
+           WHERE table_schema = 'public' AND grantee IN ('anon', 'authenticated')
+           GROUP BY grantee, table_name
+        `);
+        const mbGrants = await tx.query(`
+          SELECT grantee, privilege_type
+            FROM information_schema.role_table_grants
+           WHERE table_schema = 'public' AND table_name = 'migration_batches' AND grantee = 'pms_app_role'
+        `);
+        const custUpdateCols = await tx.query(`
+          SELECT column_name
+            FROM information_schema.column_privileges
+           WHERE table_schema = 'public'
+             AND table_name = 'customers'
+             AND grantee = 'pms_app_role'
+             AND privilege_type = 'UPDATE'
+           ORDER BY column_name ASC
+        `);
+
+        // SECURITY DEFINER audit (ownership, search_path, and public/anon/authenticated execute)
+        const secDefs = await tx.query(`
+          SELECT p.proname,
+                 pg_get_userbyid(p.proowner) AS owner,
+                 p.proconfig,
+                 has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_exec,
+                 has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth_exec,
+                 has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec
+            FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+           WHERE n.nspname = 'public' AND p.prosecdef = TRUE
+           ORDER BY p.proname ASC
+        `).catch(async () =>
+          tx.query(`
+            SELECT p.proname,
+                   pg_get_userbyid(p.proowner) AS owner,
+                   p.proconfig,
+                   FALSE AS anon_exec,
+                   FALSE AS auth_exec,
+                   has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec
+              FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE n.nspname = 'public' AND p.prosecdef = TRUE
+             ORDER BY p.proname ASC
+          `)
+        );
+
+        const pmsAppRoleCheck = await tx.query(
+          `SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls
+             FROM pg_roles
+            WHERE rolname = 'pms_app_role'`
+        );
+
+        report.security = {
+          tenantTablesTotal: rlsAudit.rows.filter((r: any) => r.has_company_id).length,
+          tenantNoRls,
+          tenantNoForce,
+          tenantNoPolicy,
+          exposedAnonAuthenticatedGrants: exposedGrants.rows,
+          migrationBatchesAppRoleGrants: mbGrants.rows,
+          pmsAppRole: pmsAppRoleCheck.rows[0] ?? null,
+          customersUpdateColumnCount: custUpdateCols.rows.length,
+          customersHasDoNotContactUpdate: custUpdateCols.rows.some(
+            (r: any) => r.column_name === 'do_not_contact'
+          ),
+          securityDefinerFunctions: secDefs.rows.map((f: any) => ({
+            name: f.proname,
+            owner: f.owner,
+            hasSearchPath:
+              Array.isArray(f.proconfig) &&
+              f.proconfig.some((c: string) => c.startsWith('search_path=')),
+            searchPath: Array.isArray(f.proconfig)
+              ? f.proconfig.find((c: string) => c.startsWith('search_path=')) ?? null
+              : null,
+            anonExec: Boolean(f.anon_exec),
+            authExec: Boolean(f.auth_exec),
+            publicExec: Boolean(f.public_exec),
+          })),
+        };
+
+        // Snapshot (exact BigInt financial totals, object counts, FIFO & storage manifest)
+        const snap = await captureReconciliationSnapshot(tx);
+        report.reconciliationSnapshot = {
+          schemaMigrationCount: snap.schemaMigrationCount,
+          latestMigrationVersion: snap.latestMigrationVersion,
+          objects: snap.objects,
+          totalsScaled4: snap.totalsScaled4,
+          fifo: snap.fifo,
+          storedFiles: snap.storedFiles,
+          populatedCoreTables: {
+            companies: snap.tableRowCounts.companies ?? 0,
+            users: snap.tableRowCounts.users ?? 0,
+            customers: snap.tableRowCounts.customers ?? 0,
+            invoices: snap.tableRowCounts.invoices ?? 0,
+            journal_transactions: snap.tableRowCounts.journal_transactions ?? 0,
+            journal_lines: snap.tableRowCounts.journal_lines ?? 0,
+            customer_advances: snap.tableRowCounts.customer_advances ?? 0,
+            audit_log: snap.tableRowCounts.audit_log ?? 0,
+          },
+        };
+      });
+
+      // Live RLS fail-closed & tenant isolation check (strictly read-only!)
+      const isolation: Record<string, unknown> = {};
+      const coIds = await db.withSystemDb(async (tx: any) => {
+        const r = await tx.query(`SELECT id::int AS id FROM companies ORDER BY id ASC LIMIT 2`);
+        return r.rows.map((x: any) => Number(x.id));
+      });
+      if (coIds.length >= 2) {
+        const [coA, coB] = coIds;
+        const seeA = await db.withCompanyDb(coA, async (tx: any) => {
+          const r = await tx.query(
+            `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE company_id = $1)::int AS own FROM customers`,
+            [coA]
+          );
+          return r.rows[0];
+        });
+        const seeB = await db.withCompanyDb(coB, async (tx: any) => {
+          const r = await tx.query(
+            `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE company_id = $1)::int AS own FROM customers`,
+            [coB]
+          );
+          return r.rows[0];
+        });
+        const crossCheck = await db.withCompanyDb(coA, async (tx: any) => {
+          const r = await tx.query(
+            `SELECT COUNT(*)::int AS leaked FROM customers WHERE company_id = $1`,
+            [coB]
+          );
+          return Number(r.rows[0]?.leaked ?? 0);
+        });
+        const mbBlocked = await db.withCompanyDb(coA, async (tx: any) => {
+          try {
+            await tx.query(`SELECT COUNT(*) FROM migration_batches`);
+            return false;
+          } catch {
+            return true;
+          }
+        });
+        isolation.companyA = seeA;
+        isolation.companyB = seeB;
+        isolation.crossCompanyLeakedRows = crossCheck;
+        isolation.migrationBatchesBlockedForAppRole = mbBlocked;
+      } else {
+        isolation.note = `Fewer than 2 companies (${coIds.length}) available for cross-tenant probe.`;
+      }
+      report.isolation = isolation;
+
+      // Live Auth JWKS & Settings HTTP probe (no secrets returned)
+      const authChecks: Record<string, unknown> = {};
+      if (readiness.jwksUrl === 'ready') {
+        const jwksRes = await fetch(db.config.supabaseJwksUrl).catch(() => null);
+        authChecks.jwksHttpStatus = jwksRes?.status ?? null;
+      }
+      if (readiness.supabaseUrl === 'ready' && readiness.publishableKey === 'ready') {
+        const settingsRes = await fetch(`${db.config.supabaseUrl}/auth/v1/settings`, {
+          headers: { apikey: db.config.supabasePublishableKey },
+        }).catch(() => null);
+        authChecks.settingsHttpStatus = settingsRes?.status ?? null;
+      }
+      report.authChecks = authChecks;
+
+      // Live Storage bucket inventory (names & public flag only — zero objects/secrets)
+      if (readiness.supabaseUrl === 'ready' && readiness.secretKey === 'ready') {
+        const { createSupabaseAdminClient } = await import('./supabaseAuth.ts');
+        const admin = createSupabaseAdminClient(db.config);
+        if (admin) {
+          const { data: buckets, error } = await admin.storage.listBuckets();
+          report.storageBuckets = error
+            ? { error: error.message }
+            : (buckets || []).map(b => ({ name: b.name, public: Boolean(b.public) }));
+        }
+      } else {
+        report.storageBuckets = 'unconfigured';
+      }
+    } catch (err: any) {
+      report.error = err?.message || String(err);
+    }
+
+    return res.json(report);
   });
 
   // CSRF token endpoint — authenticated, bound to the caller's server session.

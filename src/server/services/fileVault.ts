@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '@supabase/supabase-js';
@@ -252,6 +253,272 @@ export async function verifyLocalAttachmentsOnDisk(
     }
   }
   return { checkedCount: res.rows.length, missingCount, missingSamples };
+}
+
+export interface SignedUrlResult {
+  signedUrl: string;
+  expiresInSeconds: number;
+  objectPath: string;
+}
+
+/** Constant-time SHA-256 verification for uploaded, downloaded, or migrated buffers. */
+export function verifyBufferSha256(buffer: Buffer, expectedHex: string): boolean {
+  if (!expectedHex || !/^[0-9a-f]{64}$/i.test(expectedHex)) return false;
+  const actualHex = crypto.createHash('sha256').update(buffer).digest('hex');
+  return crypto.timingSafeEqual(
+    Buffer.from(actualHex, 'hex'),
+    Buffer.from(expectedHex.toLowerCase(), 'hex')
+  );
+}
+
+/**
+ * Generates an expiring signed URL for a private Supabase Storage object.
+ * Refuses predictable public URLs and caps expiry between 30s and 3600s.
+ */
+export async function createSignedCompanyFileUrl(params: {
+  config: ServerConfig;
+  companyId: number;
+  storageKey: string;
+  expiresInSeconds?: number;
+  storageClientOverride?: {
+    createSignedUrl(
+      objectPath: string,
+      expiresIn: number
+    ): Promise<{ data: { signedUrl?: string } | null; error: { message: string } | null }>;
+  };
+}): Promise<SignedUrlResult | null> {
+  const { config, companyId, storageKey, storageClientOverride } = params;
+  const safeKey = sanitizeStorageFileName(storageKey);
+  const objectPath = `company_${companyId}/${safeKey}`;
+  const ttl = Math.max(30, Math.min(3600, Math.floor(params.expiresInSeconds ?? 300)));
+
+  if (storageClientOverride) {
+    const { data, error } = await storageClientOverride.createSignedUrl(objectPath, ttl);
+    if (error || !data?.signedUrl) return null;
+    return { signedUrl: data.signedUrl, expiresInSeconds: ttl, objectPath };
+  }
+
+  const supabase = createSupabaseStorageClient(config);
+  if (!supabase || !config.supabaseStorageBucket) return null;
+  const { data, error } = await supabase.storage
+    .from(config.supabaseStorageBucket)
+    .createSignedUrl(objectPath, ttl);
+  if (error || !data?.signedUrl) return null;
+  return { signedUrl: data.signedUrl, expiresInSeconds: ttl, objectPath };
+}
+
+export interface StorageMigrationItemResult {
+  fileId: number;
+  companyId: number;
+  storageKey: string;
+  objectPath: string;
+  sizeBytes: number;
+  sha256Hex: string;
+  status: 'completed' | 'skipped' | 'failed' | 'pending';
+  error?: string;
+}
+
+export interface StorageMigrationReport {
+  dryRun: boolean;
+  totalFound: number;
+  completed: number;
+  skipped: number;
+  failed: number;
+  pending: number;
+  localSourcePreserved: true;
+  items: StorageMigrationItemResult[];
+}
+
+export interface StorageBucketAdapter {
+  upload(
+    objectPath: string,
+    buffer: Buffer,
+    options: { contentType: string; upsert: boolean }
+  ): Promise<{ error: { message: string } | null }>;
+  download(
+    objectPath: string
+  ): Promise<{ data: { arrayBuffer(): Promise<ArrayBuffer> } | null; error: { message: string } | null }>;
+}
+
+/**
+ * Retryable local -> Supabase private bucket migration.
+ * - Never deletes local source files.
+ * - Verifies SHA-256 of source file before upload AND re-downloads to verify object integrity.
+ * - Updates `stored_files.storage_kind = 'supabase'` ONLY after read-back checksum passes.
+ * - Supports `dryRun: true` and injectable `bucketAdapter` for offline rehearsal tests.
+ */
+export async function migrateLocalFilesToSupabase(params: {
+  tx: { query: <T>(sql: string, values?: unknown[]) => Promise<{ rows: T[] }> };
+  config: ServerConfig;
+  companyId?: number | null;
+  dryRun?: boolean;
+  limit?: number;
+  bucketAdapter?: StorageBucketAdapter;
+}): Promise<StorageMigrationReport> {
+  const dryRun = Boolean(params.dryRun);
+  const limit = Math.max(1, Math.min(5000, Math.floor(params.limit ?? 500)));
+
+  let adapter: StorageBucketAdapter | null = params.bucketAdapter ?? null;
+  if (!adapter && !dryRun) {
+    const supabase = createSupabaseStorageClient(params.config);
+    if (!supabase || !params.config.supabaseStorageBucket) {
+      throw new Error(
+        'Supabase Storage is not configured (SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_STORAGE_BUCKET required).'
+      );
+    }
+    const bucket = supabase.storage.from(params.config.supabaseStorageBucket);
+    adapter = {
+      upload: (objectPath, buffer, options) => bucket.upload(objectPath, buffer, options),
+      download: objectPath => bucket.download(objectPath),
+    };
+  }
+
+  const rowsRes = params.companyId
+    ? await params.tx.query<{
+        id: string;
+        company_id: string;
+        storage_key: string;
+        content_type: string;
+        size_bytes: string;
+        sha256_hex: string;
+      }>(
+        `SELECT id::text, company_id::text, storage_key, content_type, size_bytes::text, sha256_hex
+           FROM stored_files
+          WHERE company_id = $1 AND storage_kind = 'local'
+          ORDER BY id ASC
+          LIMIT $2`,
+        [params.companyId, limit]
+      )
+    : await params.tx.query<{
+        id: string;
+        company_id: string;
+        storage_key: string;
+        content_type: string;
+        size_bytes: string;
+        sha256_hex: string;
+      }>(
+        `SELECT id::text, company_id::text, storage_key, content_type, size_bytes::text, sha256_hex
+           FROM stored_files
+          WHERE storage_kind = 'local'
+          ORDER BY id ASC
+          LIMIT $1`,
+        [limit]
+      );
+
+  const report: StorageMigrationReport = {
+    dryRun,
+    totalFound: rowsRes.rows.length,
+    completed: 0,
+    skipped: 0,
+    failed: 0,
+    pending: 0,
+    localSourcePreserved: true,
+    items: [],
+  };
+
+  for (const row of rowsRes.rows) {
+    const fileId = Number(row.id);
+    const companyId = Number(row.company_id);
+    const safeKey = sanitizeStorageFileName(row.storage_key);
+    const objectPath = `company_${companyId}/${safeKey}`;
+    const expectedSha = (row.sha256_hex || '').trim().toLowerCase();
+    const expectedSize = Number(row.size_bytes || 0);
+
+    const localPath = resolveLocalFilePath(params.config.attachmentsDir, companyId, safeKey);
+    if (!fs.existsSync(localPath)) {
+      report.failed += 1;
+      report.items.push({
+        fileId,
+        companyId,
+        storageKey: safeKey,
+        objectPath,
+        sizeBytes: expectedSize,
+        sha256Hex: expectedSha,
+        status: 'failed',
+        error: 'Local source file missing on disk',
+      });
+      continue;
+    }
+
+    const buf = fs.readFileSync(localPath);
+    if (buf.length !== expectedSize || !verifyBufferSha256(buf, expectedSha)) {
+      report.failed += 1;
+      report.items.push({
+        fileId,
+        companyId,
+        storageKey: safeKey,
+        objectPath,
+        sizeBytes: buf.length,
+        sha256Hex: expectedSha,
+        status: 'failed',
+        error: 'Local source size or SHA-256 checksum mismatch',
+      });
+      continue;
+    }
+
+    if (dryRun) {
+      report.pending += 1;
+      report.items.push({
+        fileId,
+        companyId,
+        storageKey: safeKey,
+        objectPath,
+        sizeBytes: buf.length,
+        sha256Hex: expectedSha,
+        status: 'pending',
+      });
+      continue;
+    }
+
+    try {
+      const { error: upErr } = await adapter!.upload(objectPath, buf, {
+        contentType: row.content_type || 'application/octet-stream',
+        upsert: true,
+      });
+      if (upErr) {
+        throw new Error(`Upload failed: ${upErr.message}`);
+      }
+
+      const { data: dlData, error: dlErr } = await adapter!.download(objectPath);
+      if (dlErr || !dlData) {
+        throw new Error(`Post-upload verification download failed: ${dlErr?.message || 'empty payload'}`);
+      }
+      const verifiedBuf = Buffer.from(await dlData.arrayBuffer());
+      if (verifiedBuf.length !== buf.length || !verifyBufferSha256(verifiedBuf, expectedSha)) {
+        throw new Error('Post-upload SHA-256 verification mismatch');
+      }
+
+      await params.tx.query(
+        `UPDATE stored_files SET storage_kind = 'supabase' WHERE company_id = $1 AND id = $2`,
+        [companyId, fileId]
+      );
+
+      report.completed += 1;
+      report.items.push({
+        fileId,
+        companyId,
+        storageKey: safeKey,
+        objectPath,
+        sizeBytes: buf.length,
+        sha256Hex: expectedSha,
+        status: 'completed',
+      });
+    } catch (err: any) {
+      report.failed += 1;
+      report.items.push({
+        fileId,
+        companyId,
+        storageKey: safeKey,
+        objectPath,
+        sizeBytes: buf.length,
+        sha256Hex: expectedSha,
+        status: 'failed',
+        error: err?.message || String(err),
+      });
+    }
+  }
+
+  return report;
 }
 
 

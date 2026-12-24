@@ -39,6 +39,7 @@ test('evaluateSupabaseReadiness classifies fields without leaking values', () =>
     secretKey: 'missing',
     databaseUrl: 'placeholder',
     storageBucket: 'ready',
+    publicCatalogBucket: 'missing',
   });
 });
 

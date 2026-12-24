@@ -56,8 +56,10 @@ import { TableSelectionBar } from '../common/TableSelectionBar';
 import { NewInvoiceModal, type QuotePrefill } from '../modals/NewInvoiceModal';
 import { SendDocumentModal } from '../modals/SendDocumentModal';
 import { QuoteDetailsWorkspace } from './QuoteDetailsWorkspace';
+import { QuotePipelinePanel } from './QuotePipelinePanel';
 import { openQuotationPreview, downloadQuotationPdf } from './quotationDocument';
 import { STATUS_TONE, statusLabel } from './quoteEditorParts';
+import { BarChart3 } from 'lucide-react';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
 import { ContentReveal } from '../animation';
 import { getViewCache, setViewCache } from '../../services/viewDataCache';
@@ -162,6 +164,7 @@ export const QuotesView: React.FC = () => {
   const [mixFilter, setMixFilter] = useState<'all' | 'stock' | 'custom_print' | 'deposit'>('all');
   const [sortKey, setSortKey] = useState<'date' | 'quote_number' | 'customer' | 'total' | 'status'>('date');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [showPipeline, setShowPipeline] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Record<number, boolean>>({});
   const [highlightedQuoteId, setHighlightedQuoteId] = useState<number | null>(null);
   const pendingQuoteTargetRef = useRef<GenericRecordOpenTarget | null>(null);
@@ -583,11 +586,30 @@ export const QuotesView: React.FC = () => {
     <PageShell>
       <PageHeader title="Quotations" subtitle="Versioned commercial quotations (quotation → job)." icon={<FileText className="h-5 w-5" />} actions={
         !detail && (
-          <button onClick={() => { setQuotePrefill(null); setShowForm(true); }} className="btn btn-primary">
-            <Plus className="w-4 h-4" /> New Quotation
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowPipeline(v => !v)}
+              className="btn btn-secondary"
+            >
+              <BarChart3 className="w-4 h-4" /> {showPipeline ? 'Hide Pipeline' : 'Pipeline'}
+            </button>
+            <button onClick={() => { setQuotePrefill(null); setShowForm(true); }} className="btn btn-primary">
+              <Plus className="w-4 h-4" /> New Quotation
+            </button>
+          </div>
         )
       } />
+      {!detail && showPipeline && (
+        <div className="mb-4">
+          <QuotePipelinePanel
+            currency={currency}
+            onOpenQuote={id => {
+              void openQuote(id);
+            }}
+          />
+        </div>
+      )}
 
       {detail ? (
         <QuoteDetailsWorkspace
