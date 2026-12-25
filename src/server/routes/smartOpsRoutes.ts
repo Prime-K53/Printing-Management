@@ -5,6 +5,7 @@ import { csrfProtection } from '../middleware/csrf.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { parseDecimal4 } from '../lib/decimal.ts';
 import {
+  approveMarketingCampaign,
   createAndDispatchCampaign,
   createAutomationRule,
   createMarketingTemplate,
@@ -674,6 +675,19 @@ export function createSmartOpsRouter(db: ServerDatabase): Router {
         createAndDispatchCampaign(tx, req.auth!.companyId, toActor(req), req.body || {})
       );
       return res.status(201).json({ campaign });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/smart-ops/marketing/campaigns/:id/approve', requirePermission('smart_ops:write'), async (req: Request, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      const approve = req.body?.approve !== false;
+      const campaign = await db.withCompanyDb(req.auth!.companyId, tx =>
+        approveMarketingCampaign(tx, req.auth!.companyId, toActor(req), id, approve)
+      );
+      return res.json({ campaign });
     } catch (err) {
       return handleError(res, err);
     }

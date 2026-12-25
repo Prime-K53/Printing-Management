@@ -37,6 +37,7 @@ import {
   ComplianceView,
   ConsentManagement,
   CreditMemosView,
+  CustomerIntelligenceDashboard,
   CustomersView,
   DashboardView,
   DeductionRulesView,
@@ -695,6 +696,8 @@ const AppContent: React.FC = () => {
         return <KpiScorecardView />;
       case 'bi-dashboard':
         return <BiDashboard />;
+      case 'customer-intelligence':
+        return <CustomerIntelligenceDashboard />;
       case 'health':
         return <HealthDashboard />;
       case 'system-admin':

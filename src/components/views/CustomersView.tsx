@@ -107,8 +107,9 @@ import {
 
 import { CustomerContractsTab } from '../customers/CustomerContractsTab';
 import { CustomerAdvancesTab } from '../customers/CustomerAdvancesTab';
+import { Customer360IntelligenceTab } from '../customers/Customer360IntelligenceTab';
 
-type DetailTab = 'invoices' | 'statements' | 'open' | 'crm_360' | 'contacts_branches' | 'communications' | 'permits_fx' | 'pricing' | 'contracts' | 'advances';
+type DetailTab = 'invoices' | 'statements' | 'open' | 'intelligence_360' | 'crm_360' | 'contacts_branches' | 'communications' | 'permits_fx' | 'pricing' | 'contracts' | 'advances';
 type ListFilter = 'all' | 'active' | 'balance' | 'hold';
 
 function initialsFor(name: string): string {
@@ -2518,6 +2519,7 @@ export const CustomersView: React.FC = () => {
                     { id: 'invoices', label: 'Invoices', badge: customerInvoices.length },
                     { id: 'statements', label: 'Statement of Account', badge: statements.length },
                     { id: 'open', label: 'Open Invoices', badge: openInvoices.length },
+                    { id: 'intelligence_360', label: 'Customer 360' },
                     { id: 'crm_360', label: 'Activity & CRM' },
                     { id: 'contacts_branches', label: 'Contacts & Addresses', badge: customerBranches.length },
                     { id: 'pricing', label: 'Pricing' },
@@ -3024,6 +3026,16 @@ export const CustomersView: React.FC = () => {
               </div>
             )}
 
+            {detailTab === 'intelligence_360' && (
+              <Customer360IntelligenceTab
+                customerId={Number(selectedCustomer.id)}
+                currency={selectedCustomer.currencyCode || currency}
+                canWriteCustomer={hasPermission('customers:write')}
+                canWriteComms={hasPermission('communications:write')}
+                canUseAi={hasPermission('ai:read')}
+                onOpenTimeline={() => setDetailTab('communications')}
+              />
+            )}
             {detailTab === 'crm_360' && (
               <CustomerCrm360Tab
                 customerId={Number(selectedCustomer.id)}

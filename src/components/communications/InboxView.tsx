@@ -1,22 +1,34 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  MessageSquare,
-  Send,
-  FileText,
+  Activity,
+  AlertTriangle,
   Ban,
-  RefreshCw,
-  Coins,
-  Plus,
+  Bell,
+  Bot,
+  CalendarClock,
   Check,
-  X,
+  Coins,
   ExternalLink,
+  FileText,
   Megaphone,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
+  Settings2,
+  Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react';
 import {
   commsApi,
+  CommunicationDeliveryEvent,
   CommunicationMessage,
   CommunicationTemplate,
   Consent,
+  ProviderStatusInfo,
   Suppression,
 } from '../../services/v2Api';
 import { useAccounting } from '../../context/AccountingContext';
@@ -24,7 +36,29 @@ import { useAuth } from '../../context/AuthContext';
 import { ContentReveal } from '../animation';
 import { getViewCache, setViewCache } from '../../services/viewDataCache';
 import { formatCurrency } from '../../utils/currency';
-import { Button, InlineAlert, LoadingState, PageHeader, PageShell, Panel, StatCard, StatusBadge, Tabs } from '../common/ui';
+import {
+  Button,
+  FormField,
+  InlineAlert,
+  LoadingState,
+  ModalFooter,
+  ModalHeader,
+  ModalShell,
+  PageHeader,
+  PageShell,
+  Panel,
+  StatCard,
+  StatusBadge,
+  Tabs,
+} from '../common/ui';
+import { normalizePhoneToInternational } from '../../shared/whatsapp';
+import {
+  deliverViaWhatsApp,
+  openWhatsAppConversation,
+  resolveCountryContextFromProfile,
+} from '../../services/whatsappDelivery';
+import { RemindersFollowUpsPanel } from './RemindersFollowUpsPanel';
+import { ActivityLogPanel } from './ActivityLogPanel';
 
 interface InboxCache {
   messages: CommunicationMessage[];
@@ -32,29 +66,32 @@ interface InboxCache {
   suppressions: Suppression[];
   consents: Consent[];
   costs: any;
+  providers: ProviderStatusInfo[];
 }
-import { normalizePhoneToInternational } from '../../shared/whatsapp';
-import {
-  deliverViaWhatsApp,
-  openWhatsAppConversation,
-  resolveCountryContextFromProfile,
-} from '../../services/whatsappDelivery';
 
-type Tab = 'inbox' | 'templates' | 'suppressions';
+type Tab = 'inbox' | 'templates' | 'suppressions' | 'reminders' | 'activity' | 'defaults';
+type InboxSection = 'all' | 'inbox' | 'outbox' | 'scheduled' | 'drafts' | 'failed';
 
-/**
- * WS-7 — communications inbox.
- *
- * Outbound messages, templates, suppression list and provider cost monitoring,
- * backed by `/api/communications/*`. SMS and WhatsApp are sent through the
- * configured Twilio adapter; email stays on the nodemailer queue.
- */
+const SECTIONS: Array<{ id: InboxSection; label: string }> = [
+  { id: 'all', label: 'All Messages' },
+  { id: 'inbox', label: 'Inbox' },
+  { id: 'outbox', label: 'Outbox' },
+  { id: 'scheduled', label: 'Scheduled' },
+  { id: 'drafts', label: 'Drafts' },
+  { id: 'failed', label: 'Failed' },
+];
+
 export const InboxView: React.FC = () => {
-  const { companyProfile, triggerShortcutNotice } = useAccounting();
+  const { companyProfile, customers, triggerShortcutNotice } = useAccounting();
   const { activeCompany } = useAuth();
   const currency = companyProfile.currency || 'K';
 
   const [tab, setTab] = useState<Tab>('inbox');
+  const [section, setSection] = useState<InboxSection>('all');
+  const [channelFilter, setChannelFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [search, setSearch] = useState('');
+
   const initialCache = useMemo(
     () => getViewCache<InboxCache>('communications-inbox:list', activeCompany?.id),
     [activeCompany?.id]
@@ -64,17 +101,54 @@ export const InboxView: React.FC = () => {
   const [suppressions, setSuppressions] = useState<Suppression[]>(() => initialCache?.suppressions ?? []);
   const [consents, setConsents] = useState<Consent[]>(() => initialCache?.consents ?? []);
   const [costs, setCosts] = useState<any>(() => initialCache?.costs ?? null);
+  const [providers, setProviders] = useState<ProviderStatusInfo[]>(() => initialCache?.providers ?? []);
   const [loading, setLoading] = useState(() => !initialCache);
 
-  const [sendForm, setSendForm] = useState({ channel: 'whatsapp', recipient: '', body: '' });
-  const [templateForm, setTemplateForm] = useState({ name: '', channel: 'whatsapp', body: '' });
+  const [sendForm, setSendForm] = useState({
+    channel: 'whatsapp' as 'sms' | 'whatsapp' | 'email',
+    customerId: '',
+    recipient: '',
+    subject: '',
+    body: '',
+    category: 'operational' as 'transactional' | 'operational' | 'marketing' | 'internal',
+    scheduledFor: '',
+  });
+  const [aiTone, setAiTone] = useState('professional');
+  const [aiScenario, setAiScenario] = useState('general_follow_up');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiWarnings, setAiWarnings] = useState<string[]>([]);
+  const [aiMeta, setAiMeta] = useState<{ aiGenerated: boolean; ref: string | null }>({ aiGenerated: false, ref: null });
+
+  const [templateForm, setTemplateForm] = useState({
+    name: '',
+    channel: 'whatsapp',
+    category: 'transactional',
+    purpose: 'general',
+    subject: '',
+    body: '',
+  });
   const [suppForm, setSuppForm] = useState({ channel: 'whatsapp', recipient: '', reason: '' });
   const [sending, setSending] = useState(false);
   const [rowBusyId, setRowBusyId] = useState<number | null>(null);
-  const [lastLaunchFallback, setLastLaunchFallback] = useState<{
-    url: string;
-    reason: string;
+  const [lastLaunchFallback, setLastLaunchFallback] = useState<{ url: string; reason: string } | null>(null);
+
+  // Detail drawer state
+  const [selectedDetail, setSelectedDetail] = useState<{
+    message: CommunicationMessage;
+    events: CommunicationDeliveryEvent[];
+    thread: CommunicationMessage[];
   } | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [replyBody, setReplyBody] = useState('');
+  const [replyBusy, setReplyBusy] = useState(false);
+  const [aiAnalysis, setAiAnalysis] = useState<any | null>(null);
+  const [aiReplyWarning, setAiReplyWarning] = useState<string[]>([]);
+  const [matchCustomerId, setMatchCustomerId] = useState('');
+
+  // Transaction defaults state
+  const [txnTypes, setTxnTypes] = useState<Array<{ key: string; label: string; category: string; purpose: string; mode: string }>>([]);
+  const [txnSettings, setTxnSettings] = useState<Record<string, 'suggest_and_confirm' | 'auto_send' | 'disabled'>>({});
+  const [txnSaving, setTxnSaving] = useState(false);
 
   const countryContext = useMemo(
     () => resolveCountryContextFromProfile(companyProfile),
@@ -91,12 +165,19 @@ export const InboxView: React.FC = () => {
       setLoading(true);
     }
     try {
-      const [m, t, s, c, cost] = await Promise.all([
-        commsApi.messages(100),
+      const [m, t, s, c, cost, prov] = await Promise.all([
+        commsApi.messages({
+          section,
+          channel: channelFilter || undefined,
+          category: categoryFilter || undefined,
+          search: search.trim() || undefined,
+          limit: 120,
+        }),
         commsApi.templates(),
         commsApi.suppressions(),
         commsApi.consents(),
         commsApi.costs().catch(() => null),
+        commsApi.providers().catch(() => ({ providers: [] })),
       ]);
       const next: InboxCache = {
         messages: m.messages || [],
@@ -104,25 +185,82 @@ export const InboxView: React.FC = () => {
         suppressions: s.suppressions || [],
         consents: c.consents || [],
         costs: cost,
+        providers: prov.providers || [],
       };
       setMessages(next.messages);
       setTemplates(next.templates);
       setSuppressions(next.suppressions);
       setConsents(next.consents);
       setCosts(next.costs);
+      setProviders(next.providers);
       setViewCache('communications-inbox:list', next, activeCompany?.id);
     } catch (err: any) {
       triggerShortcutNotice(err?.message || 'Failed to load communications', 'error');
     } finally {
       setLoading(false);
     }
-  }, [triggerShortcutNotice, activeCompany?.id]);
+  }, [triggerShortcutNotice, activeCompany?.id, section, channelFilter, categoryFilter, search]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const send = async () => {
+  useEffect(() => {
+    if (tab === 'defaults') {
+      commsApi
+        .transactionSettings()
+        .then(res => {
+          setTxnTypes(res.types || []);
+          setTxnSettings(res.settings || {});
+        })
+        .catch(() => undefined);
+    }
+  }, [tab]);
+
+  const openDetail = async (id: number) => {
+    setDetailLoading(true);
+    setAiAnalysis(null);
+    setAiReplyWarning([]);
+    setReplyBody('');
+    setMatchCustomerId('');
+    try {
+      const detail = await commsApi.messageDetail(id);
+      setSelectedDetail(detail);
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Unable to load message detail', 'error');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleAiDraft = async () => {
+    setAiBusy(true);
+    setAiWarnings([]);
+    try {
+      const draft = await commsApi.aiDraft({
+        scenario: aiScenario,
+        tone: aiTone,
+        channel: sendForm.channel,
+        customerId: sendForm.customerId ? Number(sendForm.customerId) : null,
+      });
+      setSendForm(prev => ({
+        ...prev,
+        subject: prev.channel === 'email' ? draft.subject : prev.subject,
+        body: draft.body,
+      }));
+      setAiWarnings(draft.warnings || []);
+      setAiMeta({ aiGenerated: true, ref: draft.traceRef });
+      triggerShortcutNotice(
+        draft.providerConfigured ? 'AI draft generated' : 'Deterministic ERP-grounded draft generated (no LLM key configured)'
+      );
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'AI draft failed', 'error');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const send = async (saveAsDraft = false) => {
     if (!sendForm.recipient.trim() || !sendForm.body.trim()) {
       triggerShortcutNotice('Recipient and message are required', 'error');
       return;
@@ -130,7 +268,14 @@ export const InboxView: React.FC = () => {
     setSending(true);
     setLastLaunchFallback(null);
     try {
-      if (sendForm.channel === 'whatsapp' || sendForm.channel === 'sms') {
+      const isDirectWhatsApp =
+        !saveAsDraft &&
+        !sendForm.scheduledFor &&
+        sendForm.channel === 'whatsapp' &&
+        !sendForm.customerId &&
+        providers.find(p => p.channel === 'whatsapp')?.configured === false;
+
+      if (isDirectWhatsApp) {
         const result = await deliverViaWhatsApp({
           sourceModule: 'communications_inbox',
           recipientPhone: sendForm.recipient.trim(),
@@ -150,7 +295,7 @@ export const InboxView: React.FC = () => {
           return;
         }
         triggerShortcutNotice('Conversation opened — confirm once message is sent.');
-        setSendForm({ ...sendForm, recipient: '', body: '' });
+        setSendForm({ ...sendForm, recipient: '', subject: '', body: '', scheduledFor: '' });
         await load();
         return;
       }
@@ -158,15 +303,24 @@ export const InboxView: React.FC = () => {
       const res = await commsApi.send({
         channel: sendForm.channel,
         recipient: sendForm.recipient.trim(),
+        subject: sendForm.channel === 'email' ? sendForm.subject.trim() || null : null,
         body: sendForm.body.trim(),
+        category: sendForm.category,
+        customerId: sendForm.customerId ? Number(sendForm.customerId) : null,
+        scheduledFor: sendForm.scheduledFor ? new Date(sendForm.scheduledFor).toISOString() : null,
+        status: saveAsDraft ? 'draft' : 'queued',
+        aiGenerated: aiMeta.aiGenerated,
+        aiRequestRef: aiMeta.ref,
       });
-      const status = res.message.status;
-      if (status === 'failed') {
+      const st = res.message.status;
+      if (st === 'failed') {
         triggerShortcutNotice(`Message not sent: ${res.message.error || 'failed'}`, 'error');
       } else {
-        triggerShortcutNotice(`Message ${status}`);
+        triggerShortcutNotice(`Message ${st}`);
       }
-      setSendForm({ ...sendForm, recipient: '', body: '' });
+      setSendForm({ ...sendForm, recipient: '', subject: '', body: '', scheduledFor: '' });
+      setAiMeta({ aiGenerated: false, ref: null });
+      setAiWarnings([]);
       await load();
     } catch (err: any) {
       triggerShortcutNotice(err?.message || 'Send failed', 'error');
@@ -187,10 +341,94 @@ export const InboxView: React.FC = () => {
         status === 'sent' ? 'Confirmed sent' : status === 'cancelled' ? 'Marked cancelled' : 'Status updated'
       );
       await load();
+      if (selectedDetail?.message.id === id) await openDetail(id);
     } catch (err: any) {
       triggerShortcutNotice(err?.message || 'Unable to update message state', 'error');
     } finally {
       setRowBusyId(null);
+    }
+  };
+
+  const handleRetry = async (id: number) => {
+    setRowBusyId(id);
+    try {
+      const res = await commsApi.retryMessage(id);
+      triggerShortcutNotice(`Retry result: ${res.message.status}`, res.message.status === 'failed' ? 'error' : 'success');
+      await load();
+      if (selectedDetail?.message.id === id) await openDetail(id);
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Retry failed', 'error');
+    } finally {
+      setRowBusyId(null);
+    }
+  };
+
+  const handleReply = async () => {
+    if (!selectedDetail || !replyBody.trim()) return;
+    setReplyBusy(true);
+    try {
+      const orig = selectedDetail.message;
+      await commsApi.send({
+        channel: orig.channel,
+        recipient: orig.direction === 'inbound' ? orig.sender || orig.recipient : orig.recipient,
+        subject: orig.subject ? `Re: ${orig.subject}` : null,
+        body: replyBody.trim(),
+        category: (orig.category || 'operational') as any,
+        purpose: 'reply',
+        customerId: orig.customerId ?? null,
+        contactId: orig.contactId ?? null,
+        parentMessageId: orig.id,
+      });
+      setReplyBody('');
+      triggerShortcutNotice('Reply queued in Communication Engine');
+      await openDetail(orig.id);
+      await load();
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Reply failed', 'error');
+    } finally {
+      setReplyBusy(false);
+    }
+  };
+
+  const handleAnalyzeMessage = async () => {
+    if (!selectedDetail) return;
+    setAiBusy(true);
+    try {
+      const res = await commsApi.aiAnalyzeMessage(selectedDetail.message.id);
+      setAiAnalysis(res);
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Analysis failed', 'error');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleSuggestReply = async () => {
+    if (!selectedDetail) return;
+    setAiBusy(true);
+    setAiReplyWarning([]);
+    try {
+      const res = await commsApi.aiSuggestReply(selectedDetail.message.id, aiTone);
+      setReplyBody(res.reply);
+      if (res.needsHumanInvestigation) {
+        setAiReplyWarning(res.investigationNotes || ['Verify unconfirmed details before sending.']);
+      }
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Reply suggestion failed', 'error');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleResolveAmbiguous = async () => {
+    if (!selectedDetail || !matchCustomerId) return;
+    try {
+      await commsApi.resolveInboundCustomer(selectedDetail.message.id, Number(matchCustomerId));
+      triggerShortcutNotice('Customer linked safely');
+      await openDetail(selectedDetail.message.id);
+      await load();
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to link customer', 'error');
     }
   };
 
@@ -201,7 +439,7 @@ export const InboxView: React.FC = () => {
     }
     try {
       await commsApi.createTemplate(templateForm);
-      setTemplateForm({ name: '', channel: 'sms', body: '' });
+      setTemplateForm({ name: '', channel: 'whatsapp', category: 'transactional', purpose: 'general', subject: '', body: '' });
       triggerShortcutNotice('Template saved');
       await load();
     } catch (err: any) {
@@ -216,7 +454,7 @@ export const InboxView: React.FC = () => {
     }
     try {
       await commsApi.createSuppression(suppForm);
-      setSuppForm({ channel: 'sms', recipient: '', reason: '' });
+      setSuppForm({ channel: 'whatsapp', recipient: '', reason: '' });
       triggerShortcutNotice('Recipient suppressed');
       await load();
     } catch (err: any) {
@@ -224,12 +462,34 @@ export const InboxView: React.FC = () => {
     }
   };
 
+  const removeSuppression = async (id: number) => {
+    try {
+      await commsApi.removeSuppression(id);
+      triggerShortcutNotice('Suppression removed');
+      await load();
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to remove suppression', 'error');
+    }
+  };
+
+  const saveTxnDefaults = async () => {
+    setTxnSaving(true);
+    try {
+      await commsApi.saveTransactionSettings(txnSettings);
+      triggerShortcutNotice('Transaction communication defaults saved');
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to save defaults', 'error');
+    } finally {
+      setTxnSaving(false);
+    }
+  };
+
   const statusTone = (status: string) =>
-    status === 'sent' || status === 'delivered'
+    status === 'sent' || status === 'delivered' || status === 'read'
       ? 'success'
-      : status === 'failed'
+      : status === 'failed' || status === 'undelivered'
       ? 'danger'
-      : status === 'queued' || status === 'whatsapp_opened'
+      : status === 'queued' || status === 'sending' || status === 'whatsapp_opened' || status === 'prepared'
       ? 'warning'
       : 'neutral';
 
@@ -237,7 +497,7 @@ export const InboxView: React.FC = () => {
     <PageShell>
       <PageHeader
         title="Communications Inbox"
-        subtitle="Track SMS, WhatsApp, and email logs with delivery states and failures."
+        subtitle="Unified messaging workspace for Email, WhatsApp, and SMS with delivery tracking, reminders, and activity log."
         icon={<Megaphone className="h-4 w-4" strokeWidth={1.75} />}
         actions={
           <Button
@@ -250,11 +510,23 @@ export const InboxView: React.FC = () => {
           </Button>
         }
       />
+
+      {providers.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-white/10 dark:bg-white/[0.03]">
+          <span className="font-semibold text-slate-600 dark:text-slate-300">Provider status:</span>
+          {providers.map(p => (
+            <StatusBadge key={p.channel} tone={p.configured ? 'success' : 'warning'}>
+              {p.label}: {p.configured ? 'Configured' : 'Not configured'}
+            </StatusBadge>
+          ))}
+        </div>
+      )}
+
       <div className="grid gap-4 sm:grid-cols-3">
         <StatCard
           label="Messages"
           value={costs?.totalMessages ?? messages.length}
-          hint={`${messages.filter(m => m.status === 'sent' || m.status === 'delivered').length} sent`}
+          hint={`${messages.filter(m => m.status === 'delivered' || m.status === 'read').length} delivered`}
           icon={<MessageSquare className="h-4 w-4" />}
           tone="blue"
         />
@@ -282,6 +554,9 @@ export const InboxView: React.FC = () => {
           { id: 'inbox', label: 'Inbox', icon: <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.75} /> },
           { id: 'templates', label: 'Templates', icon: <FileText className="h-3.5 w-3.5" strokeWidth={1.75} /> },
           { id: 'suppressions', label: 'Suppressions', icon: <Ban className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+          { id: 'reminders', label: 'Reminders', icon: <Bell className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+          { id: 'activity', label: 'Activity Log', icon: <Activity className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+          { id: 'defaults', label: 'Txn Defaults', icon: <Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} /> },
         ]}
       />
 
@@ -290,194 +565,432 @@ export const InboxView: React.FC = () => {
         fallback={<LoadingState label="Loading communications..." rows={5} />}
         revealKey={tab}
       >
-      <>
-      {tab === 'inbox' && (
-        <Panel
-          title="Send a message"
-          description="SMS and WhatsApp dispatch through the configured provider; email is queued for the mailer."
-          icon={<Send className="h-4 w-4 text-emerald-600" />}
-        >
-          <div className="grid gap-3 sm:grid-cols-4">
-            <label className="block text-xs">
-              <span className="font-semibold text-slate-700 dark:text-slate-300">Channel</span>
-              <select
-                value={sendForm.channel}
-                onChange={e => setSendForm({ ...sendForm, channel: e.target.value })}
-                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-              >
-                <option value="sms">SMS</option>
-                <option value="whatsapp">WhatsApp</option>
-                <option value="email">Email</option>
-              </select>
-            </label>
-            <label className="block text-xs">
-              <span className="font-semibold text-slate-700 dark:text-slate-300">Recipient</span>
-              <input
-                value={sendForm.recipient}
-                onChange={e => setSendForm({ ...sendForm, recipient: e.target.value })}
-                placeholder={`+${countryContext.callingCode || '265'}…`}
-                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-              />
-              {phonePreview && sendForm.recipient.trim() && (
-                <span
-                  className={`mt-1 block text-2xs ${
-                    phonePreview.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
-                  }`}
-                >
-                  {phonePreview.ok ? `International: ${phonePreview.e164}` : phonePreview.reason}
-                </span>
-              )}
-            </label>
-            <label className="block text-xs sm:col-span-2">
-              <span className="font-semibold text-slate-700 dark:text-slate-300">Message</span>
-              <input
-                value={sendForm.body}
-                onChange={e => setSendForm({ ...sendForm, body: e.target.value })}
-                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-              />
-            </label>
-          </div>
-          {lastLaunchFallback && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-              <span>{lastLaunchFallback.reason}</span>
-              <button
-                type="button"
-                onClick={() => openWhatsAppConversation(lastLaunchFallback.url)}
-                className="btn btn-secondary py-1 text-xs"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                Open Conversation Link
-              </button>
-            </div>
-          )}
-          <div className="mt-3 flex justify-end">
-            <button type="button" onClick={send} disabled={sending} className="btn btn-primary">
-              <Send className="h-3.5 w-3.5" />
-              {sending ? 'Sending…' : 'Send'}
-            </button>
-          </div>
-
-          <div className="mt-4">
-            {messages.length === 0 ? (
-              <p className="py-6 text-center text-xs text-slate-500">No messages yet.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Channel</th>
-                      <th>Recipient</th>
-                      <th>Message</th>
-                      <th>Status</th>
-                      <th className="text-right">When &amp; Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {messages.map(m => (
-                      <tr key={m.id}>
-                        <td>
-                          <StatusBadge tone="neutral">{m.channel}</StatusBadge>
-                        </td>
-                        <td className="font-mono text-xs">{m.recipient}</td>
-                        <td className="max-w-[320px] truncate text-xs">{m.body}</td>
-                        <td>
-                          <StatusBadge tone={statusTone(m.status)}>
-                            {m.status === 'whatsapp_opened' ? 'WhatsApp opened' : m.status}
-                          </StatusBadge>
-                          {m.error && (
-                            <div className="text-2xs text-rose-500">{m.error}</div>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap text-right text-xs text-slate-500">
-                          <div className="inline-flex items-center justify-end gap-2">
-                            <span>{m.sentAt ? new Date(m.sentAt).toLocaleString() : '—'}</span>
-                            {(m.status === 'whatsapp_opened' || m.status === 'queued') && m.channel === 'whatsapp' && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={rowBusyId === m.id}
-                                  onClick={() => void handleRowState(m.id, 'sent')}
-                                  className="btn btn-primary py-1 px-2 text-2xs"
-                                >
-                                  <Check className="h-3 w-3" />
-                                  Confirm Sent
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={rowBusyId === m.id}
-                                  onClick={() => void handleRowState(m.id, 'cancelled', 'User cancelled')}
-                                  className="btn btn-secondary py-1 px-2 text-2xs"
-                                >
-                                  <X className="h-3 w-3" />
-                                  Cancel
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
+        <>
+          {tab === 'inbox' && (
+            <Panel
+              title="Send & manage messages"
+              description="Unconfigured providers fail honestly and never simulate delivery. Sent and Delivered are tracked separately."
+              icon={<Send className="h-4 w-4 text-emerald-600" />}
+            >
+              <div className="grid gap-3 sm:grid-cols-4">
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Channel</span>
+                  <select
+                    value={sendForm.channel}
+                    onChange={e => setSendForm({ ...sendForm, channel: e.target.value as any })}
+                    className="mt-1 app-input"
+                  >
+                    <option value="whatsapp">WhatsApp</option>
+                    <option value="sms">SMS</option>
+                    <option value="email">Email</option>
+                  </select>
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Category</span>
+                  <select
+                    value={sendForm.category}
+                    onChange={e => setSendForm({ ...sendForm, category: e.target.value as any })}
+                    className="mt-1 app-input"
+                  >
+                    <option value="operational">Operational</option>
+                    <option value="transactional">Transactional</option>
+                    <option value="marketing">Marketing (consent required)</option>
+                    <option value="internal">Internal</option>
+                  </select>
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Customer (optional)</span>
+                  <select
+                    value={sendForm.customerId}
+                    onChange={e => {
+                      const cid = e.target.value;
+                      const c = customers.find(x => String(x.id) === cid);
+                      setSendForm(prev => ({
+                        ...prev,
+                        customerId: cid,
+                        recipient: c
+                          ? prev.channel === 'email'
+                            ? c.email || prev.recipient
+                            : c.phone || prev.recipient
+                          : prev.recipient,
+                      }));
+                    }}
+                    className="mt-1 app-input"
+                  >
+                    <option value="">— Any —</option>
+                    {customers.map(c => (
+                      <option key={c.id} value={c.id}>
+                        {c.companyName || c.name}
+                      </option>
                     ))}
-                  </tbody>
-                </table>
+                  </select>
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Recipient</span>
+                  <input
+                    value={sendForm.recipient}
+                    onChange={e => setSendForm({ ...sendForm, recipient: e.target.value })}
+                    placeholder={sendForm.channel === 'email' ? 'billing@customer.com' : `+${countryContext.callingCode || '265'}…`}
+                    className="mt-1 app-input"
+                  />
+                  {phonePreview && sendForm.recipient.trim() && (
+                    <span
+                      className={`mt-1 block text-2xs ${
+                        phonePreview.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {phonePreview.ok ? `International: ${phonePreview.e164}` : phonePreview.reason}
+                    </span>
+                  )}
+                </label>
               </div>
-            )}
-          </div>
-        </Panel>
-      )}
 
-      {tab === 'templates' && (
-        <Panel
-          title="Templates"
-          description="Reusable bodies. Suppression is checked before any send goes out."
-          icon={<FileText className="h-4 w-4 text-brand-600" />}
-        >
-          <div className="grid gap-3 sm:grid-cols-4">
-            <label className="block text-xs">
-              <span className="font-semibold text-slate-700 dark:text-slate-300">Name</span>
-              <input
-                value={templateForm.name}
-                onChange={e => setTemplateForm({ ...templateForm, name: e.target.value })}
-                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-              />
-            </label>
-            <label className="block text-xs">
-              <span className="font-semibold text-slate-700 dark:text-slate-300">Channel</span>
-              <select
-                value={templateForm.channel}
-                onChange={e => setTemplateForm({ ...templateForm, channel: e.target.value })}
-                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-              >
-                <option value="sms">SMS</option>
-                <option value="whatsapp">WhatsApp</option>
-                <option value="email">Email</option>
-              </select>
-            </label>
-            <label className="block text-xs sm:col-span-2">
-              <span className="font-semibold text-slate-700 dark:text-slate-300">Body</span>
-              <input
-                value={templateForm.body}
-                onChange={e => setTemplateForm({ ...templateForm, body: e.target.value })}
-                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-              />
-            </label>
-          </div>
-          <div className="mt-3 flex justify-end">
-            <button type="button" onClick={addTemplate} className="btn btn-primary">
-              <Plus className="h-3.5 w-3.5" />
-              Add template
-            </button>
-          </div>
+              {sendForm.channel === 'email' && (
+                <div className="mt-2">
+                  <input
+                    value={sendForm.subject}
+                    onChange={e => setSendForm({ ...sendForm, subject: e.target.value })}
+                    placeholder="Email subject"
+                    className="app-input text-xs"
+                  />
+                </div>
+              )}
 
-          <div className="mt-4">
-            {templates.length === 0 ? (
-              <p className="py-6 text-center text-xs text-slate-500">No templates.</p>
-            ) : (
-              <div className="overflow-x-auto">
+              <div className="mt-2 grid gap-2 sm:grid-cols-4">
+                <div className="sm:col-span-3">
+                  <textarea
+                    rows={2}
+                    value={sendForm.body}
+                    onChange={e => setSendForm({ ...sendForm, body: e.target.value })}
+                    placeholder="Write message or use AI Message Writer..."
+                    className="app-input text-xs"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1">
+                    <select
+                      value={aiScenario}
+                      onChange={e => setAiScenario(e.target.value)}
+                      className="app-input py-1 text-2xs"
+                    >
+                      <option value="general_follow_up">Follow-up</option>
+                      <option value="invoice_email">Invoice email</option>
+                      <option value="payment_reminder">Payment reminder</option>
+                      <option value="quotation_follow_up">Quote follow-up</option>
+                      <option value="apology">Customer apology</option>
+                      <option value="production_complete">Production ready</option>
+                    </select>
+                    <select
+                      value={aiTone}
+                      onChange={e => setAiTone(e.target.value)}
+                      className="app-input py-1 text-2xs"
+                    >
+                      <option value="professional">Professional</option>
+                      <option value="friendly">Friendly</option>
+                      <option value="formal">Formal</option>
+                      <option value="concise">Concise</option>
+                      <option value="apologetic">Apologetic</option>
+                      <option value="persuasive">Persuasive</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={aiBusy}
+                    onClick={() => void handleAiDraft()}
+                    className="btn btn-secondary w-full py-1 text-xs"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {aiBusy ? 'Drafting…' : 'AI Draft'}
+                  </button>
+                </div>
+              </div>
+
+              {aiWarnings.length > 0 && (
+                <InlineAlert tone="info">{aiWarnings.join(' ')}</InlineAlert>
+              )}
+
+              {lastLaunchFallback && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                  <span>{lastLaunchFallback.reason}</span>
+                  <button
+                    type="button"
+                    onClick={() => openWhatsAppConversation(lastLaunchFallback.url)}
+                    className="btn btn-secondary py-1 text-xs"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Open Conversation Link
+                  </button>
+                </div>
+              )}
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs">
+                  <CalendarClock className="h-4 w-4 text-slate-400" />
+                  <input
+                    type="datetime-local"
+                    value={sendForm.scheduledFor}
+                    onChange={e => setSendForm({ ...sendForm, scheduledFor: e.target.value })}
+                    className="app-input w-auto py-1 text-2xs"
+                    aria-label="Schedule send time"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void send(true)}
+                    disabled={sending}
+                    className="btn btn-secondary"
+                  >
+                    Save draft
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void send(false)}
+                    disabled={sending}
+                    className="btn btn-primary"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {sending ? 'Sending…' : sendForm.scheduledFor ? 'Schedule' : 'Send'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 dark:border-white/10">
+                <div className="flex flex-wrap gap-1.5">
+                  {SECTIONS.map(s => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setSection(s.id)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                        section === s.id
+                          ? 'bg-brand-600 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-white/[0.06] dark:text-slate-300'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={channelFilter}
+                    onChange={e => setChannelFilter(e.target.value)}
+                    className="app-input w-auto py-1 text-xs"
+                  >
+                    <option value="">All channels</option>
+                    <option value="whatsapp">WhatsApp</option>
+                    <option value="sms">SMS</option>
+                    <option value="email">Email</option>
+                  </select>
+                  <select
+                    value={categoryFilter}
+                    onChange={e => setCategoryFilter(e.target.value)}
+                    className="app-input w-auto py-1 text-xs"
+                  >
+                    <option value="">All categories</option>
+                    <option value="transactional">Transactional</option>
+                    <option value="operational">Operational</option>
+                    <option value="marketing">Marketing</option>
+                    <option value="internal">Internal</option>
+                  </select>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                    <input
+                      value={search}
+                      onChange={e => setSearch(e.target.value)}
+                      placeholder="Search..."
+                      className="app-input py-1 pl-8 text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4">
+                {messages.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-slate-500">No messages match this view.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Dir / Channel</th>
+                          <th>Customer / Recipient</th>
+                          <th>Message</th>
+                          <th>Status</th>
+                          <th className="text-right">When &amp; Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {messages.map(m => (
+                          <tr
+                            key={m.id}
+                            className="cursor-pointer hover:bg-slate-50/70 dark:hover:bg-white/[0.03]"
+                            onClick={() => void openDetail(m.id)}
+                          >
+                            <td>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <StatusBadge tone={m.direction === 'inbound' ? 'success' : 'neutral'}>
+                                  {m.direction === 'inbound' ? 'IN' : 'OUT'}
+                                </StatusBadge>
+                                <StatusBadge tone="info">{m.channel}</StatusBadge>
+                              </div>
+                              {m.matchingStatus === 'ambiguous' && (
+                                <div className="mt-1 inline-flex items-center gap-1 text-2xs font-semibold text-amber-600">
+                                  <AlertTriangle className="h-3 w-3" /> Ambiguous match
+                                </div>
+                              )}
+                            </td>
+                            <td>
+                              <div className="text-xs font-medium text-slate-900 dark:text-white">
+                                {m.customerName || '—'}
+                              </div>
+                              <div className="font-mono text-2xs text-slate-500">
+                                {m.direction === 'inbound' ? m.sender || m.recipient : m.recipient}
+                              </div>
+                            </td>
+                            <td className="max-w-[320px] text-xs">
+                              {m.subject && <div className="font-semibold truncate">{m.subject}</div>}
+                              <div className="truncate text-slate-600 dark:text-slate-300">{m.body}</div>
+                              <div className="mt-0.5 flex flex-wrap gap-2 text-2xs text-slate-400">
+                                {m.category && <span>{m.category}</span>}
+                                {m.relatedEntityType && m.relatedEntityId && (
+                                  <span>{m.relatedEntityType}#{m.relatedEntityId}</span>
+                                )}
+                                {m.aiGenerated && <span className="text-amber-600">AI-assisted draft</span>}
+                              </div>
+                            </td>
+                            <td>
+                              <StatusBadge tone={statusTone(m.status)}>
+                                {m.status === 'whatsapp_opened' ? 'WhatsApp opened' : m.status}
+                              </StatusBadge>
+                              {m.error && <div className="text-2xs text-rose-500">{m.error}</div>}
+                              {m.scheduledFor && m.status === 'queued' && (
+                                <div className="text-2xs text-amber-600">
+                                  Scheduled {new Date(m.scheduledFor).toLocaleString()}
+                                </div>
+                              )}
+                            </td>
+                            <td
+                              className="whitespace-nowrap text-right text-xs text-slate-500"
+                              onClick={e => e.stopPropagation()}
+                            >
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <span>{m.sentAt ? new Date(m.sentAt).toLocaleString() : new Date(m.createdAt).toLocaleDateString()}</span>
+                                {(m.status === 'failed' || m.status === 'undelivered') && (
+                                  <button
+                                    type="button"
+                                    disabled={rowBusyId === m.id}
+                                    onClick={() => void handleRetry(m.id)}
+                                    className="btn btn-secondary px-2 py-1 text-2xs"
+                                  >
+                                    <RotateCcw className="h-3 w-3" /> Retry
+                                  </button>
+                                )}
+                                {(m.status === 'whatsapp_opened' || m.status === 'queued') && m.channel === 'whatsapp' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={rowBusyId === m.id}
+                                      onClick={() => void handleRowState(m.id, 'sent')}
+                                      className="btn btn-primary px-2 py-1 text-2xs"
+                                    >
+                                      <Check className="h-3 w-3" /> Sent
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={rowBusyId === m.id}
+                                      onClick={() => void handleRowState(m.id, 'cancelled', 'User cancelled')}
+                                      className="btn btn-secondary px-2 py-1 text-2xs"
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </Panel>
+          )}
+
+          {tab === 'templates' && (
+            <Panel
+              title="Templates"
+              description="Reusable communication templates with category and purpose mapping."
+              icon={<FileText className="h-4 w-4 text-brand-600" />}
+            >
+              <div className="grid gap-3 sm:grid-cols-4">
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Name</span>
+                  <input
+                    value={templateForm.name}
+                    onChange={e => setTemplateForm({ ...templateForm, name: e.target.value })}
+                    className="mt-1 app-input"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Channel</span>
+                  <select
+                    value={templateForm.channel}
+                    onChange={e => setTemplateForm({ ...templateForm, channel: e.target.value })}
+                    className="mt-1 app-input"
+                  >
+                    <option value="whatsapp">WhatsApp</option>
+                    <option value="sms">SMS</option>
+                    <option value="email">Email</option>
+                  </select>
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Category</span>
+                  <select
+                    value={templateForm.category}
+                    onChange={e => setTemplateForm({ ...templateForm, category: e.target.value })}
+                    className="mt-1 app-input"
+                  >
+                    <option value="transactional">Transactional</option>
+                    <option value="operational">Operational</option>
+                    <option value="marketing">Marketing</option>
+                    <option value="internal">Internal</option>
+                  </select>
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Purpose</span>
+                  <input
+                    value={templateForm.purpose}
+                    onChange={e => setTemplateForm({ ...templateForm, purpose: e.target.value })}
+                    className="mt-1 app-input"
+                    placeholder="e.g. send_invoice"
+                  />
+                </label>
+                <label className="block text-xs sm:col-span-4">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">Body</span>
+                  <textarea
+                    rows={2}
+                    value={templateForm.body}
+                    onChange={e => setTemplateForm({ ...templateForm, body: e.target.value })}
+                    className="mt-1 app-input"
+                    placeholder="Use {{customerName}}, {{docNumber}}, {{amount}}, {{companyName}}"
+                  />
+                </label>
+              </div>
+              <div className="mt-3 flex justify-end">
+                <button type="button" onClick={addTemplate} className="btn btn-primary">
+                  <Plus className="h-3.5 w-3.5" /> Add template
+                </button>
+              </div>
+              <div className="mt-4 overflow-x-auto">
                 <table className="data-table">
                   <thead>
                     <tr>
                       <th>Name</th>
                       <th>Channel</th>
+                      <th>Category / Purpose</th>
                       <th>Body</th>
                     </tr>
                   </thead>
@@ -485,127 +998,9 @@ export const InboxView: React.FC = () => {
                     {templates.map(t => (
                       <tr key={t.id}>
                         <td className="font-medium">{t.name}</td>
-                        <td>
-                          <StatusBadge tone="info">{t.channel}</StatusBadge>
-                        </td>
+                        <td><StatusBadge tone="info">{t.channel}</StatusBadge></td>
+                        <td className="text-2xs text-slate-500">{t.category || 'operational'} / {t.purpose || 'general'}</td>
                         <td className="max-w-[420px] truncate text-xs text-slate-500">{t.body}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </Panel>
-      )}
-
-      {tab === 'suppressions' && (
-        <div className="space-y-4">
-          <Panel
-            title="Suppress a recipient"
-            description="Suppressed recipients never receive a message. Consent withdrawal also blocks sends."
-            icon={<Ban className="h-4 w-4 text-rose-600" />}
-          >
-            <div className="grid gap-3 sm:grid-cols-4">
-              <label className="block text-xs">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">Channel</span>
-                <select
-                  value={suppForm.channel}
-                  onChange={e => setSuppForm({ ...suppForm, channel: e.target.value })}
-                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-                >
-                  <option value="sms">SMS</option>
-                  <option value="whatsapp">WhatsApp</option>
-                  <option value="email">Email</option>
-                </select>
-              </label>
-              <label className="block text-xs">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">Recipient</span>
-                <input
-                  value={suppForm.recipient}
-                  onChange={e => setSuppForm({ ...suppForm, recipient: e.target.value })}
-                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-                />
-              </label>
-              <label className="block text-xs sm:col-span-2">
-                <span className="font-semibold text-slate-700 dark:text-slate-300">Reason</span>
-                <input
-                  value={suppForm.reason}
-                  onChange={e => setSuppForm({ ...suppForm, reason: e.target.value })}
-                  className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-                />
-              </label>
-            </div>
-            <div className="mt-3 flex justify-end">
-              <button type="button" onClick={addSuppression} className="btn btn-danger">
-                <Ban className="h-3.5 w-3.5" />
-                Suppress
-              </button>
-            </div>
-          </Panel>
-
-          <Panel title="Suppression list" icon={<Ban className="h-4 w-4 text-rose-600" />}>
-            {suppressions.length === 0 ? (
-              <p className="py-6 text-center text-xs text-slate-500">No suppressed recipients.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Channel</th>
-                      <th>Recipient</th>
-                      <th>Reason</th>
-                      <th className="text-right">When</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {suppressions.map(s => (
-                      <tr key={s.id}>
-                        <td>
-                          <StatusBadge tone="neutral">{s.channel}</StatusBadge>
-                        </td>
-                        <td className="font-mono text-xs">{s.recipient}</td>
-                        <td className="text-xs text-slate-500">{s.reason || '—'}</td>
-                        <td className="text-right text-xs text-slate-500">
-                          {new Date(s.createdAt).toLocaleString()}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Panel>
-
-          {consents.length > 0 && (
-            <Panel
-              title="Consents"
-              description="Channel-specific consent records; withdrawn consent blocks sends."
-              icon={<FileText className="h-4 w-4 text-brand-600" />}
-            >
-              <div className="overflow-x-auto">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Customer</th>
-                      <th>Channel</th>
-                      <th>Type</th>
-                      <th>Status</th>
-                      <th>Source</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {consents.map(c => (
-                      <tr key={c.id}>
-                        <td className="font-mono text-xs">#{c.customerId}</td>
-                        <td>{c.channel}</td>
-                        <td>{c.consentType}</td>
-                        <td>
-                          <StatusBadge tone={c.status === 'granted' ? 'success' : 'danger'}>
-                            {c.status}
-                          </StatusBadge>
-                        </td>
-                        <td className="text-xs text-slate-500">{c.source || '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -613,10 +1008,339 @@ export const InboxView: React.FC = () => {
               </div>
             </Panel>
           )}
-        </div>
-      )}
-      </>
+
+          {tab === 'suppressions' && (
+            <div className="space-y-4">
+              <Panel
+                title="Suppress a recipient"
+                description="Suppressed recipients never receive outbound messages on the selected channel."
+                icon={<Ban className="h-4 w-4 text-rose-600" />}
+              >
+                <div className="grid gap-3 sm:grid-cols-4">
+                  <label className="block text-xs">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">Channel</span>
+                    <select
+                      value={suppForm.channel}
+                      onChange={e => setSuppForm({ ...suppForm, channel: e.target.value })}
+                      className="mt-1 app-input"
+                    >
+                      <option value="whatsapp">WhatsApp</option>
+                      <option value="sms">SMS</option>
+                      <option value="email">Email</option>
+                    </select>
+                  </label>
+                  <label className="block text-xs">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">Recipient</span>
+                    <input
+                      value={suppForm.recipient}
+                      onChange={e => setSuppForm({ ...suppForm, recipient: e.target.value })}
+                      className="mt-1 app-input"
+                    />
+                  </label>
+                  <label className="block text-xs sm:col-span-2">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">Reason</span>
+                    <input
+                      value={suppForm.reason}
+                      onChange={e => setSuppForm({ ...suppForm, reason: e.target.value })}
+                      className="mt-1 app-input"
+                    />
+                  </label>
+                </div>
+                <div className="mt-3 flex justify-end">
+                  <button type="button" onClick={addSuppression} className="btn btn-danger">
+                    <Ban className="h-3.5 w-3.5" /> Suppress
+                  </button>
+                </div>
+              </Panel>
+
+              <Panel title="Suppression list" icon={<Ban className="h-4 w-4 text-rose-600" />}>
+                {suppressions.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-slate-500">No suppressed recipients.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Channel</th>
+                          <th>Recipient</th>
+                          <th>Reason</th>
+                          <th className="text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {suppressions.map(s => (
+                          <tr key={s.id}>
+                            <td><StatusBadge tone="neutral">{s.channel}</StatusBadge></td>
+                            <td className="font-mono text-xs">{s.recipient}</td>
+                            <td className="text-xs text-slate-500">{s.reason || '—'}</td>
+                            <td className="text-right">
+                              <button
+                                type="button"
+                                onClick={() => void removeSuppression(s.id)}
+                                className="rounded p-1 text-slate-400 hover:text-rose-600"
+                                title="Remove suppression"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Panel>
+            </div>
+          )}
+
+          {tab === 'reminders' && <RemindersFollowUpsPanel />}
+          {tab === 'activity' && <ActivityLogPanel />}
+
+          {tab === 'defaults' && (
+            <Panel
+              title="Transaction communication defaults"
+              description="Configure whether customer-facing transactions suggest & confirm, auto-send, or disable communications. Supplier bills and general journals are always excluded."
+              icon={<Settings2 className="h-4 w-4 text-brand-600" />}
+              actions={
+                <Button variant="primary" size="sm" onClick={saveTxnDefaults} disabled={txnSaving}>
+                  {txnSaving ? 'Saving…' : 'Save defaults'}
+                </Button>
+              }
+            >
+              <div className="overflow-x-auto">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Transaction type</th>
+                      <th>Category</th>
+                      <th>Default behavior</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {txnTypes.map(t => (
+                      <tr key={t.key}>
+                        <td className="font-medium">{t.label}</td>
+                        <td><StatusBadge tone="neutral">{t.category}</StatusBadge></td>
+                        <td>
+                          <select
+                            value={txnSettings[t.key] || 'suggest_and_confirm'}
+                            onChange={e =>
+                              setTxnSettings(prev => ({
+                                ...prev,
+                                [t.key]: e.target.value as 'suggest_and_confirm' | 'auto_send' | 'disabled',
+                              }))
+                            }
+                            className="app-input w-auto text-xs"
+                          >
+                            <option value="suggest_and_confirm">Suggest &amp; confirm</option>
+                            <option value="auto_send">Auto-send (when authorized)</option>
+                            <option value="disabled">Disabled</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Panel>
+          )}
+        </>
       </ContentReveal>
+
+      {(selectedDetail || detailLoading) && (
+        <ModalShell
+          open
+          onClose={() => setSelectedDetail(null)}
+          size="lg"
+          titleId="comm-detail-title"
+        >
+          <ModalHeader
+            title={
+              selectedDetail
+                ? `Message #${selectedDetail.message.id} (${selectedDetail.message.channel})`
+                : 'Loading message…'
+            }
+            subtitle={
+              selectedDetail
+                ? `${selectedDetail.message.direction === 'inbound' ? 'Inbound from' : 'Outbound to'} ${
+                    selectedDetail.message.direction === 'inbound'
+                      ? selectedDetail.message.sender || selectedDetail.message.recipient
+                      : selectedDetail.message.recipient
+                  }`
+                : ''
+            }
+            icon={<MessageSquare className="h-4 w-4" />}
+            onClose={() => setSelectedDetail(null)}
+          />
+          {selectedDetail && (
+            <div className="space-y-4 overflow-y-auto p-5">
+              {selectedDetail.message.matchingStatus === 'ambiguous' && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs dark:border-amber-500/40 dark:bg-amber-500/10">
+                  <div className="font-semibold text-amber-800 dark:text-amber-200">
+                    Ambiguous inbound sender — human resolution required
+                  </div>
+                  <p className="mt-1 text-amber-700 dark:text-amber-300">
+                    Multiple customers share this contact identifier ({(selectedDetail.message.candidateCustomerIds || []).join(', ')}). Select the correct account below:
+                  </p>
+                  <div className="mt-2 flex items-center gap-2">
+                    <select
+                      value={matchCustomerId}
+                      onChange={e => setMatchCustomerId(e.target.value)}
+                      className="app-input text-xs"
+                    >
+                      <option value="">Select customer…</option>
+                      {customers.map(c => (
+                        <option key={c.id} value={c.id}>
+                          #{c.id} — {c.companyName || c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void handleResolveAmbiguous()}
+                      className="btn btn-primary text-xs"
+                    >
+                      Link customer
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="surface p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge tone={statusTone(selectedDetail.message.status)}>
+                      {selectedDetail.message.status}
+                    </StatusBadge>
+                    {selectedDetail.message.category && (
+                      <StatusBadge tone="neutral">{selectedDetail.message.category}</StatusBadge>
+                    )}
+                    {selectedDetail.message.customerName && (
+                      <span className="font-semibold">{selectedDetail.message.customerName}</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleAnalyzeMessage()}
+                      disabled={aiBusy}
+                      className="btn btn-secondary px-2 py-1 text-2xs"
+                    >
+                      <Bot className="h-3 w-3" /> Analyze
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        commsApi
+                          .resolveMessage(selectedDetail.message.id, !selectedDetail.message.resolvedAt)
+                          .then(() => openDetail(selectedDetail.message.id))
+                      }
+                      className="btn btn-secondary px-2 py-1 text-2xs"
+                    >
+                      {selectedDetail.message.resolvedAt ? 'Reopen' : 'Mark resolved'}
+                    </button>
+                  </div>
+                </div>
+                {selectedDetail.message.subject && (
+                  <div className="mt-2 text-sm font-semibold">{selectedDetail.message.subject}</div>
+                )}
+                <p className="mt-2 whitespace-pre-wrap text-sm text-slate-800 dark:text-slate-100">
+                  {selectedDetail.message.body}
+                </p>
+                {selectedDetail.message.error && (
+                  <div className="mt-2 text-xs text-rose-600">Error: {selectedDetail.message.error}</div>
+                )}
+              </div>
+
+              {aiAnalysis && (
+                <div className="surface border-l-4 border-l-amber-400 p-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-800 dark:text-slate-100">
+                    <Bot className="h-3.5 w-3.5 text-amber-600" />
+                    Conversation Intelligence ({aiAnalysis.aiSource}) — original message unchanged
+                    <StatusBadge tone={aiAnalysis.complaintDetected ? 'danger' : 'info'}>
+                      {aiAnalysis.classification}
+                    </StatusBadge>
+                    <StatusBadge tone="neutral">Sentiment: {aiAnalysis.sentiment}</StatusBadge>
+                  </div>
+                  <p className="mt-1 text-slate-600 dark:text-slate-300">{aiAnalysis.summary}</p>
+                  {aiAnalysis.suggestedNextActions?.length > 0 && (
+                    <div className="mt-1 text-2xs text-slate-500">
+                      Suggested next actions: {aiAnalysis.suggestedNextActions.join(' · ')}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Reply</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleSuggestReply()}
+                    disabled={aiBusy}
+                    className="btn btn-secondary px-2 py-1 text-2xs"
+                  >
+                    <Sparkles className="h-3 w-3" /> AI Suggest Reply
+                  </button>
+                </div>
+                {aiReplyWarning.length > 0 && (
+                  <InlineAlert tone="warning">{aiReplyWarning.join(' ')}</InlineAlert>
+                )}
+                <textarea
+                  rows={3}
+                  value={replyBody}
+                  onChange={e => setReplyBody(e.target.value)}
+                  className="app-input text-xs"
+                  placeholder="Write a reply…"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={replyBusy || !replyBody.trim()}
+                    onClick={() => void handleReply()}
+                    className="btn btn-primary text-xs"
+                  >
+                    <Send className="h-3.5 w-3.5" /> {replyBusy ? 'Sending…' : 'Send reply'}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Immutable delivery event history ({selectedDetail.events.length})
+                </div>
+                {selectedDetail.events.length === 0 ? (
+                  <div className="text-2xs text-slate-400">No events recorded.</div>
+                ) : (
+                  <ul className="space-y-1 rounded-lg border border-slate-200 p-2.5 text-2xs dark:border-white/10">
+                    {selectedDetail.events.map(ev => (
+                      <li key={ev.id} className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-semibold">{ev.eventType}</span>
+                          {ev.provider && <span className="ml-1 text-slate-400">({ev.provider})</span>}
+                          {ev.detail && <span className="ml-2 text-slate-600 dark:text-slate-300">{ev.detail}</span>}
+                        </div>
+                        <span className="font-mono text-slate-400">
+                          {new Date(ev.occurredAt).toLocaleString()}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          )}
+          <ModalFooter
+            onCancel={() => setSelectedDetail(null)}
+            onSubmit={
+              selectedDetail && (selectedDetail.message.status === 'failed' || selectedDetail.message.status === 'undelivered')
+                ? () => void handleRetry(selectedDetail.message.id)
+                : undefined
+            }
+            submitLabel="Retry send"
+          />
+        </ModalShell>
+      )}
     </PageShell>
   );
 };

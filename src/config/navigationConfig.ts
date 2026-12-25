@@ -832,6 +832,15 @@ export const BUSINESS_HUBS: BusinessHubDefinition[] = [
         aliases: ['analytics', 'insights', 'business intelligence', 'forecasting', 'cash flow', 'machine efficiency', 'scenario'],
       },
       {
+        id: 'customer-intelligence',
+        hubId: 'hub-analytics-reports',
+        label: 'Customer Intelligence',
+        description: 'Customer 360 profitability, explainable health scoring, reorder predictions, risk radar, and retention follow-ups.',
+        icon: Users,
+        routeViewId: 'customer-intelligence',
+        aliases: ['customer 360', 'retention', 'profitability', 'churn risk', 'reorder radar', 'health score'],
+      },
+      {
         id: 'sales-trends',
         hubId: 'hub-analytics-reports',
         label: 'Sales Trends',

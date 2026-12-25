@@ -79,6 +79,9 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
   const [campSpend, setCampSpend] = useState('0');
   const [campPayAccountId, setCampPayAccountId] = useState('');
   const [campExpenseAccountId, setCampExpenseAccountId] = useState('');
+  const [campChannel, setCampChannel] = useState<'whatsapp' | 'sms' | 'email'>('whatsapp');
+  const [campScheduledFor, setCampScheduledFor] = useState('');
+  const [campRequiresApproval, setCampRequiresApproval] = useState(false);
 
   // Direct Message Composer State
   const [directCustomerId, setDirectCustomerId] = useState('');
@@ -240,13 +243,15 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
     try {
       const created = await smartOpsApi.createCampaign({
         name: campName.trim(),
-        channel: 'whatsapp',
+        channel: campChannel,
         audienceSegment: campSegment,
         templateId: campTemplateId ? Number(campTemplateId) : undefined,
         messageBody: campBody.trim(),
         promoId: campPromoId ? Number(campPromoId) : undefined,
         budgetAmount: Number(campBudget) || 0,
         actualSpend: spendVal,
+        scheduledFor: campScheduledFor ? new Date(campScheduledFor).toISOString() : undefined,
+        requiresApproval: campRequiresApproval,
         paymentAccountId: spendVal > 0 && campPayAccountId ? Number(campPayAccountId) : undefined,
         expenseAccountId:
           spendVal > 0 && campExpenseAccountId ? Number(campExpenseAccountId) : undefined,
@@ -610,6 +615,39 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
               </FormField>
 
               <div className="grid grid-cols-2 gap-3">
+                <FormField label="Channel">
+                  <select
+                    className="app-input"
+                    value={campChannel}
+                    onChange={e => setCampChannel(e.target.value as 'whatsapp' | 'sms' | 'email')}
+                  >
+                    <option value="whatsapp">WhatsApp</option>
+                    <option value="sms">SMS</option>
+                    <option value="email">Email</option>
+                  </select>
+                </FormField>
+                <FormField label="Schedule (optional)">
+                  <input
+                    type="datetime-local"
+                    className="app-input text-xs"
+                    value={campScheduledFor}
+                    onChange={e => setCampScheduledFor(e.target.value)}
+                  />
+                </FormField>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={campRequiresApproval}
+                  onChange={e => setCampRequiresApproval(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600"
+                />
+                Require approval before dispatching to Communication Engine
+              </label>
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-2xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                Marketing consent &amp; suppression are enforced automatically per recipient. Delivery metrics and attributed revenue are tracked separately.
+              </div>
+              <div className="grid grid-cols-2 gap-3">
                 <FormField label="Audience Segment">
                   <select
                     className="app-input"
@@ -760,10 +798,10 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
                   <thead>
                     <tr>
                       <th>Campaign</th>
-                      <th>Segment</th>
-                      <th className="text-right">Recipients</th>
-                      <th className="text-right">GL Spend</th>
-                      <th>Accounting Link</th>
+                      <th>Channel / Segment</th>
+                      <th className="text-right">Delivery Metrics</th>
+                      <th className="text-right">GL Spend / Attributed Rev.</th>
+                      <th>Approval / Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -773,25 +811,64 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
                           <div className="font-semibold text-slate-900 dark:text-white">{c.name}</div>
                           <div className="mt-0.5 text-2xs text-slate-500">
                             {c.promoCode ? `Promo ${c.promoCode} · ` : ''}
-                            {c.dispatchedAt ? new Date(c.dispatchedAt).toLocaleDateString() : 'Draft'}
+                            {c.scheduledFor
+                              ? `Scheduled ${new Date(c.scheduledFor).toLocaleString()}`
+                              : c.dispatchedAt
+                              ? new Date(c.dispatchedAt).toLocaleDateString()
+                              : c.status}
                           </div>
                         </td>
                         <td className="text-xs text-slate-600 dark:text-slate-300">
-                          {SEGMENTS.find(s => s.id === c.audienceSegment)?.label || c.audienceSegment}
+                          <div className="font-semibold uppercase text-2xs">{c.channel}</div>
+                          <div>{SEGMENTS.find(s => s.id === c.audienceSegment)?.label || c.audienceSegment}</div>
                         </td>
-                        <td className="text-right font-mono font-semibold tabular-nums">
-                          {c.recipientCount}
+                        <td className="text-right font-mono text-xs tabular-nums">
+                          <div>{c.sentCount}/{c.recipientCount} queued</div>
+                          <div className="text-2xs text-slate-500">
+                            {c.deliveredCount ?? 0} delivered · {c.failedCount ?? 0} failed
+                            {(c.skippedConsentCount ?? 0) > 0 ? ` · ${c.skippedConsentCount} opted out` : ''}
+                          </div>
                         </td>
-                        <td className="text-right font-mono font-semibold tabular-nums text-amber-700 dark:text-amber-400">
-                          {formatCurrency(c.actualSpend, currency)}
+                        <td className="text-right font-mono text-xs tabular-nums">
+                          <div className="font-semibold text-amber-700 dark:text-amber-400">
+                            Spend: {formatCurrency(c.actualSpend, currency)}
+                          </div>
+                          <div className="text-2xs text-emerald-700 dark:text-emerald-400">
+                            Attr. Rev: {formatCurrency(c.attributedRevenue ?? 0, currency)}
+                          </div>
                         </td>
                         <td className="text-xs text-slate-500 dark:text-slate-400">
-                          {c.expenseJournalTxnId ? (
+                          {c.approvalStatus === 'pending' ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                className="btn btn-primary px-2 py-1 text-2xs"
+                                onClick={async () => {
+                                  await smartOpsApi.approveCampaign(c.id, true);
+                                  triggerShortcutNotice('Campaign approved & queued', 'success');
+                                  await loadWorkspace();
+                                }}
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary px-2 py-1 text-2xs"
+                                onClick={async () => {
+                                  await smartOpsApi.approveCampaign(c.id, false);
+                                  triggerShortcutNotice('Campaign rejected');
+                                  await loadWorkspace();
+                                }}
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          ) : c.expenseJournalTxnId ? (
                             <span className="font-mono text-emerald-600 dark:text-emerald-400">
                               JE #{c.expenseJournalTxnId} · {c.expenseAccountLabel}
                             </span>
                           ) : (
-                            'No GL spend posted'
+                            <span>{c.approvalStatus === 'approved' ? 'Approved' : 'No GL spend'}</span>
                           )}
                         </td>
                       </tr>

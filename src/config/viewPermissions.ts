@@ -61,6 +61,7 @@ export const VIEW_REQUIRED_PERMISSION: Record<string, string | null> = {
   notifications: 'notifications:read',
   reports: 'reports:read',
   'bi-dashboard': 'bi:read',
+  'customer-intelligence': 'bi:read',
   'sales-trends': 'bi:read',
   'kpi-scorecard': 'bi:read',
   'finance-controls': 'approvals:read',

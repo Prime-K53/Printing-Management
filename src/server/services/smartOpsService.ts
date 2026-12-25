@@ -34,6 +34,7 @@ import {
   maskPhoneForAudit,
   normalizePhoneToInternational,
 } from '../../shared/whatsapp.ts';
+import { queueMessage } from './communicationsService.ts';
 import { getCompanyCountryContext } from './whatsappDeliveryService.ts';
 import {
   isFirstOrderCustomer,
@@ -1769,7 +1770,10 @@ export async function listMarketingWorkspace(tx: Transaction, companyId: number)
     tx.query<any>(
       `SELECT mc.*, p.code AS promo_code,
               ea.code AS expense_account_code, ea.name AS expense_account_name,
-              pa.code AS payment_account_code, pa.name AS payment_account_name
+              pa.code AS payment_account_code, pa.name AS payment_account_name,
+              (SELECT COUNT(*)::int FROM communications_messages cm WHERE cm.company_id = mc.company_id AND cm.campaign_id = mc.id AND cm.status IN ('delivered', 'read')) AS delivered_count,
+              (SELECT COUNT(*)::int FROM communications_messages cm WHERE cm.company_id = mc.company_id AND cm.campaign_id = mc.id AND cm.status IN ('failed', 'undelivered')) AS failed_count,
+              (SELECT COUNT(*)::int FROM communications_messages cm WHERE cm.company_id = mc.company_id AND cm.campaign_id = mc.id AND cm.error ~ '^(suppressed|do_not_contact|marketing_consent_|consent_withdrawn)') AS skipped_consent_count
          FROM marketing_campaigns mc
          LEFT JOIN promotions p ON p.company_id = mc.company_id AND p.id = mc.promo_id
          LEFT JOIN accounts ea ON ea.company_id = mc.company_id AND ea.id = mc.expense_account_id
@@ -1827,6 +1831,13 @@ export async function listMarketingWorkspace(tx: Transaction, companyId: number)
     status: r.status,
     recipientCount: Number(r.recipient_count),
     sentCount: Number(r.sent_count),
+    deliveredCount: Number(r.delivered_count || 0),
+    failedCount: Number(r.failed_count || 0),
+    skippedConsentCount: Number(r.skipped_consent_count || 0),
+    scheduledFor: r.scheduled_for || null,
+    approvalStatus: r.approval_status || 'not_required',
+    approvedAt: r.approved_at || null,
+    attributedRevenue: toMoneyNumber(parseDecimal4(r.attributed_revenue || 0)),
     budgetAmount: toMoneyNumber(parseDecimal4(r.budget_amount)),
     actualSpend: toMoneyNumber(parseDecimal4(r.actual_spend)),
     expenseAccountLabel: r.expense_account_code ? `${r.expense_account_code} ${r.expense_account_name}` : null,
@@ -1849,6 +1860,7 @@ export async function listMarketingWorkspace(tx: Transaction, companyId: number)
     renderedBody: r.rendered_body,
     whatsappUrl: r.whatsapp_url || buildWhatsAppUrl(r.recipient_phone, r.rendered_body),
     status: r.status,
+    communicationMessageId: r.communication_message_id ? Number(r.communication_message_id) : null,
     posOrderId: r.pos_order_id ? Number(r.pos_order_id) : null,
     sentAt: r.sent_at,
     createdAt: r.created_at,
@@ -2012,6 +2024,7 @@ export async function runAutomationRuleNow(
   const customers = await selectAudienceCustomers(tx, companyId, segment);
   let queuedCount = 0;
 
+  let skippedConsentCount = 0;
   for (const c of customers) {
     const rendered = interpolateTemplate(rule.body, {
       customerName: c.company_name || c.name,
@@ -2021,15 +2034,42 @@ export async function runAutomationRuleNow(
       balanceDue: `${rule.currency_symbol || 'K'} ${toMoneyNumber(parseDecimal4(c.balance)).toFixed(2)}`,
       referralCode: 'REFER2026',
     });
+    const channel = (rule.channel || 'whatsapp') as 'whatsapp' | 'sms' | 'email';
+    const recipient = c.phone || '';
+    const commMsg = recipient
+      ? await queueMessage(tx, companyId, {
+          channel,
+          recipient,
+          body: rendered,
+          category: rule.trigger_event === 'invoice_overdue' ? 'operational' : 'marketing',
+          purpose: rule.trigger_event || 'automation',
+          customerId: c.id,
+          idempotencyKey: `mkt-rule:${ruleId}:${c.id}:${todayIsoDate()}`,
+          createdBy: actor.userId,
+        })
+      : null;
+    const isBlocked = commMsg?.status === 'failed';
+    if (isBlocked) skippedConsentCount++;
     const waUrl = buildWhatsAppUrl(c.phone, rendered);
     await tx.query(
       `INSERT INTO marketing_messages (
          company_id, rule_id, customer_id, recipient_name, recipient_phone,
-         channel, rendered_body, whatsapp_url, status, sent_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'sent', NOW())`,
-      [companyId, ruleId, c.id, c.company_name || c.name, c.phone, rule.channel || 'whatsapp', rendered, waUrl]
+         channel, rendered_body, whatsapp_url, status, communication_message_id, sent_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL)`,
+      [
+        companyId,
+        ruleId,
+        c.id,
+        c.company_name || c.name,
+        c.phone,
+        channel,
+        rendered,
+        waUrl,
+        isBlocked ? 'failed' : 'queued',
+        commMsg?.id ?? null,
+      ]
     );
-    queuedCount++;
+    if (!isBlocked) queuedCount++;
   }
 
   await tx.query(
@@ -2066,6 +2106,8 @@ export async function createAndDispatchCampaign(
     expenseAccountId?: number | null;
     paymentAccountId?: number | null;
     dispatchNow?: boolean;
+    scheduledFor?: string | null;
+    requiresApproval?: boolean;
   }
 ) {
   const smartAccts = await resolveSmartOpsAccounts(tx, companyId, actor);
@@ -2159,19 +2201,22 @@ export async function createAndDispatchCampaign(
     promoCode = pRes.rows[0]?.code || '';
   }
 
-  const customers = dispatchNow ? await selectAudienceCustomers(tx, companyId, input.audienceSegment || 'all') : [];
+  const approvalStatus = input.requiresApproval ? 'pending' : 'not_required';
+  const scheduledFor = input.scheduledFor || null;
+  const shouldQueue = dispatchNow && !input.requiresApproval;
+  const customers = shouldQueue ? await selectAudienceCustomers(tx, companyId, input.audienceSegment || 'all') : [];
 
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO marketing_campaigns (
        company_id, name, channel, audience_segment, template_id, message_body, promo_id,
        status, recipient_count, sent_count, budget_amount, actual_spend,
        expense_account_id, payment_account_id, expense_journal_txn_id, expense_bank_txn_id,
-       dispatched_at, created_by
+       scheduled_for, approval_status, dispatched_at, created_by
      ) VALUES (
        $1, $2, $3, $4, $5, $6, $7,
        $8, $9, $10, $11::NUMERIC(19,4), $12::NUMERIC(19,4),
        $13, $14, $15, $16,
-       $17, $18
+       $17, $18, $19, $20
      ) RETURNING id`,
     [
       companyId,
@@ -2181,21 +2226,24 @@ export async function createAndDispatchCampaign(
       input.templateId ? Number(input.templateId) : null,
       messageBody,
       input.promoId ? Number(input.promoId) : null,
-      dispatchNow ? 'dispatched' : 'draft',
+      input.requiresApproval ? 'draft' : scheduledFor ? 'scheduled' : dispatchNow ? 'dispatched' : 'draft',
       customers.length,
-      dispatchNow ? customers.length : 0,
+      0,
       formatDecimal4(budget4),
       formatDecimal4(actualSpend4),
       expenseAccountId,
       paymentAccountId,
       expenseJeId,
       expenseBankTxnId,
-      dispatchNow ? new Date().toISOString() : null,
+      scheduledFor,
+      approvalStatus,
+      shouldQueue && !scheduledFor ? new Date().toISOString() : null,
       actor.userId,
     ]
   );
   const campaignId = Number(ins.rows[0].id);
 
+  let queuedCount = 0;
   for (const c of customers) {
     const rendered = interpolateTemplate(messageBody, {
       customerName: c.company_name || c.name,
@@ -2204,14 +2252,55 @@ export async function createAndDispatchCampaign(
       promoCode: promoCode || 'SPECIAL',
       balanceDue: `${sym} ${toMoneyNumber(parseDecimal4(c.balance)).toFixed(2)}`,
     });
+    const channel = (input.channel || 'whatsapp') as 'whatsapp' | 'sms' | 'email';
+    let recipient = c.phone || '';
+    if (channel === 'email') {
+      const em = await tx.query<{ email: string | null }>(`SELECT email FROM customers WHERE company_id = $1 AND id = $2`, [companyId, c.id]);
+      recipient = em.rows[0]?.email || '';
+    }
+    const commMsg = recipient
+      ? await queueMessage(tx, companyId, {
+          channel,
+          recipient,
+          subject: name,
+          body: rendered,
+          category: 'marketing',
+          purpose: 'campaign',
+          customerId: c.id,
+          campaignId,
+          scheduledFor,
+          idempotencyKey: `mkt-camp:${campaignId}:${c.id}`,
+          createdBy: actor.userId,
+        })
+      : null;
+    const isBlocked = !recipient || commMsg?.status === 'failed';
+    if (!isBlocked) queuedCount++;
     const waUrl = buildWhatsAppUrl(c.phone, rendered);
     await tx.query(
       `INSERT INTO marketing_messages (
          company_id, campaign_id, customer_id, recipient_name, recipient_phone,
-         channel, rendered_body, whatsapp_url, status, sent_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'sent', NOW())`,
-      [companyId, campaignId, c.id, c.company_name || c.name, c.phone, input.channel || 'whatsapp', rendered, waUrl]
+         channel, rendered_body, whatsapp_url, status, communication_message_id, sent_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL)`,
+      [
+        companyId,
+        campaignId,
+        c.id,
+        c.company_name || c.name,
+        recipient || c.phone,
+        channel,
+        rendered,
+        waUrl,
+        isBlocked ? 'failed' : 'queued',
+        commMsg?.id ?? null,
+      ]
     );
+  }
+  if (queuedCount > 0) {
+    await tx.query(`UPDATE marketing_campaigns SET sent_count = $3 WHERE company_id = $1 AND id = $2`, [
+      companyId,
+      campaignId,
+      queuedCount,
+    ]);
   }
 
   await writeAuditLog(tx, {
@@ -2255,21 +2344,37 @@ export async function sendDirectCustomerMessage(
     normalizedPhone = phoneCheck.e164;
   }
 
+  const channel = (input.channel || 'whatsapp') as 'whatsapp' | 'sms' | 'email';
+  const commMsg = normalizedPhone
+    ? await queueMessage(tx, companyId, {
+        channel,
+        recipient: normalizedPhone,
+        body,
+        category: 'operational',
+        purpose: input.posOrderId ? 'pos_receipt' : 'direct_message',
+        customerId: input.customerId ? Number(input.customerId) : null,
+        relatedEntityType: input.posOrderId ? 'pos_order' : null,
+        relatedEntityId: input.posOrderId ? Number(input.posOrderId) : null,
+        createdBy: actor.userId,
+      })
+    : null;
   const waUrl = buildWhatsAppUrl(normalizedPhone, body, countryCtx);
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO marketing_messages (
        company_id, customer_id, recipient_name, recipient_phone, channel,
-       rendered_body, whatsapp_url, status, pos_order_id, sent_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8, NULL) RETURNING id`,
+       rendered_body, whatsapp_url, status, pos_order_id, communication_message_id, sent_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL) RETURNING id`,
     [
       companyId,
       input.customerId ? Number(input.customerId) : null,
       recipientName,
       normalizedPhone,
-      input.channel || 'whatsapp',
+      channel,
       body,
       waUrl,
+      commMsg?.status === 'failed' ? 'failed' : 'queued',
       input.posOrderId ? Number(input.posOrderId) : null,
+      commMsg?.id ?? null,
     ]
   );
 
@@ -2283,13 +2388,101 @@ export async function sendDirectCustomerMessage(
     newValues: {
       recipientName,
       recipientPhoneMasked: maskPhoneForAudit(normalizedPhone),
-      channel: input.channel || 'whatsapp',
-      status: 'queued',
+      channel,
+      status: commMsg?.status || 'queued',
+      communicationMessageId: commMsg?.id ?? null,
     },
   });
 
   const ws = await listMarketingWorkspace(tx, companyId);
   return ws.messages.find(m => m.id === Number(ins.rows[0].id))!;
+}
+
+export async function approveMarketingCampaign(
+  tx: Transaction,
+  companyId: number,
+  actor: ActorContext,
+  campaignId: number,
+  approve: boolean
+) {
+  const res = await tx.query<any>(
+    `SELECT * FROM marketing_campaigns WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, campaignId]
+  );
+  if (res.rows.length === 0) throw new AccountingError(404, 'Campaign not found');
+  const c = res.rows[0];
+  await tx.query(
+    `UPDATE marketing_campaigns
+        SET approval_status = $3,
+            approved_by = $4,
+            approved_at = NOW(),
+            status = CASE WHEN $3 = 'approved' THEN CASE WHEN scheduled_for IS NOT NULL THEN 'scheduled' ELSE 'dispatched' END ELSE 'draft' END,
+            dispatched_at = CASE WHEN $3 = 'approved' AND scheduled_for IS NULL THEN COALESCE(dispatched_at, NOW()) ELSE dispatched_at END
+      WHERE company_id = $1 AND id = $2`,
+    [companyId, campaignId, approve ? 'approved' : 'rejected', actor.userId]
+  );
+
+  if (approve && Number(c.recipient_count || 0) === 0) {
+    const customers = await selectAudienceCustomers(tx, companyId, c.audience_segment || 'all');
+    const compRes = await tx.query<{ name: string; currency_symbol: string }>(
+      `SELECT name, currency_symbol FROM companies WHERE id = $1 LIMIT 1`,
+      [companyId]
+    );
+    const compName = compRes.rows[0]?.name || 'Our Print House';
+    const sym = compRes.rows[0]?.currency_symbol || 'K';
+    let queuedCount = 0;
+    for (const cust of customers) {
+      const rendered = interpolateTemplate(c.message_body, {
+        customerName: cust.company_name || cust.name,
+        contactName: cust.name,
+        companyName: compName,
+        promoCode: 'SPECIAL',
+        balanceDue: `${sym} ${toMoneyNumber(parseDecimal4(cust.balance)).toFixed(2)}`,
+      });
+      const channel = (c.channel || 'whatsapp') as 'whatsapp' | 'sms' | 'email';
+      const commMsg = cust.phone
+        ? await queueMessage(tx, companyId, {
+            channel,
+            recipient: cust.phone,
+            subject: c.name,
+            body: rendered,
+            category: 'marketing',
+            purpose: 'campaign',
+            customerId: cust.id,
+            campaignId,
+            scheduledFor: c.scheduled_for || null,
+            idempotencyKey: `mkt-camp:${campaignId}:${cust.id}`,
+            createdBy: actor.userId,
+          })
+        : null;
+      const isBlocked = !cust.phone || commMsg?.status === 'failed';
+      if (!isBlocked) queuedCount++;
+      await tx.query(
+        `INSERT INTO marketing_messages (
+           company_id, campaign_id, customer_id, recipient_name, recipient_phone,
+           channel, rendered_body, whatsapp_url, status, communication_message_id, sent_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL)`,
+        [
+          companyId,
+          campaignId,
+          cust.id,
+          cust.company_name || cust.name,
+          cust.phone,
+          channel,
+          rendered,
+          buildWhatsAppUrl(cust.phone, rendered),
+          isBlocked ? 'failed' : 'queued',
+          commMsg?.id ?? null,
+        ]
+      );
+    }
+    await tx.query(
+      `UPDATE marketing_campaigns SET recipient_count = $3, sent_count = $4 WHERE company_id = $1 AND id = $2`,
+      [companyId, campaignId, customers.length, queuedCount]
+    );
+  }
+  const ws = await listMarketingWorkspace(tx, companyId);
+  return ws.campaigns.find(camp => camp.id === campaignId)!;
 }
 
 export async function updateMarketingMessageStatus(

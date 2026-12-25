@@ -120,6 +120,11 @@ export const KpiScorecardView = lazyWithRetry(() =>
 export const BiDashboard = lazyWithRetry(() =>
   import('../components/bi/BiDashboard').then(m => ({ default: m.BiDashboard }))
 );
+export const CustomerIntelligenceDashboard = lazyWithRetry(() =>
+  import('../components/views/CustomerIntelligenceDashboard').then(m => ({
+    default: m.CustomerIntelligenceDashboard,
+  }))
+);
 export const HealthDashboard = lazyWithRetry(() =>
   import('../components/admin/HealthDashboard').then(m => ({ default: m.HealthDashboard }))
 );
@@ -275,6 +280,7 @@ const VIEW_PRELOAD_MAP: Record<string, Array<PreloadableComponent<any>>> = {
   'sales-trends': [SalesTrendsView],
   'kpi-scorecard': [KpiScorecardView],
   'bi-dashboard': [BiDashboard],
+  'customer-intelligence': [CustomerIntelligenceDashboard],
   health: [HealthDashboard],
   'system-admin': [SubscriptionManager],
   'delivery-notes': [DeliveryNotesView],

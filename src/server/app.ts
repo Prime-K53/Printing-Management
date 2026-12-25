@@ -59,6 +59,7 @@ import {
   renderPublicContractVerifyPageHandler,
 } from './routes/customerAgreementRoutes.ts';
 import { createCustomerRoutes } from './routes/customerRoutes.ts';
+import { createCustomerIntelligenceRoutes } from './routes/customerIntelligenceRoutes.ts';
 import { createTwoFactorRoutes } from './routes/twoFactorRoutes.ts';
 import { createDeliveryRoutes } from './routes/deliveryRoutes.ts';
 import { createSyncRoutes } from './routes/syncRoutes.ts';
@@ -596,6 +597,7 @@ export function createApiExpressApp(db: ServerDatabase): Express {
   app.use('/api', createAiRoutes(db));
   app.use('/api', createPayrollRoutes(db));
   app.use('/api', createCustomerRoutes(db));
+  app.use('/api', createCustomerIntelligenceRoutes(db));
   app.use('/api', createCustomerAgreementRoutes(db));
   app.use('/api', createTwoFactorRoutes(db));
   app.use('/api', createDeliveryRoutes(db));

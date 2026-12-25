@@ -24,6 +24,8 @@ interface Consent {
   consentType: string;
   status: string;
   source?: string | null;
+  evidenceNote?: string | null;
+  withdrawnAt?: string | null;
   createdAt: string;
 }
 
@@ -59,6 +61,8 @@ export const ConsentManagement: React.FC = () => {
     channel: 'whatsapp',
     consentType: 'marketing',
     status: 'granted',
+    source: 'in_person',
+    evidenceNote: '',
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -107,9 +111,35 @@ export const ConsentManagement: React.FC = () => {
       });
       triggerShortcutNotice?.('Consent recorded');
       setShowForm(false);
+      setForm({ customerId: '', channel: 'whatsapp', consentType: 'marketing', status: 'granted', source: 'in_person', evidenceNote: '' });
       await load();
     } catch (err: any) {
       setError(err?.message || 'Failed to record consent');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleStatus = async (c: Consent) => {
+    const nextStatus = c.status === 'granted' ? 'withdrawn' : 'granted';
+    setBusy(true);
+    setError(null);
+    try {
+      await requestJson('/api/communications/consents', {
+        method: 'POST',
+        body: JSON.stringify({
+          customerId: c.customerId,
+          channel: c.channel,
+          consentType: c.consentType,
+          status: nextStatus,
+          source: 'manual_update',
+          evidenceNote: nextStatus === 'withdrawn' ? 'Withdrawn via Consent Management' : 'Re-granted via Consent Management',
+        }),
+      });
+      triggerShortcutNotice?.(`Consent ${nextStatus}`);
+      await load();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update consent');
     } finally {
       setBusy(false);
     }
@@ -193,6 +223,24 @@ export const ConsentManagement: React.FC = () => {
                 </select>
               </FormField>
             </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField label="Source">
+                <input
+                  value={form.source}
+                  onChange={e => setForm({ ...form, source: e.target.value })}
+                  className="app-input"
+                  placeholder="e.g. web_form, signed_order, whatsapp_opt_in"
+                />
+              </FormField>
+              <FormField label="Evidence / audit note">
+                <input
+                  value={form.evidenceNote}
+                  onChange={e => setForm({ ...form, evidenceNote: e.target.value })}
+                  className="app-input"
+                  placeholder="Optional reference for consent or withdrawal"
+                />
+              </FormField>
+            </div>
             <div className="flex justify-end">
               <button type="button" onClick={submit} disabled={busy} className="btn btn-primary">
                 <Plus className="h-4 w-4" />
@@ -235,7 +283,15 @@ export const ConsentManagement: React.FC = () => {
                         <StatusBadge tone="neutral">{c.channel}</StatusBadge>
                         <StatusBadge tone="info">{c.consentType}</StatusBadge>
                         {c.source && (
-                          <span className="text-2xs text-slate-400">{c.source}</span>
+                          <span className="text-2xs text-slate-400">Source: {c.source}</span>
+                        )}
+                        {c.evidenceNote && (
+                          <span className="text-2xs text-slate-500">· {c.evidenceNote}</span>
+                        )}
+                        {c.withdrawnAt && (
+                          <span className="text-2xs text-rose-500">
+                            Withdrawn {new Date(c.withdrawnAt).toLocaleString()}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -252,6 +308,14 @@ export const ConsentManagement: React.FC = () => {
                         <StatusBadge tone="danger">Withdrawn</StatusBadge>
                       </>
                     )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void toggleStatus(c)}
+                      className="btn btn-secondary px-2 py-1 text-2xs"
+                    >
+                      {granted ? 'Withdraw' : 'Re-grant'}
+                    </button>
                   </div>
                 </li>
               );

@@ -275,6 +275,12 @@ export interface ApiMarketingWorkspace {
     status: string;
     recipientCount: number;
     sentCount: number;
+    deliveredCount?: number;
+    failedCount?: number;
+    skippedConsentCount?: number;
+    scheduledFor?: string | null;
+    approvalStatus?: string;
+    attributedRevenue?: number;
     budgetAmount: number;
     actualSpend: number;
     expenseAccountLabel: string | null;
@@ -747,6 +753,13 @@ export const smartOpsApi = {
       body: JSON.stringify(payload),
     });
     emitAccountingUpdated();
+    return res.campaign;
+  },
+  approveCampaign: async (id: number, approve = true) => {
+    const res = await requestJson<{ campaign: any }>(`/api/smart-ops/marketing/campaigns/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ approve }),
+    });
     return res.campaign;
   },
 

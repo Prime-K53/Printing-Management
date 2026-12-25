@@ -10,6 +10,13 @@ export interface CustomerContact {
   email: string | null;
   phone: string | null;
   isPrimary: boolean;
+  languagePref?: string | null;
+  notifyTransactional?: boolean;
+  notifyFinancial?: boolean;
+  notifyProduction?: boolean;
+  notifyMarketing?: boolean;
+  isVerified?: boolean;
+  verifiedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -114,7 +121,19 @@ export async function createContact(
   tx: Transaction,
   companyId: number,
   customerId: number,
-  input: { contactName: string; role?: string; email?: string; phone?: string; isPrimary?: boolean }
+  input: {
+    contactName: string;
+    role?: string;
+    email?: string;
+    phone?: string;
+    isPrimary?: boolean;
+    languagePref?: string | null;
+    notifyTransactional?: boolean;
+    notifyFinancial?: boolean;
+    notifyProduction?: boolean;
+    notifyMarketing?: boolean;
+    isVerified?: boolean;
+  }
 ): Promise<CustomerContact> {
   // C3 — duplicate-contact detection (name + phone/email fuzzy match).
   const nameKey = (input.contactName || '').trim().toLowerCase();
@@ -146,10 +165,29 @@ export async function createContact(
       [companyId, customerId]
     );
   }
+  const isVerified = Boolean(input.isVerified);
   const res = await tx.query<any>(
-    `INSERT INTO customer_contacts (company_id, customer_id, contact_name, role, email, phone, is_primary)
-     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-    [companyId, customerId, input.contactName, input.role || null, input.email || null, input.phone || null, input.isPrimary || false]
+    `INSERT INTO customer_contacts (
+       company_id, customer_id, contact_name, role, email, phone, is_primary,
+       language_pref, notify_transactional, notify_financial, notify_production, notify_marketing,
+       is_verified, verified_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+    [
+      companyId,
+      customerId,
+      input.contactName,
+      input.role || null,
+      input.email || null,
+      input.phone || null,
+      input.isPrimary || false,
+      input.languagePref || 'en',
+      input.notifyTransactional !== false,
+      Boolean(input.notifyFinancial),
+      input.notifyProduction !== false,
+      Boolean(input.notifyMarketing),
+      isVerified,
+      isVerified ? new Date().toISOString() : null,
+    ]
   );
   return mapContact(res.rows[0]);
 }
@@ -166,7 +204,19 @@ export async function updateContact(
   tx: Transaction,
   companyId: number,
   contactId: number,
-  input: { contactName?: string; role?: string; email?: string; phone?: string; isPrimary?: boolean }
+  input: {
+    contactName?: string;
+    role?: string;
+    email?: string;
+    phone?: string;
+    isPrimary?: boolean;
+    languagePref?: string | null;
+    notifyTransactional?: boolean;
+    notifyFinancial?: boolean;
+    notifyProduction?: boolean;
+    notifyMarketing?: boolean;
+    isVerified?: boolean;
+  }
 ): Promise<CustomerContact> {
   const current = await tx.query<any>(
     `SELECT * FROM customer_contacts WHERE company_id = $1 AND id = $2 FOR UPDATE`,
@@ -191,11 +241,32 @@ export async function updateContact(
       [companyId, c.customer_id, contactId]
     );
   }
+  const nextVerified = input.isVerified !== undefined ? Boolean(input.isVerified) : Boolean(c.is_verified);
+  const nextVerifiedAt =
+    nextVerified && !c.verified_at ? new Date().toISOString() : !nextVerified ? null : c.verified_at;
   const res = await tx.query<any>(
     `UPDATE customer_contacts SET
-       contact_name = $3, role = $4, email = $5, phone = $6, is_primary = $7, updated_at = NOW()
+       contact_name = $3, role = $4, email = $5, phone = $6, is_primary = $7,
+       language_pref = $8, notify_transactional = $9, notify_financial = $10,
+       notify_production = $11, notify_marketing = $12, is_verified = $13, verified_at = $14,
+       updated_at = NOW()
      WHERE company_id = $1 AND id = $2 RETURNING *`,
-    [companyId, contactId, input.contactName ?? c.contact_name, input.role ?? c.role, input.email ?? c.email, input.phone ?? c.phone, willBePrimary]
+    [
+      companyId,
+      contactId,
+      input.contactName ?? c.contact_name,
+      input.role ?? c.role,
+      input.email ?? c.email,
+      input.phone ?? c.phone,
+      willBePrimary,
+      input.languagePref ?? c.language_pref ?? 'en',
+      input.notifyTransactional !== undefined ? Boolean(input.notifyTransactional) : c.notify_transactional !== false,
+      input.notifyFinancial !== undefined ? Boolean(input.notifyFinancial) : Boolean(c.notify_financial),
+      input.notifyProduction !== undefined ? Boolean(input.notifyProduction) : c.notify_production !== false,
+      input.notifyMarketing !== undefined ? Boolean(input.notifyMarketing) : Boolean(c.notify_marketing),
+      nextVerified,
+      nextVerifiedAt,
+    ]
   );
   return mapContact(res.rows[0]);
 }
@@ -348,6 +419,13 @@ function mapContact(r: any): CustomerContact {
     email: r.email,
     phone: r.phone,
     isPrimary: r.is_primary,
+    languagePref: r.language_pref || 'en',
+    notifyTransactional: r.notify_transactional !== false,
+    notifyFinancial: Boolean(r.notify_financial),
+    notifyProduction: r.notify_production !== false,
+    notifyMarketing: Boolean(r.notify_marketing),
+    isVerified: Boolean(r.is_verified),
+    verifiedAt: r.verified_at || null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };

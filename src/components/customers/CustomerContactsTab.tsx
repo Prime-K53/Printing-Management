@@ -21,13 +21,32 @@ interface Contact {
   email: string | null;
   phone: string | null;
   isPrimary: boolean;
+  languagePref?: string | null;
+  notifyTransactional?: boolean;
+  notifyFinancial?: boolean;
+  notifyProduction?: boolean;
+  notifyMarketing?: boolean;
+  isVerified?: boolean;
+  verifiedAt?: string | null;
 }
 
 interface CustomerContactsTabProps {
   customerId: number;
 }
 
-const BLANK = { contactName: '', role: '', email: '', phone: '', isPrimary: false };
+const BLANK = {
+  contactName: '',
+  role: '',
+  email: '',
+  phone: '',
+  isPrimary: false,
+  languagePref: 'en',
+  notifyTransactional: true,
+  notifyFinancial: false,
+  notifyProduction: true,
+  notifyMarketing: false,
+  isVerified: false,
+};
 
 export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ customerId }) => {
   const { triggerShortcutNotice } = useAccounting();
@@ -68,6 +87,12 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
       email: contact.email || '',
       phone: contact.phone || '',
       isPrimary: contact.isPrimary,
+      languagePref: contact.languagePref || 'en',
+      notifyTransactional: contact.notifyTransactional !== false,
+      notifyFinancial: Boolean(contact.notifyFinancial),
+      notifyProduction: contact.notifyProduction !== false,
+      notifyMarketing: Boolean(contact.notifyMarketing),
+      isVerified: Boolean(contact.isVerified),
     });
     setError(null);
     setShowForm(true);
@@ -127,7 +152,7 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
   return (
     <Panel
       title="Contacts"
-      description="People we deal with at this customer. Exactly one contact can be primary."
+      description="Route invoices, production updates, and marketing only to authorized contacts."
       icon={<User className="h-4 w-4 text-brand-600" />}
       actions={
         <button type="button" onClick={openCreate} className="btn btn-secondary py-1.5 text-xs">
@@ -171,6 +196,12 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
                           Primary
                         </StatusBadge>
                       )}
+                      {contact.isVerified && (
+                        <StatusBadge tone="info">Verified</StatusBadge>
+                      )}
+                      {contact.languagePref && contact.languagePref !== 'en' && (
+                        <StatusBadge tone="neutral">{contact.languagePref.toUpperCase()}</StatusBadge>
+                      )}
                     </div>
                     {contact.role && (
                       <div className="mt-0.5 text-caption text-slate-500 dark:text-slate-400">
@@ -189,6 +220,20 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
                           <Phone className="h-3 w-3" />
                           {contact.phone}
                         </span>
+                      )}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {contact.notifyFinancial && (
+                        <StatusBadge tone="info">Financial / Invoices</StatusBadge>
+                      )}
+                      {contact.notifyTransactional !== false && (
+                        <StatusBadge tone="neutral">Transactional</StatusBadge>
+                      )}
+                      {contact.notifyProduction !== false && (
+                        <StatusBadge tone="neutral">Production</StatusBadge>
+                      )}
+                      {contact.notifyMarketing && (
+                        <StatusBadge tone="warning">Marketing</StatusBadge>
                       )}
                     </div>
                   </div>
@@ -221,7 +266,7 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
         <ModalShell open onClose={() => setShowForm(false)} size="md" titleId="contact-form-title">
           <ModalHeader
             title={editingId ? 'Edit contact' : 'Add contact'}
-            subtitle="Contact details are used on statements and reminders."
+            subtitle="Define role-based communication permissions and verification."
             icon={<User className="h-4 w-4" />}
             tone="brand"
             onClose={() => setShowForm(false)}
@@ -235,14 +280,28 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
                 placeholder="e.g. Jane Banda"
               />
             </FormField>
-            <FormField label="Role">
-              <input
-                value={form.role}
-                onChange={e => setForm({ ...form, role: e.target.value })}
-                className="app-input"
-                placeholder="e.g. Accounts manager"
-              />
-            </FormField>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField label="Role">
+                <input
+                  value={form.role}
+                  onChange={e => setForm({ ...form, role: e.target.value })}
+                  className="app-input"
+                  placeholder="e.g. Bursar / Principal / Procurement"
+                />
+              </FormField>
+              <FormField label="Language preference">
+                <select
+                  value={form.languagePref}
+                  onChange={e => setForm({ ...form, languagePref: e.target.value })}
+                  className="app-input"
+                >
+                  <option value="en">English (en)</option>
+                  <option value="ny">Chichewa (ny)</option>
+                  <option value="sw">Swahili (sw)</option>
+                  <option value="fr">French (fr)</option>
+                </select>
+              </FormField>
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <FormField label="Email">
                 <input
@@ -262,15 +321,69 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
                 />
               </FormField>
             </div>
-            <label className="flex cursor-pointer items-center gap-2 text-body text-slate-700 dark:text-slate-300">
-              <input
-                type="checkbox"
-                checked={form.isPrimary}
-                onChange={e => setForm({ ...form, isPrimary: e.target.checked })}
-                className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
-              />
-              Primary contact — replaces any existing primary
-            </label>
+            <div className="rounded-lg border border-slate-200 p-3 dark:border-white/10">
+              <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Authorized communication categories
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 text-xs text-slate-700 dark:text-slate-300">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={form.notifyFinancial}
+                    onChange={e => setForm({ ...form, notifyFinancial: e.target.checked })}
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600"
+                  />
+                  Financial (invoices, statements, receipts)
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={form.notifyTransactional}
+                    onChange={e => setForm({ ...form, notifyTransactional: e.target.checked })}
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600"
+                  />
+                  Transactional (quotes, orders, delivery)
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={form.notifyProduction}
+                    onChange={e => setForm({ ...form, notifyProduction: e.target.checked })}
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600"
+                  />
+                  Production updates &amp; collection
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={form.notifyMarketing}
+                    onChange={e => setForm({ ...form, notifyMarketing: e.target.checked })}
+                    className="h-4 w-4 rounded border-slate-300 text-brand-600"
+                  />
+                  Marketing &amp; promotions
+                </label>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-4">
+              <label className="flex cursor-pointer items-center gap-2 text-body text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={form.isPrimary}
+                  onChange={e => setForm({ ...form, isPrimary: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                />
+                Primary contact
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-body text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={form.isVerified}
+                  onChange={e => setForm({ ...form, isVerified: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                />
+                Contact verified
+              </label>
+            </div>
             {error && <InlineAlert tone="error">{error}</InlineAlert>}
           </div>
           <ModalFooter

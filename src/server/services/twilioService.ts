@@ -82,7 +82,7 @@ export async function sendTwilioMessage(
   const to = input.channel === 'whatsapp' ? normaliseWhatsAppRecipient(input.to) : input.to;
   const from = input.channel === 'whatsapp' ? buildWhatsAppFrom(cfg) : cfg.fromNumber;
 
-  if (!from) {
+  if (!from && !cfg.messagingServiceSid) {
     return {
       ok: false,
       providerMessageId: null,
@@ -114,6 +114,7 @@ export async function sendTwilioMessage(
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: form.toString(),
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!resp.ok) {
@@ -137,11 +138,12 @@ export async function sendTwilioMessage(
       errorMessage: data?.errorMessage ?? null,
     };
   } catch (err: any) {
+    const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
     return {
       ok: false,
       providerMessageId: null,
       status: null,
-      errorCode: 'TWILIO_NETWORK_ERROR',
+      errorCode: isTimeout ? 'TWILIO_TIMEOUT' : 'TWILIO_NETWORK_ERROR',
       errorMessage: err?.message || String(err),
     };
   }

@@ -17,6 +17,7 @@ import { runPhase2FollowUpSweep } from './services/phase2AutomationService.ts';
 import { runScheduledBackupTick, ScheduledBackupResult } from './services/backupService.ts';
 import { hasEntitlement, resolveCompanyEntitlements } from './services/entitlements.ts';
 import { syncSubscriptionLifecycleStatus } from './services/subscriptionService.ts';
+import { processDueCommunicationsForCompany } from './services/communicationsService.ts';
 
 let nodemailer: any = null;
 try {
@@ -356,10 +357,24 @@ export async function getTenantNextWorkAt(
     ).catch(() => ({ rows: [] as any[] }));
     const autoValue = autoRes.rows[0]?.next_run_at;
     const autoAt = autoValue ? new Date(autoValue) : null;
+    const commsRes = await tx.query(
+      `SELECT MIN(COALESCE(scheduled_for, next_retry_at))::text AS next_comm_at
+         FROM communications_messages
+        WHERE company_id = $1
+          AND direction = 'outbound'
+          AND approval_status IN ('not_required', 'approved')
+          AND (
+            (status = 'queued' AND scheduled_for IS NOT NULL)
+            OR (status = 'failed' AND next_retry_at IS NOT NULL AND retry_count <= max_retries)
+          )`,
+      [companyId]
+    ).catch(() => ({ rows: [] as any[] }));
+    const commsValue = commsRes.rows[0]?.next_comm_at;
+    const commsAt = commsValue ? new Date(commsValue) : null;
     // Always keep proactive anomaly & predictive checks alive on a 6-hour cadence
     // even when a tenant has no reports, emails, notifications, or recurring invoices.
     const proactiveAt = new Date(Date.now() + 6 * 60 * 60 * 1000);
-    const candidates = [reportAt, emailAt, notifAt, recurringAt, autoAt, proactiveAt].filter(
+    const candidates = [reportAt, emailAt, notifAt, commsAt, recurringAt, autoAt, proactiveAt].filter(
       (value): value is Date => value instanceof Date && !Number.isNaN(value.getTime())
     );
     if (candidates.length === 0) return null;
@@ -508,6 +523,13 @@ export async function runTenantTick(
         });
       } catch (err) {
         console.error('[Scheduler] notification processing failed for company', companyId, err);
+      }
+      try {
+        await db.withCompanyDb(companyId, (tx: any) =>
+          processDueCommunicationsForCompany(tx, companyId, db.config, 25)
+        );
+      } catch (err) {
+        console.error('[Scheduler] communication queue processing failed for company', companyId, err);
       }
     }
     // Subscription-dependent (Diamond): Contract SIG 14-day recovery tick.
