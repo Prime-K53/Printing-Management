@@ -551,7 +551,7 @@ async function main() {
 
     const company2Id = await db.withSystemDb(async (tx: Transaction) => {
       const co = await tx.query<{ id: number }>(
-        `INSERT INTO companies (slug, name, legal_name, is_active) VALUES ('phase3-co2', 'Phase 3 Isolated Co', 'Phase 3 Isolated Co Ltd', TRUE) RETURNING id`
+        `INSERT INTO companies (slug, name, legal_name, is_active, account_classification) VALUES ('phase3-co2', 'Phase 3 Isolated Co', 'Phase 3 Isolated Co Ltd', TRUE, 'test_demo') RETURNING id`
       );
       return Number(co.rows[0].id);
     });

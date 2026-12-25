@@ -220,8 +220,8 @@ async function main() {
     });
     const companyBId = await db.withSystemDb(async (tx: Transaction) => {
       const c2 = await tx.query<{ id: number }>(
-        `INSERT INTO companies (slug, name, legal_name, base_currency, currency_symbol)
-         VALUES ('p4-tenant-b', 'Phase4 Tenant B', 'Phase4 Tenant B Ltd', 'MWK', 'K')
+        `INSERT INTO companies (slug, name, legal_name, base_currency, currency_symbol, account_classification)
+         VALUES ('p4-tenant-b', 'Phase4 Tenant B', 'Phase4 Tenant B Ltd', 'MWK', 'K', 'test_demo')
          RETURNING id`
       );
       return Number(c2.rows[0].id);

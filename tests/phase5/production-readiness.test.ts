@@ -435,7 +435,7 @@ async function main() {
     // ── 12. Cross-company tenant isolation check ─────────────────────────────
     const company2Id = await db.withSystemDb(async (tx: Transaction) => {
       const c2 = await tx.query<{ id: number }>(
-        `INSERT INTO companies (slug, name, legal_name) VALUES ('phase5-tenant-two', 'Phase5 Tenant Two', 'Phase5 Tenant Two Ltd') RETURNING id`
+        `INSERT INTO companies (slug, name, legal_name, account_classification) VALUES ('phase5-tenant-two', 'Phase5 Tenant Two', 'Phase5 Tenant Two Ltd', 'test_demo') RETURNING id`
       );
       return Number(c2.rows[0].id);
     });
