@@ -228,6 +228,7 @@ export interface DocumentPreviewModel {
     supportingEvidenceNote?: string | null;
     allocations?: Array<{
       invoiceNumber: string;
+      invoiceDocTotal?: number | null;
       allocatedAmount: number;
       entryType: 'allocation' | 'reversal';
       createdAt?: string;

@@ -6153,7 +6153,7 @@ export const PrimeDocument = ({
     const statusDisplayLabel = isCancelled
       ? "REVERSED"
       : rawStatus === "allocated"
-        ? "FULLY ALLOCATED"
+        ? "RECEIVED"
         : rawStatus === "partially_allocated"
           ? "PARTIALLY ALLOCATED"
           : rawStatus === "refunded"
@@ -6508,7 +6508,8 @@ export const PrimeDocument = ({
                   style={{
                     flex: 1.1,
                     fontSize: rSmallSize,
-                    color: muted,
+                    color:
+                      al.invoiceDocTotal != null && Number(al.invoiceDocTotal) > 0 ? bodyInk : muted,
                     paddingVertical: 6,
                     paddingHorizontal: 10,
                     textAlign: "right",
@@ -6516,7 +6517,9 @@ export const PrimeDocument = ({
                     borderRightColor: hairline,
                   }}
                 >
-                  —
+                  {al.invoiceDocTotal != null && Number(al.invoiceDocTotal) > 0
+                    ? `${currency} ${formatAmount(Number(al.invoiceDocTotal))}`
+                    : "—"}
                 </Text>
                 <Text
                   style={{

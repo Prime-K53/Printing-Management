@@ -219,6 +219,7 @@ export const AdvancePaymentReceiptSchema = ReceiptSchema.extend({
     .array(
       z.object({
         invoiceNumber: z.string(),
+        invoiceDocTotal: z.number().nullable().optional(),
         allocatedAmount: z.number(),
         entryType: z.enum(['allocation', 'reversal']),
         createdAt: z.string().optional(),

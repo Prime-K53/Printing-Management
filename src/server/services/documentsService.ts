@@ -1155,7 +1155,8 @@ async function buildDocumentPreviewPayload(
     if (advRes.rows.length === 0) throw new AccountingError(404, 'Customer advance receipt not found', 'NOT_FOUND');
     const ca = advRes.rows[0];
     const allocRes = await tx.query<any>(
-      `SELECT caa.entry_type, caa.amount::text, caa.created_at::text, inv.invoice_number
+      `SELECT caa.entry_type, caa.amount::text, caa.created_at::text, inv.invoice_number,
+              COALESCE(inv.total, 0)::text AS invoice_total
          FROM customer_advance_allocations caa
          JOIN invoices inv ON inv.company_id = caa.company_id AND inv.id = caa.invoice_id
         WHERE caa.company_id = $1 AND caa.advance_id = $2
@@ -1190,6 +1191,7 @@ async function buildDocumentPreviewPayload(
 
     const allocations = allocRes.rows.map((r: any) => ({
       invoiceNumber: String(r.invoice_number),
+      invoiceDocTotal: r.invoice_total != null ? toMoneyNumber(parseDecimal4(r.invoice_total)) : null,
       allocatedAmount: toMoneyNumber(parseDecimal4(r.amount)),
       entryType: (r.entry_type === 'reversal' ? 'reversal' : 'allocation') as 'allocation' | 'reversal',
       createdAt: String(r.created_at || ''),
