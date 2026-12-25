@@ -110,7 +110,7 @@ async function main() {
     const examAddonCnt = Number(
       (
         await client.query(
-          `SELECT COUNT(*)::text AS cnt FROM subscription_addons WHERE slug ILIKE '%exam%' OR grants_entitlements::text ILIKE '%printing.exams.basic%'`
+          `SELECT COUNT(*)::text AS cnt FROM subscription_addons WHERE slug ILIKE '%exam%' OR granted_entitlements::text ILIKE '%printing.exams.basic%'`
         )
       ).rows[0].cnt
     );
