@@ -24,7 +24,6 @@ import {
   SlidersHorizontal,
   Calendar,
   Eye,
-  FileText,
   Paperclip,
   Upload,
   Pencil,
@@ -97,7 +96,8 @@ export const NewContractModal: React.FC<{
     loading: contractBranchesLoading,
   } = useCustomerBranches(open ? schoolCustomerId : '');
   const [title, setTitle] = useState('2026 School Term Examination Printing Retainer');
-  const [academicYear, setAcademicYear] = useState('2026');
+  const defaultAcademicYear = () => String(new Date().getFullYear());
+  const [academicYear, setAcademicYear] = useState(defaultAcademicYear);
   const defaultContractEndDate = () => {
     const now = new Date();
     const year = now.getMonth() === 11 && now.getDate() > 15 ? now.getFullYear() + 1 : now.getFullYear();
@@ -108,6 +108,15 @@ export const NewContractModal: React.FC<{
   // the next year when today is already past it — a fixed date here would
   // eventually make the form born-invalid (end before start).
   const [endDate, setEndDate] = useState(defaultContractEndDate);
+  // Dropdown range around the current year; always includes the current
+  // selection and the start-date year so the control is never value-less.
+  const academicYearOptions = useMemo(() => {
+    const base = new Date().getFullYear();
+    const years = new Set<string>([academicYear]);
+    for (let y = base - 2; y <= base + 3; y += 1) years.add(String(y));
+    if (/^\d{4}$/.test(startDate.slice(0, 4))) years.add(startDate.slice(0, 4));
+    return [...years].sort();
+  }, [academicYear, startDate]);
   const [draftPaperItemId, setDraftPaperItemId] = useState<string>(defaultPaperId);
   const [draftTonerItemId, setDraftTonerItemId] = useState<string>(defaultTonerId);
   const [contractSubmitError, setContractSubmitError] = useState<string | null>(null);
@@ -133,7 +142,7 @@ export const NewContractModal: React.FC<{
     }
   }, [rawMaterials, defaultPaperId, defaultTonerId, draftPaperItemId, draftTonerItemId]);
 
-  // Extended new-contract form — Commercials & Period uses Examination Batch
+  // Extended new-contract form — Scope & Pricing uses Examination Batch
   // Planner's Class Examination Packs structure where each row is an assessment
   // and number of learners comes from Expected candidates.
   type DraftContractAssessmentRow = {
@@ -195,15 +204,10 @@ export const NewContractModal: React.FC<{
   ];
   const [assessmentRows, setAssessmentRows] = useState<DraftContractAssessmentRow[]>(defaultAssessmentRows);
   const [sides, setSides] = useState('');
-  const [pagesPerCopy, setPagesPerCopy] = useState<number>(0);
-  const [copies, setCopies] = useState<number>(0);
-  const [specNotes, setSpecNotes] = useState('');
   const [deliveryMethod, setDeliveryMethod] = useState('');
-  const [deliveryTimeline, setDeliveryTimeline] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryPackaging, setDeliveryPackaging] = useState('');
   const [deliveryNotes, setDeliveryNotes] = useState('');
-  const [generalTerms, setGeneralTerms] = useState('');
 
   const learnersPerAssessment = Math.max(0, Math.trunc(Number(expectedCandidates) || 0));
   const rowBillingAmount = (row: DraftContractAssessmentRow) =>
@@ -222,7 +226,7 @@ export const NewContractModal: React.FC<{
   const resetNewContractForm = () => {
     setSchoolCustomerId(customers.find(c => c.customerType === 'school')?.id || customers[0]?.id || '');
     setTitle('2026 School Term Examination Printing Retainer');
-    setAcademicYear('2026');
+    setAcademicYear(defaultAcademicYear());
     setStartDate(new Date().toISOString().split('T')[0]);
     setEndDate(defaultContractEndDate());
     setDraftPaperItemId(defaultPaperId);
@@ -239,20 +243,15 @@ export const NewContractModal: React.FC<{
     setPricingNotes('');
     setAssessmentRows(defaultAssessmentRows());
     setSides('');
-    setPagesPerCopy(0);
-    setCopies(0);
-    setSpecNotes('');
     setDeliveryMethod('');
-    setDeliveryTimeline('');
     setDeliveryAddress('');
     setDeliveryPackaging('');
     setDeliveryNotes('');
-    setGeneralTerms('');
   };
 
   const isNewContractDirty = () =>
     title.trim() !== '2026 School Term Examination Printing Retainer' ||
-    academicYear.trim() !== '2026' ||
+    academicYear !== defaultAcademicYear() ||
     contractNotes.trim() !== '' ||
     selectedAssessmentTypeId !== '' ||
     expectedCandidates > 0 ||
@@ -264,15 +263,10 @@ export const NewContractModal: React.FC<{
     JSON.stringify(assessmentRows.map(({ id: _id, ...r }) => r)) !==
       JSON.stringify(defaultAssessmentRows().map(({ id: _id, ...r }) => r)) ||
     sides !== '' ||
-    pagesPerCopy > 0 ||
-    copies > 0 ||
-    specNotes.trim() !== '' ||
     deliveryMethod !== '' ||
-    deliveryTimeline !== '' ||
     deliveryAddress.trim() !== '' ||
     deliveryPackaging !== '' ||
-    deliveryNotes.trim() !== '' ||
-    generalTerms.trim() !== '';
+    deliveryNotes.trim() !== '';
 
   const confirmDiscardNewContract = async (): Promise<boolean> => {
     if (contractSubmitting) return false;
@@ -344,7 +338,6 @@ export const NewContractModal: React.FC<{
         printedPagesPerLearner: calcPages,
       }))
     );
-    setPagesPerCopy(calcPages);
     if (currentModel === 'per_candidate') {
       setChargePerCandidate(Math.round(unitRate * rowCount * 100) / 100);
     }
@@ -363,7 +356,6 @@ export const NewContractModal: React.FC<{
           printedPagesPerLearner: 0,
         }))
       );
-      setPagesPerCopy(0);
       if (pricingModel === 'per_candidate') {
         setChargePerCandidate(0);
       }
@@ -443,7 +435,7 @@ export const NewContractModal: React.FC<{
     e.preventDefault();
     setContractSubmitError(null);
     if (!selectedAssessmentType) {
-      const msg = 'Select an Assessment type in Candidature to calculate rates, sheets, and printed pages.';
+      const msg = 'Select an Assessment type to calculate rates, sheets, and printed pages.';
       setContractSubmitError(msg);
       triggerShortcutNotice(msg, 'error');
       return;
@@ -451,7 +443,7 @@ export const NewContractModal: React.FC<{
     if (!schoolCustomerId || learnersPerAssessment <= 0 || effectiveContractTotal <= 0 || !assessmentRowsValid) {
       const msg =
         learnersPerAssessment <= 0
-          ? 'Enter Expected candidates (> 0) in Candidature to calculate learners and contract totals.'
+          ? 'Enter Expected candidates (> 0) to calculate learners and contract totals.'
           : 'Provide 2–5 named assessments with positive learner rates (or per-candidate pricing) and a customer.';
       setContractSubmitError(msg);
       triggerShortcutNotice(msg, 'error');
@@ -530,15 +522,10 @@ export const NewContractModal: React.FC<{
       discount && `Discount: ${discount}`,
       pricingNotes && `Pricing notes: ${pricingNotes}`,
       sides && `Print: ${sides}`,
-      pagesPerCopy > 0 && `Pages per copy: ${pagesPerCopy}`,
-      copies > 0 && `Copies: ${copies}`,
-      specNotes && `Specification notes: ${specNotes}`,
       deliveryMethod && `Delivery method: ${deliveryMethod}`,
-      deliveryTimeline && `Delivery timeline: ${deliveryTimeline}`,
       deliveryAddress && `Delivery address: ${deliveryAddress}`,
       deliveryPackaging && `Delivery packaging: ${deliveryPackaging}`,
       deliveryNotes && `Delivery notes: ${deliveryNotes}`,
-      generalTerms && `General terms: ${generalTerms}`,
       contractNotes && `Notes: ${contractNotes}`,
     ].filter(Boolean);
     const composedNotes = detailLines.join('\n');
@@ -566,18 +553,14 @@ export const NewContractModal: React.FC<{
         pricingNotes,
         printSpec: {
           sides,
-          pagesPerCopy,
-          copies,
-          notes: specNotes,
         },
         delivery: {
           method: deliveryMethod,
-          timeline: deliveryTimeline,
           address: deliveryAddress,
           packaging: deliveryPackaging,
           notes: deliveryNotes,
         },
-        generalTerms: withBranchNote(generalTerms, selectedContractBranch) || generalTerms,
+        generalTerms: withBranchNote('', selectedContractBranch),
       });
 
       resetNewContractForm();
@@ -652,34 +635,48 @@ export const NewContractModal: React.FC<{
           }}
         />
         <form id="new-contract-form" onSubmit={handleCreateContract} className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 overflow-y-auto p-4 min-[600px]:p-5 text-body">
+          <div className="min-h-0 flex-1 overflow-y-auto p-3 min-[600px]:p-4 text-body">
             {contractSubmitError && (
               <div role="alert" className="mb-4 flex items-start gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs font-medium text-danger dark:bg-danger/10">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>{contractSubmitError}</span>
               </div>
             )}
-            <div className="grid grid-cols-1 gap-5 min-[900px]:grid-cols-[minmax(0,1fr)_272px]">
-              <div className="space-y-5">
-              {/* Title */}
-              <div className="space-y-1">
-                <label className="font-semibold text-ink-2 dark:text-ink-2">
-                  Title <span className="text-danger">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={e => setTitle(e.target.value)}
-                  placeholder="e.g. 2026 Term 2 examination printing agreement"
-                  className="app-input"
-                  required
-                />
-              </div>
-
-              {/* Parties & Type */}
-              <section className="space-y-3">
-                <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Parties &amp; Type</h3>
-                <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 min-[900px]:grid-cols-[minmax(0,1fr)_272px]">
+              <div className="space-y-4">
+              {/* Parties & Period */}
+              <section className="space-y-2.5">
+                <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Parties &amp; Period</h3>
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-[minmax(0,1fr)_112px] gap-3">
+                  <div className="space-y-1">
+                    <label className="font-semibold text-ink-2 dark:text-ink-2">
+                      Title <span className="text-danger">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={title}
+                      onChange={e => setTitle(e.target.value)}
+                      placeholder="e.g. 2026 Term 2 examination printing agreement"
+                      className="app-input"
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="contract-academic-year" className="font-semibold text-ink-2 dark:text-ink-2">Academic year</label>
+                    <select
+                      id="contract-academic-year"
+                      aria-label="Academic year"
+                      value={academicYear}
+                      onChange={e => setAcademicYear(e.target.value)}
+                      className="app-input app-input-mono"
+                    >
+                      {academicYearOptions.map(year => (
+                        <option key={year} value={year}>{year}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Customer <span className="text-danger">*</span></label>
                     <select
@@ -702,17 +699,37 @@ export const NewContractModal: React.FC<{
                     loading={contractBranchesLoading}
                     compact
                   />
+                </div>
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-3 gap-3">
                   <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Academic year</label>
-                    <input type="text" value={academicYear} onChange={e => setAcademicYear(e.target.value)} placeholder="e.g. 2026/27 (blank = from period)" className="app-input app-input-mono" />
+                    <label className="font-semibold text-ink-2 dark:text-ink-2">Start date</label>
+                    <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="app-input app-input-mono" required />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-ink-2 dark:text-ink-2">End date (may cross FY)</label>
+                    <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="app-input app-input-mono" required />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="new-contract-payment-method" className="font-semibold text-ink-2 dark:text-ink-2">
+                      Payment Method <span className="text-danger">*</span>
+                    </label>
+                    <FinancialAccountSelector
+                      id="new-contract-payment-method"
+                      ariaLabel="Payment Method"
+                      value={depositBankAccountId}
+                      onChange={setDepositBankAccountId}
+                      includeCategories={['cash', 'bank', 'mobile_money']}
+                      required
+                      className="app-input"
+                    />
                   </div>
                 </div>
               </section>
 
-              {/* Candidature */}
-              <section className="space-y-3">
-                <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Candidature</h3>
-                <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
+              {/* Scope & Pricing — candidates/type/sides drive the assessments table below */}
+              <section className="space-y-2.5">
+                <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Scope &amp; Pricing</h3>
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-[140px_minmax(0,1fr)_132px] gap-3">
                   <div className="space-y-1">
                     <label htmlFor="contract-expected-candidates" className="font-semibold text-ink-2 dark:text-ink-2">Expected candidates</label>
                     <input id="contract-expected-candidates" type="number" min="0" step="1" value={expectedCandidates} onChange={e => setExpectedCandidates(Math.max(0, parseInt(e.target.value, 10) || 0))} placeholder="e.g. 450" className="app-input app-input-mono min-w-0" />
@@ -753,13 +770,16 @@ export const NewContractModal: React.FC<{
                       ))}
                     </select>
                   </div>
+                  <div className="space-y-1">
+                    <label htmlFor="contract-print-sides" className="font-semibold text-ink-2 dark:text-ink-2">Sides</label>
+                    <select id="contract-print-sides" value={sides} onChange={e => handleSidesChange(e.target.value)} className="app-input">
+                      <option value="">Select…</option>
+                      {['Single-Sided', 'Duplex'].map(s => <option key={s}>{s}</option>)}
+                    </select>
+                  </div>
                 </div>
-              </section>
 
-              {/* Pricing Rules */}
-              <section className="space-y-3">
-                <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Pricing Rules</h3>
-                <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-3 gap-3">
                   <div className="space-y-1">
                     <label htmlFor="contract-pricing-model" className="font-semibold text-ink-2 dark:text-ink-2">Pricing model</label>
                     <select
@@ -772,26 +792,26 @@ export const NewContractModal: React.FC<{
                       <option value="">Per-assessment rate per learner</option>
                       <option value="per_candidate">Charge per candidate</option>
                     </select>
+                    {pricingModel === 'per_candidate' && (
+                      <div className="space-y-1 pt-2">
+                        <label htmlFor="contract-charge-per-candidate" className="font-semibold text-ink-2 dark:text-ink-2">Charge per candidate ({currencySymbol})</label>
+                        <input
+                          id="contract-charge-per-candidate"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={chargePerCandidate}
+                          onChange={e => setChargePerCandidate(parseFloat(e.target.value) || 0)}
+                          className="app-input app-input-mono min-w-0"
+                        />
+                        {selectedAssessmentType && (
+                          <p className="text-2xs text-ink-3">
+                            Auto: {formatCurrency(selectedAssessmentType.amountPerLearner, currency)} × {assessmentRows.length} assessments = {formatCurrency(selectedAssessmentType.amountPerLearner * assessmentRows.length, currency)}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  {pricingModel === 'per_candidate' && (
-                    <div className="space-y-1">
-                      <label htmlFor="contract-charge-per-candidate" className="font-semibold text-ink-2 dark:text-ink-2">Charge per candidate ({currencySymbol})</label>
-                      <input
-                        id="contract-charge-per-candidate"
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={chargePerCandidate}
-                        onChange={e => setChargePerCandidate(parseFloat(e.target.value) || 0)}
-                        className="app-input app-input-mono min-w-0"
-                      />
-                      {selectedAssessmentType && (
-                        <p className="text-2xs text-ink-3">
-                          Auto: {formatCurrency(selectedAssessmentType.amountPerLearner, currency)} × {assessmentRows.length} assessments = {formatCurrency(selectedAssessmentType.amountPerLearner * assessmentRows.length, currency)}
-                        </p>
-                      )}
-                    </div>
-                  )}
                   <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Tax handling</label>
                     <input type="text" value={taxHandling} onChange={e => setTaxHandling(e.target.value)} placeholder="e.g. VAT inclusive" className="app-input" />
@@ -801,16 +821,8 @@ export const NewContractModal: React.FC<{
                     <input type="text" value={discount} onChange={e => setDiscount(e.target.value)} placeholder="e.g. 5% for 500+ candidates" className="app-input" />
                   </div>
                 </div>
-                <div className="space-y-1">
-                  <label className="font-semibold text-ink-2 dark:text-ink-2">Pricing notes</label>
-                  <input type="text" value={pricingNotes} onChange={e => setPricingNotes(e.target.value)} placeholder="Reprint, over-run rules…" className="app-input" />
-                </div>
-              </section>
 
-              {/* Commercials & Period — matches Examination Batch Planner > Class Examination Packs */}
-              <section className="space-y-3">
-                <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Commercials &amp; Period</h3>
-
+                {/* Costing assumptions for the packs table — matches Examination Batch Planner > Class Examination Packs */}
                 <div className="grid grid-cols-1 gap-3 min-[600px]:grid-cols-2">
                   <div>
                     <label htmlFor="contract-raw-paper" className="app-label">
@@ -850,30 +862,31 @@ export const NewContractModal: React.FC<{
                   </div>
                 </div>
 
-                {learnersPerAssessment <= 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-2xs font-medium text-warning dark:bg-warning/10">
-                    <span>Enter Expected candidates in Candidature above to calculate learners, sheets, and paper costs.</span>
+                {(learnersPerAssessment <= 0 || !selectedAssessmentType) && (
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs font-medium text-warning">
+                    <span>
+                      {[
+                        learnersPerAssessment <= 0 && 'Enter Expected candidates',
+                        !selectedAssessmentType && 'select an Assessment type',
+                      ]
+                        .filter(Boolean)
+                        .join(' and ')}{' '}
+                      to calculate Rate / Lrnr, Sheets / Lrnr, Printed Pgs / Lrnr (× 6 subjects) and paper costs.
+                    </span>
                     <button
                       type="button"
-                      onClick={() => document.getElementById('contract-expected-candidates')?.focus()}
+                      onClick={() =>
+                        document
+                          .getElementById(
+                            learnersPerAssessment <= 0 ? 'contract-expected-candidates' : 'contract-assessment-type'
+                          )
+                          ?.focus()
+                      }
                       className="font-semibold underline underline-offset-2"
                     >
-                      Set Expected candidates
+                      {learnersPerAssessment <= 0 ? 'Set Expected candidates' : 'Select Assessment type'}
                     </button>
-                  </div>
-                )}
-
-                {!selectedAssessmentType && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-2xs font-medium text-warning dark:bg-warning/10">
-                    <span>Select an Assessment type in Candidature above to auto-calculate Rate / Lrnr, Sheets / Lrnr, and Printed Pgs / Lrnr (× 6 subjects).</span>
-                    <button
-                      type="button"
-                      onClick={() => document.getElementById('contract-assessment-type')?.focus()}
-                      className="font-semibold underline underline-offset-2"
-                    >
-                      Select Assessment type
-                    </button>
-                  </div>
+                  </p>
                 )}
 
                 <div className="space-y-2">
@@ -966,7 +979,7 @@ export const NewContractModal: React.FC<{
                         <thead>
                           <tr>
                             <th className="w-[26%]">Assessment</th>
-                            <th className="text-right w-[10%]" title="Derived from Expected candidates in Candidature">Learners</th>
+                            <th className="text-right w-[10%]" title="Derived from Expected candidates above">Learners</th>
                             <th className="text-right w-[13%]">Rate / Lrnr ({currencySymbol})</th>
                             <th className="text-right w-[12%]">Sheets / Lrnr</th>
                             <th className="text-right w-[13%]">Printed Pgs / Lrnr</th>
@@ -998,7 +1011,7 @@ export const NewContractModal: React.FC<{
                                 </td>
                                 <td
                                   className="px-2 py-2 text-right font-mono text-xs font-semibold tabular-nums text-ink-2"
-                                  title="Uses Expected candidates from Candidature"
+                                  title="Uses Expected candidates above"
                                 >
                                   {learnersPerAssessment.toLocaleString()}
                                 </td>
@@ -1065,7 +1078,7 @@ export const NewContractModal: React.FC<{
                         <Plus className="h-3.5 w-3.5" /> Add assessment
                       </button>
                       <div className="font-mono text-2xs text-ink-3">
-                        Entitlement {assessmentRows.length}/5 · {sides || 'Duplex'} · Total{' '}
+                        Entitlement {assessmentRows.length}/5 · Total{' '}
                         <span className="font-bold text-success">
                           {formatCurrency(effectiveContractTotal, currency)}
                         </span>
@@ -1084,62 +1097,16 @@ export const NewContractModal: React.FC<{
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 min-[600px]:grid-cols-3 gap-4">
-                  <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Start date</label>
-                    <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="app-input app-input-mono" required />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">End date (may cross FY)</label>
-                    <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="app-input app-input-mono" required />
-                  </div>
-                  <div className="space-y-1">
-                    <label htmlFor="new-contract-payment-method" className="font-semibold text-ink-2 dark:text-ink-2">
-                      Payment Method <span className="text-danger">*</span>
-                    </label>
-                    <FinancialAccountSelector
-                      id="new-contract-payment-method"
-                      ariaLabel="Payment Method"
-                      value={depositBankAccountId}
-                      onChange={setDepositBankAccountId}
-                      includeCategories={['cash', 'bank', 'mobile_money']}
-                      required
-                      className="app-input"
-                    />
-                  </div>
-                </div>
-              </section>
-
-              {/* Printing Specification */}
-              <section className="space-y-3">
-                <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Printing Specification</h3>
-                <div className="grid grid-cols-1 min-[600px]:grid-cols-3 gap-4">
-                  <div className="space-y-1">
-                    <label htmlFor="contract-print-sides" className="font-semibold text-ink-2 dark:text-ink-2">Sides</label>
-                    <select id="contract-print-sides" value={sides} onChange={e => handleSidesChange(e.target.value)} className="app-input">
-                      <option value="">Select…</option>
-                      {['Single-Sided', 'Duplex'].map(s => <option key={s}>{s}</option>)}
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Pages per copy</label>
-                    <input type="number" min="0" value={pagesPerCopy} onChange={e => setPagesPerCopy(parseInt(e.target.value) || 0)} placeholder="e.g. 8" className="app-input app-input-mono min-w-0" />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Copies</label>
-                    <input type="number" min="0" value={copies} onChange={e => setCopies(parseInt(e.target.value) || 0)} placeholder="e.g. 500" className="app-input app-input-mono min-w-0" />
-                  </div>
-                </div>
                 <div className="space-y-1">
-                  <label className="font-semibold text-ink-2 dark:text-ink-2">Specification notes</label>
-                  <input type="text" value={specNotes} onChange={e => setSpecNotes(e.target.value)} placeholder="Artwork, proofing, quality…" className="app-input" />
+                  <label className="font-semibold text-ink-2 dark:text-ink-2">Pricing notes</label>
+                  <input type="text" value={pricingNotes} onChange={e => setPricingNotes(e.target.value)} placeholder="Reprint, over-run rules…" className="app-input" />
                 </div>
               </section>
 
-              {/* Delivery Terms */}
-              <section className="space-y-3">
+              {/* Delivery Terms — Sides lives in Scope & Pricing above, with the other table drivers */}
+              <section className="space-y-2.5">
                 <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Delivery Terms</h3>
-                <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 min-[600px]:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Delivery method</label>
                     <select value={deliveryMethod} onChange={e => setDeliveryMethod(e.target.value)} className="app-input">
@@ -1148,16 +1115,12 @@ export const NewContractModal: React.FC<{
                     </select>
                   </div>
                   <div className="space-y-1">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Delivery timeline</label>
-                    <input type="text" value={deliveryTimeline} onChange={e => setDeliveryTimeline(e.target.value)} placeholder="e.g. 3 days before exam date" className="app-input" />
-                  </div>
-                  <div className="space-y-1 min-[600px]:col-span-2">
-                    <label className="font-semibold text-ink-2 dark:text-ink-2">Delivery address</label>
-                    <input type="text" value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)} placeholder="School / collection point address" className="app-input" />
-                  </div>
-                  <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Delivery packaging</label>
                     <input type="text" value={deliveryPackaging} onChange={e => setDeliveryPackaging(e.target.value)} placeholder="e.g. Sealed per subject" className="app-input" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-ink-2 dark:text-ink-2">Delivery address</label>
+                    <input type="text" value={deliveryAddress} onChange={e => setDeliveryAddress(e.target.value)} placeholder="School / collection point address" className="app-input" />
                   </div>
                   <div className="space-y-1">
                     <label className="font-semibold text-ink-2 dark:text-ink-2">Delivery notes</label>
@@ -1166,13 +1129,9 @@ export const NewContractModal: React.FC<{
                 </div>
               </section>
 
-              {/* Terms & Notes */}
-              <section className="space-y-3">
-                <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Terms &amp; Notes</h3>
-                <div className="space-y-1">
-                  <label className="font-semibold text-ink-2 dark:text-ink-2">General terms</label>
-                  <textarea value={generalTerms} onChange={e => setGeneralTerms(e.target.value)} rows={2} placeholder="General contract terms — specifics live in the sections above" className="w-full bg-paper border border-hairline-strong border-hairline rounded-md px-3 py-2 text-xs resize-none outline-none" />
-                </div>
+              {/* Additional Notes */}
+              <section className="space-y-2.5">
+                <h3 className="text-2xs font-bold uppercase tracking-wider text-ink-3">Additional Notes</h3>
                 <div className="space-y-1">
                   <label className="font-semibold text-ink-2 dark:text-ink-2">Notes</label>
                   <textarea value={contractNotes} onChange={e => setContractNotes(e.target.value)} rows={2} placeholder="Any additional notes" className="w-full bg-paper border border-hairline-strong border-hairline rounded-md px-3 py-2 text-xs resize-none outline-none" />
@@ -1182,7 +1141,7 @@ export const NewContractModal: React.FC<{
               </div>
 
               {/* Right column: Live Contract & Paper Costing Preview */}
-              <aside className="modal-paper h-fit space-y-3 p-4 min-[900px]:sticky min-[900px]:top-0">
+              <aside className="modal-paper h-fit space-y-2.5 p-3 min-[900px]:sticky min-[900px]:top-0">
                 <div className="modal-section-title">Contract Preview</div>
                 <div className="space-y-1.5 text-caption">
                   <div className="font-semibold text-ink-heading">
@@ -1273,10 +1232,6 @@ export const NewContractModal: React.FC<{
                   </div>
                 </div>
 
-                <div className="flex items-start gap-2 rounded-lg bg-paper-subtle p-2.5 text-2xs text-ink-2 dark:bg-paper/[0.04] dark:text-ink-2">
-                  <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-4" />
-                  <span>Each assessment uses Expected candidates for learners. Paper cost uses sheets per learner, toner cost uses printed pages per learner, and CPS is calculated automatically.</span>
-                </div>
               </aside>
             </div>
           </div>

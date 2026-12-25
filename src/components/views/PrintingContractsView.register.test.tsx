@@ -148,12 +148,39 @@ describe('PrintingContractsView register', () => {
     const user = userEvent.setup();
     render(<PrintingContractsView />);
     await user.click(screen.getByRole('button', { name: /New Prepaid School Contract/i }));
-    expect(screen.getByText(/Parties & Type/i)).toBeInTheDocument();
-    expect(screen.getByText(/Pricing Rules/i)).toBeInTheDocument();
-    expect(screen.getByText(/Commercials & Period/i)).toBeInTheDocument();
-    expect(screen.getByText(/Printing Specification/i)).toBeInTheDocument();
+    expect(screen.getByText(/Parties & Period/i)).toBeInTheDocument();
+    expect(screen.getByText(/Scope & Pricing/i)).toBeInTheDocument();
     expect(screen.getByText(/Delivery Terms/i)).toBeInTheDocument();
+    expect(screen.getByText(/Additional Notes/i)).toBeInTheDocument();
     expect(screen.getByPlaceholderText(/2026 Term 2 examination printing agreement/i)).toBeInTheDocument();
+
+    // Removed fields: pages-per-copy/copies/spec-notes/general-terms/delivery-timeline no longer render.
+    expect(screen.queryByText(/Pages per copy/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Specification notes/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Delivery timeline/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/General terms/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Copies/i)).not.toBeInTheDocument();
+
+    // Academic year is a dropdown defaulting to the current year.
+    const academicYearSelect = screen.getByLabelText(/Academic year/i);
+    expect(academicYearSelect.tagName).toBe('SELECT');
+    expect(academicYearSelect).toHaveValue(String(new Date().getFullYear()));
+    await user.selectOptions(academicYearSelect, String(new Date().getFullYear() + 1));
+    expect(academicYearSelect).toHaveValue(String(new Date().getFullYear() + 1));
+
+    // Sections follow dependency order: parties/period (incl. payment method)
+    // first, then the scope drivers + assessments table, then delivery.
+    const parties = screen.getByText(/Parties & Period/i);
+    const payment = screen.getByLabelText('Payment Method');
+    const scope = screen.getByText(/Scope & Pricing/i);
+    const sides = screen.getByLabelText(/Sides/i);
+    const packs = screen.getByText(/Class Examination Packs \(Assessments\)/i);
+    const printDelivery = screen.getByText(/Delivery Terms/i);
+    expect(parties.compareDocumentPosition(payment) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(payment.compareDocumentPosition(scope) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Sides drives Sheets/Lrnr, so it sits above the packs table it feeds.
+    expect(sides.compareDocumentPosition(packs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(packs.compareDocumentPosition(printDelivery) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: /View Settings/i }));
     expect(openSettingsDestinationMock).toHaveBeenCalledWith('production_manufacturing');
