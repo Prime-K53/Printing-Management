@@ -550,6 +550,7 @@ async function main() {
     );
 
     const company2Id = await db.withSystemDb(async (tx: Transaction) => {
+      await tx.query(`SELECT set_config('app.platform_admin', 'on', TRUE)`);
       const co = await tx.query<{ id: number }>(
         `INSERT INTO companies (slug, name, legal_name, is_active, account_classification) VALUES ('phase3-co2', 'Phase 3 Isolated Co', 'Phase 3 Isolated Co Ltd', TRUE, 'test_demo') RETURNING id`
       );
