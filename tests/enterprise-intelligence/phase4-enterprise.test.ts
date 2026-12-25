@@ -219,7 +219,7 @@ async function main() {
       return { customerId, vendorId, itemId, jobId };
     });
     const companyBId = await db.withSystemDb(async (tx: Transaction) => {
-      await tx.query(`SELECT set_config('app.platform_admin', 'on', TRUE)`);
+      await tx.query(`SELECT set_config('app.platform_admin_op', 'on', TRUE)`);
       const c2 = await tx.query<{ id: number }>(
         `INSERT INTO companies (slug, name, legal_name, base_currency, currency_symbol, account_classification)
          VALUES ('p4-tenant-b', 'Phase4 Tenant B', 'Phase4 Tenant B Ltd', 'MWK', 'K', 'test_demo')
