@@ -19,6 +19,8 @@ import {
   type AssistantResponse,
   type CostStatus,
   type Customer360Intelligence,
+  type CustomerIntelligenceSnapshot,
+  type FollowUpAssignee,
   type HealthBand,
 } from '../../services/customerIntelligenceApi';
 import { formatCurrency } from '../../utils/currency';
@@ -31,6 +33,7 @@ interface Props {
   canWriteComms?: boolean;
   canUseAi?: boolean;
   onOpenTimeline?: () => void;
+  onOpenCommsInbox?: () => void;
 }
 
 const BAND_TONE: Record<HealthBand, 'success' | 'info' | 'warning' | 'danger' | 'neutral'> = {
@@ -62,11 +65,15 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
   canWriteComms = false,
   canUseAi = true,
   onOpenTimeline,
+  onOpenCommsInbox,
 }) => {
   const [data, setData] = useState<Customer360Intelligence | null>(null);
+  const [snapshots, setSnapshots] = useState<CustomerIntelligenceSnapshot[]>([]);
+  const [assignees, setAssignees] = useState<FollowUpAssignee[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [lastDraftCreated, setLastDraftCreated] = useState(false);
 
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -82,20 +89,28 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
   const [fuTitle, setFuTitle] = useState('');
   const [fuDue, setFuDue] = useState(() => new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10));
   const [fuPriority, setFuPriority] = useState<'normal' | 'high' | 'urgent'>('normal');
+  const [fuAssigneeId, setFuAssigneeId] = useState<string>('');
+  const [fuRelatedType, setFuRelatedType] = useState<string | null>(null);
+  const [fuRelatedId, setFuRelatedId] = useState<number | null>(null);
   const [fuPrepareDraft, setFuPrepareDraft] = useState(false);
   const [fuChannel, setFuChannel] = useState<'whatsapp' | 'email' | 'sms'>('whatsapp');
   const [fuMessageBody, setFuMessageBody] = useState('');
+  const [fuAiGenerated, setFuAiGenerated] = useState(false);
   const [fuSaving, setFuSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await customerIntelligenceApi.getCustomer360(customerId, {
-        dateFrom: dateFrom || undefined,
-        dateTo: dateTo || undefined,
-      });
+      const [res, snapRes] = await Promise.all([
+        customerIntelligenceApi.getCustomer360(customerId, {
+          dateFrom: dateFrom || undefined,
+          dateTo: dateTo || undefined,
+        }),
+        customerIntelligenceApi.getSnapshots(customerId).catch(() => ({ snapshots: [] })),
+      ]);
       setData(res);
+      setSnapshots(snapRes.snapshots || []);
       if (res.engagement.preferredChannel === 'email' || res.engagement.preferredChannel === 'sms' || res.engagement.preferredChannel === 'whatsapp') {
         setFuChannel(res.engagement.preferredChannel);
       }
@@ -110,9 +125,18 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!canWriteComms) return;
+    customerIntelligenceApi
+      .listAssignees()
+      .then(res => setAssignees(res.assignees || []))
+      .catch(() => setAssignees([]));
+  }, [canWriteComms]);
+
   const handleSaveSnapshot = async () => {
     setSavingSnap(true);
     setNotice(null);
+    setLastDraftCreated(false);
     setError(null);
     try {
       await customerIntelligenceApi.saveSnapshot(customerId, {
@@ -120,6 +144,8 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
         dateTo: dateTo || undefined,
       });
       setNotice('Intelligence snapshot recorded for historical trend tracking.');
+      const snapRes = await customerIntelligenceApi.getSnapshots(customerId).catch(() => ({ snapshots: [] }));
+      setSnapshots(snapRes.snapshots || []);
     } catch (err: any) {
       setError(err?.message || 'Could not save snapshot.');
     } finally {
@@ -145,10 +171,18 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
     }
   };
 
-  const openFollowUpWith = (title: string, draftBody?: string) => {
+  const openFollowUpWith = (
+    title: string,
+    draftBody?: string,
+    opts?: { relatedEntityType?: string; relatedEntityId?: number; priority?: 'normal' | 'high' | 'urgent'; aiGenerated?: boolean }
+  ) => {
     setFuTitle(title);
     setFuMessageBody(draftBody || '');
-    setFuPrepareDraft(Boolean(draftBody));
+    setFuPrepareDraft(Boolean(draftBody) && !data?.engagement.doNotContact);
+    setFuRelatedType(opts?.relatedEntityType || null);
+    setFuRelatedId(opts?.relatedEntityId || null);
+    setFuPriority(opts?.priority || 'normal');
+    setFuAiGenerated(Boolean(opts?.aiGenerated));
     setShowFollowUp(true);
   };
 
@@ -158,17 +192,23 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
     setFuSaving(true);
     setError(null);
     setNotice(null);
+    setLastDraftCreated(false);
     try {
       const res = await customerIntelligenceApi.createFollowUp(customerId, {
         title: fuTitle.trim(),
         dueDate: fuDue,
         priority: fuPriority,
+        assignedToUserId: fuAssigneeId ? Number(fuAssigneeId) : null,
+        relatedEntityType: fuRelatedType,
+        relatedEntityId: fuRelatedId,
         prepareDraft: fuPrepareDraft,
         channel: fuChannel,
         messageSubject: fuTitle.trim(),
         messageBody: fuPrepareDraft ? fuMessageBody.trim() : undefined,
         messageCategory: 'operational',
+        aiGenerated: fuAiGenerated,
       });
+      setLastDraftCreated(Boolean(res.draftMessage));
       const msg = res.draftMessage
         ? 'Follow-up reminder created and draft message queued for review in Communications Inbox.'
         : res.messageBlockedReason
@@ -208,7 +248,22 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
   return (
     <div className="space-y-5 p-4 text-xs">
       {error && <InlineAlert tone="error" onDismiss={() => setError(null)}>{error}</InlineAlert>}
-      {notice && <InlineAlert tone="success" onDismiss={() => setNotice(null)}>{notice}</InlineAlert>}
+      {notice && (
+        <InlineAlert tone="success" onDismiss={() => { setNotice(null); setLastDraftCreated(false); }}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{notice}</span>
+            {lastDraftCreated && onOpenCommsInbox && (
+              <button
+                type="button"
+                onClick={onOpenCommsInbox}
+                className="font-semibold underline hover:opacity-80"
+              >
+                Open Communications Inbox
+              </button>
+            )}
+          </div>
+        </InlineAlert>
+      )}
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-700 dark:bg-slate-800/40">
@@ -272,7 +327,7 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
             </span>
             <span className="text-[11px] text-slate-500">Messages are saved as drafts for human review (never auto-sent).</span>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <label className="block sm:col-span-2">
               <span className="font-semibold text-slate-700 dark:text-slate-300">Follow-up Title *</span>
               <input
@@ -282,6 +337,17 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
                 onChange={e => setFuTitle(e.target.value)}
                 className="app-input mt-1"
               />
+            </label>
+            <label className="block">
+              <span className="font-semibold text-slate-700 dark:text-slate-300">Assign To</span>
+              <select value={fuAssigneeId} onChange={e => setFuAssigneeId(e.target.value)} className="app-input mt-1">
+                <option value="">Unassigned</option>
+                {assignees.map(a => (
+                  <option key={a.id} value={a.id}>
+                    {a.displayName} ({a.role})
+                  </option>
+                ))}
+              </select>
             </label>
             <div className="grid grid-cols-2 gap-2">
               <label className="block">
@@ -555,6 +621,19 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
             <div><dt className="text-slate-500">Avg Dispatch → Delivery</dt><dd className="font-mono font-bold">{operational.avgDispatchToDeliveryDays !== null ? `${operational.avgDispatchToDeliveryDays}d` : 'N/A'}</dd></div>
             <div><dt className="text-slate-500">Late Delivery Disputes</dt><dd className="font-mono font-bold">{operational.lateDeliveriesCount}</dd></div>
           </dl>
+          {operational.frequentPrintProducts.length > 0 && (
+            <div className="mt-3 border-t border-slate-100 pt-2 text-[11px] dark:border-slate-800">
+              <div className="mb-1 text-[10px] font-semibold uppercase text-slate-500">Frequent Print Products</div>
+              <div className="space-y-1">
+                {operational.frequentPrintProducts.slice(0, 4).map((fp, i) => (
+                  <div key={i} className="flex justify-between gap-2">
+                    <span className="truncate text-slate-700 dark:text-slate-200">{fp.title} ({fp.count}×)</span>
+                    <span className="shrink-0 text-[10px] text-slate-400">Last {fp.lastJobDate}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {operational.productionRequirementsNotes.length > 0 && (
             <div className="mt-3 border-t border-slate-100 pt-2 text-[11px] text-slate-600 dark:border-slate-800 dark:text-slate-300">
               <div className="mb-1 text-[10px] font-semibold uppercase text-slate-500">Recorded Requirements / Notes</div>
@@ -611,6 +690,25 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
                   </div>
                   <div className="mt-0.5 font-semibold">{r.title}</div>
                   <div className="mt-0.5 opacity-90">{r.evidence}</div>
+                  {canWriteComms && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openFollowUpWith(
+                          `Address ${r.domain} risk: ${r.title}`,
+                          undefined,
+                          {
+                            relatedEntityType: r.sourceRecords[0]?.type,
+                            relatedEntityId: r.sourceRecords[0]?.id,
+                            priority: r.severity === 'critical' || r.severity === 'high' ? 'high' : 'normal',
+                          }
+                        )
+                      }
+                      className="mt-1.5 font-semibold underline hover:opacity-80"
+                    >
+                      + Create Follow-up
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -641,7 +739,13 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
                   {canWriteComms && (
                     <button
                       type="button"
-                      onClick={() => openFollowUpWith(o.title, o.suggestedAction)}
+                      onClick={() =>
+                        openFollowUpWith(o.title, o.suggestedAction, {
+                          relatedEntityType: o.sourceRecords[0]?.type,
+                          relatedEntityId: o.sourceRecords[0]?.id,
+                          priority: o.priority === 'high' ? 'high' : 'normal',
+                        })
+                      }
                       className="mt-1.5 font-semibold text-[#0f4c4a] hover:underline dark:text-teal-300"
                     >
                       + Create Follow-up
@@ -674,6 +778,21 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
                     Window: {r.expectedReorderWindow.from} → {r.expectedReorderWindow.to} · {r.confidence} confidence
                   </div>
                   <div className="mt-0.5 text-[10px] text-slate-500">{r.evidence}</div>
+                  {canWriteComms && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openFollowUpWith(
+                          `Reorder check-in: ${r.productLabel}`,
+                          `Hello ${data.customer.companyName || data.customer.name}, based on your past order cycle we are checking whether you expect to restock "${r.productLabel}" soon. We would be glad to prepare a quotation.`,
+                          { priority: r.windowStatus === 'overdue_cycle' ? 'high' : 'normal' }
+                        )
+                      }
+                      className="mt-1.5 font-semibold text-[#0f4c4a] hover:underline dark:text-teal-300"
+                    >
+                      + Create Follow-up
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -723,6 +842,11 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
               <pre className="whitespace-pre-wrap font-sans text-[12px] leading-relaxed text-slate-800 dark:text-slate-100">
                 {aiResult.answer}
               </pre>
+              {aiResult.limitations && aiResult.limitations.length > 0 && (
+                <div className="rounded border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[10px] text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                  <strong>Limitations disclosed:</strong> {aiResult.limitations.join(' ')}
+                </div>
+              )}
               {aiResult.evidence.length > 0 && (
                 <div className="flex flex-wrap gap-2 pt-1 text-[10px] text-slate-500">
                   {aiResult.evidence.map((ev, i) => (
@@ -734,6 +858,49 @@ export const Customer360IntelligenceTab: React.FC<Props> = ({
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Historical Intelligence Snapshots */}
+      {snapshots.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+          <div className="mb-2 font-bold text-slate-900 dark:text-white">
+            Saved Intelligence Snapshots ({snapshots.length})
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[11px]">
+              <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-700">
+                <tr>
+                  <th className="py-1.5 pr-3">Calculated</th>
+                  <th className="py-1.5 px-2">Health</th>
+                  <th className="py-1.5 px-2 text-right">Completeness</th>
+                  <th className="py-1.5 px-2 text-right">Net Revenue</th>
+                  <th className="py-1.5 px-2 text-right">Gross Profit</th>
+                  <th className="py-1.5 px-2">Cost Basis</th>
+                  <th className="py-1.5 pl-2 text-right">Overdue</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {snapshots.slice(0, 10).map(s => (
+                  <tr key={s.id}>
+                    <td className="py-1.5 pr-3 font-mono">{String(s.calculatedAt).slice(0, 16).replace('T', ' ')}</td>
+                    <td className="py-1.5 px-2">
+                      <StatusBadge tone={BAND_TONE[s.healthBand]}>
+                        {s.healthScore !== null ? `${s.healthScore}` : 'N/A'}
+                      </StatusBadge>
+                    </td>
+                    <td className="py-1.5 px-2 text-right font-mono">{s.dataCompletenessPct}%</td>
+                    <td className="py-1.5 px-2 text-right font-mono tabular-nums">{formatCurrency(s.netRevenue, currency)}</td>
+                    <td className="py-1.5 px-2 text-right font-mono tabular-nums">
+                      {s.grossProfit !== null ? formatCurrency(s.grossProfit, currency) : '—'}
+                    </td>
+                    <td className="py-1.5 px-2 capitalize text-slate-500">{s.costStatus}</td>
+                    <td className="py-1.5 pl-2 text-right font-mono tabular-nums">{formatCurrency(s.overdueExposure, currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

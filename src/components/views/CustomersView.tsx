@@ -347,10 +347,21 @@ export const CustomersView: React.FC = () => {
   }, [customers]);
 
   useEffect(() => {
+    const applyTab = (tab?: string) => {
+      if (tab === 'segments_pricing') {
+        setCurrentView('segments-pricing');
+      } else if (tab === 'intelligence_360') {
+        setDetailTab('intelligence_360');
+      }
+    };
     const pending = consumePendingViewTabTarget('customers');
-    if (pending?.tab === 'segments_pricing') {
-      setCurrentView('segments-pricing');
-    }
+    if (pending?.tab) applyTab(pending.tab);
+    const onTab = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail?.view === 'customers') applyTab(detail?.tab);
+    };
+    window.addEventListener('pms:open-view-tab', onTab);
+    return () => window.removeEventListener('pms:open-view-tab', onTab);
   }, [setCurrentView]);
 
   useEffect(() => {
@@ -3034,6 +3045,7 @@ export const CustomersView: React.FC = () => {
                 canWriteComms={hasPermission('communications:write')}
                 canUseAi={hasPermission('ai:read')}
                 onOpenTimeline={() => setDetailTab('communications')}
+                onOpenCommsInbox={() => setCurrentView('communications-inbox')}
               />
             )}
             {detailTab === 'crm_360' && (

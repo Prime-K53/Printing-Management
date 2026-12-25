@@ -592,15 +592,26 @@ export function createAiRoutes(db: ServerDatabase): Router {
   });
 
   router.post('/ai/actions/:id/execute', async (req: Request, res: Response) => {
+    const auth = req.auth!;
+    let actionId: number | null = null;
     try {
-      const auth = req.auth!;
-      const actionId = parsePositiveIntParam(req.params.id, 'action id');
+      actionId = parsePositiveIntParam(req.params.id, 'action id');
       const action = await db.withCompanyDb(auth.companyId, (tx: Transaction) => {
         const actor = { userId: auth.userId, username: auth.username, role: auth.role };
-        return aiService.executeProposedAction(tx, auth.companyId, actor, actionId);
+        return aiService.executeProposedAction(tx, auth.companyId, actor, actionId!);
       });
       return res.json({ action });
-    } catch (err) {
+    } catch (err: any) {
+      const status = Number(err?.statusCode ?? err?.status ?? 500);
+      if (actionId && status >= 500) {
+        try {
+          await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+            aiService.recordActionFailure(tx, auth.companyId, auth.userId, actionId!, err?.message || 'Execution failed')
+          );
+        } catch {
+          // Do not mask original error if failure logging fails
+        }
+      }
       return handleError(res, err);
     }
   });

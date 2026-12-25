@@ -6,6 +6,7 @@ import { writeAuditLog } from './audit.ts';
 import { recoverAllUnresolved, detectAnomalies } from './services/aiService.ts';
 import { runPredictiveChecks } from './services/predictiveService.ts';
 import { runDueAutomationsForCompany } from './services/aiAutomationService.ts';
+import { runEnterpriseMonitoringSweep } from './services/enterpriseIntelligenceService.ts';
 import {
   getNextDueNotificationAt,
   NotificationTickSummary,
@@ -504,6 +505,13 @@ export async function runTenantTick(
         await db.withCompanyDb(companyId, (tx: any) => runPredictiveChecks(tx, companyId));
       } catch (err) {
         console.error('[Scheduler] predictive checks failed for company', companyId, err);
+      }
+      try {
+        await db.withCompanyDb(companyId, (tx: any) =>
+          runEnterpriseMonitoringSweep(tx, companyId, { triggerSource: 'scheduler' })
+        );
+      } catch (err) {
+        console.error('[Scheduler] enterprise monitoring sweep failed for company', companyId, err);
       }
     }
     // Subscription-dependent (Diamond): Recurring Prime Intelligence automations.

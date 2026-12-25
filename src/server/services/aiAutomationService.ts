@@ -18,7 +18,8 @@ export type AutomationType =
   | 'supplier_price_monitor'
   | 'production_deadline_monitor'
   | 'monthly_financial_analysis'
-  | 'unusual_txn_monitor';
+  | 'unusual_txn_monitor'
+  | 'enterprise_monitoring_sweep';
 
 export type AutomationFrequency = 'hourly' | 'daily' | 'weekly' | 'monthly' | 'manual' | 'event';
 
@@ -48,6 +49,7 @@ export const AUTOMATION_CATALOG: Array<{
   { type: 'production_deadline_monitor', label: 'Production Deadline Monitor', description: 'Flags active printing/exam jobs projected to finish past due dates.', defaultFrequency: 'daily', defaultTriggerEvent: 'job.delayed' },
   { type: 'monthly_financial_analysis', label: 'Monthly Financial Analysis', description: 'Compares current vs prior month revenue, expenses, and operating margin.', defaultFrequency: 'monthly' },
   { type: 'unusual_txn_monitor', label: 'Unusual Transaction Monitor', description: 'Scans duplicate supplier bills, 3x outlier expenses, and cashbook-vs-GL differences.', defaultFrequency: 'daily', defaultTriggerEvent: 'bill.anomaly' },
+  { type: 'enterprise_monitoring_sweep', label: 'Enterprise-Wide Monitoring Sweep', description: 'Runs proactive Phase 4 checks across finance, inventory, printing production, purchasing, commercial, communications, and people with deduplication.', defaultFrequency: 'daily' },
 ];
 
 function computeNextRunAt(frequency: AutomationFrequency, from = new Date()): string | null {
@@ -289,6 +291,11 @@ async function executeAutomationPayload(tx: Transaction, companyId: number, type
         getToolById('cashbook_gl_reconciliation')!.execute(tx, companyId, {}),
       ]);
       return { summary: `${un.summary} | ${rec.summary}`, result: { kpis: [...un.kpis, ...rec.kpis] } };
+    }
+    case 'enterprise_monitoring_sweep': {
+      const { runEnterpriseMonitoringSweep } = await import('./enterpriseIntelligenceService.ts');
+      const res = await runEnterpriseMonitoringSweep(tx, companyId, { triggerSource: 'automation' });
+      return { summary: res.summary, result: { ...res } };
     }
   }
 }

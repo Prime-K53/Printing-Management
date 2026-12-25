@@ -395,6 +395,31 @@ function buildQs(params: Record<string, string | number | undefined | null>): st
   return s ? `?${s}` : '';
 }
 
+export interface FollowUpAssignee {
+  id: number;
+  username: string;
+  displayName: string;
+  role: string;
+}
+
+export interface CustomerIntelligenceSnapshot {
+  id: number;
+  calculatedAt: string;
+  periodFrom: string | null;
+  periodTo: string | null;
+  healthScore: number | null;
+  healthBand: HealthBand;
+  dataCompletenessPct: number;
+  netRevenue: number;
+  grossProfit: number | null;
+  grossMarginPct: number | null;
+  costStatus: CostStatus;
+  overdueExposure: number;
+  riskCount: number;
+  opportunityCount: number;
+  reorderSignalCount: number;
+}
+
 export const customerIntelligenceApi = {
   getDashboard: (params: { dateFrom?: string; dateTo?: string; inactiveDays?: number } = {}) =>
     requestJson<PortfolioIntelligenceDashboard>(
@@ -408,12 +433,14 @@ export const customerIntelligenceApi = {
       `/api/customer-intelligence/customers/${customerId}/360${buildQs(params)}`
     ),
   saveSnapshot: (customerId: number, params: { dateFrom?: string; dateTo?: string; inactiveDays?: number } = {}) =>
-    requestJson<{ snapshot: any }>(`/api/customer-intelligence/customers/${customerId}/snapshot`, {
+    requestJson<{ snapshot: CustomerIntelligenceSnapshot }>(`/api/customer-intelligence/customers/${customerId}/snapshot`, {
       method: 'POST',
       body: JSON.stringify(params),
     }),
   getSnapshots: (customerId: number) =>
-    requestJson<{ snapshots: any[] }>(`/api/customer-intelligence/customers/${customerId}/snapshots`),
+    requestJson<{ snapshots: CustomerIntelligenceSnapshot[] }>(`/api/customer-intelligence/customers/${customerId}/snapshots`),
+  listAssignees: () =>
+    requestJson<{ assignees: FollowUpAssignee[] }>('/api/customer-intelligence/assignees'),
   askCustomerAssistant: (
     customerId: number,
     payload: { question: string; dateFrom?: string; dateTo?: string; inactiveDays?: number }
@@ -437,11 +464,15 @@ export const customerIntelligenceApi = {
       category?: string;
       priority?: string;
       dueDate?: string;
+      assignedToUserId?: number | null;
+      relatedEntityType?: string | null;
+      relatedEntityId?: number | null;
       prepareDraft?: boolean;
       channel?: 'email' | 'sms' | 'whatsapp';
       messageSubject?: string;
       messageBody?: string;
       messageCategory?: 'operational' | 'marketing';
+      aiGenerated?: boolean;
     }
   ) =>
     requestJson<{ reminder: any; draftMessage: any; messageBlockedReason: string | null }>(

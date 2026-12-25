@@ -1173,6 +1173,13 @@ export interface CommunicationMessage {
   deliveryState?: string | null;
   provider: string | null;
   providerMessageId: string | null;
+  deliveryMode?: 'device_assisted' | 'provider' | 'manual_record' | 'inbound_provider' | 'unspecified';
+  handoffChannel?: string | null;
+  handoffAt?: string | null;
+  handoffExpiresAt?: string | null;
+  confirmedSentBy?: number | null;
+  confirmedSentAt?: string | null;
+  ccRecipients?: string | null;
   error: string | null;
   relatedEntityType?: string | null;
   relatedEntityId?: number | null;
@@ -1198,6 +1205,35 @@ export interface CommunicationMessage {
   aiGenerated?: boolean;
   aiMetadata?: Record<string, unknown>;
   createdAt: string;
+}
+
+export interface CompanyCommunicationPolicy {
+  deviceAssistedEnabled: boolean;
+  approvedChannels: Array<'whatsapp' | 'sms' | 'email'>;
+  allowPersonalDevice: boolean;
+  approvedAccountPolicyNote: string;
+  providerDeliveryEnabled: boolean;
+  defaultDeliveryMode: 'device_assisted' | 'provider';
+  handoffExpiryMinutes: number;
+}
+
+export interface DeviceHandoffPrepareResponse {
+  message: CommunicationMessage;
+  handoff: {
+    channel: 'whatsapp' | 'sms' | 'email';
+    scheme: string;
+    url: string;
+    recipient: string;
+    recipientMasked: string;
+    cc: string | null;
+    requiresManualSend: boolean;
+    attachmentNote: string | null;
+    warning: string | null;
+    privacyNotice: string;
+    allowPersonalDevice: boolean;
+    approvedAccountPolicyNote: string;
+    expiryMinutes: number;
+  };
 }
 
 export interface CommunicationTemplate {
@@ -1284,6 +1320,12 @@ export interface ConsolidatedTimelineEntry {
   originTable: string;
   originId: number;
   direction?: 'inbound' | 'outbound';
+  deliveryMode?: string | null;
+  recipientMasked?: string | null;
+  provider?: string | null;
+  hasProviderEvidence?: boolean;
+  handoffAt?: string | null;
+  confirmedSentAt?: string | null;
 }
 
 export interface CommunicationSegment {
@@ -1303,6 +1345,11 @@ export interface ResolvedRecipientContact {
   phone: string | null;
   isPrimary: boolean;
   isVerified: boolean;
+  phoneVerified?: boolean;
+  emailVerified?: boolean;
+  preferredChannel?: 'whatsapp' | 'sms' | 'email' | null;
+  contactCategory?: string;
+  isActive?: boolean;
   languagePref: string;
   eligibleForCategory: boolean;
   reason?: string;
@@ -1345,7 +1392,66 @@ export interface NextBestActionRecommendation {
 }
 
 export const commsApi = {
-  providers: () => requestJson<{ providers: ProviderStatusInfo[] }>('/api/communications/providers'),
+  providers: () =>
+    requestJson<{
+      providers: ProviderStatusInfo[];
+      defaultDeliveryMode?: 'device_assisted' | 'provider';
+      deviceAssistedEnabled?: boolean;
+      providerDeliveryEnabled?: boolean;
+    }>('/api/communications/providers'),
+  policy: () => requestJson<{ policy: CompanyCommunicationPolicy }>('/api/communications/policy'),
+  savePolicy: (policy: Partial<CompanyCommunicationPolicy>) =>
+    requestJson<{ policy: CompanyCommunicationPolicy }>('/api/communications/policy', {
+      method: 'PUT',
+      body: JSON.stringify({ policy }),
+    }),
+  prepareDeviceHandoff: (payload: {
+    channel: 'whatsapp' | 'sms' | 'email';
+    recipient: string;
+    cc?: string | null;
+    subject?: string | null;
+    body: string;
+    category?: 'transactional' | 'operational' | 'marketing' | 'internal';
+    purpose?: string;
+    customerId?: number | null;
+    contactId?: number | null;
+    relatedEntityType?: string | null;
+    relatedEntityId?: number | null;
+    relatedReminderId?: number | null;
+    templateId?: number | null;
+    idempotencyKey?: string | null;
+    hasDocument?: boolean;
+    platform?: 'ios' | 'android' | 'desktop' | 'unknown';
+    aiGenerated?: boolean;
+    aiRequestRef?: string | null;
+  }) =>
+    requestJson<DeviceHandoffPrepareResponse>('/api/communications/device-handoff/prepare', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  recordHandoffEvent: (
+    messageId: number,
+    payload: {
+      action:
+        | 'handed_off'
+        | 'user_confirmed_sent'
+        | 'cancelled'
+        | 'unknown'
+        | 'fallback_copied'
+        | 'pdf_downloaded';
+      detail?: string | null;
+      platform?: 'ios' | 'android' | 'desktop' | 'unknown';
+    }
+  ) =>
+    requestJson<{ message: CommunicationMessage }>(`/api/communications/messages/${messageId}/handoff`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  expireStaleHandoffs: () =>
+    requestJson<{ expiredCount: number; messageIds: number[] }>(
+      '/api/communications/handoffs/expire-stale',
+      { method: 'POST' }
+    ),
   consents: (customerId?: number) =>
     requestJson<{ consents: Consent[] }>(
       `/api/communications/consents${buildQuery({ customerId })}`
@@ -1430,7 +1536,17 @@ export const commsApi = {
   updateMessageStatus: (
     id: number,
     payload: {
-      status: 'draft' | 'queued' | 'prepared' | 'whatsapp_opened' | 'user_confirmed_sent' | 'sent' | 'cancelled' | 'failed';
+      status:
+        | 'draft'
+        | 'queued'
+        | 'prepared'
+        | 'whatsapp_opened'
+        | 'handed_off'
+        | 'user_confirmed_sent'
+        | 'unknown'
+        | 'sent'
+        | 'cancelled'
+        | 'failed';
       failureReason?: string;
     }
   ) =>
@@ -1575,6 +1691,8 @@ export const commsApi = {
         doNotContact: boolean;
         contacts: ResolvedRecipientContact[];
       };
+      policy?: CompanyCommunicationPolicy;
+      deviceAssistedAvailable?: boolean;
     }>('/api/communications/transaction-prepare', {
       method: 'POST',
       body: JSON.stringify(payload),

@@ -54,7 +54,9 @@ export async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number, 
 export type WorkflowType =
   | 'prepare_exam_production'
   | 'investigate_financial_anomalies'
-  | 'review_overdue_customers';
+  | 'review_overdue_customers'
+  | 'prepare_material_replenishment'
+  | 'review_production_cost_overruns';
 
 export interface WorkflowStepDefinition {
   stepKey: string;
@@ -301,6 +303,128 @@ export const WORKFLOW_DEFINITIONS: Record<WorkflowType, WorkflowDefinition> = {
           return {
             approvedDraftCount: count,
             summary: `Approved ${count} overdue follow-up draft(s). Ready for authorized dispatch via Communications.`,
+          };
+        },
+      },
+    ],
+  },
+
+  prepare_material_replenishment: {
+    type: 'prepare_material_replenishment',
+    title: 'Prepare Material Replenishment Plan & Draft Requisitions',
+    description: 'Forecasts 30-day shortages across consumption, open job demand, and incoming POs, cross-checks supplier reliability, and prepares draft purchase requisitions for approval.',
+    defaultAuthority: 'prepare',
+    steps: [
+      {
+        stepKey: 'forecast_shortages',
+        title: 'Evaluate 30-day material demand, cover & stockout dates',
+        agentName: 'Inventory Intelligence Agent',
+        authorityLevel: 'observe',
+        requiresApproval: false,
+        run: async (tx, companyId) => {
+          const { getInventoryForecast } = await import('./enterpriseIntelligenceService.ts');
+          const forecast = await getInventoryForecast(tx, companyId, 30);
+          const shortages = forecast.items.filter((i) => i.riskLevel !== 'ok');
+          return {
+            shortageCount: shortages.length,
+            criticalCount: forecast.criticalCount,
+            totalEstimatedReplenishmentCost: forecast.totalEstimatedReplenishmentCost,
+            shortages: shortages.slice(0, 20),
+            summary: `Found ${shortages.length} material shortage risk(s) (${forecast.criticalCount} critical); estimated replenishment cost ${forecast.totalEstimatedReplenishmentCost.toFixed(2)}.`,
+          };
+        },
+      },
+      {
+        stepKey: 'check_suppliers',
+        title: 'Review supplier reliability & overdue POs',
+        agentName: 'Procurement Agent',
+        authorityLevel: 'observe',
+        requiresApproval: false,
+        run: async (tx, companyId) => {
+          const { getSupplierIntelligence } = await import('./enterpriseIntelligenceService.ts');
+          const sup = await getSupplierIntelligence(tx, companyId);
+          return {
+            supplierCount: sup.supplierCount,
+            atRiskSupplierCount: sup.atRiskSupplierCount,
+            overduePoCount: sup.commitments.overduePoCount,
+            summary: `Reviewed ${sup.supplierCount} supplier(s); ${sup.atRiskSupplierCount} at-risk and ${sup.commitments.overduePoCount} overdue PO(s).`,
+          };
+        },
+      },
+      {
+        stepKey: 'approve_pr_drafts',
+        title: 'Approve draft purchase requisition preparation',
+        agentName: 'Procurement Agent',
+        authorityLevel: 'prepare',
+        requiresApproval: true,
+        run: async (tx, companyId, actor, _ctx, prev) => {
+          const shortages = Array.isArray(prev.forecast_shortages?.shortages) ? prev.forecast_shortages.shortages : [];
+          if (shortages.length === 0) {
+            return { summary: 'No replenishment requisitions required — stock covers projected 30-day demand.' };
+          }
+          const action = await proposeAction(
+            tx,
+            companyId,
+            actor.userId,
+            null,
+            'create_purchase_requisition_draft',
+            `Draft replenishment requisition for ${shortages.length} short material item(s)`,
+            {
+              demandSource: 'reorder_level',
+              items: shortages
+                .filter((i: any) => Number(i.recommendedReplenishmentQty || 0) > 0)
+                .map((i: any) => ({
+                  itemId: i.itemId,
+                  name: i.name,
+                  quantity: i.recommendedReplenishmentQty,
+                  unitCost: i.unitCost,
+                })),
+            },
+            { isAiGenerated: true }
+          );
+          return {
+            proposedActionId: action.id,
+            summary: `Staged draft purchase requisition proposal #${action.id} awaiting AP/Procurement approval. No PO committed.`,
+          };
+        },
+      },
+    ],
+  },
+
+  review_production_cost_overruns: {
+    type: 'review_production_cost_overruns',
+    title: 'Review Printing Cost Overruns & Deadline Risks',
+    description: 'Compares estimated vs actual printing costs, highlights abnormal waste and late-risk jobs, and pauses for production manager sign-off.',
+    defaultAuthority: 'recommend',
+    steps: [
+      {
+        stepKey: 'analyse_production_intelligence',
+        title: 'Compare estimate vs actual job costs, waste & deadlines',
+        agentName: 'Printing Estimating Agent',
+        authorityLevel: 'observe',
+        requiresApproval: false,
+        run: async (tx, companyId) => {
+          const { getProductionIntelligence } = await import('./enterpriseIntelligenceService.ts');
+          const intel = await getProductionIntelligence(tx, companyId);
+          return {
+            overrunCount: intel.costVariance.overrunCount,
+            wasteLines: intel.wasteAnalysis.linesAboveThreshold,
+            lateJobs: intel.deadlineRisks.lateCount,
+            bottlenecks: intel.capacitySummary.bottlenecks.length,
+            summary: `Detected ${intel.costVariance.overrunCount} cost overrun job(s), ${intel.wasteAnalysis.linesAboveThreshold} high-waste line(s), ${intel.deadlineRisks.lateCount} late-risk job(s), and ${intel.capacitySummary.bottlenecks.length} bottleneck machine(s).`,
+          };
+        },
+      },
+      {
+        stepKey: 'manager_sign_off',
+        title: 'Production manager review & corrective action sign-off',
+        agentName: 'Production Planning Agent',
+        authorityLevel: 'recommend',
+        requiresApproval: true,
+        run: async (_tx, _companyId, _actor, _ctx, prev) => {
+          const r = prev.analyse_production_intelligence || {};
+          return {
+            summary: `Production variance review signed off: ${Number(r.overrunCount ?? 0)} overrun job(s), ${Number(r.lateJobs ?? 0)} deadline-risk job(s), ${Number(r.wasteLines ?? 0)} high-waste line(s). No approved jobs were modified automatically.`,
           };
         },
       },

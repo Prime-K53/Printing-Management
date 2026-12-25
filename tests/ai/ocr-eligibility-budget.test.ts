@@ -72,11 +72,13 @@ async function main() {
       }
       assert.equal(resolveOcrModel('openai', 'gpt-9'), null, 'unknown model rejected');
       // Gemini vision/document models are allowed (with normalization).
-      for (const m of ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-4-carbon']) {
+      for (const m of ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-4-carbon']) {
         assert.ok(resolveOcrModel('gemini', m), `${m} allowed`);
       }
+      assert.equal(resolveOcrModel('gemini', 'gemini-3.5-flash-lite')?.provider, 'gemini');
       assert.equal(resolveOcrModel('gemini', 'gemini-4-carbon')?.provider, 'gemini');
       // Case / prefix normalization.
+      assert.ok(resolveOcrModel('Gemini', 'models/gemini-3.5-flash-lite'), 'gemini-3.5 case+prefix normalized');
       assert.ok(resolveOcrModel('Gemini', 'models/gemini-4-carbon'), 'case+prefix normalized');
       // Clearly text-only / unknown Gemini models still rejected.
       assert.equal(resolveOcrModel('gemini', 'gemini-ultra-text-only'), null, 'unknown gemini rejected');

@@ -292,7 +292,7 @@ export const AiIntelligencePanels: React.FC<SettingsPanelProps> = ({
               <FieldRow label="Fallback Model (Optional)">
                 <input
                   type="text"
-                  placeholder="e.g. gemini-2.5-flash"
+                  placeholder="e.g. gemini-3.5-flash-lite"
                   className="app-input w-full font-mono text-xs"
                   value={fallbackModel}
                   disabled={!canEdit}

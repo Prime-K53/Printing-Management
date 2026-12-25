@@ -21,6 +21,8 @@ import {
   Workflow,
   TrendingUp,
   CalendarClock,
+  LayoutDashboard,
+  ClipboardList,
 } from 'lucide-react';
 import {
   aiApi,
@@ -45,8 +47,10 @@ type ChatMessage = AiMessage & {
 import { Button, InlineAlert, PageHeader, PageShell, Panel, StatCard, StatusBadge, Tabs } from '../common/ui';
 import { appDialog } from '../../design-system';
 import { AnalyseTab, AutomateTab, ExecuteTab, ForecastTab } from './ai/PrimeIntelligenceTabs';
+import { EnterpriseDashboardTab } from './ai/EnterpriseDashboardTab';
+import { ActionCentreTab } from './ai/ActionCentreTab';
 
-type Tab = 'chat' | 'analyse' | 'anomalies' | 'execute' | 'forecast' | 'automate' | 'actions' | 'settings';
+type Tab = 'overview' | 'action-centre' | 'chat' | 'analyse' | 'anomalies' | 'execute' | 'forecast' | 'automate' | 'actions' | 'settings';
 
 function formatEvidence(evidence: unknown): string {
   if (evidence == null) return '';
@@ -70,10 +74,16 @@ export const AiAgentView: React.FC = () => {
   const setCurrentView: ((v: string) => void) | undefined = accounting?.setCurrentView;
   const [tab, setTab] = useState<Tab>('chat');
   const [pendingWorkflowType, setPendingWorkflowType] = useState<string | null>(null);
+  const [actionCentreHub, setActionCentreHub] = useState<string | undefined>(undefined);
 
   const launchWorkflow = useCallback((workflowType: string) => {
     setPendingWorkflowType(workflowType);
     setTab('execute');
+  }, []);
+
+  const openActionCentre = useCallback((hub?: string) => {
+    setActionCentreHub(hub);
+    setTab('action-centre');
   }, []);
 
   return (
@@ -99,6 +109,8 @@ export const AiAgentView: React.FC = () => {
         value={tab}
         onChange={(id) => setTab(id as Tab)}
         tabs={[
+          { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
+          { id: 'action-centre', label: 'Action Centre', icon: <ClipboardList className="h-3.5 w-3.5" /> },
           { id: 'chat', label: 'Ask & Chat', icon: <MessageSquare className="h-3.5 w-3.5" /> },
           { id: 'analyse', label: 'Analyse', icon: <Search className="h-3.5 w-3.5" /> },
           { id: 'anomalies', label: 'Monitor', icon: <ShieldAlert className="h-3.5 w-3.5" /> },
@@ -110,6 +122,20 @@ export const AiAgentView: React.FC = () => {
         ]}
       />
 
+      {tab === 'overview' && (
+        <EnterpriseDashboardTab
+          onNotice={triggerShortcutNotice}
+          onOpenActionCentre={openActionCentre}
+          onNavigate={setCurrentView}
+        />
+      )}
+      {tab === 'action-centre' && (
+        <ActionCentreTab
+          onNotice={triggerShortcutNotice}
+          onNavigate={setCurrentView}
+          initialHub={actionCentreHub}
+        />
+      )}
       {tab === 'chat' && <ChatTab onNotice={triggerShortcutNotice} onConfigure={() => setTab('settings')} />}
       {tab === 'analyse' && (
         <AnalyseTab

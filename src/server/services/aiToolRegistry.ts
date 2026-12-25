@@ -797,6 +797,123 @@ export const AI_TOOLS: AiToolDefinition[] = [
       };
     },
   },
+  {
+    id: 'finance_cashflow_split',
+    name: 'Cash-Flow Outlook (Posted vs Forecast)',
+    domain: 'finance',
+    authorityLevel: 'observe',
+    requiredPermissions: ['bi:read', 'reports:read'],
+    description: 'Strictly separates posted cash & bank balances from confirmed open AR/AP commitments, confidence-weighted expected receipts, and 90-day projections.',
+    execute: async (tx, companyId) => {
+      const { getCashFlowOutlook } = await import('./enterpriseIntelligenceService.ts');
+      const o = await getCashFlowOutlook(tx, companyId, 90);
+      return {
+        toolId: 'finance_cashflow_split',
+        title: `Cash-Flow Outlook (${o.horizonDays}d — Actual vs Forecast)`,
+        summary: `Posted Cash & Bank balance (GL actual): ${o.postedBalances.totalCashAndBank}. Open AR gross: ${o.confirmedFutureTransactions.openReceivablesGross}, open AP: ${o.confirmedFutureTransactions.openPayablesTotal}, weighted expected receipts: ${o.expectedReceiptsWeighted.total}. 90d projected ending cash: ${o.forecasts.projectedEndingCash} (forecast only — not an accounting balance).`,
+        kpis: [
+          { label: 'Posted Cash (Actual)', value: o.postedBalances.totalCashAndBank },
+          { label: 'Open AR (Gross)', value: o.confirmedFutureTransactions.openReceivablesGross },
+          { label: 'Open AP (Obligations)', value: o.confirmedFutureTransactions.openPayablesTotal },
+          { label: '90d Forecast Cash', value: o.forecasts.projectedEndingCash, tone: o.forecasts.cashShortfallRisk ? 'danger' : 'success' },
+        ],
+        tables: [{
+          title: 'Actual vs Forecast Breakdown',
+          columns: ['Layer', 'Amount', 'Accounting Nature'],
+          rows: [
+            ['Posted Cash & Bank', o.postedBalances.totalCashAndBank, 'Posted Actual (GL)'],
+            ['Open Receivables (Gross)', o.confirmedFutureTransactions.openReceivablesGross, 'Confirmed Future Inflow'],
+            ['Confirmed Sales Orders', o.confirmedFutureTransactions.confirmedSalesOrders, 'Confirmed Uninvoiced'],
+            ['Open Payables (Bills)', o.confirmedFutureTransactions.openPayablesTotal, 'Confirmed Future Outflow'],
+            ['Open PO Commitments', o.confirmedFutureTransactions.openPurchaseCommitments, 'Confirmed Commitment'],
+            ['Expected Receipts (Weighted)', o.expectedReceiptsWeighted.total, 'Weighted Estimate'],
+            ['90d Projected Ending Cash', o.forecasts.projectedEndingCash, 'Forecast (Not GL Balance)'],
+          ],
+        }],
+        citations: [{ kind: 'report', id: 'cash_flow_outlook', label: 'Enterprise Cash-Flow Outlook', routeViewId: 'ai-agent' }],
+        data: o as unknown as Record<string, unknown>,
+        warnings: [...o.assumptions, ...o.limitations],
+      };
+    },
+  },
+  {
+    id: 'inventory_forecast_detail',
+    name: 'Inventory Shortage & Replenishment Forecast',
+    domain: 'inventory',
+    authorityLevel: 'observe',
+    requiredPermissions: ['inventory:read'],
+    description: 'Forecasts projected stock positions, expected stockout dates, days of cover, and recommended replenishment quantities from consumption, open jobs, incoming POs, and supplier lead times.',
+    execute: async (tx, companyId) => {
+      const { getInventoryForecast } = await import('./enterpriseIntelligenceService.ts');
+      const f = await getInventoryForecast(tx, companyId, 30);
+      const risky = f.items.filter((i) => i.riskLevel !== 'ok');
+      return {
+        toolId: 'inventory_forecast_detail',
+        title: `Material Shortage Forecast (${f.horizonDays}d Horizon)`,
+        summary: `${f.shortageCount} of ${f.totalItemsEvaluated} active item(s) show shortage risk (${f.criticalCount} critical, ${f.warningCount} warning). Estimated replenishment cost: ${money(f.totalEstimatedReplenishmentCost)}.`,
+        kpis: [
+          { label: 'Items Evaluated', value: String(f.totalItemsEvaluated) },
+          { label: 'Critical Shortages', value: String(f.criticalCount), tone: f.criticalCount > 0 ? 'danger' : 'success' },
+          { label: 'Warning Items', value: String(f.warningCount), tone: f.warningCount > 0 ? 'warning' : 'success' },
+          { label: 'Est. Replenishment', value: money(f.totalEstimatedReplenishmentCost) },
+        ],
+        tables: risky.length > 0 ? [{
+          title: 'Projected Stockouts & Recommended Replenishment',
+          columns: ['Item', 'Available', 'Incoming PO', 'Open Job Demand', 'Days Cover', 'Stockout Date', 'Order Qty'],
+          rows: risky.slice(0, 15).map((i) => [
+            i.name,
+            num(i.availableQty, 1),
+            num(i.incomingPoQty, 1),
+            num(i.openJobDemandQty, 1),
+            i.daysOfCover != null ? `${i.daysOfCover}d` : '—',
+            i.expectedShortageDate || '—',
+            num(i.recommendedReplenishmentQty, 1),
+          ]),
+        }] : [],
+        citations: risky.slice(0, 8).map((i) => ({
+          kind: 'inventory_item',
+          id: i.itemId,
+          label: `${i.name} (${i.riskLevel})`,
+          routeViewId: 'inventory',
+        })),
+        data: f as unknown as Record<string, unknown>,
+        warnings: [...f.assumptions, ...f.limitations],
+      };
+    },
+  },
+  {
+    id: 'enterprise_operational_overview',
+    name: 'Enterprise Operational Risk Snapshot',
+    domain: 'predictive',
+    authorityLevel: 'observe',
+    requiredPermissions: ['bi:read'],
+    description: 'Summarizes active findings across Finance, Inventory, Production, Purchasing, Commercial, Communications, and People with prioritized next actions.',
+    execute: async (tx, companyId, params) => {
+      const { getEnterpriseDashboard } = await import('./enterpriseIntelligenceService.ts');
+      const role = typeof params.__role === 'string' && params.__role ? params.__role : 'Read-Only';
+      const d = await getEnterpriseDashboard(tx, companyId, role);
+      const oh = d.operationalHealth;
+      return {
+        toolId: 'enterprise_operational_overview',
+        title: 'Enterprise Operational Risk Snapshot',
+        summary: `${oh.totalActiveFindings} active finding(s) (${oh.criticalFindings} critical): ${oh.productionDeadlineRisks} late-risk job(s), ${oh.inventoryShortages} inventory shortage(s), ${oh.procurementDelays} overdue PO(s), ${oh.unresolvedFinancialExceptions} finance exception(s), ${oh.outstandingApprovals} approval(s) awaiting review.`,
+        kpis: [
+          { label: 'Active Findings', value: String(oh.totalActiveFindings), tone: oh.criticalFindings > 0 ? 'danger' : 'warning' },
+          { label: 'Critical Findings', value: String(oh.criticalFindings), tone: oh.criticalFindings > 0 ? 'danger' : 'success' },
+          { label: 'Late-Risk Jobs', value: String(oh.productionDeadlineRisks), tone: oh.productionDeadlineRisks > 0 ? 'warning' : 'success' },
+          { label: 'Pending Approvals', value: String(oh.outstandingApprovals) },
+        ],
+        tables: [{
+          title: 'Active Findings by Business Hub',
+          columns: ['Business Hub', 'Active', 'Critical', 'High Priority'],
+          rows: Object.entries(oh.findingsByHub).map(([hub, c]) => [hub, c.active, c.critical, c.high]),
+        }],
+        citations: [{ kind: 'module', id: 'ai-agent', label: 'Enterprise AI Action Centre', routeViewId: 'ai-agent' }],
+        data: d as unknown as Record<string, unknown>,
+        warnings: !d.monitoring.enabled ? ['Enterprise monitoring kill switch is currently OFF.'] : [],
+      };
+    },
+  },
 ];
 
 export function listAuthorizedTools(role: string): AiToolDefinition[] {
@@ -820,26 +937,31 @@ export function selectToolsForQuestion(question: string, role: string, context?:
 
   if (/(month|compare|comparison|gross profit|revenue|performance|last month|mom)/.test(q)) add('period_comparison');
   if (/(overdue|receivable|aging|late customer|follow[- ]?up|balance)/.test(q)) add('ar_overdue_analysis');
+  if (/(cash declin|cash.*sales|liquidity|actual.*forecast|cash outlook|cash flow|cashflow)/.test(q)) add('finance_cashflow_split');
   if (/(cashbook|reconcil|bank|general ledger|gl differ)/.test(q)) add('cashbook_gl_reconciliation');
   if (/(unusual|duplicate|outlier|fraud|suspicious|investigat)/.test(q)) add('unusual_financial_transactions');
-  if (/(job|print|profit|unprofitable|margin|variance|exceed|cost|waste|wastage|estimat)/.test(q) || context?.entityType === 'printing_job') {
+  if (/(job|print|profit|unprofitable|margin|variance|exceed|cost|waste|wastage|estimat|backlog)/.test(q) || context?.entityType === 'printing_job') {
     add('printing_job_profitability');
   }
-  if (/(capacity|bottleneck|machine|press|deadline|delay|schedule|exam)/.test(q)) add('production_capacity_bottlenecks');
-  if (/(inventory|stock|material|shortage|reorder|30 day|30-day|confirmed job|paper|ink|toner)/.test(q)) add('material_requirements_30d');
+  if (/(capacity|bottleneck|machine|press|deadline|delay|schedule|exam|backlog)/.test(q)) add('production_capacity_bottlenecks');
+  if (/(inventory|stock|material|shortage|reorder|30 day|30-day|confirmed job|paper|ink|toner|stop production|next week)/.test(q)) {
+    add('inventory_forecast_detail');
+    add('material_requirements_30d');
+  }
   if (/(supplier|vendor|price increase|procurement|purchase order)/.test(q)) add('supplier_price_changes');
   if (/(customer|top customer|quote|unconverted|pipeline|declin)/.test(q)) add('top_customers_profit');
   if (/(forecast|predict|cash flow|cashflow|projection|90 day|90-day)/.test(q)) add('forecast_bundle');
   if (/(ocr|scan|transcri|redesign|document)/.test(q)) add('document_intelligence_summary');
+  if (/(biggest.*risk|operational risk|today|prioriti[sz]e|enterprise|overview|what is happening)/.test(q)) add('enterprise_operational_overview');
 
   if (picked.length === 0) {
     // Broad executive snapshot using authorized tools.
+    add('enterprise_operational_overview');
     add('period_comparison');
     add('ar_overdue_analysis');
-    add('material_requirements_30d');
-    add('printing_job_profitability');
+    add('inventory_forecast_detail');
   }
-  return picked.slice(0, 4);
+  return picked.slice(0, 5);
 }
 
 export type EvidenceCompleteness = 'complete' | 'partial' | 'insufficient_evidence';
@@ -1168,7 +1290,7 @@ export async function runCoordinatedInvestigation(
     executedSet.add(id);
     const spec = getSpecialistForTool(id);
     emit?.({ type: 'step_start', phase, toolId: id, toolName: tool.name, specialistName: spec?.name ?? null });
-    const cacheKey = `${companyId}:${id}:${opts.context?.entityType ?? ''}:${opts.context?.entityId ?? ''}`;
+    const cacheKey = `${companyId}:${role}:${id}:${opts.context?.entityType ?? ''}:${opts.context?.entityId ?? ''}`;
     const started = Date.now();
     if (!opts.bypassCache && tool.authorityLevel === 'observe') {
       const hit = toolCache.get(cacheKey);
@@ -1186,6 +1308,7 @@ export async function runCoordinatedInvestigation(
         entityType: opts.context?.entityType ?? null,
         entityId: opts.context?.entityId ?? null,
         question,
+        __role: role,
       });
       const dur = Date.now() - started;
       if (tool.authorityLevel === 'observe') {

@@ -26,6 +26,10 @@ import {
   CustomerHealthReport,
   NextBestActionRecommendation,
 } from '../../services/v2Api';
+import {
+  formatDeliveryModeLabel,
+  formatMessageStatusLabel,
+} from '../../shared/deviceMessaging';
 import { openContractRecord } from '../../services/recordNavigation';
 import { StatusBadge } from '../common/ui';
 
@@ -358,7 +362,31 @@ export const CustomerCommunicationHistoryPanel: React.FC<CustomerCommunicationHi
                         </StatusBadge>
                       )}
                       {entry.channel && <StatusBadge tone="neutral">{entry.channel}</StatusBadge>}
-                      {entry.status && <StatusBadge tone="neutral">{entry.status}</StatusBadge>}
+                      {entry.deliveryMode && entry.deliveryMode !== 'unspecified' && (
+                        <StatusBadge tone={entry.deliveryMode === 'device_assisted' ? 'info' : 'neutral'}>
+                          {formatDeliveryModeLabel(entry.deliveryMode)}
+                        </StatusBadge>
+                      )}
+                      {entry.status && (
+                        <StatusBadge
+                          tone={
+                            entry.status === 'delivered' || entry.status === 'read'
+                              ? 'success'
+                              : entry.status === 'failed' || entry.status === 'undelivered'
+                              ? 'danger'
+                              : entry.status === 'unknown' || entry.status === 'handed_off' || entry.status === 'whatsapp_opened'
+                              ? 'warning'
+                              : 'neutral'
+                          }
+                        >
+                          {formatMessageStatusLabel(entry.status)}
+                        </StatusBadge>
+                      )}
+                      {entry.bucket === 'communications' && (
+                        <StatusBadge tone={entry.hasProviderEvidence ? 'success' : 'neutral'}>
+                          {entry.hasProviderEvidence ? 'Provider Evidence' : 'Employee / Unverified'}
+                        </StatusBadge>
+                      )}
                       <span className="text-xs font-semibold text-slate-900 dark:text-white">
                         {entry.title}
                       </span>
@@ -368,6 +396,8 @@ export const CustomerCommunicationHistoryPanel: React.FC<CustomerCommunicationHi
                     </p>
                     <div className="mt-1 flex flex-wrap gap-3 text-2xs text-slate-400">
                       <span>Source: {entry.originTable}#{entry.originId}</span>
+                      {entry.recipientMasked && <span className="font-mono">To: {entry.recipientMasked}</span>}
+                      {entry.provider && <span>Provider: {entry.provider}</span>}
                       {entry.actor && <span>Actor: {entry.actor}</span>}
                       {entry.relatedEntityType && entry.relatedEntityId && (
                         <span>

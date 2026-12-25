@@ -296,8 +296,10 @@ STRICT RULES:
         generatedAt,
       };
     } catch (err: any) {
-      await aiService.recordProviderFailure(tx, companyId, attemptId, err?.message || 'LLM call failed');
-      if (err?.statusCode === 429 || err?.status === 429 || /budget exceeded/i.test(String(err?.message || ''))) {
+      const msg = String(err?.message || 'LLM call failed');
+      const isAmbiguous = /timeout|timed out|abort|econnreset|network|fetch failed/i.test(msg);
+      await aiService.recordProviderFailure(tx, companyId, attemptId, isAmbiguous, msg);
+      if (err?.statusCode === 429 || err?.status === 429 || /budget exceeded/i.test(msg)) {
         throw err;
       }
       // Fall through cleanly to deterministic grounded response
@@ -433,8 +435,10 @@ export async function askPortfolioManagementIntelligence(
         generatedAt,
       };
     } catch (err: any) {
-      await aiService.recordProviderFailure(tx, companyId, attemptId, err?.message || 'LLM call failed');
-      if (err?.statusCode === 429 || err?.status === 429 || /budget exceeded/i.test(String(err?.message || ''))) {
+      const msg = String(err?.message || 'LLM call failed');
+      const isAmbiguous = /timeout|timed out|abort|econnreset|network|fetch failed/i.test(msg);
+      await aiService.recordProviderFailure(tx, companyId, attemptId, isAmbiguous, msg);
+      if (err?.statusCode === 429 || err?.status === 429 || /budget exceeded/i.test(msg)) {
         throw err;
       }
     }

@@ -27,10 +27,18 @@ import {
   CommunicationDeliveryEvent,
   CommunicationMessage,
   CommunicationTemplate,
+  CompanyCommunicationPolicy,
   Consent,
   ProviderStatusInfo,
   Suppression,
 } from '../../services/v2Api';
+import {
+  DEFAULT_COMMUNICATION_POLICY,
+  detectDevicePlatform,
+  estimateSmsSegments,
+  formatDeliveryModeLabel,
+  formatMessageStatusLabel,
+} from '../../shared/deviceMessaging';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
 import { ContentReveal } from '../animation';
@@ -108,11 +116,17 @@ export const InboxView: React.FC = () => {
     channel: 'whatsapp' as 'sms' | 'whatsapp' | 'email',
     customerId: '',
     recipient: '',
+    cc: '',
     subject: '',
     body: '',
     category: 'operational' as 'transactional' | 'operational' | 'marketing' | 'internal',
     scheduledFor: '',
   });
+  const [policy, setPolicy] = useState<CompanyCommunicationPolicy>(DEFAULT_COMMUNICATION_POLICY);
+  const [policySaving, setPolicySaving] = useState(false);
+  const [activeHandoffMsgId, setActiveHandoffMsgId] = useState<number | null>(null);
+  const [useOptionalProvider, setUseOptionalProvider] = useState(false);
+  const devicePlatform = useMemo(() => detectDevicePlatform(), []);
   const [aiTone, setAiTone] = useState('professional');
   const [aiScenario, setAiScenario] = useState('general_follow_up');
   const [aiBusy, setAiBusy] = useState(false);
@@ -165,7 +179,7 @@ export const InboxView: React.FC = () => {
       setLoading(true);
     }
     try {
-      const [m, t, s, c, cost, prov] = await Promise.all([
+      const [m, t, s, c, cost, prov, pol] = await Promise.all([
         commsApi.messages({
           section,
           channel: channelFilter || undefined,
@@ -178,6 +192,7 @@ export const InboxView: React.FC = () => {
         commsApi.consents(),
         commsApi.costs().catch(() => null),
         commsApi.providers().catch(() => ({ providers: [] })),
+        commsApi.policy().catch(() => ({ policy: DEFAULT_COMMUNICATION_POLICY })),
       ]);
       const next: InboxCache = {
         messages: m.messages || [],
@@ -193,6 +208,7 @@ export const InboxView: React.FC = () => {
       setConsents(next.consents);
       setCosts(next.costs);
       setProviders(next.providers);
+      if (pol?.policy) setPolicy(pol.policy);
       setViewCache('communications-inbox:list', next, activeCompany?.id);
     } catch (err: any) {
       triggerShortcutNotice(err?.message || 'Failed to load communications', 'error');
@@ -212,6 +228,12 @@ export const InboxView: React.FC = () => {
         .then(res => {
           setTxnTypes(res.types || []);
           setTxnSettings(res.settings || {});
+        })
+        .catch(() => undefined);
+      commsApi
+        .policy()
+        .then(res => {
+          if (res?.policy) setPolicy(res.policy);
         })
         .catch(() => undefined);
     }
@@ -268,12 +290,78 @@ export const InboxView: React.FC = () => {
     setSending(true);
     setLastLaunchFallback(null);
     try {
+      const channelProviderConfigured = Boolean(
+        providers.find(p => p.channel === sendForm.channel)?.configured
+      );
+      const shouldUseDeviceHandoff =
+        !saveAsDraft &&
+        !sendForm.scheduledFor &&
+        policy.deviceAssistedEnabled &&
+        policy.approvedChannels.includes(sendForm.channel) &&
+        !(useOptionalProvider && policy.providerDeliveryEnabled && channelProviderConfigured);
+
+      if (shouldUseDeviceHandoff) {
+        const prepared = await commsApi.prepareDeviceHandoff({
+          channel: sendForm.channel,
+          recipient: sendForm.recipient.trim(),
+          cc: sendForm.channel === 'email' ? sendForm.cc.trim() || null : null,
+          subject: sendForm.channel === 'email' ? sendForm.subject.trim() || null : null,
+          body: sendForm.body.trim(),
+          category: sendForm.category,
+          customerId: sendForm.customerId ? Number(sendForm.customerId) : null,
+          platform: devicePlatform,
+          aiGenerated: aiMeta.aiGenerated,
+          aiRequestRef: aiMeta.ref,
+        });
+        let opened = false;
+        try {
+          if (sendForm.channel === 'email') {
+            const a = window.document.createElement('a');
+            a.href = prepared.handoff.url;
+            a.click();
+            opened = true;
+          } else {
+            const win = window.open(prepared.handoff.url, '_blank', 'noopener,noreferrer');
+            opened = Boolean(win);
+          }
+        } catch {
+          opened = false;
+        }
+        await commsApi.recordHandoffEvent(prepared.message.id, {
+          action: 'handed_off',
+          detail: `Opened device ${sendForm.channel} app from Communications Inbox (manual send required)`,
+          platform: devicePlatform,
+        });
+        setActiveHandoffMsgId(prepared.message.id);
+        if (!opened) {
+          setLastLaunchFallback({
+            url: prepared.handoff.url,
+            reason:
+              prepared.handoff.warning ||
+              `Your browser blocked automatic launch of ${sendForm.channel}. Use the link below or copy manually.`,
+          });
+        } else if (prepared.handoff.warning) {
+          setLastLaunchFallback({
+            url: prepared.handoff.url,
+            reason: prepared.handoff.warning,
+          });
+        }
+        triggerShortcutNotice(
+          `Handed off to device ${sendForm.channel} app — review, press Send, then click Confirm Sent in the message list.`
+        );
+        setSendForm(prev => ({ ...prev, recipient: '', cc: '', subject: '', body: '', scheduledFor: '' }));
+        setAiMeta({ aiGenerated: false, ref: null });
+        setAiWarnings([]);
+        await load();
+        return;
+      }
+
       const isDirectWhatsApp =
         !saveAsDraft &&
         !sendForm.scheduledFor &&
         sendForm.channel === 'whatsapp' &&
         !sendForm.customerId &&
-        providers.find(p => p.channel === 'whatsapp')?.configured === false;
+        !channelProviderConfigured;
 
       if (isDirectWhatsApp) {
         const result = await deliverViaWhatsApp({
@@ -295,7 +383,7 @@ export const InboxView: React.FC = () => {
           return;
         }
         triggerShortcutNotice('Conversation opened — confirm once message is sent.');
-        setSendForm({ ...sendForm, recipient: '', subject: '', body: '', scheduledFor: '' });
+        setSendForm(prev => ({ ...prev, recipient: '', cc: '', subject: '', body: '', scheduledFor: '' }));
         await load();
         return;
       }
@@ -316,9 +404,9 @@ export const InboxView: React.FC = () => {
       if (st === 'failed') {
         triggerShortcutNotice(`Message not sent: ${res.message.error || 'failed'}`, 'error');
       } else {
-        triggerShortcutNotice(`Message ${st}`);
+        triggerShortcutNotice(`Message ${formatMessageStatusLabel(st)}`);
       }
-      setSendForm({ ...sendForm, recipient: '', subject: '', body: '', scheduledFor: '' });
+      setSendForm(prev => ({ ...prev, recipient: '', cc: '', subject: '', body: '', scheduledFor: '' }));
       setAiMeta({ aiGenerated: false, ref: null });
       setAiWarnings([]);
       await load();
@@ -331,14 +419,25 @@ export const InboxView: React.FC = () => {
 
   const handleRowState = async (
     id: number,
-    status: 'sent' | 'cancelled' | 'whatsapp_opened',
+    status: 'user_confirmed_sent' | 'unknown' | 'cancelled' | 'handed_off',
     failureReason?: string
   ) => {
     setRowBusyId(id);
     try {
-      await commsApi.updateMessageStatus(id, { status, failureReason });
+      await commsApi.recordHandoffEvent(id, {
+        action: status,
+        detail: failureReason || null,
+        platform: devicePlatform,
+      });
+      if (activeHandoffMsgId === id) setActiveHandoffMsgId(null);
       triggerShortcutNotice(
-        status === 'sent' ? 'Confirmed sent' : status === 'cancelled' ? 'Marked cancelled' : 'Status updated'
+        status === 'user_confirmed_sent'
+          ? 'Recorded as Sent by Employee (not provider delivery evidence)'
+          : status === 'unknown'
+          ? 'Recorded as Unknown outcome'
+          : status === 'cancelled'
+          ? 'Marked cancelled'
+          : 'Status updated'
       );
       await load();
       if (selectedDetail?.message.id === id) await openDetail(id);
@@ -484,12 +583,30 @@ export const InboxView: React.FC = () => {
     }
   };
 
+  const savePolicy = async () => {
+    setPolicySaving(true);
+    try {
+      const res = await commsApi.savePolicy(policy);
+      setPolicy(res.policy);
+      triggerShortcutNotice('Company communication policy saved');
+    } catch (err: any) {
+      triggerShortcutNotice(err?.message || 'Failed to save policy (requires company settings permission)', 'error');
+    } finally {
+      setPolicySaving(false);
+    }
+  };
+
   const statusTone = (status: string) =>
-    status === 'sent' || status === 'delivered' || status === 'read'
+    status === 'sent' || status === 'delivered' || status === 'read' || status === 'user_confirmed_sent'
       ? 'success'
       : status === 'failed' || status === 'undelivered'
       ? 'danger'
-      : status === 'queued' || status === 'sending' || status === 'whatsapp_opened' || status === 'prepared'
+      : status === 'queued' ||
+        status === 'sending' ||
+        status === 'whatsapp_opened' ||
+        status === 'handed_off' ||
+        status === 'prepared' ||
+        status === 'unknown'
       ? 'warning'
       : 'neutral';
 
@@ -511,16 +628,24 @@ export const InboxView: React.FC = () => {
         }
       />
 
-      {providers.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-white/10 dark:bg-white/[0.03]">
-          <span className="font-semibold text-slate-600 dark:text-slate-300">Provider status:</span>
-          {providers.map(p => (
-            <StatusBadge key={p.channel} tone={p.configured ? 'success' : 'warning'}>
-              {p.label}: {p.configured ? 'Configured' : 'Not configured'}
-            </StatusBadge>
-          ))}
-        </div>
-      )}
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-white/10 dark:bg-white/[0.03]">
+        <span className="font-semibold text-slate-600 dark:text-slate-300">Delivery mode:</span>
+        <StatusBadge tone={policy.defaultDeliveryMode === 'device_assisted' ? 'success' : 'info'}>
+          {policy.defaultDeliveryMode === 'device_assisted'
+            ? 'Device-Assisted (Default)'
+            : 'Server Provider (Default)'}
+        </StatusBadge>
+        {providers.length > 0 && (
+          <>
+            <span className="ml-2 font-semibold text-slate-600 dark:text-slate-300">Optional providers:</span>
+            {providers.map(p => (
+              <StatusBadge key={p.channel} tone={p.configured ? 'success' : 'neutral'}>
+                {p.label}: {p.configured ? 'Configured' : 'Not configured'}
+              </StatusBadge>
+            ))}
+          </>
+        )}
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-3">
         <StatCard
@@ -646,14 +771,31 @@ export const InboxView: React.FC = () => {
               </div>
 
               {sendForm.channel === 'email' && (
-                <div className="mt-2">
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
                   <input
                     value={sendForm.subject}
                     onChange={e => setSendForm({ ...sendForm, subject: e.target.value })}
                     placeholder="Email subject"
                     className="app-input text-xs"
                   />
+                  <input
+                    value={sendForm.cc}
+                    onChange={e => setSendForm({ ...sendForm, cc: e.target.value })}
+                    placeholder="CC (optional, comma-separated)"
+                    className="app-input text-xs"
+                  />
                 </div>
+              )}
+
+              {sendForm.channel === 'sms' && sendForm.body.trim().length > 0 && (
+                (() => {
+                  const seg = estimateSmsSegments(sendForm.body);
+                  return seg.segments > 1 ? (
+                    <div className="mt-1.5 text-2xs text-amber-700 dark:text-amber-300">
+                      SMS estimate: {seg.chars} chars ≈ <strong>{seg.segments} segments</strong> ({seg.encoding.toUpperCase()}).
+                    </div>
+                  ) : null;
+                })()
               )}
 
               <div className="mt-2 grid gap-2 sm:grid-cols-4">
@@ -724,15 +866,29 @@ export const InboxView: React.FC = () => {
               )}
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs">
-                  <CalendarClock className="h-4 w-4 text-slate-400" />
-                  <input
-                    type="datetime-local"
-                    value={sendForm.scheduledFor}
-                    onChange={e => setSendForm({ ...sendForm, scheduledFor: e.target.value })}
-                    className="app-input w-auto py-1 text-2xs"
-                    aria-label="Schedule send time"
-                  />
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <CalendarClock className="h-4 w-4 text-slate-400" />
+                    <input
+                      type="datetime-local"
+                      value={sendForm.scheduledFor}
+                      onChange={e => setSendForm({ ...sendForm, scheduledFor: e.target.value })}
+                      className="app-input w-auto py-1 text-2xs"
+                      aria-label="Schedule send time"
+                    />
+                  </div>
+                  {policy.providerDeliveryEnabled &&
+                    Boolean(providers.find(p => p.channel === sendForm.channel)?.configured) && (
+                      <label className="inline-flex items-center gap-1.5 text-2xs text-slate-600 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={useOptionalProvider}
+                          onChange={e => setUseOptionalProvider(e.target.checked)}
+                          className="rounded border-slate-300"
+                        />
+                        Use optional server provider
+                      </label>
+                    )}
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -750,10 +906,24 @@ export const InboxView: React.FC = () => {
                     className="btn btn-primary"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    {sending ? 'Sending…' : sendForm.scheduledFor ? 'Schedule' : 'Send'}
+                    {sending
+                      ? 'Preparing…'
+                      : sendForm.scheduledFor
+                      ? 'Schedule'
+                      : useOptionalProvider &&
+                        policy.providerDeliveryEnabled &&
+                        providers.find(p => p.channel === sendForm.channel)?.configured
+                      ? 'Send via provider'
+                      : `Open in ${sendForm.channel}`}
                   </button>
                 </div>
               </div>
+              {!sendForm.scheduledFor && policy.deviceAssistedEnabled && !useOptionalProvider && (
+                <p className="mt-2 text-2xs text-slate-500 dark:text-slate-400">
+                  Device-assisted mode opens your device&apos;s {sendForm.channel} app for manual review and sending — content leaves Prime ERP and nothing is auto-sent.
+                  {sendForm.channel === 'email' ? ' PDF attachments must be added manually in your email app.' : ''}
+                </p>
+              )}
 
               <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 dark:border-white/10">
                 <div className="flex flex-wrap gap-1.5">
@@ -861,9 +1031,16 @@ export const InboxView: React.FC = () => {
                               </div>
                             </td>
                             <td>
-                              <StatusBadge tone={statusTone(m.status)}>
-                                {m.status === 'whatsapp_opened' ? 'WhatsApp opened' : m.status}
-                              </StatusBadge>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <StatusBadge tone={statusTone(m.status)}>
+                                  {formatMessageStatusLabel(m.status)}
+                                </StatusBadge>
+                                {m.deliveryMode && m.deliveryMode !== 'unspecified' && (
+                                  <StatusBadge tone={m.deliveryMode === 'device_assisted' ? 'info' : 'neutral'}>
+                                    {formatDeliveryModeLabel(m.deliveryMode)}
+                                  </StatusBadge>
+                                )}
+                              </div>
                               {m.error && <div className="text-2xs text-rose-500">{m.error}</div>}
                               {m.scheduledFor && m.status === 'queued' && (
                                 <div className="text-2xs text-amber-600">
@@ -876,7 +1053,7 @@ export const InboxView: React.FC = () => {
                               onClick={e => e.stopPropagation()}
                             >
                               <div className="inline-flex items-center justify-end gap-1.5">
-                                <span>{m.sentAt ? new Date(m.sentAt).toLocaleString() : new Date(m.createdAt).toLocaleDateString()}</span>
+                                <span>{m.confirmedSentAt ? new Date(m.confirmedSentAt).toLocaleString() : m.sentAt ? new Date(m.sentAt).toLocaleString() : new Date(m.createdAt).toLocaleDateString()}</span>
                                 {(m.status === 'failed' || m.status === 'undelivered') && (
                                   <button
                                     type="button"
@@ -887,21 +1064,32 @@ export const InboxView: React.FC = () => {
                                     <RotateCcw className="h-3 w-3" /> Retry
                                   </button>
                                 )}
-                                {(m.status === 'whatsapp_opened' || m.status === 'queued') && m.channel === 'whatsapp' && (
+                                {(m.status === 'whatsapp_opened' || m.status === 'handed_off' || (m.status === 'queued' && m.deliveryMode === 'device_assisted')) && (
                                   <>
                                     <button
                                       type="button"
                                       disabled={rowBusyId === m.id}
-                                      onClick={() => void handleRowState(m.id, 'sent')}
+                                      onClick={() => void handleRowState(m.id, 'user_confirmed_sent')}
                                       className="btn btn-primary px-2 py-1 text-2xs"
+                                      title="Mark as sent by employee (not provider delivery evidence)"
                                     >
-                                      <Check className="h-3 w-3" /> Sent
+                                      <Check className="h-3 w-3" /> Confirm Sent
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={rowBusyId === m.id}
+                                      onClick={() => void handleRowState(m.id, 'unknown', 'Outcome unconfirmed')}
+                                      className="btn btn-secondary px-2 py-1 text-2xs"
+                                      title="Mark outcome as Unknown"
+                                    >
+                                      Unknown
                                     </button>
                                     <button
                                       type="button"
                                       disabled={rowBusyId === m.id}
                                       onClick={() => void handleRowState(m.id, 'cancelled', 'User cancelled')}
                                       className="btn btn-secondary px-2 py-1 text-2xs"
+                                      title="Cancel handoff"
                                     >
                                       <X className="h-3 w-3" />
                                     </button>
@@ -1097,52 +1285,184 @@ export const InboxView: React.FC = () => {
           {tab === 'activity' && <ActivityLogPanel />}
 
           {tab === 'defaults' && (
-            <Panel
-              title="Transaction communication defaults"
-              description="Configure whether customer-facing transactions suggest & confirm, auto-send, or disable communications. Supplier bills and general journals are always excluded."
-              icon={<Settings2 className="h-4 w-4 text-brand-600" />}
-              actions={
-                <Button variant="primary" size="sm" onClick={saveTxnDefaults} disabled={txnSaving}>
-                  {txnSaving ? 'Saving…' : 'Save defaults'}
-                </Button>
-              }
-            >
-              <div className="overflow-x-auto">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Transaction type</th>
-                      <th>Category</th>
-                      <th>Default behavior</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {txnTypes.map(t => (
-                      <tr key={t.key}>
-                        <td className="font-medium">{t.label}</td>
-                        <td><StatusBadge tone="neutral">{t.category}</StatusBadge></td>
-                        <td>
-                          <select
-                            value={txnSettings[t.key] || 'suggest_and_confirm'}
-                            onChange={e =>
-                              setTxnSettings(prev => ({
-                                ...prev,
-                                [t.key]: e.target.value as 'suggest_and_confirm' | 'auto_send' | 'disabled',
-                              }))
-                            }
-                            className="app-input w-auto text-xs"
-                          >
-                            <option value="suggest_and_confirm">Suggest &amp; confirm</option>
-                            <option value="auto_send">Auto-send (when authorized)</option>
-                            <option value="disabled">Disabled</option>
-                          </select>
-                        </td>
+            <div className="space-y-4">
+              <Panel
+                title="Company communication policy"
+                description="Control Mode A (device-assisted default) and optional Mode B (server-side SMTP/Twilio). Changes require company settings write permission."
+                icon={<Settings2 className="h-4 w-4 text-brand-600" />}
+                actions={
+                  <Button variant="primary" size="sm" onClick={savePolicy} disabled={policySaving}>
+                    {policySaving ? 'Saving…' : 'Save policy'}
+                  </Button>
+                }
+              >
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={policy.deviceAssistedEnabled}
+                      onChange={e =>
+                        setPolicy(prev => ({ ...prev, deviceAssistedEnabled: e.target.checked }))
+                      }
+                      className="mt-0.5 rounded border-slate-300"
+                    />
+                    <span>
+                      <strong>Enable device-assisted messaging (Mode A)</strong>
+                      <span className="block text-2xs text-slate-500">
+                        Opens WhatsApp, SMS, or Email on employee devices with manual review &amp; send.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={policy.providerDeliveryEnabled}
+                      onChange={e =>
+                        setPolicy(prev => ({ ...prev, providerDeliveryEnabled: e.target.checked }))
+                      }
+                      className="mt-0.5 rounded border-slate-300"
+                    />
+                    <span>
+                      <strong>Allow optional server-side providers (Mode B)</strong>
+                      <span className="block text-2xs text-slate-500">
+                        Enables SMTP/Twilio dispatch when credentials are configured on the server.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={policy.allowPersonalDevice}
+                      onChange={e =>
+                        setPolicy(prev => ({ ...prev, allowPersonalDevice: e.target.checked }))
+                      }
+                      className="mt-0.5 rounded border-slate-300"
+                    />
+                    <span>
+                      <strong>Allow approved personal devices</strong>
+                      <span className="block text-2xs text-slate-500">
+                        Uncheck to instruct staff to send only from company-managed phones/accounts.
+                      </span>
+                    </span>
+                  </label>
+                  <div className="space-y-1">
+                    <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Approved device-assisted channels
+                    </span>
+                    <div className="flex flex-wrap gap-3 text-xs">
+                      {(['whatsapp', 'sms', 'email'] as const).map(ch => (
+                        <label key={ch} className="inline-flex items-center gap-1.5 capitalize">
+                          <input
+                            type="checkbox"
+                            checked={policy.approvedChannels.includes(ch)}
+                            onChange={e => {
+                              setPolicy(prev => {
+                                const next = e.target.checked
+                                  ? Array.from(new Set([...prev.approvedChannels, ch]))
+                                  : prev.approvedChannels.filter(x => x !== ch);
+                                return { ...prev, approvedChannels: next };
+                              });
+                            }}
+                            className="rounded border-slate-300"
+                          />
+                          {ch}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                  <FormField label="Default delivery mode">
+                    <select
+                      value={policy.defaultDeliveryMode}
+                      onChange={e =>
+                        setPolicy(prev => ({
+                          ...prev,
+                          defaultDeliveryMode: e.target.value as 'device_assisted' | 'provider',
+                        }))
+                      }
+                      className="app-input text-xs"
+                    >
+                      <option value="device_assisted">Device-Assisted (Default)</option>
+                      <option value="provider">Server-Side Provider (Optional)</option>
+                    </select>
+                  </FormField>
+                  <FormField label="Stale handoff expiry (minutes)">
+                    <input
+                      type="number"
+                      min={5}
+                      max={10080}
+                      value={policy.handoffExpiryMinutes}
+                      onChange={e =>
+                        setPolicy(prev => ({
+                          ...prev,
+                          handoffExpiryMinutes: Number(e.target.value) || 60,
+                        }))
+                      }
+                      className="app-input text-xs"
+                    />
+                  </FormField>
+                  <div className="sm:col-span-2">
+                    <FormField label="Approved account & device policy note (shown to staff)">
+                      <textarea
+                        rows={2}
+                        value={policy.approvedAccountPolicyNote}
+                        onChange={e =>
+                          setPolicy(prev => ({ ...prev, approvedAccountPolicyNote: e.target.value }))
+                        }
+                        className="app-input text-xs"
+                        placeholder="e.g., Use only company-issued WhatsApp Business and email accounts."
+                      />
+                    </FormField>
+                  </div>
+                </div>
+              </Panel>
+
+              <Panel
+                title="Transaction communication defaults"
+                description="Configure whether customer-facing transactions suggest & confirm, auto-send, or disable communications. Supplier bills and general journals are always excluded."
+                icon={<Settings2 className="h-4 w-4 text-brand-600" />}
+                actions={
+                  <Button variant="primary" size="sm" onClick={saveTxnDefaults} disabled={txnSaving}>
+                    {txnSaving ? 'Saving…' : 'Save defaults'}
+                  </Button>
+                }
+              >
+                <div className="overflow-x-auto">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Transaction type</th>
+                        <th>Category</th>
+                        <th>Default behavior</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Panel>
+                    </thead>
+                    <tbody>
+                      {txnTypes.map(t => (
+                        <tr key={t.key}>
+                          <td className="font-medium">{t.label}</td>
+                          <td><StatusBadge tone="neutral">{t.category}</StatusBadge></td>
+                          <td>
+                            <select
+                              value={txnSettings[t.key] || 'suggest_and_confirm'}
+                              onChange={e =>
+                                setTxnSettings(prev => ({
+                                  ...prev,
+                                  [t.key]: e.target.value as 'suggest_and_confirm' | 'auto_send' | 'disabled',
+                                }))
+                              }
+                              className="app-input w-auto text-xs"
+                            >
+                              <option value="suggest_and_confirm">Suggest &amp; confirm</option>
+                              <option value="auto_send">Auto-send (when authorized)</option>
+                              <option value="disabled">Disabled</option>
+                            </select>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Panel>
+            </div>
           )}
         </>
       </ContentReveal>
@@ -1210,8 +1530,13 @@ export const InboxView: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <StatusBadge tone={statusTone(selectedDetail.message.status)}>
-                      {selectedDetail.message.status}
+                      {formatMessageStatusLabel(selectedDetail.message.status)}
                     </StatusBadge>
+                    {selectedDetail.message.deliveryMode && selectedDetail.message.deliveryMode !== 'unspecified' && (
+                      <StatusBadge tone={selectedDetail.message.deliveryMode === 'device_assisted' ? 'info' : 'neutral'}>
+                        {formatDeliveryModeLabel(selectedDetail.message.deliveryMode)}
+                      </StatusBadge>
+                    )}
                     {selectedDetail.message.category && (
                       <StatusBadge tone="neutral">{selectedDetail.message.category}</StatusBadge>
                     )}

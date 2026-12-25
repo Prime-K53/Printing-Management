@@ -140,9 +140,138 @@ export function createCommunicationsRoutes(db: ServerDatabase): Router {
   router.use('/communications', requireReadOrWrite('communications:read', 'communications:write'));
 
   // ─── Provider configuration status (honest readiness reporting) ─────
-  router.get('/communications/providers', async (_req: Request, res: Response) => {
+  router.get('/communications/providers', async (req: Request, res: Response) => {
     try {
-      return res.json({ providers: commsService.getProviderStatuses(db.config) });
+      const auth = req.auth!;
+      const policy = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        commsService.getCommunicationPolicy(tx, auth.companyId)
+      );
+      return res.json({
+        providers: commsService.getProviderStatuses(db.config),
+        defaultDeliveryMode: policy.defaultDeliveryMode,
+        deviceAssistedEnabled: policy.deviceAssistedEnabled,
+        providerDeliveryEnabled: policy.providerDeliveryEnabled,
+      });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  // ─── Company Communication Policy (Mode A default / Mode B optional) ─
+  router.get('/communications/policy', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const policy = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        commsService.getCommunicationPolicy(tx, auth.companyId)
+      );
+      return res.json({ policy });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.put(
+    '/communications/policy',
+    requirePermission('companies:settings:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const payload = req.body?.policy || req.body || {};
+        const policy = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+          commsService.saveCommunicationPolicy(tx, auth.companyId, payload, auth.userId)
+        );
+        return res.json({ policy });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  // ─── Device-Assisted Messaging Handoff (Mode A Default) ─────────────
+  router.post('/communications/device-handoff/prepare', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const b = req.body || {};
+      if (!b.channel || !b.recipient || !b.body) {
+        return res.status(400).json({ error: 'channel, recipient and body are required' });
+      }
+      const result = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        commsService.prepareDeviceHandoff(
+          tx,
+          auth.companyId,
+          {
+            channel: String(b.channel).toLowerCase() as 'whatsapp' | 'sms' | 'email',
+            recipient: String(b.recipient),
+            cc: b.cc ?? null,
+            subject: b.subject ?? null,
+            body: String(b.body),
+            category: b.category || 'operational',
+            purpose: b.purpose || 'general',
+            customerId: parsePositiveInt(b.customerId),
+            contactId: parsePositiveInt(b.contactId),
+            relatedEntityType: b.relatedEntityType ?? null,
+            relatedEntityId: parsePositiveInt(b.relatedEntityId),
+            relatedReminderId: parsePositiveInt(b.relatedReminderId),
+            templateId: parsePositiveInt(b.templateId),
+            idempotencyKey: b.idempotencyKey ?? null,
+            hasDocument: Boolean(b.hasDocument),
+            platform: b.platform,
+            aiGenerated: Boolean(b.aiGenerated),
+            aiRequestRef: b.aiRequestRef ?? null,
+          },
+          auth.userId
+        )
+      );
+      return res.status(201).json(result);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/communications/messages/:id/handoff', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const messageId = parsePositiveInt(req.params.id);
+      if (!messageId) return res.status(400).json({ error: 'Valid message id is required' });
+      const action = String(req.body?.action || '').trim();
+      if (
+        ![
+          'handed_off',
+          'user_confirmed_sent',
+          'cancelled',
+          'unknown',
+          'fallback_copied',
+          'pdf_downloaded',
+        ].includes(action)
+      ) {
+        return res.status(400).json({ error: 'Valid handoff action is required' });
+      }
+      const message = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        commsService.recordDeviceHandoffEvent(
+          tx,
+          auth.companyId,
+          messageId,
+          action as commsService.DeviceHandoffAction,
+          {
+            detail: req.body?.detail ? String(req.body.detail) : null,
+            platform: req.body?.platform,
+            actorUserId: auth.userId,
+          }
+        )
+      );
+      return res.json({ message });
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
+  router.post('/communications/handoffs/expire-stale', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const result = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
+        commsService.expireStaleDeviceHandoffs(tx, auth.companyId)
+      );
+      return res.json(result);
     } catch (err) {
       return handleError(res, err);
     }
@@ -344,7 +473,9 @@ export function createCommunicationsRoutes(db: ServerDatabase): Router {
           'queued',
           'prepared',
           'whatsapp_opened',
+          'handed_off',
           'user_confirmed_sent',
+          'unknown',
           'sent',
           'cancelled',
           'failed',
@@ -358,7 +489,8 @@ export function createCommunicationsRoutes(db: ServerDatabase): Router {
           auth.companyId,
           messageId,
           status,
-          req.body?.failureReason ? String(req.body.failureReason) : null
+          req.body?.failureReason ? String(req.body.failureReason) : null,
+          auth.userId
         )
       );
       return res.json({ message });

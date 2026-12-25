@@ -4,15 +4,22 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
   FileText,
   Paperclip,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   CalendarClock,
 } from 'lucide-react';
-import { commsApi } from '../../services/v2Api';
+import { commsApi, type CompanyCommunicationPolicy, type DeviceHandoffPrepareResponse } from '../../services/v2Api';
+import {
+  detectDevicePlatform,
+  estimateSmsSegments,
+  formatMessageStatusLabel,
+} from '../../shared/deviceMessaging';
 import { ModalHeader, ModalShell } from '../common/ui';
 import { useAccounting } from '../../context/AccountingContext';
 import type { DocumentPreviewModel } from '../../types/documents';
@@ -109,14 +116,23 @@ export const SendDocumentModal: React.FC<{
   const [unavailableNotice, setUnavailableNotice] = useState<string | null>(null);
   const [channel, setChannel] = useState<SendChannel>('whatsapp');
   const [emailTo, setEmailTo] = useState('');
+  const [emailCc, setEmailCc] = useState('');
   const [scheduledFor, setScheduledFor] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
+  const [useServerProvider, setUseServerProvider] = useState(false);
+  const [policy, setPolicy] = useState<CompanyCommunicationPolicy | null>(null);
+  const [providerConfiguredMap, setProviderConfiguredMap] = useState<Record<string, boolean>>({});
+  const [deviceHandoff, setDeviceHandoff] = useState<DeviceHandoffPrepareResponse | null>(null);
+  const [deviceStatus, setDeviceStatus] = useState<'idle' | 'handed_off' | 'user_confirmed_sent' | 'cancelled' | 'unknown'>('idle');
+  const [copiedRecipient, setCopiedRecipient] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [authorizedContacts, setAuthorizedContacts] = useState<Array<{ contactId: number | null; name: string; role: string | null; email: string | null; phone: string | null; eligibleForCategory: boolean }>>([]);
   const clientReqRef = useRef<string>('');
   const customSendRanRef = useRef(false);
   const initializedKeyRef = useRef<string | null>(null);
   const latestDocRef = useRef<SendDocumentPayload | null>(doc);
   latestDocRef.current = doc;
+  const devicePlatform = useMemo(() => detectDevicePlatform(), []);
 
   const countryContext = useMemo(
     () => resolveCountryContextFromProfile(companyProfile),
@@ -178,13 +194,33 @@ export const SendDocumentModal: React.FC<{
     setUnavailableNotice(null);
     setChannel('whatsapp');
     setEmailTo(doc.recipientEmail || '');
+    setEmailCc('');
     setScheduledFor('');
+    setUseServerProvider(false);
+    setDeviceHandoff(null);
+    setDeviceStatus('idle');
+    setCopiedRecipient(false);
     setAuthorizedContacts([]);
     clientReqRef.current = createClientRequestId(doc.sourceModule || 'send_modal');
     customSendRanRef.current = false;
     const cid = Number(doc.customerId);
     const kind = inferDocumentKind(doc.documentType, doc.documentKind);
     const isDisallowed = kind === 'bill' || kind === 'supplier_bill' || kind === 'general_journal' || kind === 'journal_entry';
+    if (!isDisallowed) {
+      commsApi.policy().then(res => setPolicy(res.policy)).catch(() => undefined);
+      commsApi
+        .providers()
+        .then(res => {
+          const map: Record<string, boolean> = {};
+          for (const p of res.providers || []) {
+            if (p.provider === 'smtp') map.email = Boolean(p.configured);
+            if (p.provider === 'twilio_sms') map.sms = Boolean(p.configured);
+            if (p.provider === 'twilio_whatsapp') map.whatsapp = Boolean(p.configured);
+          }
+          setProviderConfiguredMap(map);
+        })
+        .catch(() => undefined);
+    }
     if (Number.isInteger(cid) && cid > 0 && !isDisallowed) {
       commsApi
         .customerRecipients(cid, kind === 'invoice' || kind === 'customer_statement' || kind === 'credit_memo' ? 'transactional' : 'operational', kind || 'general')
@@ -231,7 +267,116 @@ export const SendDocumentModal: React.FC<{
     }
   };
 
+  const handleCopyRecipient = async () => {
+    const val = channel === 'email' ? emailTo.trim() : phoneValidation.ok ? phoneValidation.e164 : recipient.trim();
+    if (!val) return;
+    try {
+      await navigator.clipboard.writeText(val);
+      setCopiedRecipient(true);
+      if (deviceHandoff?.message.id) {
+        void commsApi
+          .recordHandoffEvent(deviceHandoff.message.id, {
+            action: 'fallback_copied',
+            detail: `Copied ${channel} recipient fallback`,
+            platform: devicePlatform,
+          })
+          .catch(() => undefined);
+      }
+      triggerShortcutNotice?.('Recipient copied to clipboard');
+      window.setTimeout(() => setCopiedRecipient(false), 2000);
+    } catch {
+      triggerShortcutNotice?.('Unable to copy recipient', 'error');
+    }
+  };
+
+  const handleDownloadPdfForEmail = async () => {
+    if (!doc) return;
+    setDownloadingPdf(true);
+    try {
+      let file: File | null = null;
+      if (doc.resolvePdfFile) file = await doc.resolvePdfFile();
+      else if (doc.pdfModel) file = await generatePdfFileFromPreviewModel(doc.pdfModel, companyProfile.name);
+      else if (hasDocumentReference && inferredKind) {
+        file = await resolveDocumentPdfById(
+          inferredKind,
+          Number(doc.documentId),
+          companyProfile.currency || 'MWK',
+          companyProfile.name
+        );
+      }
+      if (!file) {
+        triggerShortcutNotice?.('No PDF available for this document', 'error');
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      const a = window.document.createElement('a');
+      a.href = url;
+      a.download = file.name || `${doc.documentNumber}.pdf`;
+      window.document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      if (deviceHandoff?.message.id) {
+        void commsApi
+          .recordHandoffEvent(deviceHandoff.message.id, {
+            action: 'pdf_downloaded',
+            detail: `Downloaded ${file.name || 'document PDF'} for manual email attachment`,
+            platform: devicePlatform,
+          })
+          .catch(() => undefined);
+      }
+      triggerShortcutNotice?.('PDF downloaded — please attach it manually in your email app.');
+    } catch (err: any) {
+      triggerShortcutNotice?.(err?.message || 'Unable to download PDF', 'error');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const handleDeviceHandoffAction = async (action: 'user_confirmed_sent' | 'cancelled' | 'unknown') => {
+    if (!deviceHandoff) {
+      onClose();
+      return;
+    }
+    const currentDoc = latestDocRef.current || doc;
+    setSending(true);
+    setError(null);
+    try {
+      await commsApi.recordHandoffEvent(deviceHandoff.message.id, {
+        action,
+        platform: devicePlatform,
+      });
+      setDeviceStatus(action);
+      if (action === 'user_confirmed_sent') {
+        if (currentDoc.onCustomSend && !customSendRanRef.current) {
+          customSendRanRef.current = true;
+          await currentDoc.onCustomSend({
+            channel,
+            recipient: deviceHandoff.handoff.recipient,
+            subject: `${currentDoc.documentType} ${currentDoc.documentNumber}`,
+            body: body.trim(),
+          });
+        }
+        triggerShortcutNotice?.(
+          `${currentDoc.documentType} ${currentDoc.documentNumber} confirmed sent via device ${channel}.`
+        );
+        onSent?.(channel, deviceHandoff.handoff.recipient);
+      } else if (action === 'unknown') {
+        triggerShortcutNotice?.('Closed without confirmation — outcome recorded as Unknown.');
+      }
+      onClose();
+    } catch (err: any) {
+      setError(err?.message || 'Unable to record handoff outcome');
+    } finally {
+      setSending(false);
+    }
+  };
+
   const handleCancelOrClose = async () => {
+    if (deviceHandoff && deviceStatus === 'handed_off') {
+      await handleDeviceHandoffAction('cancelled');
+      return;
+    }
     if (activeDelivery && deliveryState === 'whatsapp_opened') {
       try {
         await markWhatsAppCancelled(activeDelivery, 'Closed before confirming sent');
@@ -240,6 +385,14 @@ export const SendDocumentModal: React.FC<{
       }
     }
     onClose();
+  };
+
+  const handleDismissShell = async () => {
+    if (deviceHandoff && deviceStatus === 'handed_off') {
+      await handleDeviceHandoffAction('unknown');
+      return;
+    }
+    await handleCancelOrClose();
   };
 
   const handleConfirmSent = async () => {
@@ -312,8 +465,15 @@ export const SendDocumentModal: React.FC<{
     e.preventDefault();
     if (!canSend) return;
 
-    // Route Email/SMS (or scheduled WhatsApp) through the central Communication Engine
-    if (channel !== 'whatsapp' || scheduledFor) {
+    const canUseOptionalProvider = Boolean(
+      policy?.providerDeliveryEnabled && providerConfiguredMap[channel]
+    );
+    const shouldUseServerProvider = Boolean(
+      scheduledFor || (useServerProvider && canUseOptionalProvider)
+    );
+
+    // Optional Mode B (server-side provider) or scheduled dispatch
+    if (shouldUseServerProvider) {
       const target = channel === 'email' ? emailTo.trim() : phoneValidation.ok ? phoneValidation.e164 : recipient.trim();
       if (!target) {
         setError(channel === 'email' ? 'Enter a valid recipient email address' : 'Enter a valid recipient phone number');
@@ -349,13 +509,70 @@ export const SendDocumentModal: React.FC<{
             ? `Message blocked/failed (${res.message.error || 'provider not configured'}) — document remains saved.`
             : scheduledFor
             ? `${doc.documentType} scheduled in Communication Engine`
-            : `${doc.documentType} recorded (${res.message.status})`,
+            : `${doc.documentType} submitted via provider (${res.message.status})`,
           res.message.status === 'failed' ? 'error' : 'success'
         );
         onSent?.(channel, target);
         if (res.message.status !== 'failed') onClose();
       } catch (err: any) {
         setError(err?.message || 'Unable to queue message — document remains saved.');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
+    // Mode A (Default): Device-Assisted Email (mailto:) or SMS (sms:)
+    if (channel === 'email' || channel === 'sms') {
+      const target = channel === 'email' ? emailTo.trim() : phoneValidation.ok ? phoneValidation.e164 : recipient.trim();
+      if (!target) {
+        setError(channel === 'email' ? 'Enter a valid recipient email address' : 'Enter a valid recipient phone number');
+        return;
+      }
+      setSending(true);
+      setError(null);
+      try {
+        const prepared = await commsApi.prepareDeviceHandoff({
+          channel,
+          recipient: target,
+          cc: channel === 'email' ? emailCc.trim() || null : null,
+          subject: channel === 'email' ? `${doc.documentType} ${doc.documentNumber}` : null,
+          body: body.trim(),
+          category: 'transactional',
+          purpose: inferredKind ? `send_${inferredKind}` : 'send_document',
+          customerId: resolvedParty.customerId ? Number(resolvedParty.customerId) : null,
+          relatedEntityType: inferredKind || null,
+          relatedEntityId: doc.documentId ?? null,
+          hasDocument: Boolean(hasDocumentReference || doc.pdfModel || doc.resolvePdfFile),
+          platform: devicePlatform,
+          idempotencyKey: doc.documentId ? `txn:${inferredKind || 'doc'}:${doc.documentId}:${channel}:device` : null,
+        });
+        setDeviceHandoff(prepared);
+        setLaunchUrl(prepared.handoff.url);
+        try {
+          if (channel === 'email') {
+            const a = window.document.createElement('a');
+            a.href = prepared.handoff.url;
+            a.click();
+          } else {
+            window.open(prepared.handoff.url, '_blank', 'noopener,noreferrer');
+          }
+        } catch {
+          // fallback copy buttons remain visible
+        }
+        await commsApi.recordHandoffEvent(prepared.message.id, {
+          action: 'handed_off',
+          detail: `Opened device ${channel} app (manual send required)`,
+          platform: devicePlatform,
+        });
+        setDeviceStatus('handed_off');
+        triggerShortcutNotice?.(
+          channel === 'email'
+            ? 'Email draft opened — attach PDF manually if needed, press Send, then click Confirm Sent.'
+            : 'SMS app opened — review and press Send, then click Confirm Sent.'
+        );
+      } catch (err: any) {
+        setError(err?.message || 'Unable to prepare device handoff — document remains saved.');
       } finally {
         setSending(false);
       }
@@ -440,10 +657,15 @@ export const SendDocumentModal: React.FC<{
     }
   };
 
+  const smsStats = channel === 'sms' ? estimateSmsSegments(body) : null;
+  const providerAvailableForChannel = Boolean(
+    policy?.providerDeliveryEnabled && providerConfiguredMap[channel]
+  );
+
   return (
     <ModalShell
       open={open}
-      onClose={handleCancelOrClose}
+      onClose={handleDismissShell}
       size="3xl"
       titleId="send-document-modal-title"
       className="!max-w-[820px]"
@@ -452,7 +674,7 @@ export const SendDocumentModal: React.FC<{
         title={`Send ${doc.documentType}`}
         subtitle={`${doc.documentNumber}${doc.recipientName ? ` · ${doc.recipientName}` : ''}`}
         icon={<Send className="h-4 w-4" />}
-        onClose={handleCancelOrClose}
+        onClose={handleDismissShell}
         titleId="send-document-modal-title"
       />
 
@@ -520,22 +742,40 @@ export const SendDocumentModal: React.FC<{
               )}
 
               {channel === 'email' ? (
-                <div>
-                  <label className="app-label" htmlFor="send-recipient-email">
-                    Recipient email address
-                  </label>
-                  <input
-                    id="send-recipient-email"
-                    type="email"
-                    value={emailTo}
-                    onChange={e => {
-                      setEmailTo(e.target.value);
-                      setError(null);
-                    }}
-                    placeholder="billing@customer.com"
-                    className="app-input"
-                    required
-                  />
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="app-label" htmlFor="send-recipient-email">
+                      Recipient email address
+                    </label>
+                    <input
+                      id="send-recipient-email"
+                      type="email"
+                      value={emailTo}
+                      onChange={e => {
+                        setEmailTo(e.target.value);
+                        setError(null);
+                      }}
+                      placeholder="billing@customer.com"
+                      className="app-input"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="app-label" htmlFor="send-recipient-cc">
+                      CC (optional, comma-separated)
+                    </label>
+                    <input
+                      id="send-recipient-cc"
+                      type="text"
+                      value={emailCc}
+                      onChange={e => {
+                        setEmailCc(e.target.value);
+                        setError(null);
+                      }}
+                      placeholder="accounts@customer.com"
+                      className="app-input"
+                    />
+                  </div>
                 </div>
               ) : (
                 <div>
@@ -568,6 +808,38 @@ export const SendDocumentModal: React.FC<{
                 </div>
               )}
 
+              {channel === 'sms' && (smsStats && smsStats.segments > 1 || devicePlatform === 'desktop') && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-2 text-2xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                  {smsStats && smsStats.segments > 1 && (
+                    <div>
+                      Long SMS warning: {smsStats.chars} chars ≈ <strong>{smsStats.segments} segments</strong> ({smsStats.encoding.toUpperCase()}).
+                    </div>
+                  )}
+                  {devicePlatform === 'desktop' && (
+                    <div className={smsStats && smsStats.segments > 1 ? 'mt-1' : ''}>
+                      Desktop browsers may not have an SMS app linked. Use Copy Message and Copy Recipient if nothing opens.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {channel === 'email' && (hasDocumentReference || doc.pdfModel || doc.resolvePdfFile) && !useServerProvider && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-2xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                  <span>
+                    <strong>Manual attachment required:</strong> mailto: links cannot attach PDFs automatically. Download the PDF and attach it in your email app.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadPdfForEmail()}
+                    disabled={downloadingPdf}
+                    className="btn btn-secondary btn-sm shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {downloadingPdf ? 'Preparing…' : 'Download PDF'}
+                  </button>
+                </div>
+              )}
+
               <div>
                 <label className="app-label" htmlFor="send-message-body">
                   Message
@@ -582,6 +854,27 @@ export const SendDocumentModal: React.FC<{
                 />
               </div>
 
+              {!isDisallowedCustomerComm && !scheduledFor && !useServerProvider && (
+                <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-2xs text-slate-600 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-300">
+                  <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
+                  <span>
+                    <strong>Device-assisted delivery:</strong> message content leaves Prime ERP and opens your device&apos;s {channel} app for manual review and sending. No automatic sending or inbound sync is performed.
+                  </span>
+                </div>
+              )}
+
+              {!isDisallowedCustomerComm && providerAvailableForChannel && (
+                <label className="flex items-center gap-2 text-2xs text-slate-700 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={useServerProvider}
+                    onChange={e => setUseServerProvider(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <span>Use configured server-side provider instead (Mode B optional)</span>
+                </label>
+              )}
+
               {!isDisallowedCustomerComm && (
                 <div className="flex items-center gap-2 text-2xs text-slate-600 dark:text-slate-400">
                   <CalendarClock className="h-3.5 w-3.5 shrink-0" />
@@ -595,7 +888,58 @@ export const SendDocumentModal: React.FC<{
                 </div>
               )}
 
-              {(hasDocumentReference || doc.pdfModel || doc.resolvePdfFile) && (
+              {deviceHandoff && deviceStatus === 'handed_off' && (
+                <div
+                  role="status"
+                  className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-2xs text-blue-900 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200"
+                >
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    Handed off to device {channel} app — review, press Send there, then confirm below.
+                  </div>
+                  {deviceHandoff.handoff.warning && (
+                    <div className="mt-1 text-amber-800 dark:text-amber-300">
+                      {deviceHandoff.handoff.warning}
+                    </div>
+                  )}
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleDeviceHandoffAction('user_confirmed_sent')}
+                      disabled={sending}
+                      className="btn btn-primary btn-sm"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      Confirm I Sent This
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeviceHandoffAction('cancelled')}
+                      disabled={sending}
+                      className="btn btn-secondary btn-sm"
+                    >
+                      Cancel Handoff
+                    </button>
+                    {launchUrl && (
+                      <a
+                        href={launchUrl}
+                        target={channel === 'email' ? undefined : '_blank'}
+                        rel="noopener noreferrer"
+                        className="btn btn-secondary btn-sm"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Open Again
+                      </a>
+                    )}
+                    <button type="button" onClick={() => void handleCopy()} className="btn btn-secondary btn-sm">
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy Message
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(hasDocumentReference || doc.pdfModel || doc.resolvePdfFile) && channel === 'whatsapp' && (
                 <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-2xs text-slate-700 dark:border-white/10 dark:bg-white/[0.03] dark:text-slate-300">
                   <input
                     type="checkbox"
@@ -783,7 +1127,9 @@ export const SendDocumentModal: React.FC<{
               <div className="flex justify-between gap-2 text-2xs">
                 <span className="text-slate-500 dark:text-slate-400">Delivery state</span>
                 <span className="font-semibold text-slate-700 dark:text-slate-200">
-                  {formatDeliveryStateLabel(deliveryState)}
+                  {deviceStatus !== 'idle'
+                    ? formatMessageStatusLabel(deviceStatus)
+                    : formatDeliveryStateLabel(deliveryState)}
                 </span>
               </div>
               <div className="flex justify-between gap-2 text-2xs">
@@ -801,10 +1147,18 @@ export const SendDocumentModal: React.FC<{
                 {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? 'Copied message' : 'Copy message text'}
               </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyRecipient()}
+                className="btn btn-secondary w-full justify-center text-2xs"
+              >
+                {copiedRecipient ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedRecipient ? 'Copied recipient' : channel === 'email' ? 'Copy email address' : 'Copy phone number'}
+              </button>
 
               <p className="flex items-start gap-1.5 pt-1 text-2xs text-slate-500 dark:text-slate-400">
                 <FileText className="mt-0.5 h-3 w-3 shrink-0" />
-                Delivery states and protected link accesses are logged with full audit history.
+                Delivery states and employee confirmations are logged with full audit history.
               </p>
             </div>
           </div>

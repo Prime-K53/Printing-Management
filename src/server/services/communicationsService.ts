@@ -3,6 +3,22 @@ import { ServerConfig } from '../config.ts';
 import { AccountingError } from './accountingEngine.ts';
 import { isTwilioConfigured, sendTwilioMessage, twilioConfigFromEnv } from './twilioService.ts';
 import { createRequire } from 'node:module';
+import {
+  buildEmailHandoffUrl,
+  buildSmsHandoffUrl,
+  buildWhatsAppHandoffUrl,
+  CommunicationDeliveryMode,
+  CompanyCommunicationPolicy,
+  DEFAULT_COMMUNICATION_POLICY,
+  DeviceChannel,
+  DevicePlatform,
+  maskRecipientForAudit,
+  parseAndValidateCcList,
+  validateEmailAddress,
+} from '../../shared/deviceMessaging.ts';
+import { getCompanyCountryContext } from './whatsappDeliveryService.ts';
+
+export type { CommunicationDeliveryMode, CompanyCommunicationPolicy };
 
 const require = createRequire(import.meta.url);
 let nodemailerMod: any = null;
@@ -26,7 +42,9 @@ export type CommunicationStatus =
   | 'sending'
   | 'prepared'
   | 'whatsapp_opened'
+  | 'handed_off'
   | 'user_confirmed_sent'
+  | 'unknown'
   | 'sent'
   | 'delivered'
   | 'read'
@@ -90,6 +108,14 @@ export interface CommunicationMessage {
   body: string;
   status: CommunicationStatus;
   deliveryState: string | null;
+  deliveryMode: CommunicationDeliveryMode;
+  handoffChannel: DeviceChannel | null;
+  handoffAt: string | null;
+  handoffExpiresAt: string | null;
+  handoffMetadata: Record<string, unknown>;
+  confirmedSentBy: number | null;
+  confirmedSentAt: string | null;
+  ccRecipients: string | null;
   provider: string | null;
   providerMessageId: string | null;
   error: string | null;
@@ -411,6 +437,14 @@ function mapMessage(r: any): CommunicationMessage {
     body: r.body,
     status: r.status,
     deliveryState: r.delivery_state ?? r.status ?? null,
+    deliveryMode: (r.delivery_mode || 'unspecified') as CommunicationDeliveryMode,
+    handoffChannel: (r.handoff_channel as DeviceChannel) ?? null,
+    handoffAt: r.handoff_at ? String(r.handoff_at) : null,
+    handoffExpiresAt: r.handoff_expires_at ? String(r.handoff_expires_at) : null,
+    handoffMetadata: parseJsonObject(r.handoff_metadata_json),
+    confirmedSentBy: r.confirmed_sent_by != null ? Number(r.confirmed_sent_by) : null,
+    confirmedSentAt: r.confirmed_sent_at ? String(r.confirmed_sent_at) : null,
+    ccRecipients: r.cc_recipients ?? null,
     provider: r.provider ?? null,
     providerMessageId: r.provider_message_id ?? null,
     error: r.error ?? null,
@@ -674,6 +708,11 @@ export interface ResolvedRecipientContact {
   notifyProduction: boolean;
   notifyMarketing: boolean;
   isVerified: boolean;
+  phoneVerified: boolean;
+  emailVerified: boolean;
+  preferredChannel: CommunicationChannel | null;
+  contactCategory: string;
+  isActive: boolean;
   eligibleForCategory: boolean;
   channelRecommendation: CommunicationChannel | null;
 }
@@ -713,9 +752,15 @@ export async function resolveCustomerRecipients(
             COALESCE(notify_financial, FALSE) AS notify_financial,
             COALESCE(notify_production, FALSE) AS notify_production,
             COALESCE(notify_marketing, FALSE) AS notify_marketing,
-            COALESCE(is_verified, FALSE) AS is_verified
+            COALESCE(is_verified, FALSE) AS is_verified,
+            COALESCE(phone_verified, FALSE) AS phone_verified,
+            COALESCE(email_verified, FALSE) AS email_verified,
+            preferred_channel,
+            COALESCE(contact_category, 'general') AS contact_category,
+            COALESCE(is_active, TRUE) AS is_active
        FROM customer_contacts
       WHERE company_id = $1 AND customer_id = $2
+        AND COALESCE(is_active, TRUE) = TRUE
       ORDER BY is_primary DESC, id ASC`,
     [companyId, customerId]
   );
@@ -729,11 +774,11 @@ export async function resolveCustomerRecipients(
         : isProductionPurpose
         ? Boolean(r.notify_production || r.notify_transactional)
         : Boolean(r.notify_transactional || r.is_primary);
-    const channelRecommendation: CommunicationChannel | null = r.phone
-      ? 'whatsapp'
-      : r.email
-      ? 'email'
-      : null;
+    const channelRecommendation: CommunicationChannel | null =
+      (['whatsapp', 'sms', 'email'].includes(String(r.preferred_channel || ''))
+        ? (r.preferred_channel as CommunicationChannel)
+        : null) ||
+      (r.phone ? 'whatsapp' : r.email ? 'email' : null);
     return {
       contactId: Number(r.id),
       contactName: r.contact_name,
@@ -747,6 +792,13 @@ export async function resolveCustomerRecipients(
       notifyProduction: Boolean(r.notify_production),
       notifyMarketing: Boolean(r.notify_marketing),
       isVerified: Boolean(r.is_verified),
+      phoneVerified: Boolean(r.phone_verified),
+      emailVerified: Boolean(r.email_verified),
+      preferredChannel: ['whatsapp', 'sms', 'email'].includes(String(r.preferred_channel || ''))
+        ? (r.preferred_channel as CommunicationChannel)
+        : null,
+      contactCategory: r.contact_category || 'general',
+      isActive: r.is_active !== false,
       eligibleForCategory: eligible,
       channelRecommendation,
     };
@@ -767,6 +819,11 @@ export async function resolveCustomerRecipients(
       notifyProduction: true,
       notifyMarketing: false,
       isVerified: false,
+      phoneVerified: false,
+      emailVerified: false,
+      preferredChannel: cust.phone ? 'whatsapp' : cust.email ? 'email' : null,
+      contactCategory: 'general',
+      isActive: true,
       eligibleForCategory: category !== 'marketing',
       channelRecommendation: cust.phone ? 'whatsapp' : cust.email ? 'email' : null,
     });
@@ -776,8 +833,10 @@ export async function resolveCustomerRecipients(
     `SELECT channel, preference FROM communication_preferences WHERE company_id = $1 AND customer_id = $2 ORDER BY updated_at DESC LIMIT 1`,
     [companyId, customerId]
   );
+  const primaryContactPref = contacts.find(c => c.isPrimary && c.preferredChannel)?.preferredChannel || null;
   const preferredChannel: CommunicationChannel | null =
     (prefRes.rows[0]?.channel as CommunicationChannel) ||
+    primaryContactPref ||
     (cust.phone ? 'whatsapp' : cust.email ? 'email' : null);
 
   return {
@@ -821,6 +880,9 @@ export interface QueueMessageInput {
   aiMetadata?: Record<string, unknown>;
   createdBy?: number | null;
   skipConsentCheck?: boolean;
+  deliveryMode?: CommunicationDeliveryMode;
+  ccRecipients?: string | null;
+  handoffMetadata?: Record<string, unknown>;
 }
 
 const MESSAGE_SELECT = `
@@ -905,6 +967,10 @@ export async function queueMessage(
     status = input.status || 'queued';
   }
 
+  const resolvedDeliveryMode: CommunicationDeliveryMode =
+    input.deliveryMode ||
+    (direction === 'inbound' ? 'inbound_provider' : 'provider');
+
   const res = await tx.query<any>(
     `INSERT INTO communications_messages (
        company_id, direction, channel, category, purpose,
@@ -914,7 +980,8 @@ export async function queueMessage(
        attachment_refs_json, created_by, approval_status, scheduled_for,
        idempotency_key, max_retries, parent_message_id,
        ai_generated, ai_request_ref, ai_metadata_json,
-       sent_at, document_kind, document_id
+       sent_at, document_kind, document_id,
+       delivery_mode, cc_recipients, handoff_metadata_json
      ) VALUES (
        $1, $2, $3, $4, $5,
        $6, $7, $8, $9, $10, $11,
@@ -924,7 +991,8 @@ export async function queueMessage(
        $25, $26, $27,
        $28, $29, $30::JSONB,
        CASE WHEN $14::TEXT = 'sent' THEN NOW() ELSE NULL END,
-       $16::TEXT, $17::INTEGER
+       $16::TEXT, $17::INTEGER,
+       $31, $32, $33::JSONB
      ) RETURNING id`,
     [
       companyId,
@@ -957,6 +1025,9 @@ export async function queueMessage(
       Boolean(input.aiGenerated),
       input.aiRequestRef || null,
       JSON.stringify(input.aiMetadata || {}),
+      resolvedDeliveryMode,
+      input.ccRecipients || null,
+      JSON.stringify(input.handoffMetadata || {}),
     ]
   );
 
@@ -1523,13 +1594,13 @@ export async function ingestInboundMessage(
        customer_id, contact_id, sender, recipient, subject, body,
        provider, provider_message_id, status, delivery_state,
        matching_status, candidate_customer_ids_json,
-       delivered_at, last_event_type, last_event_at
+       delivered_at, last_event_type, last_event_at, delivery_mode
      ) VALUES (
        $1, 'inbound', $2, 'operational', 'inbound_reply',
        $3, $4, $5, $6, $7, $8,
        $9, $10, 'delivered', 'delivered',
        $11, $12::JSONB,
-       NOW(), 'inbound_received', NOW()
+       NOW(), 'inbound_received', NOW(), 'inbound_provider'
      ) RETURNING id`,
     [
       companyId,
@@ -1712,12 +1783,29 @@ export async function updateMessageState(
   if (existing.rows.length === 0) {
     throw new AccountingError(404, `Communication message ${messageId} not found`, 'MESSAGE_NOT_FOUND');
   }
-  const current = existing.rows[0].status as CommunicationStatus;
+  const row = existing.rows[0];
+  const current = row.status as CommunicationStatus;
+  // Critical audit guard: employee/UI state updates MUST NEVER fabricate provider delivery evidence.
+  if (nextStatus === 'delivered' || nextStatus === 'read' || nextStatus === 'undelivered') {
+    throw new AccountingError(
+      403,
+      'Delivered/Read statuses can only be recorded from verified provider delivery events.',
+      'PROVIDER_EVIDENCE_REQUIRED'
+    );
+  }
+  if (
+    row.delivery_mode === 'device_assisted' &&
+    nextStatus === 'sent'
+  ) {
+    throw new AccountingError(
+      400,
+      'Device-assisted messages must use user_confirmed_sent rather than provider sent status.',
+      'INVALID_DEVICE_STATUS'
+    );
+  }
   if (
     (current === 'sent' || current === 'delivered' || current === 'read') &&
-    nextStatus !== current &&
-    nextStatus !== 'delivered' &&
-    nextStatus !== 'read'
+    nextStatus !== current
   ) {
     throw new AccountingError(409, 'Cannot revert an already sent communication message.', 'INVALID_TRANSITION');
   }
@@ -1725,10 +1813,10 @@ export async function updateMessageState(
     'draft',
     'queued',
     'whatsapp_opened',
+    'handed_off',
     'user_confirmed_sent',
+    'unknown',
     'sent',
-    'delivered',
-    'read',
     'cancelled',
     'failed',
   ];
@@ -1740,9 +1828,10 @@ export async function updateMessageState(
         SET status = $3,
             delivery_state = $3,
             error = $4,
-            sent_at = CASE WHEN $3 IN ('sent', 'user_confirmed_sent') THEN COALESCE(sent_at, NOW()) ELSE sent_at END,
-            delivered_at = CASE WHEN $3 IN ('delivered', 'read') THEN COALESCE(delivered_at, NOW()) ELSE delivered_at END,
-            read_at = CASE WHEN $3 = 'read' THEN COALESCE(read_at, NOW()) ELSE read_at END,
+            sent_at = CASE WHEN $3 = 'sent' THEN COALESCE(sent_at, NOW()) ELSE sent_at END,
+            confirmed_sent_by = CASE WHEN $3 = 'user_confirmed_sent' THEN COALESCE($5::BIGINT, confirmed_sent_by) ELSE confirmed_sent_by END,
+            confirmed_sent_at = CASE WHEN $3 = 'user_confirmed_sent' THEN COALESCE(confirmed_sent_at, NOW()) ELSE confirmed_sent_at END,
+            handoff_at = CASE WHEN $3 IN ('handed_off', 'whatsapp_opened') THEN COALESCE(handoff_at, NOW()) ELSE handoff_at END,
             updated_at = NOW()
       WHERE company_id = $1 AND id = $2`,
     [
@@ -1750,6 +1839,7 @@ export async function updateMessageState(
       messageId,
       nextStatus,
       nextStatus === 'cancelled' || nextStatus === 'failed' ? failureReason || null : null,
+      actorUserId ?? null,
     ]
   );
   await recordDeliveryEvent(tx, companyId, messageId, {
@@ -1760,6 +1850,10 @@ export async function updateMessageState(
         ? 'user_confirmed_sent'
         : nextStatus === 'whatsapp_opened'
         ? 'whatsapp_opened'
+        : nextStatus === 'handed_off'
+        ? 'handed_off'
+        : nextStatus === 'unknown'
+        ? 'handoff_unknown'
         : nextStatus,
     providerStatus: nextStatus,
     detail: failureReason || `State updated from ${current} to ${nextStatus}`,
@@ -2541,6 +2635,12 @@ export interface ConsolidatedTimelineEntry {
   status: string | null;
   direction: string | null;
   isAiGenerated: boolean;
+  deliveryMode?: CommunicationDeliveryMode;
+  recipientMasked?: string | null;
+  provider?: string | null;
+  hasProviderEvidence?: boolean;
+  handoffAt?: string | null;
+  confirmedSentAt?: string | null;
 }
 
 export async function getCustomerCommunicationTimeline(
@@ -2557,7 +2657,9 @@ export async function getCustomerCommunicationTimeline(
     const res = await tx.query<any>(
       `SELECT cm.id, cm.created_at, cm.direction, cm.channel, cm.category, cm.purpose,
               cm.subject, cm.body, cm.status, cm.related_entity_type, cm.related_entity_id,
-              cm.ai_generated, cm.recipient, u.username AS actor_name
+              cm.ai_generated, cm.recipient, cm.delivery_mode, cm.provider,
+              cm.delivered_at, cm.handoff_at, cm.confirmed_sent_at,
+              u.username AS actor_name
          FROM communications_messages cm
          LEFT JOIN users u ON u.id = cm.created_by
         WHERE cm.company_id = $1 AND cm.customer_id = $2
@@ -2574,13 +2676,24 @@ export async function getCustomerCommunicationTimeline(
       if (filter !== 'all' && filter !== bucket && !(filter === 'communications' && r.category !== 'marketing')) {
         continue;
       }
+      const deliveryMode = (r.delivery_mode || 'unspecified') as CommunicationDeliveryMode;
+      const modeTag =
+        deliveryMode === 'device_assisted'
+          ? 'Device-Assisted'
+          : deliveryMode === 'inbound_provider'
+          ? 'Inbound Provider'
+          : deliveryMode === 'provider'
+          ? 'Provider'
+          : deliveryMode === 'manual_record'
+          ? 'Manual'
+          : 'Legacy';
       entries.push({
         id: `comm:${r.id}`,
         bucket,
         source: 'communications_messages',
         originalId: Number(r.id),
         timestamp: String(r.created_at),
-        typeLabel: r.direction === 'inbound' ? 'Inbound Reply' : `${r.category} · ${r.purpose}`,
+        typeLabel: r.direction === 'inbound' ? `Inbound Reply (${modeTag})` : `${modeTag} · ${r.category} · ${r.purpose}`,
         channel: r.channel,
         title: r.subject || `${String(r.channel).toUpperCase()} (${r.direction})`,
         preview: String(r.body || '').slice(0, 240),
@@ -2590,6 +2703,12 @@ export async function getCustomerCommunicationTimeline(
         status: r.status,
         direction: r.direction,
         isAiGenerated: Boolean(r.ai_generated),
+        deliveryMode,
+        recipientMasked: maskRecipientForAudit(r.channel, r.recipient),
+        provider: r.provider ?? null,
+        hasProviderEvidence: Boolean(r.delivered_at && (deliveryMode === 'provider' || deliveryMode === 'inbound_provider')),
+        handoffAt: r.handoff_at ? String(r.handoff_at) : null,
+        confirmedSentAt: r.confirmed_sent_at ? String(r.confirmed_sent_at) : null,
       });
     }
   }
@@ -2939,12 +3058,15 @@ export async function prepareTransactionCommunication(
     status: input.status || '',
   };
 
+  const policy = await getCommunicationPolicy(tx, companyId);
   return {
     transactionType: typeKey,
     purpose: spec.purpose,
     label: spec.label,
     category: spec.category,
     mode: settings[typeKey],
+    policy,
+    deviceAssistedAvailable: policy.deviceAssistedEnabled,
     alreadySent: existing.rows.length > 0 ? existing.rows[0] : null,
     idempotencyKey: `txn:${typeKey}:${input.entityId}:${spec.purpose}`,
     templateId: tpl ? Number(tpl.id) : null,
@@ -2953,3 +3075,471 @@ export async function prepareTransactionCommunication(
     recipientInfo,
   };
 }
+
+// ─── Company Communication Policy & Device-Assisted Handoff ─────────────
+
+const COMM_POLICY_SETTINGS_KEY = 'communications.policy';
+
+export async function getCommunicationPolicy(
+  tx: Transaction,
+  companyId: number
+): Promise<CompanyCommunicationPolicy> {
+  const res = await tx.query<{ setting_value: string }>(
+    `SELECT setting_value FROM company_settings WHERE company_id = $1 AND setting_key = $2 LIMIT 1`,
+    [companyId, COMM_POLICY_SETTINGS_KEY]
+  );
+  const policy: CompanyCommunicationPolicy = {
+    ...DEFAULT_COMMUNICATION_POLICY,
+    approvedChannels: [...DEFAULT_COMMUNICATION_POLICY.approvedChannels],
+  };
+  if (res.rows[0]?.setting_value) {
+    try {
+      const parsed = JSON.parse(res.rows[0].setting_value);
+      if (typeof parsed.deviceAssistedEnabled === 'boolean') policy.deviceAssistedEnabled = parsed.deviceAssistedEnabled;
+      if (Array.isArray(parsed.approvedChannels)) {
+        const filtered = parsed.approvedChannels.filter((c: any): c is DeviceChannel =>
+          ['whatsapp', 'sms', 'email'].includes(String(c))
+        );
+        policy.approvedChannels = filtered;
+      }
+      if (typeof parsed.allowPersonalDevice === 'boolean') policy.allowPersonalDevice = parsed.allowPersonalDevice;
+      if (typeof parsed.approvedAccountPolicyNote === 'string') {
+        policy.approvedAccountPolicyNote = parsed.approvedAccountPolicyNote.slice(0, 500);
+      }
+      if (typeof parsed.providerDeliveryEnabled === 'boolean') policy.providerDeliveryEnabled = parsed.providerDeliveryEnabled;
+      if (parsed.defaultDeliveryMode === 'device_assisted' || parsed.defaultDeliveryMode === 'provider') {
+        policy.defaultDeliveryMode = parsed.defaultDeliveryMode;
+      }
+      const exp = Number(parsed.handoffExpiryMinutes);
+      if (Number.isFinite(exp) && exp >= 5 && exp <= 1440) {
+        policy.handoffExpiryMinutes = Math.round(exp);
+      }
+    } catch {
+      // ignore corrupted policy JSON; return safe defaults
+    }
+  }
+  return policy;
+}
+
+export async function saveCommunicationPolicy(
+  tx: Transaction,
+  companyId: number,
+  updates: Partial<CompanyCommunicationPolicy>
+): Promise<CompanyCommunicationPolicy> {
+  const current = await getCommunicationPolicy(tx, companyId);
+  const next: CompanyCommunicationPolicy = {
+    deviceAssistedEnabled:
+      typeof updates.deviceAssistedEnabled === 'boolean'
+        ? updates.deviceAssistedEnabled
+        : current.deviceAssistedEnabled,
+    approvedChannels: Array.isArray(updates.approvedChannels)
+      ? Array.from(
+          new Set(
+            updates.approvedChannels.filter((c): c is DeviceChannel =>
+              ['whatsapp', 'sms', 'email'].includes(String(c))
+            )
+          )
+        )
+      : current.approvedChannels,
+    allowPersonalDevice:
+      typeof updates.allowPersonalDevice === 'boolean'
+        ? updates.allowPersonalDevice
+        : current.allowPersonalDevice,
+    approvedAccountPolicyNote:
+      typeof updates.approvedAccountPolicyNote === 'string'
+        ? updates.approvedAccountPolicyNote.trim().slice(0, 500)
+        : current.approvedAccountPolicyNote,
+    providerDeliveryEnabled:
+      typeof updates.providerDeliveryEnabled === 'boolean'
+        ? updates.providerDeliveryEnabled
+        : current.providerDeliveryEnabled,
+    defaultDeliveryMode:
+      updates.defaultDeliveryMode === 'device_assisted' || updates.defaultDeliveryMode === 'provider'
+        ? updates.defaultDeliveryMode
+        : current.defaultDeliveryMode,
+    handoffExpiryMinutes:
+      updates.handoffExpiryMinutes !== undefined
+        ? Math.min(1440, Math.max(5, Math.round(Number(updates.handoffExpiryMinutes) || 60)))
+        : current.handoffExpiryMinutes,
+  };
+  await tx.query(
+    `INSERT INTO company_settings (company_id, setting_key, setting_value)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (company_id, setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value`,
+    [companyId, COMM_POLICY_SETTINGS_KEY, JSON.stringify(next)]
+  );
+  return next;
+}
+
+export interface PrepareDeviceHandoffInput {
+  channel: DeviceChannel;
+  recipient: string;
+  cc?: string | null;
+  subject?: string | null;
+  body: string;
+  category?: CommunicationCategory;
+  purpose?: string;
+  customerId?: number | null;
+  contactId?: number | null;
+  relatedEntityType?: string | null;
+  relatedEntityId?: number | null;
+  relatedReminderId?: number | null;
+  templateId?: number | null;
+  hasDocument?: boolean;
+  idempotencyKey?: string | null;
+  platform?: DevicePlatform;
+  aiGenerated?: boolean;
+  aiRequestRef?: string | null;
+}
+
+export async function prepareDeviceHandoff(
+  tx: Transaction,
+  companyId: number,
+  input: PrepareDeviceHandoffInput,
+  actorUserId?: number | null
+) {
+  const channel = String(input.channel || '').toLowerCase() as DeviceChannel;
+  if (!['whatsapp', 'sms', 'email'].includes(channel)) {
+    throw new AccountingError(400, 'Channel must be whatsapp, sms, or email', 'INVALID_CHANNEL');
+  }
+
+  // Block internal workflows from customer-facing device handoffs
+  const entityType = String(input.relatedEntityType || '').trim().toLowerCase();
+  if (entityType && DISALLOWED_CUSTOMER_COMM_TYPES.has(entityType)) {
+    throw new AccountingError(
+      400,
+      `Transaction type '${entityType}' is an internal workflow and must not trigger customer communications.`,
+      'DISALLOWED_TRANSACTION_COMM'
+    );
+  }
+
+  // Enforce company-level policy
+  const policy = await getCommunicationPolicy(tx, companyId);
+  if (!policy.deviceAssistedEnabled) {
+    throw new AccountingError(
+      403,
+      'Device-assisted messaging is disabled by your company communication policy.',
+      'DEVICE_HANDOFF_DISABLED'
+    );
+  }
+  if (!policy.approvedChannels.includes(channel)) {
+    throw new AccountingError(
+      403,
+      `Channel '${channel}' is not approved for device-assisted messaging under company policy.`,
+      'CHANNEL_NOT_APPROVED'
+    );
+  }
+
+  const msgBody = String(input.body || '').trim();
+  if (!msgBody) {
+    throw new AccountingError(400, 'Message body is required.', 'EMPTY_MESSAGE');
+  }
+
+  // Validate recipient & construct safe handoff URL (server-side validation + normalization)
+  const countryContext = await getCompanyCountryContext(tx, companyId);
+  let normalizedRecipient = String(input.recipient || '').trim();
+  let normalizedCc = '';
+  let handoffUrl = '';
+  let scheme = '';
+  let privacyNotice = '';
+  let attachmentNote: string | null = null;
+  let warning: string | null = null;
+
+  if (channel === 'whatsapp') {
+    const wa = buildWhatsAppHandoffUrl(normalizedRecipient, msgBody, { countryContext });
+    if (!wa.ok) throw new AccountingError(400, wa.reason, wa.code);
+    normalizedRecipient = wa.e164 || normalizedRecipient;
+    handoffUrl = wa.url;
+    scheme = wa.scheme;
+    privacyNotice = wa.privacyNotice;
+  } else if (channel === 'sms') {
+    const sms = buildSmsHandoffUrl(normalizedRecipient, msgBody, {
+      countryContext,
+      platform: input.platform,
+    });
+    if (!sms.ok) throw new AccountingError(400, sms.reason, sms.code);
+    normalizedRecipient = sms.e164;
+    handoffUrl = sms.url;
+    scheme = sms.scheme;
+    privacyNotice = sms.privacyNotice;
+    warning = sms.longMessageWarning;
+  } else {
+    const emCheck = validateEmailAddress(normalizedRecipient);
+    if (!emCheck.ok) throw new AccountingError(400, emCheck.reason, emCheck.code);
+    const ccCheck = parseAndValidateCcList(input.cc);
+    if (!ccCheck.ok) throw new AccountingError(400, ccCheck.reason, ccCheck.code);
+    const em = buildEmailHandoffUrl({
+      to: emCheck.email,
+      cc: ccCheck.joined,
+      subject: input.subject || null,
+      body: msgBody,
+      hasDocument: Boolean(input.hasDocument),
+    });
+    if (!em.ok) throw new AccountingError(400, em.reason, em.code);
+    normalizedRecipient = em.to;
+    normalizedCc = em.cc;
+    handoffUrl = em.url;
+    scheme = em.scheme;
+    privacyNotice = em.privacyNotice;
+    attachmentNote = em.attachmentNote;
+    warning = em.urlTooLongWarning;
+  }
+
+  // Enforce consent, do_not_contact, and suppression lists BEFORE preparing handoff URL!
+  const category: CommunicationCategory = input.category || 'operational';
+  const eligibility = await checkRecipientEligibility(tx, companyId, {
+    channel,
+    recipient: normalizedRecipient,
+    customerId: input.customerId ?? null,
+    category,
+  });
+  if (!eligibility.allowed) {
+    throw new AccountingError(
+      422,
+      eligibility.reason || `Recipient blocked (${eligibility.code})`,
+      String(eligibility.code || 'RECIPIENT_BLOCKED').toUpperCase()
+    );
+  }
+
+  // Reuse canonical record by idempotency key (zero duplicates on reopen/retry!)
+  const maskedRecipient = maskRecipientForAudit(channel, normalizedRecipient);
+  const metadata = {
+    scheme,
+    platform: input.platform || 'unknown',
+    recipientMasked: maskedRecipient,
+    personalDeviceAllowed: policy.allowPersonalDevice,
+    messageLength: msgBody.length,
+    hasDocument: Boolean(input.hasDocument),
+  };
+
+  const message = await queueMessage(tx, companyId, {
+    channel,
+    recipient: normalizedRecipient,
+    ccRecipients: normalizedCc || null,
+    subject: channel === 'email' ? (input.subject ? String(input.subject).replace(/[\r\n]+/g, ' ').trim() : null) : null,
+    body: msgBody,
+    category,
+    purpose: input.purpose || 'general',
+    customerId: input.customerId ?? null,
+    contactId: input.contactId ?? null,
+    relatedEntityType: input.relatedEntityType ?? null,
+    relatedEntityId: input.relatedEntityId ?? null,
+    relatedReminderId: input.relatedReminderId ?? null,
+    templateId: input.templateId ?? null,
+    status: 'draft',
+    deliveryMode: 'device_assisted',
+    handoffMetadata: metadata,
+    idempotencyKey: input.idempotencyKey ?? null,
+    aiGenerated: Boolean(input.aiGenerated),
+    aiRequestRef: input.aiRequestRef ?? null,
+    createdBy: actorUserId ?? null,
+    skipConsentCheck: true, // already strictly checked above
+  });
+
+  return {
+    message,
+    handoff: {
+      channel,
+      scheme,
+      url: handoffUrl,
+      recipient: normalizedRecipient,
+      recipientMasked: maskedRecipient,
+      cc: normalizedCc || null,
+      requiresManualSend: true,
+      attachmentNote,
+      warning,
+      privacyNotice,
+      allowPersonalDevice: policy.allowPersonalDevice,
+      approvedAccountPolicyNote: policy.approvedAccountPolicyNote,
+      expiryMinutes: policy.handoffExpiryMinutes,
+    },
+  };
+}
+
+export type DeviceHandoffAction =
+  | 'handed_off'
+  | 'user_confirmed_sent'
+  | 'cancelled'
+  | 'unknown'
+  | 'fallback_copied'
+  | 'pdf_downloaded';
+
+export async function recordDeviceHandoffEvent(
+  tx: Transaction,
+  companyId: number,
+  messageId: number,
+  action: DeviceHandoffAction,
+  options: {
+    detail?: string | null;
+    platform?: DevicePlatform;
+    actorUserId?: number | null;
+  } = {}
+): Promise<CommunicationMessage> {
+  const rowRes = await tx.query<any>(
+    `SELECT * FROM communications_messages WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, messageId]
+  );
+  if (rowRes.rows.length === 0) {
+    throw new AccountingError(404, `Communication message ${messageId} not found`, 'MESSAGE_NOT_FOUND');
+  }
+  const msg = rowRes.rows[0];
+  const current = msg.status as CommunicationStatus;
+  const maskedRecipient = maskRecipientForAudit(msg.channel, msg.recipient);
+
+  // Informational fallback events never mutate status or fabricate delivery
+  if (action === 'fallback_copied' || action === 'pdf_downloaded') {
+    await recordDeliveryEvent(tx, companyId, messageId, {
+      eventType: action === 'fallback_copied' ? 'handoff_fallback_copied' : 'handoff_pdf_downloaded',
+      provider: 'device_assisted',
+      providerStatus: current,
+      detail:
+        options.detail ||
+        (action === 'fallback_copied'
+          ? 'Employee copied message/recipient fallback'
+          : 'Employee downloaded PDF for manual email attachment'),
+      payload: { recipientMasked: maskedRecipient, platform: options.platform || 'unknown' },
+      actorUserId: options.actorUserId ?? null,
+    });
+    const out = await tx.query<any>(`${MESSAGE_SELECT} WHERE cm.company_id = $1 AND cm.id = $2`, [companyId, messageId]);
+    return mapMessageJoined(out.rows[0]);
+  }
+
+  // Never allow device handoff events to overwrite verified provider delivery evidence
+  if (current === 'delivered' || current === 'read' || current === 'sent') {
+    throw new AccountingError(
+      409,
+      'Cannot modify a message with existing provider submission or delivery evidence.',
+      'INVALID_TRANSITION'
+    );
+  }
+
+  const policy = await getCommunicationPolicy(tx, companyId);
+  const existingMeta = parseJsonObject(msg.handoff_metadata_json);
+  const nextMeta = {
+    ...existingMeta,
+    recipientMasked: maskedRecipient,
+    platform: options.platform || (existingMeta.platform as string) || 'unknown',
+  };
+
+  if (action === 'handed_off') {
+    await tx.query(
+      `UPDATE communications_messages
+          SET status = 'handed_off',
+              delivery_state = 'handed_off',
+              delivery_mode = 'device_assisted',
+              handoff_channel = channel,
+              handoff_at = COALESCE(handoff_at, NOW()),
+              handoff_expires_at = NOW() + ($3::INTEGER * INTERVAL '1 minute'),
+              handoff_metadata_json = $4::JSONB,
+              updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, messageId, policy.handoffExpiryMinutes, JSON.stringify(nextMeta)]
+    );
+    await recordDeliveryEvent(tx, companyId, messageId, {
+      eventType: 'handed_off',
+      provider: 'device_assisted',
+      providerStatus: 'handed_off',
+      detail: options.detail || `External ${msg.channel} application opened (manual send required)`,
+      payload: { recipientMasked: maskedRecipient, channel: msg.channel, platform: nextMeta.platform },
+      actorUserId: options.actorUserId ?? null,
+    });
+  } else if (action === 'user_confirmed_sent') {
+    // Employee confirmation is distinct from provider delivery evidence (never sets delivered_at!)
+    await tx.query(
+      `UPDATE communications_messages
+          SET status = 'user_confirmed_sent',
+              delivery_state = 'user_confirmed_sent',
+              delivery_mode = 'device_assisted',
+              confirmed_sent_by = COALESCE($3::BIGINT, confirmed_sent_by),
+              confirmed_sent_at = COALESCE(confirmed_sent_at, NOW()),
+              handoff_metadata_json = $4::JSONB,
+              error = NULL,
+              updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, messageId, options.actorUserId ?? null, JSON.stringify(nextMeta)]
+    );
+    await recordDeliveryEvent(tx, companyId, messageId, {
+      eventType: 'user_confirmed_sent',
+      provider: 'device_assisted',
+      providerStatus: 'user_confirmed_sent',
+      detail: options.detail || `Employee confirmed pressing Send in ${msg.channel} (not provider delivery evidence)`,
+      payload: { recipientMasked: maskedRecipient, channel: msg.channel },
+      actorUserId: options.actorUserId ?? null,
+    });
+  } else if (action === 'cancelled') {
+    await tx.query(
+      `UPDATE communications_messages
+          SET status = 'cancelled',
+              delivery_state = 'cancelled',
+              error = $3,
+              updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, messageId, options.detail || 'Employee cancelled device-assisted send']
+    );
+    await recordDeliveryEvent(tx, companyId, messageId, {
+      eventType: 'cancelled',
+      provider: 'device_assisted',
+      providerStatus: 'cancelled',
+      detail: options.detail || 'Employee cancelled device-assisted send',
+      payload: { recipientMasked: maskedRecipient, channel: msg.channel },
+      actorUserId: options.actorUserId ?? null,
+    });
+  } else if (action === 'unknown') {
+    await tx.query(
+      `UPDATE communications_messages
+          SET status = 'unknown',
+              delivery_state = 'unknown',
+              error = $3,
+              updated_at = NOW()
+        WHERE company_id = $1 AND id = $2`,
+      [companyId, messageId, options.detail || 'Messaging window closed without confirming send']
+    );
+    await recordDeliveryEvent(tx, companyId, messageId, {
+      eventType: 'handoff_unknown',
+      provider: 'device_assisted',
+      providerStatus: 'unknown',
+      detail: options.detail || 'Sending outcome unknown — handoff closed without employee confirmation',
+      payload: { recipientMasked: maskedRecipient, channel: msg.channel },
+      actorUserId: options.actorUserId ?? null,
+    });
+  }
+
+  const out = await tx.query<any>(`${MESSAGE_SELECT} WHERE cm.company_id = $1 AND cm.id = $2`, [companyId, messageId]);
+  return mapMessageJoined(out.rows[0]);
+}
+
+/**
+ * Transitions abandoned `handed_off` / `whatsapp_opened` messages past their expiry
+ * to `unknown` (NEVER `cancelled` or `sent`).
+ */
+export async function expireStaleDeviceHandoffs(
+  tx: Transaction,
+  companyId: number
+): Promise<{ expiredCount: number; messageIds: number[] }> {
+  const res = await tx.query<{ id: number; channel: string }>(
+    `UPDATE communications_messages
+        SET status = 'unknown',
+            delivery_state = 'unknown',
+            error = COALESCE(error, 'Device handoff expired without employee confirmation'),
+            updated_at = NOW()
+      WHERE company_id = $1
+        AND status IN ('handed_off', 'whatsapp_opened')
+        AND handoff_expires_at IS NOT NULL
+        AND handoff_expires_at < NOW()
+      RETURNING id, channel`,
+    [companyId]
+  );
+  const messageIds: number[] = [];
+  for (const r of res.rows) {
+    const id = Number(r.id);
+    messageIds.push(id);
+    await recordDeliveryEvent(tx, companyId, id, {
+      eventType: 'handoff_unknown',
+      provider: 'device_assisted',
+      providerStatus: 'unknown',
+      detail: `Device handoff expired without employee confirmation (${r.channel})`,
+    });
+  }
+  return { expiredCount: messageIds.length, messageIds };
+}
+

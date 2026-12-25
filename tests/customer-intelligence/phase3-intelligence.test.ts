@@ -14,7 +14,7 @@
  * 10. Risk separation (commercial vs financial vs service) + confirms no auto-block/credit-limit mutation.
  * 11. Prime Intelligence grounding, deterministic fallback, and unsupported-claim rejection.
  * 12. Permissions (401/403) and cross-company isolation.
- * 13. Follow-up reminder creation + draft-only message integration (never auto-sent; DNC blocks message while keeping reminder).
+ * 13. Follow-up reminder creation, staff assignee lookup/assignment + draft-only message integration (never auto-sent; DNC blocks message while keeping reminder).
  * 14. Snapshot persistence & reproducibility.
  * 15. Multi-customer portfolio performance test.
  * 16. Dashboard, sales-brief, and management-summary API contracts.
@@ -22,14 +22,36 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startTestServer, loginAdmin, createCookieClient } from '../helpers/testServer.ts';
+import type { Transaction } from '@electric-sql/pglite';
+import { startTestServer, loginAdmin, createCookieClient, type CookieClient } from '../helpers/testServer.ts';
 import { hashPassword } from '../../src/server/supabaseAuth.ts';
 import { verifyNumericClaimsAgainstFacts } from '../../src/server/services/aiCustomerIntelligenceService.ts';
 import { getCustomerCreditExposure } from '../../src/server/services/commercialHelpers.ts';
 import { getCustomerAgingBuckets } from '../../src/server/services/salesService.ts';
+import { toMoneyNumber } from '../../src/shared/decimal.ts';
 
 function isoDaysAgo(days: number): string {
   return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+}
+
+function wrapClient(client: CookieClient, csrfToken: string | null = null) {
+  let token = csrfToken;
+  return {
+    async get(pathname: string) {
+      const r = await client.request('GET', pathname);
+      return { status: r.status, text: r.text, data: r.json };
+    },
+    async post(pathname: string, body: unknown) {
+      const headers: Record<string, string> = {};
+      if (token) headers['X-CSRF-Token'] = token;
+      const r = await client.request('POST', pathname, { body, headers });
+      if (pathname === '/api/auth/login' && r.status === 200) {
+        const csrfRes = await client.request('GET', '/api/auth/csrf-token');
+        token = csrfRes.json?.csrfToken ?? null;
+      }
+      return { status: r.status, text: r.text, data: r.json };
+    },
+  };
 }
 
 async function createUserWithRole(
@@ -41,7 +63,7 @@ async function createUserWithRole(
   const password = `P3Test!${username}123`;
   const hash = hashPassword(password);
   const email = `${username}@phase3.test`;
-  const userId = await db.withSystemDb(async (tx: any) => {
+  const userId = await db.withSystemDb(async (tx: Transaction) => {
     const u = await tx.query<{ id: number }>(
       `INSERT INTO users (username, email, display_name, password_hash, is_active, must_change_password)
        VALUES ($1, $2, $3, $4, TRUE, FALSE)
@@ -50,8 +72,8 @@ async function createUserWithRole(
     );
     const id = Number(u.rows[0].id);
     await tx.query(
-      `INSERT INTO user_company_memberships (user_id, company_id, role, is_default)
-       VALUES ($1, $2, $3, TRUE)`,
+      `INSERT INTO company_memberships (user_id, company_id, role, is_default, is_active)
+       VALUES ($1, $2, $3, TRUE, TRUE)`,
       [id, companyId, role]
     );
     return id;
@@ -65,13 +87,14 @@ async function main() {
 
   try {
     const admin = await loginAdmin(srv.baseUrl);
-    const c = admin.client;
+    const c = wrapClient(admin.client, admin.csrfToken);
     const companyId = 1;
+    const asOfDate = isoDaysAgo(0);
 
     // ════════════════════════════════════════════════════════════════════
     // 1. Migration 0165 Verification, Forced RLS, Indexes & Idempotency
     // ════════════════════════════════════════════════════════════════════
-    await db.withSystemDb(async (tx: any) => {
+    await db.withSystemDb(async (tx: Transaction) => {
       const mig = await tx.query<any>(`SELECT * FROM schema_migrations ORDER BY 1 DESC LIMIT 20`);
       assert.ok(
         mig.rows.some((r: any) => JSON.stringify(r).includes('0165')),
@@ -112,7 +135,6 @@ async function main() {
         `Expected all 9 Phase 3 indexes, found: ${idxRes.rows.map((r: any) => r.indexname).join(', ')}`
       );
 
-      // Re-run migration 0165 SQL to verify strict idempotency
       const sql0165 = fs.readFileSync(
         path.resolve('db/migrations/0165_customer_intelligence_indexes.up.sql'),
         'utf8'
@@ -124,8 +146,7 @@ async function main() {
     // ════════════════════════════════════════════════════════════════════
     // Seed Realistic ERP Test Customers Directly into Authoritative Tables
     // ════════════════════════════════════════════════════════════════════
-    const ids = await db.withCompanyDb(companyId, async (tx: any) => {
-      // Customer A: ACTUAL profitability (printing_jobs with actual costs + invoice + lines + payment + advance + credit memo + delivery + dispute + reprint + comms + reminder + pending quote + recurring exam cycle)
+    const ids = await db.withCompanyDb(companyId, async (tx: Transaction) => {
       const custARes = await tx.query<{ id: number }>(
         `INSERT INTO customers (company_id, name, company_name, email, phone, credit_limit, customer_status, is_active, do_not_contact, notes)
          VALUES ($1, 'Bursar Banda', 'St. Mary Secondary School', 'bursar@stmary.test', '+265991000001', 50000, 'active', TRUE, FALSE, 'Exam papers require sealed envelopes.')
@@ -134,7 +155,6 @@ async function main() {
       );
       const custA = Number(custARes.rows[0].id);
 
-      // Customer B: UNAVAILABLE profitability (revenue with zero cost recorded anywhere) + inactive + DNC
       const custBRes = await tx.query<{ id: number }>(
         `INSERT INTO customers (company_id, name, company_name, email, phone, credit_limit, customer_status, is_active, do_not_contact)
          VALUES ($1, 'Quiet Client', 'Dormant Stationery Ltd', 'quiet@dormant.test', '+265991000002', 20000, 'active', TRUE, TRUE)
@@ -143,7 +163,6 @@ async function main() {
       );
       const custB = Number(custBRes.rows[0].id);
 
-      // Customer C: ESTIMATED profitability (printing_jobs with legacy paper_cost/toner_cost, no actual_* costs) + brand new
       const custCRes = await tx.query<{ id: number }>(
         `INSERT INTO customers (company_id, name, company_name, email, phone, credit_limit, customer_status, is_active)
          VALUES ($1, 'Est Buyer', 'Estimated Press Co', 'est@press.test', '+265991000003', 30000, 'active', TRUE)
@@ -152,7 +171,6 @@ async function main() {
       );
       const custC = Number(custCRes.rows[0].id);
 
-      // Customer D: INCOMPLETE profitability (1 invoice with cost, 1 invoice with 0 cost)
       const custDRes = await tx.query<{ id: number }>(
         `INSERT INTO customers (company_id, name, company_name, email, phone, credit_limit, customer_status, is_active)
          VALUES ($1, 'Partial Buyer', 'Mixed Cost Academy', 'mixed@academy.test', '+265991000004', 40000, 'active', TRUE)
@@ -161,7 +179,6 @@ async function main() {
       );
       const custD = Number(custDRes.rows[0].id);
 
-      // Customer E: Brand new customer with zero transactions (must NOT get fake opportunities or fake health score penalty)
       const custERes = await tx.query<{ id: number }>(
         `INSERT INTO customers (company_id, name, company_name, email, phone, credit_limit, customer_status, is_active)
          VALUES ($1, 'New Prospect', 'Fresh Lead School', 'fresh@lead.test', '+265991000005', 10000, 'active', TRUE)
@@ -187,7 +204,6 @@ async function main() {
         [companyId, custA, isoDaysAgo(10), isoDaysAgo(2)]
       )).rows[0].id);
 
-      // Invoice lines for A (same repeating product: Term Exam Paper Pack)
       await tx.query(
         `INSERT INTO invoice_lines (company_id, invoice_id, description, quantity, rate, amount, unit_cost, total_cost)
          VALUES
@@ -197,23 +213,22 @@ async function main() {
         [companyId, invA1, invA2, invA3]
       );
 
-      // Ensure we have valid inventory items + accounts + admin user for foreign keys
       const acctRows = (await tx.query<{ id: number; account_type: string; name: string }>(
         `SELECT id, account_type, name FROM accounts WHERE company_id = $1 ORDER BY id ASC`,
         [companyId]
       )).rows;
-      const bankAccountId = Number(acctRows.find((a: any) => a.account_type === 'Bank')?.id ?? acctRows[0].id);
+      const bankAccountId = Number(acctRows.find(a => a.account_type === 'Bank')?.id ?? acctRows[0].id);
       const liabilityAccountId = Number(
-        acctRows.find((a: any) => String(a.account_type).toLowerCase().includes('liab'))?.id ?? bankAccountId
+        acctRows.find(a => String(a.account_type).toLowerCase().includes('liab'))?.id ?? bankAccountId
       );
       const assetAccountId = Number(
-        acctRows.find((a: any) => String(a.account_type).toLowerCase().includes('asset'))?.id ?? bankAccountId
+        acctRows.find(a => String(a.account_type).toLowerCase().includes('asset'))?.id ?? bankAccountId
       );
       const cogsAccountId = Number(
-        acctRows.find((a: any) => String(a.account_type).toLowerCase().includes('cost') || String(a.account_type).toLowerCase().includes('expense'))?.id ?? bankAccountId
+        acctRows.find(a => String(a.account_type).toLowerCase().includes('cost') || String(a.account_type).toLowerCase().includes('expense'))?.id ?? bankAccountId
       );
       const incomeAccountId = Number(
-        acctRows.find((a: any) => String(a.account_type).toLowerCase().includes('income'))?.id ?? bankAccountId
+        acctRows.find(a => String(a.account_type).toLowerCase().includes('income'))?.id ?? bankAccountId
       );
       const adminUserId = Number((await tx.query<{ id: number }>(`SELECT id FROM users ORDER BY id ASC LIMIT 1`)).rows[0].id);
 
@@ -234,7 +249,7 @@ async function main() {
       const paperItemId = Number(itemRows[0].id);
       const tonerItemId = Number(itemRows[1]?.id ?? paperItemId);
 
-      // Printing jobs for Customer A (with ACTUAL costs + 1 reprint + 1 completed)
+      // Printing jobs for Customer A (with ACTUAL costs + 1 reprint)
       const jobA1 = Number((await tx.query<{ id: number }>(
         `INSERT INTO printing_jobs (
            company_id, customer_id, customer_name, invoice_id, job_number, job_type, title, status, job_date,
@@ -263,7 +278,7 @@ async function main() {
         [companyId, custA, isoDaysAgo(5)]
       );
 
-      // Payment & Allocation for A (1 on-time, 1 late by 10 days)
+      // Payments & Allocations for A (1 on-time, 1 late by 10 days)
       const payA1 = Number((await tx.query<{ id: number }>(
         `INSERT INTO payments (company_id, payment_number, customer_id, deposit_to_account_id, payment_date, amount, payment_method, reference_number)
          VALUES ($1, 'PMT-P3-A1', $2, $3, $4, 10000, 'ACH / Wire', 'PAY-P3-A1') RETURNING id`,
@@ -293,9 +308,9 @@ async function main() {
 
       // Open Quote for A (creates real opportunity with quote total)
       await tx.query(
-        `INSERT INTO quotes (company_id, customer_id, quote_number, quote_date, valid_until, status, subtotal, total)
-         VALUES ($1, $2, 'QT-P3-A1', $3, $4, 'sent', 9500, 9500)`,
-        [companyId, custA, isoDaysAgo(3), isoDaysAgo(-10)]
+        `INSERT INTO quotes (company_id, customer_id, quote_number, title, status, total, valid_until)
+         VALUES ($1, $2, 'QT-P3-A1', 'Term 2 Exam Papers', 'sent', 9500, $3)`,
+        [companyId, custA, isoDaysAgo(-10)]
       );
 
       // Delivery note + Dispute for A (creates SERVICE risk)
@@ -315,7 +330,7 @@ async function main() {
         `INSERT INTO communications_messages (company_id, customer_id, direction, channel, category, purpose, recipient, subject, body, status)
          VALUES
           ($1, $2, 'outbound', 'email', 'transactional', 'invoice', 'bursar@stmary.test', 'Invoice P3-A-003', 'Attached invoice', 'delivered'),
-          ($1, $2, 'inbound', 'email', 'operational', 'reply', 'bursar@stmary.test', 'Re: Invoice P3-A-003', 'Please confirm damaged carton credit.', 'received')`,
+          ($1, $2, 'inbound', 'email', 'operational', 'reply', 'bursar@stmary.test', 'Re: Invoice P3-A-003', 'Please confirm damaged carton credit.', 'delivered')`,
         [companyId, custA]
       );
       await tx.query(
@@ -336,7 +351,7 @@ async function main() {
         [companyId, invB1]
       );
 
-      // Customer C: ESTIMATED cost (legacy paper_cost/toner_cost on printing job, zero invoice total_cost)
+      // Customer C: ESTIMATED cost (legacy paper_cost/toner_cost/extra_cost on linked printing job, zero invoice total_cost)
       const invC1 = Number((await tx.query<{ id: number }>(
         `INSERT INTO invoices (company_id, customer_id, invoice_number, invoice_date, due_date, subtotal, tax_amount, total, total_cost, amount_paid, balance_due, status)
          VALUES ($1, $2, 'P3-C-001', $3, $4, 5000, 0, 5000, 0, 5000, 0, 'paid') RETURNING id`,
@@ -353,16 +368,39 @@ async function main() {
         [companyId, custC, invC1, isoDaysAgo(20), paperItemId, tonerItemId]
       );
 
-      // Customer D: INCOMPLETE cost (one invoice with cost, one without)
-      await tx.query(
+      // Customer D: INCOMPLETE cost (one invoice with cost via actual job, one invoice with zero cost)
+      const invD1 = Number((await tx.query<{ id: number }>(
         `INSERT INTO invoices (company_id, customer_id, invoice_number, invoice_date, due_date, subtotal, tax_amount, total, total_cost, amount_paid, balance_due, status)
-         VALUES
-          ($1, $2, 'P3-D-001', $3, $4, 6000, 0, 6000, 3500, 6000, 0, 'paid'),
-          ($1, $2, 'P3-D-002', $5, $6, 4000, 0, 4000, 0, 4000, 0, 'paid')`,
-        [companyId, custD, isoDaysAgo(30), isoDaysAgo(15), isoDaysAgo(10), isoDaysAgo(-5)]
+         VALUES ($1, $2, 'P3-D-001', $3, $4, 6000, 0, 6000, 0, 6000, 0, 'paid') RETURNING id`,
+        [companyId, custD, isoDaysAgo(30), isoDaysAgo(15)]
+      )).rows[0].id);
+      await tx.query(
+        `INSERT INTO printing_jobs (
+           company_id, customer_id, customer_name, invoice_id, job_number, job_type, title, status, job_date,
+           raw_paper_item_id, raw_toner_item_id, pages, copies, sheets_used, impressions_used,
+           actual_material_cost, actual_labour_cost, actual_machine_cost
+         )
+         VALUES ($1, $2, 'Mixed Cost Academy', $3, 'JOB-P3-D1', 'general_print', 'Flyers A5', 'completed', $4,
+                 $5, $6, 1, 200, 200, 200, 2500, 700, 300)`,
+        [companyId, custD, invD1, isoDaysAgo(30), paperItemId, tonerItemId]
+      );
+      const invD2 = Number((await tx.query<{ id: number }>(
+        `INSERT INTO invoices (company_id, customer_id, invoice_number, invoice_date, due_date, subtotal, tax_amount, total, total_cost, amount_paid, balance_due, status)
+         VALUES ($1, $2, 'P3-D-002', $3, $4, 4000, 0, 4000, 0, 4000, 0, 'paid') RETURNING id`,
+        [companyId, custD, isoDaysAgo(10), isoDaysAgo(-5)]
+      )).rows[0].id);
+      // Link a zero-cost job to invD2 — must NOT inherit coverage from invD1's job!
+      await tx.query(
+        `INSERT INTO printing_jobs (
+           company_id, customer_id, customer_name, invoice_id, job_number, job_type, title, status, job_date,
+           raw_paper_item_id, raw_toner_item_id, pages, copies, sheets_used, impressions_used
+         )
+         VALUES ($1, $2, 'Mixed Cost Academy', $3, 'JOB-P3-D2', 'general_print', 'Posters A3', 'completed', $4,
+                 $5, $6, 1, 50, 50, 50)`,
+        [companyId, custD, invD2, isoDaysAgo(10), paperItemId, tonerItemId]
       );
 
-      return { custA, custB, custC, custD, custE };
+      return { custA, custB, custC, custD, custE, adminUserId };
     });
 
     // ════════════════════════════════════════════════════════════════════
@@ -382,14 +420,14 @@ async function main() {
     assert.equal(p3a.financial.latePaymentsCount, 1);
     assert.equal(p3a.financial.onTimePaymentsCount, 1);
 
-    const [authExposure, authAging] = await db.withCompanyDb(companyId, async (tx: any) => [
+    const [authExposure, authAging] = await db.withCompanyDb(companyId, async (tx: Transaction) => [
       await getCustomerCreditExposure(tx, companyId, ids.custA),
-      await getCustomerAgingBuckets(tx, companyId, ids.custA),
-    ]);
-    assert.equal(p3a.financial.creditExposure, Number(authExposure.totalExposure ?? p3a.financial.creditExposure));
+      await getCustomerAgingBuckets(tx, companyId, ids.custA, asOfDate),
+    ] as const);
+    assert.equal(p3a.financial.creditExposure, toMoneyNumber(authExposure.exposure4, 'HALF_UP'));
     assert.equal(
       Math.round((p3a.financial.agingBuckets.current + p3a.financial.agingBuckets.d1_30 + p3a.financial.agingBuckets.d31_60 + p3a.financial.agingBuckets.d61_90 + p3a.financial.agingBuckets.d90plus) * 100),
-      Math.round((authAging.current + authAging.days1to30 + authAging.days31to60 + authAging.days61to90 + authAging.days90plus) * 100),
+      Math.round(toMoneyNumber(authAging.total4, 'HALF_UP') * 100),
       'Aging buckets must match authoritative getCustomerAgingBuckets'
     );
 
@@ -415,11 +453,12 @@ async function main() {
 
     const p3c = (await c.get(`/api/customer-intelligence/customers/${ids.custC}/360`)).data;
     assert.equal(p3c.profitability.costStatus, 'estimated', `Expected estimated costStatus, got ${p3c.profitability.costStatus}`);
+    assert.equal(p3c.profitability.costCoveragePct, 100);
     assert.equal(p3c.profitability.grossProfit, 2400); // 5000 - (1800+600+200)
 
     const p3d = (await c.get(`/api/customer-intelligence/customers/${ids.custD}/360`)).data;
     assert.equal(p3d.profitability.costStatus, 'incomplete', `Expected incomplete costStatus, got ${p3d.profitability.costStatus}`);
-    assert.equal(p3d.profitability.costCoveragePct, 60); // 6000 / 10000
+    assert.equal(p3d.profitability.costCoveragePct, 60); // 6000 / 10000 (invD2 must NOT inherit invD1 job cost)
 
     console.log('✓ 2, 3, 4. Customer 360 aggregation, authoritative finance attribution & all 4 profitability states verified');
 
@@ -438,8 +477,8 @@ async function main() {
     console.log('✓ 6. Health score determinism, explainability & missing-domain neutrality verified');
 
     // 7. Purchase recency, frequency & 90d trend
-    assert.equal(p3a.commercial.daysSinceLastTransaction, 5); // credit memo 5d ago or invoice 10d ago
-    assert.ok(p3a.commercial.revenueLast90d === 30000);
+    assert.equal(p3a.commercial.daysSinceLastTransaction, 10); // most recent posted invoice is 10d ago
+    assert.equal(p3a.commercial.revenueLast90d, 30000);
     assert.equal(p3b.commercial.revenueLast90d, 0);
     assert.equal(p3b.commercial.revenuePrior90d, 15000);
     assert.equal(p3b.commercial.salesTrendPct, -100);
@@ -447,11 +486,11 @@ async function main() {
 
     // 8. Reorder prediction evidence (>= 2 dates, printing category)
     assert.ok(p3a.reorders.length >= 1, 'Expected at least 1 reorder prediction for repeating exam paper orders');
-    const examReorder = p3a.reorders.find((r: any) => r.category === 'exam_papers');
-    assert.ok(examReorder, 'Expected exam_papers category reorder prediction');
+    const examReorder = p3a.reorders.find((r: any) => r.category === 'exam_paper');
+    assert.ok(examReorder, `Expected exam_paper category reorder prediction, got: ${JSON.stringify(p3a.reorders)}`);
     assert.equal(examReorder.purchaseCount, 3);
     assert.equal(examReorder.averageIntervalDays, 30);
-    assert.equal(examReorder.confidence, 'high');
+    assert.equal(examReorder.confidence, 'medium'); // 3 dates (2 intervals) -> honest medium confidence
     assert.ok(examReorder.expectedReorderWindow.from && examReorder.expectedReorderWindow.to);
     assert.equal(p3b.reorders.length, 0, 'Single-purchase customer must NOT produce reorder prediction');
     console.log('✓ 8. Reorder prediction evidence, window & confidence verified');
@@ -460,22 +499,21 @@ async function main() {
     const quoteOpp = p3a.opportunities.find((o: any) => o.type === 'pending_quote');
     assert.ok(quoteOpp, 'Pending quote QT-P3-A1 must surface as an opportunity');
     assert.equal(quoteOpp.estimatedValue, 9500);
-    const decliningOpp = p3b.opportunities.find((o: any) => o.type === 'declining_activity' || o.type === 'inactive_winback');
-    assert.ok(decliningOpp, 'Inactive/declining customer B must surface declining/winback opportunity');
-    // Cross-sell only for categories the company actually supplies
+    const decliningOpp = p3b.opportunities.find((o: any) => o.type === 'declining_activity');
+    assert.ok(decliningOpp, 'Inactive/declining customer B must surface declining_activity opportunity');
     for (const opp of p3a.opportunities) {
-      assert.ok(opp.sourceRecords.length > 0 || opp.type === 'cross_sell', 'Opportunity must cite evidence');
+      assert.ok(opp.sourceRecords.length > 0, 'Opportunity must cite source evidence records');
     }
     console.log('✓ 9. Evidence-backed sales opportunities verified');
 
     // 10. Risk separation (commercial vs financial vs service) + NO auto-mutation
     const domainsA = new Set(p3a.risks.map((r: any) => r.domain));
     assert.ok(domainsA.has('financial'), 'Customer A must show financial risk (overdue invoice)');
-    assert.ok(domainsA.has('service'), 'Customer A must show service risk (open dispute / reprint)');
+    assert.ok(domainsA.has('service'), 'Customer A must show service risk (open dispute)');
     assert.ok(p3b.risks.some((r: any) => r.domain === 'commercial'), 'Customer B must show commercial inactivity risk');
     assert.ok(!p3b.risks.some((r: any) => r.domain === 'financial'), 'Customer B has no overdue balance -> no financial risk');
 
-    const custACheck = await db.withCompanyDb(companyId, async (tx: any) =>
+    const custACheck = await db.withCompanyDb(companyId, async (tx: Transaction) =>
       (await tx.query<any>(`SELECT customer_status, credit_limit, is_active FROM customers WHERE id = $1`, [ids.custA])).rows[0]
     );
     assert.equal(custACheck.customer_status, 'active', 'Intelligence MUST NOT auto-block customers');
@@ -485,12 +523,13 @@ async function main() {
     // ════════════════════════════════════════════════════════════════════
     // 5 & 12. RBAC Cost Redaction, 401/403 & Cross-Company Isolation
     // ════════════════════════════════════════════════════════════════════
-    const unauth = createCookieClient(srv.baseUrl);
+    const unauth = wrapClient(createCookieClient(srv.baseUrl));
     assert.equal((await unauth.get('/api/customer-intelligence/dashboard')).status, 401);
     assert.equal((await unauth.get(`/api/customer-intelligence/customers/${ids.custA}/360`)).status, 401);
+    assert.equal((await unauth.get('/api/customer-intelligence/assignees')).status, 401);
 
     await createUserWithRole(db, companyId, 'p3_accountant', 'Accountant');
-    const acct = createCookieClient(srv.baseUrl);
+    const acct = wrapClient(createCookieClient(srv.baseUrl));
     assert.equal((await acct.post('/api/auth/login', { identifier: 'p3_accountant', password: 'P3Test!p3_accountant123' })).status, 200);
     const acct360 = (await acct.get(`/api/customer-intelligence/customers/${ids.custA}/360`)).data;
     assert.equal(acct360.profitability.costAccessGranted, false, 'Accountant lacks estimates:read_costs');
@@ -499,7 +538,7 @@ async function main() {
     assert.equal(acct360.profitability.totalAttributedCost, null);
 
     await createUserWithRole(db, companyId, 'p3_readonly', 'Read-Only');
-    const ro = createCookieClient(srv.baseUrl);
+    const ro = wrapClient(createCookieClient(srv.baseUrl));
     assert.equal((await ro.post('/api/auth/login', { identifier: 'p3_readonly', password: 'P3Test!p3_readonly123' })).status, 200);
     const ro360 = (await ro.get(`/api/customer-intelligence/customers/${ids.custA}/360`)).data;
     assert.equal(ro360.profitability.costStatus, 'restricted');
@@ -510,15 +549,14 @@ async function main() {
       403
     );
 
-    // Cross-company isolation
-    const company2Id = await db.withSystemDb(async (tx: any) => {
+    const company2Id = await db.withSystemDb(async (tx: Transaction) => {
       const co = await tx.query<{ id: number }>(
-        `INSERT INTO companies (slug, name, is_active) VALUES ('phase3-co2', 'Phase 3 Isolated Co', TRUE) RETURNING id`
+        `INSERT INTO companies (slug, name, legal_name, is_active) VALUES ('phase3-co2', 'Phase 3 Isolated Co', 'Phase 3 Isolated Co Ltd', TRUE) RETURNING id`
       );
       return Number(co.rows[0].id);
     });
     await createUserWithRole(db, company2Id, 'p3_co2_admin', 'Administrator');
-    const co2 = createCookieClient(srv.baseUrl);
+    const co2 = wrapClient(createCookieClient(srv.baseUrl));
     assert.equal((await co2.post('/api/auth/login', { identifier: 'p3_co2_admin', password: 'P3Test!p3_co2_admin123' })).status, 200);
     const crossRes = await co2.get(`/api/customer-intelligence/customers/${ids.custA}/360`);
     assert.equal(crossRes.status, 404, 'Cross-company Customer 360 access must return 404');
@@ -539,9 +577,9 @@ async function main() {
     const claimCheck = verifyNumericClaimsAgainstFacts(
       [
         { metric: 'net_revenue', amount: 28000 },
-        { metric: 'net_revenue', amount: 99999 }, // fabricated mismatch
-        { metric: 'gross_profit', amount: null as any }, // unavailable
-        { metric: 'invented_metric', amount: 1234 }, // unknown metric
+        { metric: 'net_revenue', amount: 99999 },
+        { metric: 'gross_profit', amount: null as any },
+        { metric: 'invented_metric', amount: 1234 },
       ],
       { net_revenue: 28000, gross_profit: null }
     );
@@ -550,13 +588,18 @@ async function main() {
     console.log('✓ 11. Prime Intelligence grounding, deterministic fallback & claim verification verified');
 
     // ════════════════════════════════════════════════════════════════════
-    // 13. Follow-Up Integration (Reminder + Draft-Only Message + DNC Block)
+    // 13. Follow-Up Integration (Assignees + Reminder + Draft-Only + DNC Block)
     // ════════════════════════════════════════════════════════════════════
+    const assigneesRes = await c.get('/api/customer-intelligence/assignees');
+    assert.equal(assigneesRes.status, 200, `Assignees lookup failed: ${assigneesRes.text}`);
+    assert.ok(Array.isArray(assigneesRes.data.assignees) && assigneesRes.data.assignees.length >= 1);
+
     const fuA = await c.post(`/api/customer-intelligence/customers/${ids.custA}/follow-up`, {
       title: 'Discuss QT-P3-A1 exam papers',
       description: 'Follow up on quote QT-P3-A1 before validity expires.',
       category: 'follow_up',
       priority: 'high',
+      assignedToUserId: ids.adminUserId,
       prepareDraft: true,
       channel: 'email',
       messageSubject: 'Following up on QT-P3-A1',
@@ -565,6 +608,7 @@ async function main() {
     });
     assert.equal(fuA.status, 201, `Follow-up failed: ${fuA.text}`);
     assert.ok(fuA.data.reminder?.id, 'Must create a real communication_reminders record');
+    assert.equal(Number(fuA.data.reminder.assignedToUserId), ids.adminUserId, 'Reminder must record assigned staff member');
     assert.ok(fuA.data.draftMessage?.id, 'Must create a draft message when eligible');
     assert.equal(fuA.data.draftMessage.status, 'draft', 'Predictive/AI-assisted follow-up MUST be draft only — never auto-sent');
 
@@ -580,7 +624,7 @@ async function main() {
     assert.ok(fuB.data.reminder?.id, 'Internal reminder must still be created for DNC customer');
     assert.equal(fuB.data.draftMessage, null, 'DNC customer must NOT receive outbound draft message');
     assert.ok(fuB.data.messageBlockedReason, 'Must clearly explain why message preparation was blocked');
-    console.log('✓ 13. Follow-up reminder + draft-only message + DNC block verified');
+    console.log('✓ 13. Assignees, follow-up reminder + draft-only message + DNC block verified');
 
     // ════════════════════════════════════════════════════════════════════
     // 14. Snapshot Persistence & Reproducibility
@@ -589,9 +633,9 @@ async function main() {
     const s2 = await c.post(`/api/customer-intelligence/customers/${ids.custA}/snapshot`, {});
     assert.equal(s1.status, 201);
     assert.equal(s2.status, 201);
-    assert.equal(s1.data.snapshot.healthScore, s2.data.snapshot.healthScore);
-    assert.equal(s1.data.snapshot.netRevenue, s2.data.snapshot.netRevenue);
-    assert.equal(s1.data.snapshot.grossProfit, s2.data.snapshot.grossProfit);
+    assert.equal(s1.data.snapshot.health_score, s2.data.snapshot.health_score);
+    assert.equal(s1.data.snapshot.net_revenue, s2.data.snapshot.net_revenue);
+    assert.equal(s1.data.snapshot.gross_profit, s2.data.snapshot.gross_profit);
 
     const listSnap = await c.get(`/api/customer-intelligence/customers/${ids.custA}/snapshots`);
     assert.equal(listSnap.status, 200);
@@ -601,7 +645,7 @@ async function main() {
     // ════════════════════════════════════════════════════════════════════
     // 15 & 16. Dashboard, Sales Brief, Management Summary & Volume Performance
     // ════════════════════════════════════════════════════════════════════
-    await db.withCompanyDb(companyId, async (tx: any) => {
+    await db.withCompanyDb(companyId, async (tx: Transaction) => {
       for (let i = 1; i <= 15; i++) {
         const cid = Number((await tx.query<{ id: number }>(
           `INSERT INTO customers (company_id, name, company_name, email, customer_status, is_active)

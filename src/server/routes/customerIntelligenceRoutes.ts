@@ -43,6 +43,7 @@ export function createCustomerIntelligenceRoutes(db: ServerDatabase): Router {
         const dateTo = req.query.dateTo ? String(req.query.dateTo) : undefined;
         const inactiveDays = req.query.inactiveDays ? Number(req.query.inactiveDays) : undefined;
         const limit = req.query.limit ? Number(req.query.limit) : undefined;
+        const offset = req.query.offset ? Number(req.query.offset) : undefined;
         const dashboard = await db.withCompanyDb(auth.companyId, (tx: Transaction) =>
           intelService.getPortfolioIntelligenceDashboard(tx, auth.companyId, {
             dateFrom,
@@ -50,6 +51,7 @@ export function createCustomerIntelligenceRoutes(db: ServerDatabase): Router {
             inactiveDays,
             includeCosts,
             limit,
+            offset,
           })
         );
         return res.json(dashboard);
@@ -208,6 +210,44 @@ export function createCustomerIntelligenceRoutes(db: ServerDatabase): Router {
           })
         );
         return res.json(brief);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  // ─── Follow-up Staff Assignees (Company-Scoped) ─────────────────────
+  router.get(
+    '/customer-intelligence/assignees',
+    requirePermission('communications:write'),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const assignees = await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
+          const r = await tx.query<{
+            id: number;
+            username: string;
+            display_name: string | null;
+            role: string;
+          }>(
+            `SELECT u.id, u.username, u.display_name, m.role
+               FROM company_memberships m
+               JOIN users u ON u.id = m.user_id
+              WHERE m.company_id = $1
+                AND COALESCE(m.is_active, TRUE) = TRUE
+                AND COALESCE(u.is_active, TRUE) = TRUE
+              ORDER BY COALESCE(u.display_name, u.username) ASC
+              LIMIT 100`,
+            [auth.companyId]
+          );
+          return r.rows.map(row => ({
+            id: Number(row.id),
+            username: row.username,
+            displayName: row.display_name || row.username,
+            role: row.role,
+          }));
+        });
+        return res.json({ assignees });
       } catch (err) {
         return handleError(res, err);
       }

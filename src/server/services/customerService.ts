@@ -17,6 +17,11 @@ export interface CustomerContact {
   notifyMarketing?: boolean;
   isVerified?: boolean;
   verifiedAt?: string | null;
+  preferredChannel?: 'whatsapp' | 'sms' | 'email' | null;
+  contactCategory?: 'general' | 'billing' | 'production' | 'executive' | 'procurement' | 'marketing';
+  phoneVerified?: boolean;
+  emailVerified?: boolean;
+  isActive?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -133,6 +138,11 @@ export async function createContact(
     notifyProduction?: boolean;
     notifyMarketing?: boolean;
     isVerified?: boolean;
+    preferredChannel?: 'whatsapp' | 'sms' | 'email' | null;
+    contactCategory?: 'general' | 'billing' | 'production' | 'executive' | 'procurement' | 'marketing';
+    phoneVerified?: boolean;
+    emailVerified?: boolean;
+    isActive?: boolean;
   }
 ): Promise<CustomerContact> {
   // C3 — duplicate-contact detection (name + phone/email fuzzy match).
@@ -166,12 +176,20 @@ export async function createContact(
     );
   }
   const isVerified = Boolean(input.isVerified);
+  const validPreferred = ['whatsapp', 'sms', 'email'].includes(String(input.preferredChannel || ''))
+    ? String(input.preferredChannel)
+    : null;
+  const validCategory = ['general', 'billing', 'production', 'executive', 'procurement', 'marketing'].includes(
+    String(input.contactCategory || '')
+  )
+    ? String(input.contactCategory)
+    : 'general';
   const res = await tx.query<any>(
     `INSERT INTO customer_contacts (
        company_id, customer_id, contact_name, role, email, phone, is_primary,
        language_pref, notify_transactional, notify_financial, notify_production, notify_marketing,
-       is_verified, verified_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+       is_verified, verified_at, preferred_channel, contact_category, phone_verified, email_verified, is_active
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING *`,
     [
       companyId,
       customerId,
@@ -187,6 +205,11 @@ export async function createContact(
       Boolean(input.notifyMarketing),
       isVerified,
       isVerified ? new Date().toISOString() : null,
+      validPreferred,
+      validCategory,
+      Boolean(input.phoneVerified),
+      Boolean(input.emailVerified),
+      input.isActive !== false,
     ]
   );
   return mapContact(res.rows[0]);
@@ -216,6 +239,11 @@ export async function updateContact(
     notifyProduction?: boolean;
     notifyMarketing?: boolean;
     isVerified?: boolean;
+    preferredChannel?: 'whatsapp' | 'sms' | 'email' | null;
+    contactCategory?: 'general' | 'billing' | 'production' | 'executive' | 'procurement' | 'marketing';
+    phoneVerified?: boolean;
+    emailVerified?: boolean;
+    isActive?: boolean;
   }
 ): Promise<CustomerContact> {
   const current = await tx.query<any>(
@@ -244,11 +272,25 @@ export async function updateContact(
   const nextVerified = input.isVerified !== undefined ? Boolean(input.isVerified) : Boolean(c.is_verified);
   const nextVerifiedAt =
     nextVerified && !c.verified_at ? new Date().toISOString() : !nextVerified ? null : c.verified_at;
+  const nextPreferred =
+    input.preferredChannel !== undefined
+      ? ['whatsapp', 'sms', 'email'].includes(String(input.preferredChannel || ''))
+        ? String(input.preferredChannel)
+        : null
+      : c.preferred_channel ?? null;
+  const nextCategory =
+    input.contactCategory !== undefined &&
+    ['general', 'billing', 'production', 'executive', 'procurement', 'marketing'].includes(
+      String(input.contactCategory || '')
+    )
+      ? String(input.contactCategory)
+      : c.contact_category || 'general';
   const res = await tx.query<any>(
     `UPDATE customer_contacts SET
        contact_name = $3, role = $4, email = $5, phone = $6, is_primary = $7,
        language_pref = $8, notify_transactional = $9, notify_financial = $10,
        notify_production = $11, notify_marketing = $12, is_verified = $13, verified_at = $14,
+       preferred_channel = $15, contact_category = $16, phone_verified = $17, email_verified = $18, is_active = $19,
        updated_at = NOW()
      WHERE company_id = $1 AND id = $2 RETURNING *`,
     [
@@ -266,6 +308,11 @@ export async function updateContact(
       input.notifyMarketing !== undefined ? Boolean(input.notifyMarketing) : Boolean(c.notify_marketing),
       nextVerified,
       nextVerifiedAt,
+      nextPreferred,
+      nextCategory,
+      input.phoneVerified !== undefined ? Boolean(input.phoneVerified) : Boolean(c.phone_verified),
+      input.emailVerified !== undefined ? Boolean(input.emailVerified) : Boolean(c.email_verified),
+      input.isActive !== undefined ? Boolean(input.isActive) : c.is_active !== false,
     ]
   );
   return mapContact(res.rows[0]);
@@ -426,6 +473,11 @@ function mapContact(r: any): CustomerContact {
     notifyMarketing: Boolean(r.notify_marketing),
     isVerified: Boolean(r.is_verified),
     verifiedAt: r.verified_at || null,
+    preferredChannel: (r.preferred_channel as any) || null,
+    contactCategory: r.contact_category || 'general',
+    phoneVerified: Boolean(r.phone_verified),
+    emailVerified: Boolean(r.email_verified),
+    isActive: r.is_active !== false,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };

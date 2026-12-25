@@ -349,6 +349,10 @@ export const MarketingMessagesTab: React.FC<MarketingMessagesTabProps> = ({ onDa
         </InlineAlert>
       )}
 
+      <InlineAlert tone="info">
+        <strong>Bulk campaigns vs. individual device-assisted messages:</strong> Bulk campaigns require customer opt-in consent, honor suppression lists, and use optional server-side providers (SMTP/Twilio) when configured. Device-assisted links (wa.me, sms:, mailto:) are strictly for manually reviewed one-to-one messages — bulk device URL blasting is not performed.
+      </InlineAlert>
+
       <ContentReveal
         loading={loading && !workspace}
         fallback={<LoadingState label="Loading marketing workspace..." rows={5} />}

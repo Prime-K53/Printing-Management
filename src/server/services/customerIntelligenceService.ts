@@ -535,6 +535,111 @@ const CATEGORY_LABEL: Record<PrintProductCategory, string> = {
   other: 'Other',
 };
 
+interface AgingSummary {
+  buckets: {
+    current4: bigint;
+    d1_30_4: bigint;
+    d31_60_4: bigint;
+    d61_90_4: bigint;
+    d90plus4: bigint;
+  };
+  total4: bigint;
+  unapplied4: bigint;
+}
+
+interface Customer360RawBundle {
+  cust: any;
+  exposure4: bigint;
+  aging: AgingSummary;
+  invRows: any[];
+  allInvRows: any[];
+  invLineRows: any[];
+  histInvLineRows: any[];
+  cmRows: any[];
+  allCmRows: any[];
+  qRows: any[];
+  soRows: any[];
+  payRows: any[];
+  allocDelayRows: any[];
+  advRows: any[];
+  jobRows: any[];
+  delRows: any[];
+  dispRows: any[];
+  commRows: any[];
+  consentRows: any[];
+  prefChannel: string | null;
+  remRows: any[];
+  ixRows: any[];
+}
+
+function groupRowsByCustomer<T extends { customer_id: number | string }>(rows: T[]): Map<number, T[]> {
+  const map = new Map<number, T[]>();
+  for (const r of rows) {
+    const cid = Number(r.customer_id);
+    let bucket = map.get(cid);
+    if (!bucket) {
+      bucket = [];
+      map.set(cid, bucket);
+    }
+    bucket.push(r);
+  }
+  return map;
+}
+
+function computeAgingBucketsFromRows(
+  allInvRows: any[],
+  unapplied4: bigint,
+  asOfDate: string
+): AgingSummary {
+  const openInvs = allInvRows
+    .filter((r: any) => {
+      if (r.is_sales_receipt) return false;
+      const bal4 = parseDecimal4(r.balance_due || 0);
+      const idate = isoDateOnly(r.invoice_date);
+      return bal4 > 0n && idate !== null && idate <= asOfDate;
+    })
+    .sort((a: any, b: any) => {
+      const da = isoDateOnly(a.due_date) || '';
+      const db = isoDateOnly(b.due_date) || '';
+      if (da !== db) return da.localeCompare(db);
+      return Number(a.id) - Number(b.id);
+    });
+
+  let remainingCredit4 = unapplied4 > 0n ? unapplied4 : 0n;
+  const buckets = {
+    current4: 0n,
+    d1_30_4: 0n,
+    d31_60_4: 0n,
+    d61_90_4: 0n,
+    d90plus4: 0n,
+  };
+
+  for (const inv of openInvs) {
+    const bal4 = parseDecimal4(inv.balance_due || 0);
+    const applied4 = remainingCredit4 > 0n ? (remainingCredit4 < bal4 ? remainingCredit4 : bal4) : 0n;
+    remainingCredit4 -= applied4;
+    const net4 = bal4 - applied4;
+    const due = isoDateOnly(inv.due_date) || asOfDate;
+    const days = daysBetween(due, asOfDate);
+    if (days <= 0) buckets.current4 += net4;
+    else if (days <= 30) buckets.d1_30_4 += net4;
+    else if (days <= 60) buckets.d31_60_4 += net4;
+    else if (days <= 90) buckets.d61_90_4 += net4;
+    else buckets.d90plus4 += net4;
+  }
+
+  return {
+    buckets,
+    total4:
+      buckets.current4 +
+      buckets.d1_30_4 +
+      buckets.d31_60_4 +
+      buckets.d61_90_4 +
+      buckets.d90plus4,
+    unapplied4,
+  };
+}
+
 export async function getCustomer360Intelligence(
   tx: Transaction,
   companyId: number,
@@ -564,7 +669,6 @@ export async function getCustomer360Intelligence(
     throw new AccountingError(404, 'Customer not found', 'CUSTOMER_NOT_FOUND');
   }
   const cust = custRes.rows[0];
-  const customerName = cust.company_name || cust.name || `Customer #${customerId}`;
 
   // 2. Authoritative credit exposure & AR aging from existing services
   const exposure = await getCustomerCreditExposure(tx, companyId, customerId);
@@ -585,7 +689,7 @@ export async function getCustomer360Intelligence(
     `SELECT id, invoice_number, invoice_date::text AS invoice_date, due_date::text AS due_date,
             status, is_sales_receipt,
             subtotal::text AS subtotal, tax_amount::text AS tax_amount, total::text AS total,
-            COALESCE(total_cost, 0)::text AS total_cost,
+            ${includeCosts ? "COALESCE(total_cost, 0)::text AS total_cost," : "'0'::text AS total_cost,"}
             COALESCE(amount_paid, 0)::text AS amount_paid,
             COALESCE(balance_due, 0)::text AS balance_due
        FROM invoices
@@ -614,7 +718,7 @@ export async function getCustomer360Intelligence(
       ? await tx.query<any>(
           `SELECT il.invoice_id, il.item_id, il.description,
                   il.quantity::text AS quantity, il.amount::text AS amount,
-                  COALESCE(il.total_cost, 0)::text AS total_cost,
+                  ${includeCosts ? "COALESCE(il.total_cost, 0)::text AS total_cost," : "'0'::text AS total_cost,"}
                   i.invoice_date::text AS invoice_date
              FROM invoice_lines il
              JOIN invoices i ON i.company_id = il.company_id AND i.id = il.invoice_id
@@ -727,13 +831,23 @@ export async function getCustomer360Intelligence(
   const jobRes = await tx.query<any>(
     `SELECT id, job_number, job_type, title, status, job_date::text AS job_date,
             invoice_id, reprint_of_job_id, reprint_reason, notes,
-            COALESCE(paper_cost, 0)::text AS paper_cost,
-            COALESCE(toner_cost, 0)::text AS toner_cost,
-            COALESCE(extra_cost, 0)::text AS extra_cost,
-            COALESCE(actual_material_cost, 0)::text AS actual_material_cost,
-            COALESCE(actual_waste_cost, 0)::text AS actual_waste_cost,
-            COALESCE(actual_labour_cost, 0)::text AS actual_labour_cost,
-            COALESCE(actual_machine_cost, 0)::text AS actual_machine_cost,
+            ${
+              includeCosts
+                ? `COALESCE(paper_cost, 0)::text AS paper_cost,
+                   COALESCE(toner_cost, 0)::text AS toner_cost,
+                   COALESCE(extra_cost, 0)::text AS extra_cost,
+                   COALESCE(actual_material_cost, 0)::text AS actual_material_cost,
+                   COALESCE(actual_waste_cost, 0)::text AS actual_waste_cost,
+                   COALESCE(actual_labour_cost, 0)::text AS actual_labour_cost,
+                   COALESCE(actual_machine_cost, 0)::text AS actual_machine_cost,`
+                : `'0'::text AS paper_cost,
+                   '0'::text AS toner_cost,
+                   '0'::text AS extra_cost,
+                   '0'::text AS actual_material_cost,
+                   '0'::text AS actual_waste_cost,
+                   '0'::text AS actual_labour_cost,
+                   '0'::text AS actual_machine_cost,`
+            }
             COALESCE(manual_selling_price, 0)::text AS manual_selling_price
        FROM printing_jobs
       WHERE company_id = $1 AND customer_id = $2
@@ -796,6 +910,75 @@ export async function getCustomer360Intelligence(
       ORDER BY created_at DESC`,
     [companyId, customerId]
   );
+
+  const companyCats = preloadedCompanyCategories ?? (await getCompanyActiveCategories(tx, companyId));
+
+  return buildCustomer360Intelligence(
+    {
+      cust,
+      exposure4: exposure.exposure4,
+      aging,
+      invRows: invRes.rows,
+      allInvRows: allInvRes.rows,
+      invLineRows: invLinesRes.rows,
+      histInvLineRows: histInvLinesRes.rows,
+      cmRows: cmRes.rows,
+      allCmRows: allCmRes.rows,
+      qRows: qRes.rows,
+      soRows: soRes.rows,
+      payRows: payRes.rows,
+      allocDelayRows: allocDelayRes.rows,
+      advRows: advRes.rows,
+      jobRows: jobRes.rows,
+      delRows: delRes.rows,
+      dispRows: dispRes.rows,
+      commRows: commRes.rows,
+      consentRows: consentRes.rows,
+      prefChannel: prefRes.rows[0]?.channel ?? null,
+      remRows: remRes.rows,
+      ixRows: ixRes.rows,
+    },
+    { calculatedAt, asOfDate, dateFrom, dateTo, inactiveDays, includeCosts },
+    companyCats
+  );
+}
+
+function buildCustomer360Intelligence(
+  bundle: Customer360RawBundle,
+  ctx: {
+    calculatedAt: string;
+    asOfDate: string;
+    dateFrom: string | null;
+    dateTo: string | null;
+    inactiveDays: number;
+    includeCosts: boolean;
+  },
+  companyCats: Set<PrintProductCategory>
+): Customer360Intelligence {
+  const { calculatedAt, asOfDate, dateFrom, dateTo, inactiveDays, includeCosts } = ctx;
+  const { cust, exposure4, aging } = bundle;
+  const exposure = { exposure4 };
+  const customerId = Number(cust.id);
+  const customerName = cust.company_name || cust.name || `Customer #${customerId}`;
+  const invRes = { rows: bundle.invRows };
+  const allInvRes = { rows: bundle.allInvRows };
+  const invLinesRes = { rows: bundle.invLineRows };
+  const histInvLinesRes = { rows: bundle.histInvLineRows };
+  const cmRes = { rows: bundle.cmRows };
+  const allCmRes = { rows: bundle.allCmRows };
+  const qRes = { rows: bundle.qRows };
+  const soRes = { rows: bundle.soRows };
+  const payRes = { rows: bundle.payRows };
+  const allocDelayRes = { rows: bundle.allocDelayRows };
+  const advRes = { rows: bundle.advRows };
+  const jobRes = { rows: bundle.jobRows };
+  const delRes = { rows: bundle.delRows };
+  const dispRes = { rows: bundle.dispRows };
+  const commRes = { rows: bundle.commRows };
+  const consentRes = { rows: bundle.consentRows };
+  const prefRes = { rows: bundle.prefChannel ? [{ channel: bundle.prefChannel }] : [] };
+  const remRes = { rows: bundle.remRows };
+  const ixRes = { rows: bundle.ixRows };
 
   // ─── Aggregate Commercial Metrics ───────────────────────────────────
   let invoicedTotal4 = 0n;
@@ -1184,7 +1367,8 @@ export async function getCustomer360Intelligence(
     let jobActualWaste4 = 0n;
     let jobReprintCost4 = 0n;
     let jobLegacyEst4 = 0n;
-    const jobLinkedInvoiceIds = new Set<number>();
+    const actualJobLinkedInvoiceIds = new Set<number>();
+    const estJobLinkedInvoiceIds = new Set<number>();
 
     for (const j of periodJobs) {
       const mat4 = parseDecimal4(j.actual_material_cost || 0);
@@ -1197,7 +1381,10 @@ export async function getCustomer360Intelligence(
         parseDecimal4(j.toner_cost || 0) +
         parseDecimal4(j.extra_cost || 0);
 
-      if (j.invoice_id) jobLinkedInvoiceIds.add(Number(j.invoice_id));
+      if (j.invoice_id && !j.reprint_of_job_id) {
+        if (actualSum4 > 0n) actualJobLinkedInvoiceIds.add(Number(j.invoice_id));
+        else if (legacySum4 > 0n) estJobLinkedInvoiceIds.add(Number(j.invoice_id));
+      }
       if (j.reprint_of_job_id) {
         jobReprintCost4 += actualSum4 > 0n ? actualSum4 : legacySum4;
       } else if (actualSum4 > 0n) {
@@ -1221,6 +1408,7 @@ export async function getCustomer360Intelligence(
     >();
 
     for (const inv of invRes.rows) {
+      const invId = Number(inv.id);
       const sub4 = parseDecimal4(inv.subtotal || 0);
       const cost4 = parseDecimal4(inv.total_cost || 0);
       const dt = isoDateOnly(inv.invoice_date) || asOfDate;
@@ -1232,7 +1420,8 @@ export async function getCustomer360Intelligence(
       }
       m.rev4 += sub4;
 
-      const linkedJobHasActual = jobLinkedInvoiceIds.has(Number(inv.id)) && (jobActualMaterial4 + jobActualLabour4 + jobActualMachine4) > 0n;
+      const linkedJobHasActual = actualJobLinkedInvoiceIds.has(invId);
+      const linkedJobHasEstimate = estJobLinkedInvoiceIds.has(invId);
       if (cost4 > 0n) {
         revWithCost4 += sub4;
         m.revWithCost4 += sub4;
@@ -1241,7 +1430,7 @@ export async function getCustomer360Intelligence(
           usedInvoiceCogs = true;
           m.cost4 += cost4;
         }
-      } else if (linkedJobHasActual) {
+      } else if (linkedJobHasActual || linkedJobHasEstimate) {
         revWithCost4 += sub4;
         m.revWithCost4 += sub4;
       } else {
@@ -1777,7 +1966,6 @@ export async function getCustomer360Intelligence(
   }
 
   // Cross-sell gap (only categories this company actually sells!)
-  const companyCats = preloadedCompanyCategories ?? (await getCompanyActiveCategories(tx, companyId));
   const boughtCats = new Set<PrintProductCategory>(topProducts.map(p => p.category));
   for (const j of jobRes.rows) {
     if (j.status !== 'cancelled') boughtCats.add(classifyPrintCategory(j.title, j.job_type));
@@ -2235,7 +2423,7 @@ export async function listCustomerIntelligenceSnapshots(
 export async function getPortfolioIntelligenceDashboard(
   tx: Transaction,
   companyId: number,
-  options: IntelligenceOptions & { limit?: number } = {}
+  options: IntelligenceOptions & { limit?: number; offset?: number } = {}
 ) {
   const calculatedAt = new Date().toISOString();
   const asOfDate = sanitizeDateFilter(options.asOfDate) || calculatedAt.slice(0, 10);
@@ -2243,26 +2431,307 @@ export async function getPortfolioIntelligenceDashboard(
   const dateTo = sanitizeDateFilter(options.dateTo);
   const inactiveDays = Math.max(15, Math.min(365, Number(options.inactiveDays || 90)));
   const includeCosts = options.includeCosts !== false;
-  const maxCustomers = Math.min(200, Math.max(10, Number(options.limit || 100)));
+  const maxCustomers = Math.min(200, Math.max(1, Number(options.limit || 100)));
+  const offset = Math.max(0, Math.floor(Number(options.offset || 0)));
 
-  const custList = await tx.query<{ id: number }>(
-    `SELECT id FROM customers WHERE company_id = $1 AND is_active = TRUE ORDER BY balance DESC, id ASC LIMIT $2`,
-    [companyId, maxCustomers]
+  const countRes = await tx.query<{ cnt: number }>(
+    `SELECT COUNT(*)::int AS cnt FROM customers WHERE company_id = $1 AND is_active = TRUE`,
+    [companyId]
   );
-
+  const custList = await tx.query<any>(
+    `SELECT c.id, c.name, c.company_name, c.customer_code, c.customer_type, c.account_role,
+            c.email, c.phone, c.currency_code, COALESCE(c.credit_limit, 0)::text AS credit_limit,
+            c.customer_status, c.is_active, COALESCE(c.do_not_contact, FALSE) AS do_not_contact,
+            c.notes, c.created_at::text AS created_at,
+            COALESCE(co.base_currency, 'MWK') AS base_currency
+       FROM customers c
+       JOIN companies co ON co.id = c.company_id
+      WHERE c.company_id = $1 AND c.is_active = TRUE
+      ORDER BY c.balance DESC, c.id ASC
+      LIMIT $2 OFFSET $3`,
+    [companyId, maxCustomers, offset]
+  );
+  const totalActiveCustomers = Number(countRes.rows[0]?.cnt ?? custList.rows.length);
+  const customerIds = custList.rows.map((r: any) => Number(r.id));
   const companyCats = await getCompanyActiveCategories(tx, companyId);
 
+  // Batch-load all per-customer datasets in a constant number of queries (O(1) query count).
   const profiles: Customer360Intelligence[] = [];
-  for (const row of custList.rows) {
-    profiles.push(
-      await getCustomer360Intelligence(
-        tx,
-        companyId,
-        Number(row.id),
-        { dateFrom: dateFrom ?? undefined, dateTo: dateTo ?? undefined, inactiveDays, includeCosts, asOfDate },
-        companyCats
-      )
+  if (customerIds.length > 0) {
+    const allInvBatch = await tx.query<any>(
+      `SELECT customer_id, id, invoice_number, invoice_date::text AS invoice_date,
+              due_date::text AS due_date, status, is_sales_receipt, currency_code,
+              subtotal::text AS subtotal, tax_amount::text AS tax_amount, total::text AS total,
+              ${includeCosts ? "COALESCE(total_cost, 0)::text AS total_cost," : "'0'::text AS total_cost,"}
+              COALESCE(amount_paid, 0)::text AS amount_paid,
+              COALESCE(balance_due, 0)::text AS balance_due
+         FROM invoices
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])
+          AND status NOT IN ('voided', 'draft')
+        ORDER BY invoice_date ASC, id ASC`,
+      [companyId, customerIds]
     );
+    const allInvLinesBatch = await tx.query<any>(
+      `SELECT i.customer_id, il.invoice_id, il.item_id, il.description,
+              il.quantity::text AS quantity, il.amount::text AS amount,
+              ${includeCosts ? "COALESCE(il.total_cost, 0)::text AS total_cost," : "'0'::text AS total_cost,"}
+              i.invoice_date::text AS invoice_date
+         FROM invoice_lines il
+         JOIN invoices i ON i.company_id = il.company_id AND i.id = il.invoice_id
+        WHERE il.company_id = $1 AND i.customer_id = ANY($2::BIGINT[])
+          AND i.status NOT IN ('voided', 'draft')
+        ORDER BY i.invoice_date ASC, il.id ASC`,
+      [companyId, customerIds]
+    );
+    const allCmBatch = await tx.query<any>(
+      `SELECT customer_id, id, credit_number, credit_date::text AS credit_date, status, currency_code,
+              subtotal::text AS subtotal, total::text AS total,
+              COALESCE(remaining_credit, 0)::text AS remaining_credit
+         FROM credit_memos
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])
+          AND status <> 'voided'
+        ORDER BY credit_date DESC, id DESC`,
+      [companyId, customerIds]
+    );
+    const qBatch = await tx.query<any>(
+      `SELECT customer_id, id, quote_number, title, status, total::text AS total,
+              valid_until::text AS valid_until, created_at::text AS created_at
+         FROM quotes
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])
+        ORDER BY created_at DESC, id DESC`,
+      [companyId, customerIds]
+    );
+    const soBatch = await tx.query<any>(
+      `SELECT customer_id, id, sales_order_number, status, total::text AS total, created_at::text AS created_at
+         FROM sales_orders
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])
+        ORDER BY created_at DESC, id DESC`,
+      [companyId, customerIds]
+    );
+    const payBatch = await tx.query<any>(
+      `SELECT p.customer_id, p.id, p.payment_number, p.payment_date::text AS payment_date,
+              p.amount::text AS amount, p.payment_method, p.is_voided, p.currency_code,
+              (p.amount - COALESCE(alloc.alloc_sum, 0))::NUMERIC(19,4)::text AS unapplied_raw
+         FROM payments p
+         LEFT JOIN (
+           SELECT payment_id, SUM(amount) AS alloc_sum
+             FROM payment_allocations
+            WHERE company_id = $1 AND reversed_at IS NULL
+            GROUP BY payment_id
+         ) alloc ON alloc.payment_id = p.id
+        WHERE p.company_id = $1 AND p.customer_id = ANY($2::BIGINT[])
+          AND COALESCE(p.is_voided, FALSE) = FALSE
+        ORDER BY p.payment_date DESC, p.id DESC`,
+      [companyId, customerIds]
+    );
+    const allocDelayBatch = await tx.query<any>(
+      `SELECT p.customer_id, pa.amount::text AS amount,
+              p.payment_date::text AS payment_date,
+              i.due_date::text AS due_date,
+              i.invoice_number
+         FROM payment_allocations pa
+         JOIN payments p ON p.company_id = pa.company_id AND p.id = pa.payment_id
+         JOIN invoices i ON i.company_id = pa.company_id AND i.id = pa.invoice_id
+        WHERE pa.company_id = $1
+          AND p.customer_id = ANY($2::BIGINT[])
+          AND COALESCE(p.is_voided, FALSE) = FALSE
+          AND i.status <> 'voided'
+          AND i.is_sales_receipt = FALSE`,
+      [companyId, customerIds]
+    );
+    const advBatch = await tx.query<any>(
+      `SELECT customer_id, id, advance_number, status, amount::text AS amount,
+              COALESCE(allocated_amount, 0)::text AS allocated_amount,
+              COALESCE(refunded_amount, 0)::text AS refunded_amount
+         FROM customer_advances
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[]) AND status <> 'reversed'`,
+      [companyId, customerIds]
+    );
+    const jobBatch = await tx.query<any>(
+      `SELECT customer_id, id, job_number, job_type, title, status, job_date::text AS job_date,
+              invoice_id, reprint_of_job_id, reprint_reason, notes,
+              ${
+                includeCosts
+                  ? `COALESCE(paper_cost, 0)::text AS paper_cost,
+                     COALESCE(toner_cost, 0)::text AS toner_cost,
+                     COALESCE(extra_cost, 0)::text AS extra_cost,
+                     COALESCE(actual_material_cost, 0)::text AS actual_material_cost,
+                     COALESCE(actual_waste_cost, 0)::text AS actual_waste_cost,
+                     COALESCE(actual_labour_cost, 0)::text AS actual_labour_cost,
+                     COALESCE(actual_machine_cost, 0)::text AS actual_machine_cost,`
+                  : `'0'::text AS paper_cost,
+                     '0'::text AS toner_cost,
+                     '0'::text AS extra_cost,
+                     '0'::text AS actual_material_cost,
+                     '0'::text AS actual_waste_cost,
+                     '0'::text AS actual_labour_cost,
+                     '0'::text AS actual_machine_cost,`
+              }
+              COALESCE(manual_selling_price, 0)::text AS manual_selling_price
+         FROM printing_jobs
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])
+        ORDER BY job_date ASC, id ASC`,
+      [companyId, customerIds]
+    );
+    const delBatch = await tx.query<any>(
+      `SELECT customer_id, id, delivery_number, status, dispatch_date::text AS dispatch_date,
+              delivered_at::text AS delivered_at
+         FROM delivery_notes
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])
+        ORDER BY dispatch_date DESC, id DESC`,
+      [companyId, customerIds]
+    );
+    const dispBatch = await tx.query<any>(
+      `SELECT dn.customer_id, dd.id, dd.dispute_type, dd.status, dd.reason,
+              dd.created_at::text AS created_at, dn.delivery_number
+         FROM delivery_disputes dd
+         JOIN delivery_notes dn ON dn.company_id = dd.company_id AND dn.id = dd.delivery_note_id
+        WHERE dd.company_id = $1 AND dn.customer_id = ANY($2::BIGINT[])
+        ORDER BY dd.created_at DESC`,
+      [companyId, customerIds]
+    );
+    const commBatch = await tx.query<any>(
+      `SELECT customer_id, id, direction, channel, category, status, delivery_state,
+              ai_metadata_json, created_at::text AS created_at
+         FROM communications_messages
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])
+        ORDER BY created_at DESC`,
+      [companyId, customerIds]
+    );
+    const consentBatch = await tx.query<any>(
+      `SELECT customer_id, channel, consent_type, status, created_at::text AS created_at
+         FROM communication_consents
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])
+        ORDER BY created_at DESC, id DESC`,
+      [companyId, customerIds]
+    );
+    const prefBatch = await tx.query<any>(
+      `SELECT DISTINCT ON (customer_id) customer_id, channel
+         FROM communication_preferences
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])
+        ORDER BY customer_id, updated_at DESC`,
+      [companyId, customerIds]
+    );
+    const remBatch = await tx.query<any>(
+      `SELECT customer_id, id, title, status, due_date::text AS due_date, priority
+         FROM communication_reminders
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])
+        ORDER BY due_date ASC NULLS LAST, id DESC`,
+      [companyId, customerIds]
+    );
+    const ixBatch = await tx.query<any>(
+      `SELECT customer_id, id, interaction_type, status, subject, follow_up_due_at::text AS follow_up_due_at
+         FROM customer_interactions
+        WHERE company_id = $1 AND customer_id = ANY($2::BIGINT[])
+        ORDER BY created_at DESC`,
+      [companyId, customerIds]
+    );
+
+    const invByCust = groupRowsByCustomer(allInvBatch.rows);
+    const invLinesByCust = groupRowsByCustomer(allInvLinesBatch.rows);
+    const cmByCust = groupRowsByCustomer(allCmBatch.rows);
+    const qByCust = groupRowsByCustomer(qBatch.rows);
+    const soByCust = groupRowsByCustomer(soBatch.rows);
+    const payByCust = groupRowsByCustomer(payBatch.rows);
+    const allocDelayByCust = groupRowsByCustomer(allocDelayBatch.rows);
+    const advByCust = groupRowsByCustomer(advBatch.rows);
+    const jobByCust = groupRowsByCustomer(jobBatch.rows);
+    const delByCust = groupRowsByCustomer(delBatch.rows);
+    const dispByCust = groupRowsByCustomer(dispBatch.rows);
+    const commByCust = groupRowsByCustomer(commBatch.rows);
+    const consentByCust = groupRowsByCustomer(consentBatch.rows);
+    const prefByCust = new Map<number, string>();
+    for (const r of prefBatch.rows) prefByCust.set(Number(r.customer_id), String(r.channel));
+    const remByCust = groupRowsByCustomer(remBatch.rows);
+    const ixByCust = groupRowsByCustomer(ixBatch.rows);
+
+    const inPeriod = (raw: unknown) => {
+      if (!dateFrom && !dateTo) return true;
+      const d = isoDateOnly(raw);
+      if (!d) return false;
+      if (dateFrom && d < dateFrom) return false;
+      if (dateTo && d > dateTo) return false;
+      return true;
+    };
+
+    const buildCtx = { calculatedAt, asOfDate, dateFrom, dateTo, inactiveDays, includeCosts };
+
+    for (const cust of custList.rows) {
+      const cid = Number(cust.id);
+      const baseCurr = String(cust.base_currency || 'MWK').trim().toUpperCase();
+      const custCurr = String(cust.currency_code || baseCurr).trim().toUpperCase();
+      const allInvRows = invByCust.get(cid) ?? [];
+      const allCmRows = cmByCust.get(cid) ?? [];
+      const payRows = payByCust.get(cid) ?? [];
+      const invRows = dateFrom || dateTo ? allInvRows.filter((r: any) => inPeriod(r.invoice_date)) : allInvRows;
+      const allLineRows = invLinesByCust.get(cid) ?? [];
+      const invLineRows = dateFrom || dateTo ? allLineRows.filter((r: any) => inPeriod(r.invoice_date)) : allLineRows;
+      const cmRows = dateFrom || dateTo ? allCmRows.filter((r: any) => inPeriod(r.credit_date)) : allCmRows;
+
+      // Exact credit exposure in O(1) for base-currency customers; fall back to FX service only if multi-currency
+      const hasForeignDoc =
+        custCurr !== baseCurr ||
+        allInvRows.some((r: any) => r.currency_code && String(r.currency_code).trim().toUpperCase() !== baseCurr) ||
+        allCmRows.some((r: any) => r.currency_code && String(r.currency_code).trim().toUpperCase() !== baseCurr) ||
+        payRows.some((r: any) => r.currency_code && String(r.currency_code).trim().toUpperCase() !== baseCurr);
+
+      let exposure4 = 0n;
+      if (hasForeignDoc) {
+        exposure4 = (await getCustomerCreditExposure(tx, companyId, cid)).exposure4;
+      } else {
+        let openInvBal4 = 0n;
+        for (const r of allInvRows) {
+          if (!r.is_sales_receipt) openInvBal4 += parseDecimal4(r.balance_due || 0);
+        }
+        let unappliedCm4 = 0n;
+        for (const r of allCmRows) unappliedCm4 += parseDecimal4(r.remaining_credit || 0);
+        let unappliedPmt4 = 0n;
+        for (const r of payRows) unappliedPmt4 += parseDecimal4(r.unapplied_raw || 0);
+        exposure4 = openInvBal4 - unappliedCm4 - unappliedPmt4;
+      }
+
+      // Aging unapplied credits as of asOfDate
+      let agingUnapplied4 = 0n;
+      for (const r of payRows) {
+        const pd = isoDateOnly(r.payment_date);
+        if (pd && pd <= asOfDate) {
+          const u4 = parseDecimal4(r.unapplied_raw || 0);
+          if (u4 > 0n) agingUnapplied4 += u4;
+        }
+      }
+      const aging = computeAgingBucketsFromRows(allInvRows, agingUnapplied4, asOfDate);
+
+      profiles.push(
+        buildCustomer360Intelligence(
+          {
+            cust,
+            exposure4,
+            aging,
+            invRows,
+            allInvRows,
+            invLineRows,
+            histInvLineRows: allLineRows,
+            cmRows,
+            allCmRows,
+            qRows: qByCust.get(cid) ?? [],
+            soRows: soByCust.get(cid) ?? [],
+            payRows,
+            allocDelayRows: allocDelayByCust.get(cid) ?? [],
+            advRows: advByCust.get(cid) ?? [],
+            jobRows: jobByCust.get(cid) ?? [],
+            delRows: delByCust.get(cid) ?? [],
+            dispRows: dispByCust.get(cid) ?? [],
+            commRows: commByCust.get(cid) ?? [],
+            consentRows: consentByCust.get(cid) ?? [],
+            prefChannel: prefByCust.get(cid) ?? null,
+            remRows: remByCust.get(cid) ?? [],
+            ixRows: ixByCust.get(cid) ?? [],
+          },
+          buildCtx,
+          companyCats
+        )
+      );
+    }
   }
 
   // Portfolio-level KPI aggregations
@@ -2419,6 +2888,14 @@ export async function getPortfolioIntelligenceDashboard(
       inactiveThresholdDays: inactiveDays,
     },
     costAccessGranted: includeCosts,
+    pagination: {
+      totalActiveCustomers,
+      returnedCount: profiles.length,
+      offset,
+      limit: maxCustomers,
+      hasMore: offset + profiles.length < totalActiveCustomers,
+      isTruncated: offset > 0 || profiles.length < totalActiveCustomers,
+    },
     kpis: {
       totalCustomers: profiles.length,
       activeCustomers,

@@ -1227,9 +1227,9 @@ export async function approveProposedAction(
   if (action.status !== 'pending') {
     throw new AccountingError(409, 'AI action is not pending approval', 'AI_ACTION_INVALID_STATE');
   }
-  // AI-generated proposals have the AI as maker, so the requesting human is the
-  // checker and MAY approve. Human-authored proposals still forbid self-approval.
-  if (!action.created_by_ai && Number(action.created_by) === Number(actor.userId)) {
+  // Match DB constraints chk_ai_action_creator_not_approver: the recorded creator
+  // may never approve their own action, including AI-prepared proposals staged by them.
+  if (Number(action.created_by) === Number(actor.userId)) {
     throw new AccountingError(403, 'You cannot approve your own proposed action', 'AI_ACTION_SELF_APPROVAL');
   }
   if (action.action_type === 'post_journal' && !hasPermission(actor.role, 'journals:write')) {
@@ -1240,6 +1240,15 @@ export async function approveProposedAction(
   }
   if (action.action_type === 'create_bill_draft' && !hasPermission(actor.role, 'bills:write')) {
     throw new AccountingError(403, "Role lacks required permission 'bills:write'", 'PERMISSION_DENIED');
+  }
+  if (action.action_type === 'create_purchase_requisition_draft' && !hasPermission(actor.role, 'vendors:write')) {
+    throw new AccountingError(403, "Role lacks required permission 'vendors:write'", 'PERMISSION_DENIED');
+  }
+  if (action.action_type === 'create_customer_reminder' && !hasPermission(actor.role, 'communications:write')) {
+    throw new AccountingError(403, "Role lacks required permission 'communications:write'", 'PERMISSION_DENIED');
+  }
+  if (action.action_type === 'create_quote_draft' && !hasPermission(actor.role, 'estimates:write')) {
+    throw new AccountingError(403, "Role lacks required permission 'estimates:write'", 'PERMISSION_DENIED');
   }
   const upd = await tx.query<any>(
     `UPDATE ai_proposed_actions
@@ -1311,9 +1320,9 @@ export async function executeProposedAction(
   if (!action.approved_by || !action.approved_at) {
     throw new AccountingError(409, 'AI action has no recorded approval', 'AI_ACTION_NOT_APPROVED');
   }
-  // Maker-checker: a human creator must never execute their own action. For
-  // AI-generated proposals the AI is the maker, so the human checker may execute.
-  if (!action.created_by_ai && Number(action.created_by) === Number(actor.userId)) {
+  // Match DB constraint chk_ai_action_creator_not_executor: the recorded creator
+  // may never execute their own action, including AI-prepared proposals staged by them.
+  if (Number(action.created_by) === Number(actor.userId)) {
     throw new AccountingError(403, 'You cannot execute your own proposed action', 'AI_ACTION_SELF_EXECUTION');
   }
   const params = action.parameters || {};
@@ -1405,6 +1414,76 @@ export async function executeProposedAction(
       idempotencyKey: `ai-action-${action.id}`,
       lines: mappedLines as any,
     });
+  } else if (action.action_type === 'create_purchase_requisition_draft') {
+    if (!hasPermission(actor.role, 'vendors:write')) {
+      throw new AccountingError(403, "Role lacks required permission 'vendors:write'", 'PERMISSION_DENIED');
+    }
+    const items = Array.isArray(params.items) ? params.items : [];
+    const reqNum = `PR-AI-${action.id}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+    const prIns = await tx.query<{ id: number }>(
+      `INSERT INTO purchase_requisitions
+         (company_id, requisition_number, req_date, demand_source, status, requested_by, notes)
+       VALUES ($1, $2, CURRENT_DATE, $3, 'draft', $4, $5)
+       RETURNING id`,
+      [
+        companyId,
+        reqNum,
+        params.demandSource === 'job_shortfall' ? 'job_shortfall' : 'reorder_level',
+        actor.userId,
+        params.notes ? String(params.notes) : `Draft prepared from AI proposed action #${action.id}: ${action.description}`,
+      ]
+    );
+    const prId = Number(prIns.rows[0].id);
+    let lineOrder = 1;
+    for (const it of items.slice(0, 50)) {
+      const qty = Math.max(0, Number((it as any)?.quantity ?? (it as any)?.recommendedReplenishmentQty ?? 0));
+      if (qty <= 0) continue;
+      const itemId = (it as any)?.itemId ? Number((it as any).itemId) : null;
+      await tx.query(
+        `INSERT INTO purchase_requisition_lines
+           (company_id, requisition_id, line_order, item_id, description, quantity, estimated_unit_cost)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          companyId,
+          prId,
+          lineOrder++,
+          itemId && Number.isFinite(itemId) ? itemId : null,
+          String((it as any)?.description || (it as any)?.name || `Replenishment line ${lineOrder - 1}`).slice(0, 300),
+          qty,
+          Math.max(0, Number((it as any)?.unitCost ?? 0)),
+        ]
+      );
+    }
+  } else if (action.action_type === 'create_customer_reminder') {
+    if (!hasPermission(actor.role, 'communications:write')) {
+      throw new AccountingError(403, "Role lacks required permission 'communications:write'", 'PERMISSION_DENIED');
+    }
+    const dueDate = params.dueDate ? String(params.dueDate).slice(0, 10) : new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    await tx.query(
+      `INSERT INTO communication_reminders
+         (company_id, customer_id, category, title, description, due_date, assigned_to_user_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8)`,
+      [
+        companyId,
+        params.customerId ? Number(params.customerId) : null,
+        ['invoice', 'outstanding_balance', 'customer_advance', 'quotation', 'sales_order', 'delivery_note', 'production_job', 'complaint', 'follow_up'].includes(String(params.category))
+          ? String(params.category)
+          : 'follow_up',
+        String(params.title || action.description).slice(0, 200),
+        String(params.description || `Prepared from AI action #${action.id}`),
+        dueDate,
+        params.assignedToUserId ? Number(params.assignedToUserId) : actor.userId,
+        actor.userId,
+      ]
+    );
+  } else if (
+    ['payment_execution', 'payment_reversal', 'credit_limit_change', 'create_purchase_order', 'create_credit_note', 'stock_adjustment', 'modify_approved_job', 'employee_compliance_action'].includes(action.action_type)
+  ) {
+    throw new AccountingError(
+      403,
+      `Action '${action.action_type}' is a high-impact business change that must be completed through its native ERP approval workflow and cannot be auto-executed by AI.`,
+      'AI_ACTION_REQUIRES_MANUAL_ERP_WORKFLOW'
+    );
   } else {
     throw new AccountingError(400, `AI action type '${action.action_type}' cannot be executed automatically`, 'AI_ACTION_UNSUPPORTED');
   }
@@ -1412,7 +1491,7 @@ export async function executeProposedAction(
   // time. The status guard ensures at most one execution wins the race.
   const upd = await tx.query<any>(
     `UPDATE ai_proposed_actions
-        SET status = 'executed', executed_by = $3, executed_at = NOW(), updated_at = NOW()
+        SET status = 'executed', executed_by = $3, executed_at = NOW(), last_error = NULL, updated_at = NOW()
       WHERE company_id = $1 AND id = $2 AND status = 'approved'
       RETURNING ${ACTION_COLUMNS}`,
     [companyId, actionId, actor.userId]
@@ -1422,6 +1501,22 @@ export async function executeProposedAction(
   }
   await writeAiAuditLog(tx, companyId, actor.userId, 'AI_ACTION_EXECUTED', `action=${action.id}, type=${action.action_type}`);
   return mapProposedAction(upd.rows[0]);
+}
+
+export async function recordActionFailure(
+  tx: Transaction,
+  companyId: number,
+  actorUserId: number,
+  actionId: number,
+  errorMessage: string
+): Promise<void> {
+  await tx.query(
+    `UPDATE ai_proposed_actions
+        SET status = 'failed', last_error = $3, updated_at = NOW()
+      WHERE company_id = $1 AND id = $2 AND status IN ('approved', 'pending')`,
+    [companyId, actionId, String(errorMessage).slice(0, 1000)]
+  );
+  await writeAiAuditLog(tx, companyId, actorUserId, 'AI_ACTION_FAILED', `action=${actionId}, err=${String(errorMessage).slice(0, 180)}`);
 }
 
 export async function listAnomalyAlerts(

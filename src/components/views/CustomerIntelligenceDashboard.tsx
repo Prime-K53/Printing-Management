@@ -18,16 +18,27 @@ import {
   type PortfolioIntelligenceDashboard,
   type SalesAssistantBrief,
 } from '../../services/customerIntelligenceApi';
-import { openCustomerRecord } from '../../services/recordNavigation';
+import { openCustomerRecord, openViewTabTarget } from '../../services/recordNavigation';
 import { formatCurrency } from '../../utils/currency';
 import { useAuth } from '../../context/AuthContext';
+import { useAccounting } from '../../context/AccountingContext';
 import { Button, InlineAlert, LoadingState, StatusBadge } from '../common/ui';
 
 export const CustomerIntelligenceDashboard: React.FC = () => {
   const { activeCompany, companies, hasPermission } = useAuth();
+  const { setCurrentView } = useAccounting();
   const activeCompanyMeta = companies.find(c => c.id === activeCompany?.id);
   const currency = activeCompanyMeta?.baseCurrency || activeCompanyMeta?.currencySymbol || 'MWK';
   const canUseAi = hasPermission('ai:read');
+
+  const navigateToCustomer360 = useCallback(
+    (customerId: number) => {
+      openViewTabTarget({ view: 'customers', tab: 'intelligence_360' });
+      openCustomerRecord(customerId);
+      setCurrentView('customers');
+    },
+    [setCurrentView]
+  );
 
   const [data, setData] = useState<PortfolioIntelligenceDashboard | null>(null);
   const [salesBrief, setSalesBrief] = useState<SalesAssistantBrief | null>(null);
@@ -115,6 +126,11 @@ export const CustomerIntelligenceDashboard: React.FC = () => {
           <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} aria-label="From date" className="app-input h-8 w-36 text-xs" />
           <span className="text-slate-400">to</span>
           <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} aria-label="To date" className="app-input h-8 w-36 text-xs" />
+          {(dateFrom || dateTo) && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => { setDateFrom(''); setDateTo(''); }}>
+              Clear
+            </Button>
+          )}
           <select
             value={inactiveDays}
             onChange={e => setInactiveDays(Number(e.target.value))}
@@ -208,18 +224,40 @@ export const CustomerIntelligenceDashboard: React.FC = () => {
 
       {/* Management Intelligence Brief */}
       {mgmtSummary && (
-        <div className="rounded-xl border border-[#0f4c4a]/25 bg-teal-50/30 p-4 dark:border-teal-800 dark:bg-teal-950/20">
-          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-2 rounded-xl border border-[#0f4c4a]/25 bg-teal-50/30 p-4 dark:border-teal-800 dark:bg-teal-950/20">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 font-bold text-[#0f4c4a] dark:text-teal-300">
               <Sparkles className="h-4 w-4" /> Prime Intelligence — Management Brief
             </span>
-            <StatusBadge tone={mgmtSummary.aiSource === 'llm' ? 'info' : 'neutral'}>
-              {mgmtSummary.aiSource === 'llm' ? 'LLM (Grounded)' : 'Deterministic Fallback'}
-            </StatusBadge>
+            <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
+              <span>Trace: {mgmtSummary.traceRef}</span>
+              {mgmtSummary.rejectedClaims.length > 0 && (
+                <span className="inline-flex items-center gap-1 font-semibold text-rose-600">
+                  <AlertTriangle className="h-3 w-3" /> {mgmtSummary.rejectedClaims.length} unsupported claim(s) flagged
+                </span>
+              )}
+              <StatusBadge tone={mgmtSummary.aiSource === 'llm' ? 'info' : 'neutral'}>
+                {mgmtSummary.aiSource === 'llm' ? 'LLM (Grounded)' : 'Deterministic Fallback'}
+              </StatusBadge>
+            </div>
           </div>
           <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-slate-800 dark:text-slate-100">
             {mgmtSummary.answer}
           </pre>
+          {mgmtSummary.limitations && mgmtSummary.limitations.length > 0 && (
+            <div className="rounded border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[10px] text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+              <strong>Data limitations:</strong> {mgmtSummary.limitations.join(' ')}
+            </div>
+          )}
+          {mgmtSummary.evidence.length > 0 && (
+            <div className="flex flex-wrap gap-2 text-[10px] text-slate-500">
+              {mgmtSummary.evidence.map((ev, i) => (
+                <span key={i} className="rounded border border-slate-200 bg-white px-2 py-0.5 dark:border-slate-700 dark:bg-slate-900">
+                  <strong>{ev.reference}:</strong> {ev.detail}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -268,7 +306,7 @@ export const CustomerIntelligenceDashboard: React.FC = () => {
                     <td className="py-1.5">
                       <button
                         type="button"
-                        onClick={() => openCustomerRecord(row.customerId)}
+                        onClick={() => navigateToCustomer360(row.customerId)}
                         className="inline-flex items-center gap-1 font-semibold text-[#0f4c4a] hover:underline dark:text-teal-300"
                       >
                         {row.customerName} <ExternalLink className="h-3 w-3" />
@@ -302,7 +340,7 @@ export const CustomerIntelligenceDashboard: React.FC = () => {
                     <div className="min-w-0">
                       <button
                         type="button"
-                        onClick={() => openCustomerRecord(row.customerId)}
+                        onClick={() => navigateToCustomer360(row.customerId)}
                         className="font-semibold text-[#0f4c4a] hover:underline dark:text-teal-300"
                       >
                         {row.customerName}
@@ -320,6 +358,94 @@ export const CustomerIntelligenceDashboard: React.FC = () => {
             )}
           </div>
 
+          {/* Top Customers by Profit */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+            <h2 className="mb-2 flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+              <BarChart3 className="h-4 w-4 text-[#0f4c4a]" /> Top Customers by Gross Profit
+            </h2>
+            {!data.costAccessGranted ? (
+              <p className="py-4 text-center text-slate-500">Requires estimates:read_costs permission to view profitability.</p>
+            ) : data.topCustomersByProfit.length === 0 ? (
+              <p className="py-4 text-center text-slate-500">No customers with recorded cost data yet.</p>
+            ) : (
+              <table className="w-full text-left text-[11px]">
+                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-700">
+                  <tr>
+                    <th className="py-1.5">Customer</th>
+                    <th className="py-1.5 text-right">Gross Profit</th>
+                    <th className="py-1.5 text-right">Margin</th>
+                    <th className="py-1.5 pl-2">Basis</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {data.topCustomersByProfit.map(row => (
+                    <tr key={row.customerId} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-1.5">
+                        <button
+                          type="button"
+                          onClick={() => navigateToCustomer360(row.customerId)}
+                          className="inline-flex items-center gap-1 font-semibold text-[#0f4c4a] hover:underline dark:text-teal-300"
+                        >
+                          {row.customerName} <ExternalLink className="h-3 w-3" />
+                        </button>
+                      </td>
+                      <td className="py-1.5 text-right font-mono tabular-nums">
+                        {row.grossProfit !== null ? formatCurrency(row.grossProfit, currency) : '—'}
+                      </td>
+                      <td className="py-1.5 text-right font-mono tabular-nums">
+                        {row.grossMarginPct !== null ? `${row.grossMarginPct}%` : '—'}
+                      </td>
+                      <td className="py-1.5 pl-2 capitalize text-slate-500">{row.costStatus}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Overdue Customer Exposure */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+            <h2 className="mb-2 flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+              <AlertTriangle className="h-4 w-4 text-rose-600" /> Overdue Customer Exposure
+            </h2>
+            {data.overdueExposureCustomers.length === 0 ? (
+              <p className="py-4 text-center text-slate-500">No customers currently have overdue balances.</p>
+            ) : (
+              <table className="w-full text-left text-[11px]">
+                <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-700">
+                  <tr>
+                    <th className="py-1.5">Customer</th>
+                    <th className="py-1.5 text-right">Overdue</th>
+                    <th className="py-1.5 text-right">Total AR</th>
+                    <th className="py-1.5 pl-2">Reliability</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {data.overdueExposureCustomers.slice(0, 8).map(row => (
+                    <tr key={row.customerId} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-1.5">
+                        <button
+                          type="button"
+                          onClick={() => navigateToCustomer360(row.customerId)}
+                          className="font-semibold text-[#0f4c4a] hover:underline dark:text-teal-300"
+                        >
+                          {row.customerName}
+                        </button>
+                      </td>
+                      <td className="py-1.5 text-right font-mono font-bold tabular-nums text-rose-600">
+                        {formatCurrency(row.overdueBalance, currency)}
+                      </td>
+                      <td className="py-1.5 text-right font-mono tabular-nums">
+                        {formatCurrency(row.outstandingReceivables, currency)}
+                      </td>
+                      <td className="py-1.5 pl-2 capitalize text-slate-500">{row.paymentReliability.replace('_', ' ')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
           {salesBrief && salesBrief.priorityContacts.length > 0 && (
             <div className="rounded-xl border border-slate-200 bg-white p-4 lg:col-span-2 dark:border-slate-700 dark:bg-slate-900">
               <h2 className="mb-2 flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
@@ -332,7 +458,7 @@ export const CustomerIntelligenceDashboard: React.FC = () => {
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        onClick={() => openCustomerRecord(c.customerId)}
+                        onClick={() => navigateToCustomer360(c.customerId)}
                         className="truncate font-bold text-[#0f4c4a] hover:underline dark:text-teal-300"
                       >
                         {c.customerName}
@@ -384,7 +510,7 @@ export const CustomerIntelligenceDashboard: React.FC = () => {
                   {data.allCustomers.map(row => (
                     <tr key={row.customerId}>
                       <td className="py-2">
-                        <button onClick={() => openCustomerRecord(row.customerId)} className="font-semibold text-[#0f4c4a] hover:underline dark:text-teal-300">
+                        <button onClick={() => navigateToCustomer360(row.customerId)} className="font-semibold text-[#0f4c4a] hover:underline dark:text-teal-300">
                           {row.customerName}
                         </button>
                       </td>
@@ -415,7 +541,7 @@ export const CustomerIntelligenceDashboard: React.FC = () => {
               {data.riskRadar.map(r => (
                 <div key={r.id} className="flex flex-wrap items-start justify-between gap-2 py-2.5 text-[11px]">
                   <div className="min-w-0">
-                    <button onClick={() => openCustomerRecord(r.customerId)} className="font-bold text-[#0f4c4a] hover:underline dark:text-teal-300">
+                    <button onClick={() => navigateToCustomer360(r.customerId)} className="font-bold text-[#0f4c4a] hover:underline dark:text-teal-300">
                       {r.customerName}
                     </button>
                     <div className="font-semibold text-slate-900 dark:text-white">{r.title}</div>
@@ -461,7 +587,7 @@ export const CustomerIntelligenceDashboard: React.FC = () => {
                   {data.reorderRadar.map(r => (
                     <tr key={r.id}>
                       <td className="py-2">
-                        <button onClick={() => openCustomerRecord(r.customerId)} className="font-semibold text-[#0f4c4a] hover:underline dark:text-teal-300">
+                        <button onClick={() => navigateToCustomer360(r.customerId)} className="font-semibold text-[#0f4c4a] hover:underline dark:text-teal-300">
                           {r.customerName}
                         </button>
                       </td>
@@ -492,7 +618,7 @@ export const CustomerIntelligenceDashboard: React.FC = () => {
               {data.opportunityRadar.map(o => (
                 <div key={o.id} className="flex flex-wrap items-start justify-between gap-2 py-2.5 text-[11px]">
                   <div>
-                    <button onClick={() => openCustomerRecord(o.customerId)} className="font-bold text-[#0f4c4a] hover:underline dark:text-teal-300">
+                    <button onClick={() => navigateToCustomer360(o.customerId)} className="font-bold text-[#0f4c4a] hover:underline dark:text-teal-300">
                       {o.customerName}
                     </button>
                     <div className="font-semibold text-slate-900 dark:text-white">{o.title}</div>
@@ -529,7 +655,7 @@ export const CustomerIntelligenceDashboard: React.FC = () => {
                     <div className="font-semibold text-slate-900 dark:text-white">{f.title}</div>
                     <div className="text-slate-500">
                       {f.customerName && f.customerId ? (
-                        <button onClick={() => openCustomerRecord(f.customerId!)} className="font-medium text-[#0f4c4a] hover:underline dark:text-teal-300">
+                        <button onClick={() => navigateToCustomer360(f.customerId!)} className="font-medium text-[#0f4c4a] hover:underline dark:text-teal-300">
                           {f.customerName}
                         </button>
                       ) : 'General'}
@@ -542,6 +668,19 @@ export const CustomerIntelligenceDashboard: React.FC = () => {
               ))}
             </div>
           )}
+        </div>
+      )}
+      {/* KPI Definitions & Data Sources */}
+      {kpis?.kpiDefinitions && (
+        <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400">
+          <div className="mb-1 font-semibold text-slate-700 dark:text-slate-300">KPI Definitions &amp; Authoritative Data Sources</div>
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+            {Object.entries(kpis.kpiDefinitions).map(([k, desc]) => (
+              <div key={k}>
+                <span className="font-semibold capitalize">{k.replace(/([A-Z])/g, ' $1')}:</span> {desc}
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

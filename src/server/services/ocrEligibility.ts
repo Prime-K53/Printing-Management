@@ -46,6 +46,11 @@ const OCR_ALLOWLIST: Record<string, OcrModelPolicy> = {
   'openai/gpt-4.1': { provider: 'openai', model: 'gpt-4.1', baseImageTokens: 85, tileTokens: 170, maxOutputTokens: 32_768 },
   // Gemini vision/document models. Token accounting is a conservative fixed
   // allowance (Gemini docs give only a rough formula), not a tight bound.
+  // Verified live on 2026-12-25: 32x32 PNG used 1,089 image tokens vs 1,282
+  // reserved (base 1,024 + 1 tile * 258).
+  'gemini/gemini-3.5-flash-lite': { provider: 'gemini', model: 'gemini-3.5-flash-lite', baseImageTokens: 1_024, tileTokens: 258, maxOutputTokens: 16_384 },
+  'gemini/gemini-3.5-flash': { provider: 'gemini', model: 'gemini-3.5-flash', baseImageTokens: 1_024, tileTokens: 258, maxOutputTokens: 32_768 },
+  // Legacy / grandfathered Gemini entries (API returns 404 for new accounts as of 2026-12-25).
   'gemini/gemini-2.0-flash': { provider: 'gemini', model: 'gemini-2.0-flash', baseImageTokens: 1_024, tileTokens: 258, maxOutputTokens: 8_192 },
   'gemini/gemini-2.5-flash': { provider: 'gemini', model: 'gemini-2.5-flash', baseImageTokens: 1_024, tileTokens: 258, maxOutputTokens: 16_384 },
   'gemini/gemini-2.5-pro': { provider: 'gemini', model: 'gemini-2.5-pro', baseImageTokens: 1_024, tileTokens: 258, maxOutputTokens: 32_768 },
