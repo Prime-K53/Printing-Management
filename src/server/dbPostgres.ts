@@ -5,12 +5,12 @@ import { resolveDatabaseSsl, type ServerConfig } from './config.ts';
 import type { DatabaseDriver, DatabaseTransaction, ServerDatabase } from './db.ts';
 import { createCompanyInTx, seedDemoWorkspaceIfEmpty } from './db.ts';
 
-interface PgQueryResult<R = any> {
+export interface PgQueryResult<R = any> {
   rows: R[];
   rowCount?: number | null;
 }
 
-interface PgPoolClient {
+export interface PgPoolClient {
   query<R = any>(sql: string, params?: unknown[]): Promise<PgQueryResult<R>>;
   release(err?: Error | boolean): void;
 }
@@ -23,6 +23,151 @@ interface PgPoolInstance {
 }
 
 const PgPool = (pg as unknown as { Pool: new (config: Record<string, unknown>) => PgPoolInstance }).Pool;
+
+/**
+ * Stable 64-bit PostgreSQL advisory lock key serializing schema migrations
+ * across concurrent application instances and pre-deployment migration jobs.
+ */
+export const PMS_MIGRATION_ADVISORY_LOCK_ID = '784512369014785210';
+
+export class AdvisoryLockReleaseError extends Error {
+  readonly lockId: string;
+  readonly advisoryLockReleaseFailed = true;
+
+  constructor(message: string, lockId: string) {
+    super(message);
+    this.name = 'AdvisoryLockReleaseError';
+    this.lockId = lockId;
+  }
+}
+
+export interface PostgresRolePrivileges {
+  roleName: string;
+  rolsuper: boolean;
+  rolbypassrls: boolean;
+}
+
+export interface RuntimeIsolationCheckResult {
+  connectedRole: PostgresRolePrivileges;
+  appRole: PostgresRolePrivileges | null;
+  effectiveRole: PostgresRolePrivileges | null;
+  canSetAppRole: boolean;
+  warnings: string[];
+}
+
+export interface AdvisoryLockMigrationResult {
+  applied: string[];
+  skipped: string[];
+  lockId: string;
+  lockReleased: boolean;
+}
+
+export function isTransactionPoolerConnection(connectionString: string): boolean {
+  const lower = connectionString.toLowerCase();
+  if (lower.includes('pooler.supabase.com') && /:6543(\/|$|\?)/.test(lower)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(connectionString);
+    const pgbouncer = (parsed.searchParams.get('pgbouncer') || '').toLowerCase();
+    if (pgbouncer === 'true' || pgbouncer === '1') {
+      return true;
+    }
+  } catch {
+    // Ignore URL parsing issues here; pool creation/validation handles malformed URLs.
+  }
+  return false;
+}
+
+export async function runMigrationsWithAdvisoryLock(
+  client: PgPoolClient,
+  options: {
+    connectionString: string;
+    lockId?: string;
+    migrationsDir?: string;
+    targetVersion?: string;
+    migrateFn?: (
+      executor: SqlExecutor,
+      opts?: { targetVersion?: string; migrationsDir?: string }
+    ) => Promise<{ applied: string[]; skipped: string[] }>;
+  }
+): Promise<AdvisoryLockMigrationResult> {
+  if (isTransactionPoolerConnection(options.connectionString)) {
+    throw new Error(
+      '[dbPostgres] Refusing to run advisory-locked DDL migrations over a transaction-mode connection pooler ' +
+        '(Supabase :6543 or pgbouncer=true). Run migrations over a direct/session connection (:5432) using ' +
+        'scripts/migrate-postgres.ts, and start application instances with SKIP_DB_MIGRATIONS=1.'
+    );
+  }
+
+  const lockId = options.lockId || PMS_MIGRATION_ADVISORY_LOCK_ID;
+  const runMigrate = options.migrateFn || migrateUp;
+  let lockAcquired = false;
+  let lockReleased = false;
+  let primaryError: unknown = null;
+  let unlockError: unknown = null;
+  let migrationResult: { applied: string[]; skipped: string[] } | null = null;
+
+  try {
+    await client.query('SELECT pg_advisory_lock($1::bigint)', [lockId]);
+    lockAcquired = true;
+
+    const pinnedExecutor: SqlExecutor = {
+      async exec(sql: string) {
+        await client.query(sql);
+      },
+      async query<T = Record<string, unknown>>(sql: string, params?: unknown[]) {
+        const res = await client.query(sql, params as any[]);
+        return { rows: res.rows as T[] };
+      },
+    };
+
+    migrationResult = await runMigrate(pinnedExecutor, {
+      targetVersion: options.targetVersion,
+      migrationsDir: options.migrationsDir,
+    });
+  } catch (err) {
+    primaryError = err;
+  } finally {
+    if (lockAcquired) {
+      try {
+        await client.query('SELECT pg_advisory_unlock($1::bigint)', [lockId]);
+        lockReleased = true;
+      } catch (err) {
+        unlockError = err;
+      }
+    }
+  }
+
+  if (unlockError && !primaryError) {
+    throw new AdvisoryLockReleaseError(
+      `[dbPostgres] Migrations completed but failed to release advisory lock ${lockId}: ${
+        unlockError instanceof Error ? unlockError.message : String(unlockError)
+      }`,
+      lockId
+    );
+  }
+
+  if (primaryError) {
+    if (unlockError) {
+      console.error(
+        `[dbPostgres] Failed to release advisory lock ${lockId} after migration error:`,
+        unlockError instanceof Error ? unlockError.message : String(unlockError)
+      );
+      if (primaryError instanceof Error) {
+        (primaryError as Error & { advisoryLockReleaseFailed?: boolean }).advisoryLockReleaseFailed = true;
+      }
+    }
+    throw primaryError;
+  }
+
+  return {
+    applied: migrationResult?.applied ?? [],
+    skipped: migrationResult?.skipped ?? [],
+    lockId,
+    lockReleased,
+  };
+}
 
 class PgTransaction implements DatabaseTransaction {
   private readonly client: PgPoolClient;
@@ -52,10 +197,14 @@ export interface PostgresDriverOptions {
   ssl?: false | { rejectUnauthorized: boolean };
   /** Fail closed unless the connection string targets an explicit test setup. */
   requireTestFlag?: boolean;
-  /** Run SQL migrations on startup using a single pinned pool connection. */
+  /** Run SQL migrations on startup using an advisory-locked pinned pool connection. */
   runMigrations?: boolean;
   /** Seed initial demo workspace when empty (only intended for non-production). */
   seedDemo?: boolean;
+  /** Attempt non-production role bootstrap grants if pms_app_role cannot yet be assumed. */
+  ensureRoles?: boolean;
+  /** Allow privileged (SUPERUSER / BYPASSRLS) connected roles in non-production dev/test mode only. */
+  allowPrivilegedDevRole?: boolean;
   /**
    * TEST-ONLY. When set, every transaction sets `search_path` to this schema
    * (then `public`) so an isolated harness can run against a disposable schema
@@ -64,26 +213,49 @@ export interface PostgresDriverOptions {
   schema?: string;
 }
 
-async function probeCanSetAppRole(client: PgPoolClient): Promise<boolean> {
+export async function queryPostgresRolePrivileges(
+  client: PgPoolClient,
+  roleName?: string
+): Promise<PostgresRolePrivileges | null> {
+  const res = roleName
+    ? await client.query<{ role_name: string; rolsuper: boolean; rolbypassrls: boolean }>(
+        `SELECT rolname AS role_name, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1`,
+        [roleName]
+      )
+    : await client.query<{ role_name: string; rolsuper: boolean; rolbypassrls: boolean }>(
+        `SELECT current_user AS role_name, r.rolsuper, r.rolbypassrls
+           FROM pg_roles r
+          WHERE r.rolname = current_user`
+      );
+  const row = res.rows[0];
+  if (!row) return null;
+  return {
+    roleName: String(row.role_name),
+    rolsuper: Boolean(row.rolsuper),
+    rolbypassrls: Boolean(row.rolbypassrls),
+  };
+}
+
+async function probeCanSetAppRole(client: PgPoolClient): Promise<{
+  canSetAppRole: boolean;
+  effectiveRole: PostgresRolePrivileges | null;
+}> {
   try {
     await client.query('BEGIN');
     await client.query('SET LOCAL ROLE pms_app_role');
+    const effectiveRole = await queryPostgresRolePrivileges(client);
     await client.query('ROLLBACK');
-    return true;
+    return { canSetAppRole: true, effectiveRole };
   } catch {
     await client.query('ROLLBACK').catch(() => undefined);
-    return false;
+    return { canSetAppRole: false, effectiveRole: null };
   }
 }
 
-async function ensurePostgresRuntimeRoles(client: PgPoolClient): Promise<boolean> {
-  if (await probeCanSetAppRole(client)) {
-    return true;
-  }
-
-  // Managed PostgreSQL / Supabase connections (e.g. postgres.<ref>) can create
-  // or own pms_app_role, yet still need explicit role membership granted to
-  // CURRENT_USER before `SET LOCAL ROLE pms_app_role` succeeds.
+async function attemptBootstrapAppRoleGrants(client: PgPoolClient): Promise<void> {
+  // Non-production dev/test convenience: managed PostgreSQL connections may
+  // need explicit membership granted to CURRENT_USER before `SET LOCAL ROLE`
+  // succeeds. Production deployments must pre-provision roles via migrations.
   await client
     .query(`
       DO $$
@@ -124,8 +296,97 @@ async function ensurePostgresRuntimeRoles(client: PgPoolClient): Promise<boolean
       END $$;
     `)
     .catch(() => undefined);
+}
 
-  return probeCanSetAppRole(client);
+/**
+ * Verifies PostgreSQL runtime role isolation and fails closed in production
+ * whenever pms_app_role cannot be assumed or when the connected or effective
+ * role carries SUPERUSER or BYPASSRLS privileges.
+ */
+export async function verifyPostgresRuntimeIsolation(
+  client: PgPoolClient,
+  options: {
+    isProduction: boolean;
+    ensureRoles?: boolean;
+    allowPrivilegedDevRole?: boolean;
+  }
+): Promise<RuntimeIsolationCheckResult> {
+  const warnings: string[] = [];
+
+  const connectedRole = await queryPostgresRolePrivileges(client);
+  if (!connectedRole) {
+    throw new Error(
+      '[dbPostgres] FATAL: Could not determine effective PostgreSQL role privileges from pg_roles.'
+    );
+  }
+
+  let probe = await probeCanSetAppRole(client);
+  if (!probe.canSetAppRole && !options.isProduction && options.ensureRoles !== false) {
+    await attemptBootstrapAppRoleGrants(client);
+    probe = await probeCanSetAppRole(client);
+  }
+
+  const appRole = await queryPostgresRolePrivileges(client, 'pms_app_role');
+
+  // Unconditional guard: pms_app_role must NEVER bypass RLS in any environment.
+  if (appRole && (appRole.rolsuper || appRole.rolbypassrls)) {
+    throw new Error(
+      `[dbPostgres] FATAL: Role "pms_app_role" must NOT have SUPERUSER or BYPASSRLS privileges ` +
+        `(rolsuper=${appRole.rolsuper}, rolbypassrls=${appRole.rolbypassrls}).`
+    );
+  }
+
+  if (probe.effectiveRole && (probe.effectiveRole.rolsuper || probe.effectiveRole.rolbypassrls)) {
+    throw new Error(
+      `[dbPostgres] FATAL: Effective runtime role "${probe.effectiveRole.roleName}" after SET LOCAL ROLE pms_app_role ` +
+        `must NOT have SUPERUSER or BYPASSRLS privileges ` +
+        `(rolsuper=${probe.effectiveRole.rolsuper}, rolbypassrls=${probe.effectiveRole.rolbypassrls}).`
+    );
+  }
+
+  if (!probe.canSetAppRole) {
+    if (options.isProduction) {
+      throw new Error(
+        `[dbPostgres] FATAL: Production runtime role "${connectedRole.roleName}" cannot assume pms_app_role. ` +
+          `Pre-provision pms_app_role and grant membership to "${connectedRole.roleName}" before starting in production.`
+      );
+    }
+    warnings.push(
+      `Connected role "${connectedRole.roleName}" cannot assume pms_app_role (non-production mode); ` +
+        `relying on FORCE ROW LEVEL SECURITY and transaction GUC scoping.`
+    );
+  } else if (options.isProduction && !probe.effectiveRole) {
+    throw new Error(
+      '[dbPostgres] FATAL: Assumed pms_app_role in production but could not verify its privileges from pg_roles.'
+    );
+  }
+
+  if (connectedRole.rolsuper || connectedRole.rolbypassrls) {
+    const privDesc = `rolsuper=${connectedRole.rolsuper}, rolbypassrls=${connectedRole.rolbypassrls}`;
+    if (options.isProduction) {
+      throw new Error(
+        `[dbPostgres] FATAL: Refusing production startup with privileged PostgreSQL role "${connectedRole.roleName}" (${privDesc}). ` +
+          `Connect with a dedicated NOSUPERUSER, NOBYPASSRLS runtime role that is a member of pms_app_role.`
+      );
+    }
+    if (options.allowPrivilegedDevRole === false) {
+      throw new Error(
+        `[dbPostgres] FATAL: Privileged PostgreSQL role "${connectedRole.roleName}" (${privDesc}) is disallowed by configuration.`
+      );
+    }
+    warnings.push(
+      `Connected role "${connectedRole.roleName}" has elevated privileges (${privDesc}). ` +
+        `This bypasses FORCE ROW LEVEL SECURITY and is permitted ONLY in non-production dev/test mode.`
+    );
+  }
+
+  return {
+    connectedRole,
+    appRole,
+    effectiveRole: probe.effectiveRole,
+    canSetAppRole: probe.canSetAppRole,
+    warnings,
+  };
 }
 
 /**
@@ -133,6 +394,8 @@ async function ensurePostgresRuntimeRoles(client: PgPoolClient): Promise<boolean
  *
  * Compatible with Supabase direct and pooled PostgreSQL connections:
  * - Resolves TLS automatically for remote/Supabase hosts.
+ * - Uses advisory-locked migrations on a single pinned session connection.
+ * - Verifies fail-closed RLS role isolation before accepting traffic.
  * - Uses transaction-local `set_config(..., true)` and `SET LOCAL ROLE` so
  *   pooled connections (including PgBouncer transaction mode) never leak tenant
  *   context across requests.
@@ -167,38 +430,51 @@ export async function createPostgresServerDatabase(
   });
 
   let canSetAppRole = true;
-  {
+  try {
     const bootClient = await pool.connect();
+    let destroyBootClient = false;
     try {
       if (options.schema) {
         await bootClient.query(`SELECT set_config('search_path', $1, false)`, [`${options.schema}, public`]);
       }
       if (options.runMigrations) {
-        if (options.connectionString.includes('pooler.supabase.com') && /:6543(\/|$|\?)/.test(options.connectionString)) {
+        if (config.isProduction) {
           console.warn(
-            '[dbPostgres] Running migrations over Supabase transaction pooler (:6543). Prefer direct/session connection (:5432) for DDL migrations or set SKIP_DB_MIGRATIONS=1.'
+            '[dbPostgres] Automatic startup migrations are enabled in production. ' +
+              'Prefer running scripts/migrate-postgres.ts as a pre-deploy job and setting SKIP_DB_MIGRATIONS=1 on app instances.'
           );
         }
-        const pinnedExecutor: SqlExecutor = {
-          async exec(sql: string) {
-            await bootClient.query(sql);
-          },
-          async query<T = Record<string, unknown>>(sql: string, params?: unknown[]) {
-            const res = await bootClient.query(sql, params as any[]);
-            return { rows: res.rows as T[] };
-          },
-        };
-        await migrateUp(pinnedExecutor);
+        try {
+          const migResult = await runMigrationsWithAdvisoryLock(bootClient, {
+            connectionString: options.connectionString,
+          });
+          console.log(
+            `[dbPostgres] Migrations complete under advisory lock ${migResult.lockId}: ` +
+              `applied=${migResult.applied.length}, skipped=${migResult.skipped.length}.`
+          );
+        } catch (err) {
+          if (err && typeof err === 'object' && (err as { advisoryLockReleaseFailed?: boolean }).advisoryLockReleaseFailed) {
+            destroyBootClient = true;
+          }
+          throw err;
+        }
       }
-      canSetAppRole = await ensurePostgresRuntimeRoles(bootClient);
-      if (!canSetAppRole) {
-        console.warn(
-          '[dbPostgres] Connected role cannot assume pms_app_role; relying on FORCE ROW LEVEL SECURITY and transaction GUC scoping.'
-        );
+
+      const isolation = await verifyPostgresRuntimeIsolation(bootClient, {
+        isProduction: config.isProduction,
+        ensureRoles: options.ensureRoles,
+        allowPrivilegedDevRole: options.allowPrivilegedDevRole,
+      });
+      for (const warning of isolation.warnings) {
+        console.warn(`[dbPostgres][warning] ${warning}`);
       }
+      canSetAppRole = isolation.canSetAppRole;
     } finally {
-      bootClient.release();
+      bootClient.release(destroyBootClient);
     }
+  } catch (err) {
+    await pool.end().catch(() => undefined);
+    throw err;
   }
 
   const withTransaction = async <T>(

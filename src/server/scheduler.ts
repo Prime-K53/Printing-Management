@@ -18,7 +18,10 @@ import { runPhase2FollowUpSweep } from './services/phase2AutomationService.ts';
 import { runScheduledBackupTick, ScheduledBackupResult } from './services/backupService.ts';
 import { hasEntitlement, resolveCompanyEntitlements } from './services/entitlements.ts';
 import { syncSubscriptionLifecycleStatus } from './services/subscriptionService.ts';
-import { processDueCommunicationsForCompany } from './services/communicationsService.ts';
+import {
+  expireStaleDeviceHandoffs,
+  processDueCommunicationsForCompany,
+} from './services/communicationsService.ts';
 
 let nodemailer: any = null;
 try {
@@ -562,6 +565,14 @@ export async function runTenantTick(
       } catch (err) {
         console.error('[Scheduler] Phase 2 follow-up sweep failed for company', companyId, err);
       }
+    }
+    // Mode A device-assisted hygiene: transition expired abandoned handoffs to `unknown` (never cancelled/sent).
+    try {
+      await db.withCompanyDb(companyId, (tx: any) =>
+        expireStaleDeviceHandoffs(tx, companyId)
+      );
+    } catch (err) {
+      console.error('[Scheduler] stale device handoff expiry failed for company', companyId, err);
     }
     // Essential platform delivery: queued system/billing/recovery mail continues delivering.
     email = await processQueuedEmailsForCompany(db, companyId);

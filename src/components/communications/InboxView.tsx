@@ -8,6 +8,7 @@ import {
   CalendarClock,
   Check,
   Coins,
+  Copy,
   ExternalLink,
   FileText,
   Megaphone,
@@ -38,6 +39,8 @@ import {
   estimateSmsSegments,
   formatDeliveryModeLabel,
   formatMessageStatusLabel,
+  performFallbackCopy,
+  type FallbackCopyKind,
 } from '../../shared/deviceMessaging';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
@@ -144,7 +147,16 @@ export const InboxView: React.FC = () => {
   const [suppForm, setSuppForm] = useState({ channel: 'whatsapp', recipient: '', reason: '' });
   const [sending, setSending] = useState(false);
   const [rowBusyId, setRowBusyId] = useState<number | null>(null);
-  const [lastLaunchFallback, setLastLaunchFallback] = useState<{ url: string; reason: string } | null>(null);
+  const [lastLaunchFallback, setLastLaunchFallback] = useState<{
+    messageId: number | null;
+    channel: 'whatsapp' | 'sms' | 'email';
+    url: string;
+    recipient: string;
+    body: string;
+    reason: string;
+  } | null>(null);
+  const copyInFlightRef = React.useRef<Set<FallbackCopyKind>>(new Set());
+  const [copiedFallbackKind, setCopiedFallbackKind] = useState<FallbackCopyKind | null>(null);
 
   // Detail drawer state
   const [selectedDetail, setSelectedDetail] = useState<{
@@ -333,16 +345,27 @@ export const InboxView: React.FC = () => {
           platform: devicePlatform,
         });
         setActiveHandoffMsgId(prepared.message.id);
+        const fallbackRecipient = sendForm.recipient.trim();
+        const fallbackBody = sendForm.body.trim();
+        const fallbackChannel = sendForm.channel;
         if (!opened) {
           setLastLaunchFallback({
+            messageId: prepared.message.id,
+            channel: fallbackChannel,
             url: prepared.handoff.url,
+            recipient: fallbackRecipient,
+            body: fallbackBody,
             reason:
               prepared.handoff.warning ||
-              `Your browser blocked automatic launch of ${sendForm.channel}. Use the link below or copy manually.`,
+              `Your browser blocked automatic launch of ${fallbackChannel}. Use the link below or copy manually.`,
           });
         } else if (prepared.handoff.warning) {
           setLastLaunchFallback({
+            messageId: prepared.message.id,
+            channel: fallbackChannel,
             url: prepared.handoff.url,
+            recipient: fallbackRecipient,
+            body: fallbackBody,
             reason: prepared.handoff.warning,
           });
         }
@@ -374,7 +397,11 @@ export const InboxView: React.FC = () => {
         if (!result.ok) {
           if (result.whatsappUnavailable && result.whatsappUrl) {
             setLastLaunchFallback({
+              messageId: result.delivery?.communicationMessageId ?? null,
+              channel: 'whatsapp',
               url: result.whatsappUrl,
+              recipient: sendForm.recipient.trim(),
+              body: sendForm.body.trim(),
               reason: result.errorMessage || 'Unable to open WhatsApp automatically.',
             });
           }
@@ -638,11 +665,20 @@ export const InboxView: React.FC = () => {
         {providers.length > 0 && (
           <>
             <span className="ml-2 font-semibold text-slate-600 dark:text-slate-300">Optional providers:</span>
-            {providers.map(p => (
-              <StatusBadge key={p.channel} tone={p.configured ? 'success' : 'neutral'}>
-                {p.label}: {p.configured ? 'Configured' : 'Not configured'}
-              </StatusBadge>
-            ))}
+            {providers.map(p => {
+              const chLabel =
+                p.label ||
+                (p.channel === 'email'
+                  ? 'Email (SMTP)'
+                  : p.channel === 'whatsapp'
+                  ? 'WhatsApp (Twilio)'
+                  : 'SMS (Twilio)');
+              return (
+                <StatusBadge key={p.channel} tone={p.configured ? 'success' : 'neutral'}>
+                  {chLabel}: {p.configured ? 'Configured' : 'Not configured'}
+                </StatusBadge>
+              );
+            })}
           </>
         )}
       </div>
@@ -853,15 +889,128 @@ export const InboxView: React.FC = () => {
 
               {lastLaunchFallback && (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-                  <span>{lastLaunchFallback.reason}</span>
-                  <button
-                    type="button"
-                    onClick={() => openWhatsAppConversation(lastLaunchFallback.url)}
-                    className="btn btn-secondary py-1 text-xs"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Open Conversation Link
-                  </button>
+                  <span className="min-w-[200px] flex-1">{lastLaunchFallback.reason}</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openWhatsAppConversation(lastLaunchFallback.url)}
+                      className="btn btn-secondary py-1 text-xs"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Open Conversation Link
+                    </button>
+                    {lastLaunchFallback.body && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (copyInFlightRef.current.has('message')) return;
+                          copyInFlightRef.current.add('message');
+                          void performFallbackCopy({
+                            kind: 'message',
+                            channel: lastLaunchFallback.channel,
+                            text: lastLaunchFallback.body,
+                            messageId: lastLaunchFallback.messageId,
+                            platform: devicePlatform,
+                            writeClipboard: val =>
+                              navigator.clipboard?.writeText
+                                ? navigator.clipboard.writeText(val)
+                                : Promise.reject(new Error('Clipboard unavailable')),
+                            recordEvent: (msgId, payload) => commsApi.recordHandoffEvent(msgId, payload),
+                          })
+                            .then(res => {
+                              if (res.ok) {
+                                setCopiedFallbackKind('message');
+                                triggerShortcutNotice('Message copied to clipboard');
+                                window.setTimeout(() => setCopiedFallbackKind(prev => (prev === 'message' ? null : prev)), 1800);
+                              } else {
+                                triggerShortcutNotice('Unable to copy message', 'error');
+                              }
+                            })
+                            .finally(() => copyInFlightRef.current.delete('message'));
+                        }}
+                        className="btn btn-secondary py-1 text-xs"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        {copiedFallbackKind === 'message' ? 'Copied message' : 'Copy message'}
+                      </button>
+                    )}
+                    {lastLaunchFallback.recipient && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (copyInFlightRef.current.has('recipient')) return;
+                          copyInFlightRef.current.add('recipient');
+                          void performFallbackCopy({
+                            kind: 'recipient',
+                            channel: lastLaunchFallback.channel,
+                            text: lastLaunchFallback.recipient,
+                            messageId: lastLaunchFallback.messageId,
+                            platform: devicePlatform,
+                            writeClipboard: val =>
+                              navigator.clipboard?.writeText
+                                ? navigator.clipboard.writeText(val)
+                                : Promise.reject(new Error('Clipboard unavailable')),
+                            recordEvent: (msgId, payload) => commsApi.recordHandoffEvent(msgId, payload),
+                          })
+                            .then(res => {
+                              if (res.ok) {
+                                setCopiedFallbackKind('recipient');
+                                triggerShortcutNotice('Recipient copied to clipboard');
+                                window.setTimeout(() => setCopiedFallbackKind(prev => (prev === 'recipient' ? null : prev)), 1800);
+                              } else {
+                                triggerShortcutNotice('Unable to copy recipient', 'error');
+                              }
+                            })
+                            .finally(() => copyInFlightRef.current.delete('recipient'));
+                        }}
+                        className="btn btn-secondary py-1 text-xs"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        {copiedFallbackKind === 'recipient' ? 'Copied recipient' : 'Copy recipient'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (copyInFlightRef.current.has('handoff_url')) return;
+                        copyInFlightRef.current.add('handoff_url');
+                        void performFallbackCopy({
+                          kind: 'handoff_url',
+                          channel: lastLaunchFallback.channel,
+                          text: lastLaunchFallback.url,
+                          messageId: lastLaunchFallback.messageId,
+                          platform: devicePlatform,
+                          writeClipboard: val =>
+                            navigator.clipboard?.writeText
+                              ? navigator.clipboard.writeText(val)
+                              : Promise.reject(new Error('Clipboard unavailable')),
+                          recordEvent: (msgId, payload) => commsApi.recordHandoffEvent(msgId, payload),
+                        })
+                          .then(res => {
+                            if (res.ok) {
+                              setCopiedFallbackKind('handoff_url');
+                              triggerShortcutNotice('Fallback link copied to clipboard');
+                              window.setTimeout(() => setCopiedFallbackKind(prev => (prev === 'handoff_url' ? null : prev)), 1800);
+                            } else {
+                              triggerShortcutNotice('Unable to copy fallback link', 'error');
+                            }
+                          })
+                          .finally(() => copyInFlightRef.current.delete('handoff_url'));
+                      }}
+                      className="btn btn-secondary py-1 text-xs"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      {copiedFallbackKind === 'handoff_url' ? 'Copied link' : 'Copy link'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLastLaunchFallback(null)}
+                      className="btn btn-secondary py-1 px-1.5 text-xs"
+                      aria-label="Dismiss fallback banner"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -1351,7 +1500,7 @@ export const InboxView: React.FC = () => {
                     </span>
                     <div className="flex flex-wrap gap-3 text-xs">
                       {(['whatsapp', 'sms', 'email'] as const).map(ch => (
-                        <label key={ch} className="inline-flex items-center gap-1.5 capitalize">
+                        <label key={ch} className="inline-flex items-center gap-1.5">
                           <input
                             type="checkbox"
                             checked={policy.approvedChannels.includes(ch)}
@@ -1365,7 +1514,7 @@ export const InboxView: React.FC = () => {
                             }}
                             className="rounded border-slate-300"
                           />
-                          {ch}
+                          {ch === 'whatsapp' ? 'WhatsApp' : ch === 'sms' ? 'SMS' : 'Email'}
                         </label>
                       ))}
                     </div>
@@ -1385,16 +1534,16 @@ export const InboxView: React.FC = () => {
                       <option value="provider">Server-Side Provider (Optional)</option>
                     </select>
                   </FormField>
-                  <FormField label="Stale handoff expiry (minutes)">
+                  <FormField label="Stale handoff expiry (minutes, 5–1,440)">
                     <input
                       type="number"
                       min={5}
-                      max={10080}
+                      max={1440}
                       value={policy.handoffExpiryMinutes}
                       onChange={e =>
                         setPolicy(prev => ({
                           ...prev,
-                          handoffExpiryMinutes: Number(e.target.value) || 60,
+                          handoffExpiryMinutes: Math.min(1440, Math.max(5, Number(e.target.value) || 60)),
                         }))
                       }
                       className="app-input text-xs"

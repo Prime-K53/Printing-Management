@@ -28,6 +28,11 @@ interface Contact {
   notifyMarketing?: boolean;
   isVerified?: boolean;
   verifiedAt?: string | null;
+  preferredChannel?: 'whatsapp' | 'sms' | 'email' | null;
+  contactCategory?: 'general' | 'billing' | 'production' | 'executive' | 'procurement' | 'marketing';
+  phoneVerified?: boolean;
+  emailVerified?: boolean;
+  isActive?: boolean;
 }
 
 interface CustomerContactsTabProps {
@@ -41,11 +46,16 @@ const BLANK = {
   phone: '',
   isPrimary: false,
   languagePref: 'en',
+  preferredChannel: '' as '' | 'whatsapp' | 'sms' | 'email',
+  contactCategory: 'general' as 'general' | 'billing' | 'production' | 'executive' | 'procurement' | 'marketing',
   notifyTransactional: true,
   notifyFinancial: false,
   notifyProduction: true,
   notifyMarketing: false,
   isVerified: false,
+  phoneVerified: false,
+  emailVerified: false,
+  isActive: true,
 };
 
 export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ customerId }) => {
@@ -88,11 +98,16 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
       phone: contact.phone || '',
       isPrimary: contact.isPrimary,
       languagePref: contact.languagePref || 'en',
+      preferredChannel: contact.preferredChannel || '',
+      contactCategory: contact.contactCategory || 'general',
       notifyTransactional: contact.notifyTransactional !== false,
       notifyFinancial: Boolean(contact.notifyFinancial),
       notifyProduction: contact.notifyProduction !== false,
       notifyMarketing: Boolean(contact.notifyMarketing),
       isVerified: Boolean(contact.isVerified),
+      phoneVerified: Boolean(contact.phoneVerified),
+      emailVerified: Boolean(contact.emailVerified),
+      isActive: contact.isActive !== false,
     });
     setError(null);
     setShowForm(true);
@@ -105,17 +120,21 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
     }
     setBusy(true);
     setError(null);
+    const payload = {
+      ...form,
+      preferredChannel: form.preferredChannel || null,
+    };
     try {
       if (editingId) {
         await requestJson(`/api/customers/${customerId}/contacts/${editingId}`, {
           method: 'PATCH',
-          body: JSON.stringify(form),
+          body: JSON.stringify(payload),
         });
         triggerShortcutNotice?.('Contact updated');
       } else {
         await requestJson(`/api/customers/${customerId}/contacts`, {
           method: 'POST',
-          body: JSON.stringify(form),
+          body: JSON.stringify(payload),
         });
         triggerShortcutNotice?.('Contact added');
       }
@@ -190,11 +209,20 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
                       <span className="text-sm font-semibold text-slate-900 dark:text-white">
                         {contact.contactName}
                       </span>
+                      {contact.isActive === false && (
+                        <StatusBadge tone="danger">Inactive</StatusBadge>
+                      )}
                       {contact.isPrimary && (
                         <StatusBadge tone="success">
                           <Star className="h-3 w-3" />
                           Primary
                         </StatusBadge>
+                      )}
+                      {contact.contactCategory && contact.contactCategory !== 'general' && (
+                        <StatusBadge tone="neutral">{contact.contactCategory}</StatusBadge>
+                      )}
+                      {contact.preferredChannel && (
+                        <StatusBadge tone="info">Prefers {contact.preferredChannel}</StatusBadge>
                       )}
                       {contact.isVerified && (
                         <StatusBadge tone="info">Verified</StatusBadge>
@@ -213,12 +241,18 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
                         <span className="inline-flex items-center gap-1">
                           <Mail className="h-3 w-3" />
                           {contact.email}
+                          {contact.emailVerified && (
+                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">(verified)</span>
+                          )}
                         </span>
                       )}
                       {contact.phone && (
                         <span className="inline-flex items-center gap-1 font-mono tabular-nums">
                           <Phone className="h-3 w-3" />
                           {contact.phone}
+                          {contact.phoneVerified && (
+                            <span className="font-sans font-semibold text-emerald-600 dark:text-emerald-400">(verified)</span>
+                          )}
                         </span>
                       )}
                     </div>
@@ -321,6 +355,44 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
                 />
               </FormField>
             </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField label="Preferred channel">
+                <select
+                  value={form.preferredChannel}
+                  onChange={e =>
+                    setForm({
+                      ...form,
+                      preferredChannel: e.target.value as '' | 'whatsapp' | 'sms' | 'email',
+                    })
+                  }
+                  className="app-input"
+                >
+                  <option value="">Default (company policy)</option>
+                  <option value="whatsapp">WhatsApp</option>
+                  <option value="sms">SMS</option>
+                  <option value="email">Email</option>
+                </select>
+              </FormField>
+              <FormField label="Contact category">
+                <select
+                  value={form.contactCategory}
+                  onChange={e =>
+                    setForm({
+                      ...form,
+                      contactCategory: e.target.value as typeof form.contactCategory,
+                    })
+                  }
+                  className="app-input"
+                >
+                  <option value="general">General</option>
+                  <option value="billing">Billing / Accounts</option>
+                  <option value="production">Production</option>
+                  <option value="executive">Executive</option>
+                  <option value="procurement">Procurement</option>
+                  <option value="marketing">Marketing</option>
+                </select>
+              </FormField>
+            </div>
             <div className="rounded-lg border border-slate-200 p-3 dark:border-white/10">
               <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Authorized communication categories
@@ -377,11 +449,38 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
               <label className="flex cursor-pointer items-center gap-2 text-body text-slate-700 dark:text-slate-300">
                 <input
                   type="checkbox"
+                  checked={form.isActive}
+                  onChange={e => setForm({ ...form, isActive: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                />
+                Active contact
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-body text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
                   checked={form.isVerified}
                   onChange={e => setForm({ ...form, isVerified: e.target.checked })}
                   className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
                 />
                 Contact verified
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-body text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={form.phoneVerified}
+                  onChange={e => setForm({ ...form, phoneVerified: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                />
+                Phone verified
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-body text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={form.emailVerified}
+                  onChange={e => setForm({ ...form, emailVerified: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                />
+                Email verified
               </label>
             </div>
             {error && <InlineAlert tone="error">{error}</InlineAlert>}

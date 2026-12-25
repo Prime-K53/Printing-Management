@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
   Send,
   ShieldAlert,
@@ -21,6 +22,8 @@ import {
   detectDevicePlatform,
   estimateSmsSegments,
   formatMessageStatusLabel,
+  performFallbackCopy,
+  type FallbackCopyKind,
 } from '../../shared/deviceMessaging';
 import {
   FormField,
@@ -50,6 +53,7 @@ export interface TransactionCommunicationPromptProps {
   amount?: string | number | null;
   dueDate?: string | null;
   status?: string | null;
+  onDownloadPdf?: () => Promise<File | void>;
 }
 
 const DISALLOWED = new Set(['supplier_bill', 'bill', 'general_journal', 'journal_entry']);
@@ -64,6 +68,7 @@ export const TransactionCommunicationPrompt: React.FC<TransactionCommunicationPr
   amount,
   dueDate,
   status,
+  onDownloadPdf,
 }) => {
   const { triggerShortcutNotice } = useAccounting();
   const [loading, setLoading] = useState(false);
@@ -98,6 +103,7 @@ export const TransactionCommunicationPrompt: React.FC<TransactionCommunicationPr
   const [handoffStatus, setHandoffStatus] = useState<'idle' | 'handed_off' | 'user_confirmed_sent' | 'cancelled' | 'unknown'>('idle');
   const [copiedMsg, setCopiedMsg] = useState(false);
   const [copiedRecip, setCopiedRecip] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const platform = useMemo(() => detectDevicePlatform(), []);
 
   useEffect(() => {
@@ -206,30 +212,69 @@ export const TransactionCommunicationPrompt: React.FC<TransactionCommunicationPr
     }
   };
 
+  const copyInFlightRef = React.useRef<Set<FallbackCopyKind>>(new Set());
+
   const handleCopyFallback = async (kind: 'message' | 'recipient') => {
     const text = kind === 'message' ? body : recipient.trim();
-    if (!text) return;
+    if (!text || copyInFlightRef.current.has(kind)) return;
+    copyInFlightRef.current.add(kind);
     try {
-      await navigator.clipboard.writeText(text);
-      if (kind === 'message') {
-        setCopiedMsg(true);
-        window.setTimeout(() => setCopiedMsg(false), 1800);
+      const res = await performFallbackCopy({
+        kind,
+        channel,
+        text,
+        messageId: handoff?.message.id ?? null,
+        platform,
+        writeClipboard: val =>
+          navigator.clipboard?.writeText
+            ? navigator.clipboard.writeText(val)
+            : Promise.reject(new Error('Clipboard unavailable')),
+        recordEvent: (msgId, payload) => commsApi.recordHandoffEvent(msgId, payload),
+      });
+      if (res.ok) {
+        if (kind === 'message') {
+          setCopiedMsg(true);
+          window.setTimeout(() => setCopiedMsg(false), 1800);
+        } else {
+          setCopiedRecip(true);
+          window.setTimeout(() => setCopiedRecip(false), 1800);
+        }
+        triggerShortcutNotice?.(`${kind === 'message' ? 'Message' : 'Recipient'} copied`);
       } else {
-        setCopiedRecip(true);
-        window.setTimeout(() => setCopiedRecip(false), 1800);
+        triggerShortcutNotice?.('Clipboard unavailable', 'error');
+      }
+    } finally {
+      copyInFlightRef.current.delete(kind);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!onDownloadPdf) return;
+    setDownloadingPdf(true);
+    try {
+      const maybeFile = await onDownloadPdf();
+      if (maybeFile instanceof File) {
+        const url = URL.createObjectURL(maybeFile);
+        const a = window.document.createElement('a');
+        a.href = url;
+        a.download = maybeFile.name || `${docNumber}.pdf`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
       if (handoff?.message.id) {
         void commsApi
           .recordHandoffEvent(handoff.message.id, {
-            action: 'fallback_copied',
-            detail: `Copied ${kind} fallback`,
+            action: 'pdf_downloaded',
+            detail: `Downloaded PDF for manual email attachment (${docNumber})`,
             platform,
           })
           .catch(() => undefined);
       }
-      triggerShortcutNotice?.(`${kind === 'message' ? 'Message' : 'Recipient'} copied`);
-    } catch {
-      triggerShortcutNotice?.('Clipboard unavailable', 'error');
+      triggerShortcutNotice?.('PDF downloaded — please attach it manually in your email app.');
+    } catch (err: any) {
+      triggerShortcutNotice?.(err?.message || 'Unable to download PDF', 'error');
+    } finally {
+      setDownloadingPdf(false);
     }
   };
 
@@ -444,8 +489,21 @@ export const TransactionCommunicationPrompt: React.FC<TransactionCommunicationPr
             )}
 
             {channel === 'email' && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-2xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-                <strong>Manual attachment required:</strong> mailto: links do not attach PDFs automatically. Download the PDF from the document view and attach it manually in your email app.
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-2xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                <span>
+                  <strong>Manual attachment required:</strong> mailto: links do not attach PDFs automatically. Download the PDF and attach it manually in your email app.
+                </span>
+                {onDownloadPdf && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadPdf()}
+                    disabled={downloadingPdf}
+                    className="btn btn-secondary btn-sm shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {downloadingPdf ? 'Preparing…' : 'Download PDF'}
+                  </button>
+                )}
               </div>
             )}
 

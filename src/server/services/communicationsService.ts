@@ -17,6 +17,7 @@ import {
   validateEmailAddress,
 } from '../../shared/deviceMessaging.ts';
 import { getCompanyCountryContext } from './whatsappDeliveryService.ts';
+import { writeAuditLog } from '../audit.ts';
 
 export type { CommunicationDeliveryMode, CompanyCommunicationPolicy };
 
@@ -698,6 +699,7 @@ export async function checkRecipientEligibility(
 export interface ResolvedRecipientContact {
   contactId: number | null;
   contactName: string;
+  name: string;
   role: string | null;
   email: string | null;
   phone: string | null;
@@ -782,6 +784,7 @@ export async function resolveCustomerRecipients(
     return {
       contactId: Number(r.id),
       contactName: r.contact_name,
+      name: r.contact_name,
       role: r.role ?? null,
       email: r.email ?? null,
       phone: r.phone ?? null,
@@ -809,6 +812,7 @@ export async function resolveCustomerRecipients(
     contacts.push({
       contactId: null,
       contactName: cust.company_name || cust.name || 'Customer',
+      name: cust.company_name || cust.name || 'Customer',
       role: 'Primary Account',
       email: cust.email ?? null,
       phone: cust.phone ?? null,
@@ -3124,7 +3128,8 @@ export async function getCommunicationPolicy(
 export async function saveCommunicationPolicy(
   tx: Transaction,
   companyId: number,
-  updates: Partial<CompanyCommunicationPolicy>
+  updates: Partial<CompanyCommunicationPolicy>,
+  actorUserId?: number | null
 ): Promise<CompanyCommunicationPolicy> {
   const current = await getCommunicationPolicy(tx, companyId);
   const next: CompanyCommunicationPolicy = {
@@ -3168,6 +3173,22 @@ export async function saveCommunicationPolicy(
      ON CONFLICT (company_id, setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value`,
     [companyId, COMM_POLICY_SETTINGS_KEY, JSON.stringify(next)]
   );
+  const changedFields = (Object.keys(next) as (keyof CompanyCommunicationPolicy)[]).filter(
+    k => JSON.stringify(current[k]) !== JSON.stringify(next[k])
+  );
+  if (changedFields.length > 0) {
+    await writeAuditLog(tx, {
+      companyId,
+      actorUserId: actorUserId ?? null,
+      action: 'communications.policy.updated',
+      tableName: 'company_settings',
+      recordId: companyId,
+      oldValues: current as unknown as Record<string, unknown>,
+      newValues: next as unknown as Record<string, unknown>,
+      changedFields,
+      source: 'communications',
+    });
+  }
   return next;
 }
 
@@ -3413,6 +3434,21 @@ export async function recordDeviceHandoffEvent(
     );
   }
 
+  // Once confirmed by an employee, attribution and timestamp are permanent unless
+  // corrected through a separately authorized administrative process.
+  const alreadyConfirmed =
+    current === 'user_confirmed_sent' ||
+    msg.confirmed_sent_at != null ||
+    msg.confirmed_sent_by != null;
+
+  if (alreadyConfirmed && action !== 'user_confirmed_sent') {
+    throw new AccountingError(
+      409,
+      'This message already has a recorded employee send confirmation and cannot be modified via device handoff events.',
+      'CONFIRMATION_ALREADY_RECORDED'
+    );
+  }
+
   const policy = await getCommunicationPolicy(tx, companyId);
   const existingMeta = parseJsonObject(msg.handoff_metadata_json);
   const nextMeta = {
@@ -3444,27 +3480,82 @@ export async function recordDeviceHandoffEvent(
       actorUserId: options.actorUserId ?? null,
     });
   } else if (action === 'user_confirmed_sent') {
-    // Employee confirmation is distinct from provider delivery evidence (never sets delivered_at!)
-    await tx.query(
+    const incomingActor = options.actorUserId != null ? Number(options.actorUserId) : null;
+    const assertIdempotentOrReject = (row: any) => {
+      const existingActor = row.confirmed_sent_by != null ? Number(row.confirmed_sent_by) : null;
+      if (incomingActor != null && existingActor != null && existingActor !== incomingActor) {
+        throw new AccountingError(
+          409,
+          'Send confirmation was already recorded by another employee and cannot be overwritten.',
+          'CONFIRMATION_ALREADY_RECORDED'
+        );
+      }
+      if (incomingActor != null && existingActor == null) {
+        throw new AccountingError(
+          409,
+          'Send confirmation is already recorded and cannot be reassigned without an authorized correction.',
+          'CONFIRMATION_ALREADY_RECORDED'
+        );
+      }
+    };
+
+    if (alreadyConfirmed) {
+      assertIdempotentOrReject(msg);
+      const out = await tx.query<any>(`${MESSAGE_SELECT} WHERE cm.company_id = $1 AND cm.id = $2`, [companyId, messageId]);
+      return mapMessageJoined(out.rows[0]);
+    }
+
+    // Atomic conditional update guarantees first confirmation wins even under concurrency.
+    // Employee confirmation is distinct from provider delivery evidence (never sets delivered_at!).
+    const upd = await tx.query<{ id: number }>(
       `UPDATE communications_messages
           SET status = 'user_confirmed_sent',
               delivery_state = 'user_confirmed_sent',
               delivery_mode = 'device_assisted',
-              confirmed_sent_by = COALESCE($3::BIGINT, confirmed_sent_by),
-              confirmed_sent_at = COALESCE(confirmed_sent_at, NOW()),
+              confirmed_sent_by = $3::BIGINT,
+              confirmed_sent_at = NOW(),
               handoff_metadata_json = $4::JSONB,
               error = NULL,
               updated_at = NOW()
-        WHERE company_id = $1 AND id = $2`,
-      [companyId, messageId, options.actorUserId ?? null, JSON.stringify(nextMeta)]
+        WHERE company_id = $1
+          AND id = $2
+          AND status <> 'user_confirmed_sent'
+          AND confirmed_sent_at IS NULL
+          AND confirmed_sent_by IS NULL
+          AND status NOT IN ('delivered', 'read', 'sent')
+        RETURNING id`,
+      [companyId, messageId, incomingActor, JSON.stringify(nextMeta)]
     );
+
+    if (upd.rows.length === 0) {
+      // Another transaction confirmed or advanced status concurrently — re-check under lock.
+      const recheck = await tx.query<any>(
+        `SELECT status, confirmed_sent_by, confirmed_sent_at FROM communications_messages WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+        [companyId, messageId]
+      );
+      if (recheck.rows.length > 0) {
+        const latest = recheck.rows[0];
+        if (latest.status === 'delivered' || latest.status === 'read' || latest.status === 'sent') {
+          throw new AccountingError(
+            409,
+            'Cannot modify a message with existing provider submission or delivery evidence.',
+            'INVALID_TRANSITION'
+          );
+        }
+        assertIdempotentOrReject(latest);
+        const out = await tx.query<any>(`${MESSAGE_SELECT} WHERE cm.company_id = $1 AND cm.id = $2`, [companyId, messageId]);
+        return mapMessageJoined(out.rows[0]);
+      }
+      throw new AccountingError(404, `Communication message ${messageId} not found`, 'MESSAGE_NOT_FOUND');
+    }
+
     await recordDeliveryEvent(tx, companyId, messageId, {
       eventType: 'user_confirmed_sent',
       provider: 'device_assisted',
       providerStatus: 'user_confirmed_sent',
       detail: options.detail || `Employee confirmed pressing Send in ${msg.channel} (not provider delivery evidence)`,
       payload: { recipientMasked: maskedRecipient, channel: msg.channel },
-      actorUserId: options.actorUserId ?? null,
+      actorUserId: incomingActor,
     });
   } else if (action === 'cancelled') {
     await tx.query(

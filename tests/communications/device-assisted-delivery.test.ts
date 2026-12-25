@@ -22,9 +22,10 @@
  *   - timeline distinction (`deliveryMode`, `recipientMasked`, `hasProviderEvidence: false`)
  */
 import assert from 'node:assert/strict';
-import { startTestServer, loginAdmin } from '../helpers/testServer.ts';
+import { startTestServer, createCookieClient, loginAdmin } from '../helpers/testServer.ts';
 import {
   buildEmailHandoffUrl,
+  buildFallbackCopyDetail,
   buildSmsHandoffUrl,
   buildWhatsAppHandoffUrl,
   detectDevicePlatform,
@@ -35,14 +36,16 @@ import {
   maskEmailForAudit,
   maskRecipientForAudit,
   parseAndValidateCcList,
+  performFallbackCopy,
   validateEmailAddress,
 } from '../../src/shared/deviceMessaging.ts';
 import { expireStaleDeviceHandoffs } from '../../src/server/services/communicationsService.ts';
+import { hashPassword } from '../../src/server/supabaseAuth.ts';
 
 async function testPureHelpers() {
   // WhatsApp E.164 normalization & URL encoding
   const waOk = buildWhatsAppHandoffUrl('0999123456', 'Hello Acme & Co\nInvoice #1', {
-    countryContext: { country: 'MW', callingCode: '265' },
+    countryContext: { countryCode: 'MW', callingCode: '265' },
   });
   assert.equal(waOk.ok, true);
   if (waOk.ok) {
@@ -54,7 +57,7 @@ async function testPureHelpers() {
   }
 
   const waBad = buildWhatsAppHandoffUrl('123', 'Hello', {
-    countryContext: { country: 'MW', callingCode: '265' },
+    countryContext: { countryCode: 'MW', callingCode: '265' },
   });
   assert.equal(waBad.ok, false);
 
@@ -64,7 +67,7 @@ async function testPureHelpers() {
   assert.equal(detectDevicePlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'desktop');
 
   const smsIos = buildSmsHandoffUrl('+265999123456', 'Hello World', {
-    countryContext: { country: 'MW', callingCode: '265' },
+    countryContext: { countryCode: 'MW', callingCode: '265' },
     platform: 'ios',
   });
   assert.equal(smsIos.ok, true);
@@ -74,7 +77,7 @@ async function testPureHelpers() {
   }
 
   const smsAndroid = buildSmsHandoffUrl('+265999123456', 'Hello World', {
-    countryContext: { country: 'MW', callingCode: '265' },
+    countryContext: { countryCode: 'MW', callingCode: '265' },
     platform: 'android',
   });
   assert.equal(smsAndroid.ok, true);
@@ -83,7 +86,7 @@ async function testPureHelpers() {
   }
 
   const smsDesktop = buildSmsHandoffUrl('+265999123456', 'A'.repeat(350), {
-    countryContext: { country: 'MW', callingCode: '265' },
+    countryContext: { countryCode: 'MW', callingCode: '265' },
     platform: 'desktop',
   });
   assert.equal(smsDesktop.ok, true);
@@ -139,15 +142,99 @@ async function testPureHelpers() {
 
   // PII masking & labels
   assert.equal(maskEmailForAudit('alice@example.com'), 'a***@example.com');
-  assert.equal(maskRecipientForAudit('whatsapp', '+265999123456'), '+265***3456');
-  assert.equal(formatMessageStatusLabel('user_confirmed_sent'), 'Sent by Employee');
+  assert.equal(maskRecipientForAudit('whatsapp', '+265999123456'), '+265***456');
+  assert.equal(formatMessageStatusLabel('user_confirmed_sent'), 'User Confirmed Sent');
   assert.equal(formatMessageStatusLabel('handed_off'), 'Handed Off');
   assert.equal(formatMessageStatusLabel('unknown'), 'Unknown');
   assert.equal(formatDeliveryModeLabel('device_assisted'), 'Device-Assisted');
   assert.equal(isProviderEvidenceStatus('delivered'), true);
   assert.equal(isProviderEvidenceStatus('user_confirmed_sent'), false);
 
-  console.log('✓ Pure URL builders, validators, segment estimator, and masking helpers passed');
+  // Fallback copy helper guarantees (clipboard-first, single event, PII-free, no event on failure)
+  assert.equal(buildFallbackCopyDetail('message', 'whatsapp'), 'Copied whatsapp message text fallback');
+  assert.equal(buildFallbackCopyDetail('recipient', 'email'), 'Copied email recipient fallback');
+  assert.equal(buildFallbackCopyDetail('handoff_url', 'sms'), 'Copied sms fallback handoff link');
+  assert.equal(buildFallbackCopyDetail('share_link', 'whatsapp'), 'Copied whatsapp protected document link fallback');
+
+  const secretBody = 'SECRET_INVOICE_BODY_42';
+  const secretEmail = 'private.person@example.com';
+  const recordedPayloads: Array<{ msgId: number; detail: string; action: string }> = [];
+
+  // Successful message copy emits exactly 1 PII-free event
+  const msgCopyOk = await performFallbackCopy({
+    kind: 'message',
+    channel: 'whatsapp',
+    text: secretBody,
+    messageId: 77,
+    platform: 'desktop',
+    writeClipboard: async () => undefined,
+    recordEvent: async (msgId, p) => {
+      recordedPayloads.push({ msgId, detail: p.detail, action: p.action });
+    },
+  });
+  assert.deepEqual(msgCopyOk, { ok: true, auditRecorded: true });
+  assert.equal(recordedPayloads.length, 1);
+  assert.equal(recordedPayloads[0].action, 'fallback_copied');
+  assert.ok(!recordedPayloads[0].detail.includes(secretBody));
+
+  // Successful recipient copy emits exactly 1 PII-free event
+  const recCopyOk = await performFallbackCopy({
+    kind: 'recipient',
+    channel: 'email',
+    text: secretEmail,
+    messageId: 77,
+    platform: 'desktop',
+    writeClipboard: async () => undefined,
+    recordEvent: async (msgId, p) => {
+      recordedPayloads.push({ msgId, detail: p.detail, action: p.action });
+    },
+  });
+  assert.deepEqual(recCopyOk, { ok: true, auditRecorded: true });
+  assert.equal(recordedPayloads.length, 2);
+  assert.ok(!recordedPayloads[1].detail.includes(secretEmail));
+
+  // Clipboard failure emits NO audit event
+  const failCopy = await performFallbackCopy({
+    kind: 'message',
+    channel: 'sms',
+    text: 'Should not audit on failure',
+    messageId: 77,
+    writeClipboard: async () => {
+      throw new Error('NotAllowedError');
+    },
+    recordEvent: async (msgId, p) => {
+      recordedPayloads.push({ msgId, detail: p.detail, action: p.action });
+    },
+  });
+  assert.deepEqual(failCopy, { ok: false, auditRecorded: false });
+  assert.equal(recordedPayloads.length, 2, 'Clipboard failure must not emit fallback_copied event');
+
+  // Empty text or missing messageId emits NO audit event
+  const emptyCopy = await performFallbackCopy({
+    kind: 'recipient',
+    channel: 'whatsapp',
+    text: '',
+    messageId: 77,
+    writeClipboard: async () => undefined,
+    recordEvent: async (msgId, p) => {
+      recordedPayloads.push({ msgId, detail: p.detail, action: p.action });
+    },
+  });
+  assert.deepEqual(emptyCopy, { ok: false, auditRecorded: false });
+  const noMsgIdCopy = await performFallbackCopy({
+    kind: 'handoff_url',
+    channel: 'whatsapp',
+    text: 'https://wa.me/265999123456?text=hi',
+    messageId: null,
+    writeClipboard: async () => undefined,
+    recordEvent: async (msgId, p) => {
+      recordedPayloads.push({ msgId, detail: p.detail, action: p.action });
+    },
+  });
+  assert.deepEqual(noMsgIdCopy, { ok: true, auditRecorded: false });
+  assert.equal(recordedPayloads.length, 2);
+
+  console.log('✓ Pure URL builders, validators, segment estimator, masking, and fallback-copy helpers passed');
 }
 
 async function testApiAndDbLifecycle() {
@@ -323,7 +410,7 @@ async function testApiAndDbLifecycle() {
     assert.ok(detail.json.events.some((e: any) => e.eventType === 'user_confirmed_sent'));
     const eventsJson = JSON.stringify(detail.json.events);
     assert.ok(!eventsJson.includes(secretPhrase), 'Raw message body must NOT leak into handoff audit events');
-    assert.ok(eventsJson.includes('+265***5666'), 'Masked recipient should be recorded in handoff audit metadata');
+    assert.ok(eventsJson.includes('+265***666'), 'Masked recipient should be recorded in handoff audit metadata');
 
     // 6. Email lifecycle: mailto + CC + manual PDF download event + unknown outcome
     const emailPrep = await c.request('POST', '/api/communications/device-handoff/prepare', {
@@ -396,12 +483,14 @@ async function testApiAndDbLifecycle() {
       body: { action: 'handed_off' },
     });
     // Backdate handoff_expires_at directly via server DB
-    await srv.db.withCompanyDb(admin.companyId, async tx => {
+    const companyId = Number(stalePrep.json.message.companyId);
+    assert.ok(Number.isFinite(companyId) && companyId > 0, 'Expected valid companyId on message');
+    await srv.db.withCompanyDb(companyId, async tx => {
       await tx.query(
         `UPDATE communications_messages SET handoff_expires_at = NOW() - INTERVAL '5 minutes' WHERE id = $1`,
         [staleId]
       );
-      const expired = await expireStaleDeviceHandoffs(tx, admin.companyId);
+      const expired = await expireStaleDeviceHandoffs(tx, companyId);
       assert.ok(expired.messageIds.includes(staleId));
     });
     const staleAfter = await c.request('GET', `/api/communications/messages/${staleId}`);
@@ -434,11 +523,11 @@ async function testApiAndDbLifecycle() {
       `/api/communications/customers/${customerId}/timeline?filter=communications`
     );
     assert.equal(tlRes.status, 200, tlRes.text);
-    const waTl = tlRes.json.timeline.find((e: any) => e.originId === waMsgId);
+    const waTl = tlRes.json.timeline.find((e: any) => e.originalId === waMsgId);
     assert.ok(waTl, 'Timeline should include device-assisted WhatsApp message');
     assert.equal(waTl.deliveryMode, 'device_assisted');
     assert.equal(waTl.hasProviderEvidence, false);
-    assert.equal(waTl.recipientMasked, '+265***5666');
+    assert.equal(waTl.recipientMasked, '+265***666');
 
     // 11. Policy enforcement (disallowed channel + disabled mode)
     const updPol = await c.request('PUT', '/api/communications/policy', {
@@ -450,6 +539,14 @@ async function testApiAndDbLifecycle() {
     });
     assert.equal(updPol.status, 200, updPol.text);
     assert.equal(updPol.json.policy.allowPersonalDevice, false);
+    // Verify policy update wrote an immutable audit_log record
+    await srv.db.withCompanyDb(companyId, async tx => {
+      const auditRes = await tx.query<{ action: string }>(
+        `SELECT action FROM audit_log WHERE company_id = $1 AND action = 'communications.policy.updated' LIMIT 1`,
+        [companyId]
+      );
+      assert.equal(auditRes.rows.length, 1, 'Expected audit_log entry for communications.policy.updated');
+    });
     const blockedChannel = await c.request('POST', '/api/communications/device-handoff/prepare', {
       body: { channel: 'email', recipient: 'billing@devicetest.mw', body: 'Blocked by policy' },
     });
@@ -475,7 +572,188 @@ async function testApiAndDbLifecycle() {
       },
     });
 
-    console.log('✓ Device-assisted API & DB lifecycle tests passed');
+    // 12. Hardening regression: immutable employee confirmation attribution,
+    //     same-user idempotency, cross-user 409, concurrent confirmation race,
+    //     and fallback-copy auditing without status mutation
+    const admin2Hash = await hashPassword('SecondAdmin#2026!');
+    let admin1Id = 0;
+    let admin2Id = 0;
+    await srv.db.withSystemDb(async tx => {
+      const a1 = await tx.query<{ id: number }>(
+        `SELECT id FROM users WHERE LOWER(username) = 'admin' LIMIT 1`
+      );
+      admin1Id = Number(a1.rows[0].id);
+      const a2 = await tx.query<{ id: number }>(
+        `INSERT INTO users (username, email, display_name, password_hash, is_active)
+         VALUES ('admin_second', 'admin2@devicetest.mw', 'Second Admin', $1, TRUE)
+         RETURNING id`,
+        [admin2Hash]
+      );
+      admin2Id = Number(a2.rows[0].id);
+      await tx.query(
+        `INSERT INTO company_memberships (company_id, user_id, role, is_default, is_active)
+         VALUES ($1, $2, 'Administrator', TRUE, TRUE)`,
+        [companyId, admin2Id]
+      );
+    });
+    const admin2 = createCookieClient(srv.baseUrl);
+    const a2Login = await admin2.request('POST', '/api/auth/login', {
+      body: { identifier: 'admin_second', password: 'SecondAdmin#2026!' },
+    });
+    assert.equal(a2Login.status, 200, a2Login.text);
+
+    // Prepare message and hand off
+    const attrPrep = await c.request('POST', '/api/communications/device-handoff/prepare', {
+      body: {
+        channel: 'whatsapp',
+        recipient: '+265999555666',
+        body: 'HARDENING_BODY_SECRET_123',
+        category: 'transactional',
+        purpose: 'send_invoice',
+        customerId,
+      },
+    });
+    assert.equal(attrPrep.status, 201, attrPrep.text);
+    const attrMsgId = Number(attrPrep.json.message.id);
+    await c.request('POST', `/api/communications/messages/${attrMsgId}/handoff`, {
+      body: { action: 'handed_off', platform: 'desktop' },
+    });
+
+    // Successful message-text & recipient copies via performFallbackCopy produce 1 event each & preserve status
+    const liveMsgCopy = await performFallbackCopy({
+      kind: 'message',
+      channel: 'whatsapp',
+      text: 'HARDENING_BODY_SECRET_123',
+      messageId: attrMsgId,
+      platform: 'desktop',
+      writeClipboard: async () => undefined,
+      recordEvent: (msgId, payload) =>
+        c.request('POST', `/api/communications/messages/${msgId}/handoff`, { body: payload }),
+    });
+    assert.deepEqual(liveMsgCopy, { ok: true, auditRecorded: true });
+
+    const liveRecipCopy = await performFallbackCopy({
+      kind: 'recipient',
+      channel: 'whatsapp',
+      text: '+265999555666',
+      messageId: attrMsgId,
+      platform: 'desktop',
+      writeClipboard: async () => undefined,
+      recordEvent: (msgId, payload) =>
+        c.request('POST', `/api/communications/messages/${msgId}/handoff`, { body: payload }),
+    });
+    assert.deepEqual(liveRecipCopy, { ok: true, auditRecorded: true });
+
+    // Simulated clipboard failure emits NO audit event
+    const liveFailCopy = await performFallbackCopy({
+      kind: 'message',
+      channel: 'whatsapp',
+      text: 'HARDENING_BODY_SECRET_123',
+      messageId: attrMsgId,
+      platform: 'desktop',
+      writeClipboard: async () => {
+        throw new Error('Clipboard denied');
+      },
+      recordEvent: (msgId, payload) =>
+        c.request('POST', `/api/communications/messages/${msgId}/handoff`, { body: payload }),
+    });
+    assert.deepEqual(liveFailCopy, { ok: false, auditRecorded: false });
+
+    const attrAfterCopies = await c.request('GET', `/api/communications/messages/${attrMsgId}`);
+    assert.equal(attrAfterCopies.json.message.status, 'handed_off', 'Fallback copies must not change status');
+    const copyEvents = attrAfterCopies.json.events.filter((e: any) => e.eventType === 'handoff_fallback_copied');
+    assert.equal(copyEvents.length, 2, 'Expected exactly 2 handoff_fallback_copied events (1 msg, 1 recipient, 0 on fail)');
+    assert.ok(!JSON.stringify(copyEvents).includes('HARDENING_BODY_SECRET_123'), 'No message body in copy audit events');
+    assert.ok(!JSON.stringify(copyEvents).includes('+265999555666'), 'No unmasked recipient PII in copy audit events');
+
+    // First confirmation by admin1
+    const firstConf = await c.request('POST', `/api/communications/messages/${attrMsgId}/handoff`, {
+      body: { action: 'user_confirmed_sent', platform: 'desktop' },
+    });
+    assert.equal(firstConf.status, 200, firstConf.text);
+    assert.equal(Number(firstConf.json.message.confirmedSentBy), admin1Id);
+    const origConfirmedAt = firstConf.json.message.confirmedSentAt;
+    assert.ok(origConfirmedAt);
+    assert.equal(firstConf.json.message.deliveredAt, null);
+
+    // Same-employee repeated confirmation is idempotent (no new timestamp, no duplicate event)
+    await new Promise(r => setTimeout(r, 25));
+    const repeatConf = await c.request('POST', `/api/communications/messages/${attrMsgId}/handoff`, {
+      body: { action: 'user_confirmed_sent', platform: 'desktop' },
+    });
+    assert.equal(repeatConf.status, 200, repeatConf.text);
+    assert.equal(Number(repeatConf.json.message.confirmedSentBy), admin1Id);
+    assert.equal(repeatConf.json.message.confirmedSentAt, origConfirmedAt);
+    assert.equal(repeatConf.json.message.deliveredAt, null);
+
+    // Different authorized employee CANNOT overwrite original confirmation
+    const crossUserConf = await admin2.request('POST', `/api/communications/messages/${attrMsgId}/handoff`, {
+      body: { action: 'user_confirmed_sent', platform: 'desktop' },
+    });
+    assert.equal(crossUserConf.status, 409, `Expected 409 on cross-user overwrite, got ${crossUserConf.status}: ${crossUserConf.text}`);
+    assert.equal(crossUserConf.json.code, 'CONFIRMATION_ALREADY_RECORDED');
+
+    // Non-confirmation actions cannot regress an already-confirmed message
+    for (const regressAction of ['handed_off', 'cancelled', 'unknown']) {
+      const regRes = await c.request('POST', `/api/communications/messages/${attrMsgId}/handoff`, {
+        body: { action: regressAction },
+      });
+      assert.equal(regRes.status, 409, `Expected 409 regressing confirmed message via ${regressAction}, got ${regRes.status}`);
+    }
+
+    const attrFinal = await c.request('GET', `/api/communications/messages/${attrMsgId}`);
+    assert.equal(attrFinal.json.message.status, 'user_confirmed_sent');
+    assert.equal(Number(attrFinal.json.message.confirmedSentBy), admin1Id);
+    assert.equal(attrFinal.json.message.confirmedSentAt, origConfirmedAt);
+    assert.equal(attrFinal.json.message.deliveredAt, null);
+    assert.equal(
+      attrFinal.json.events.filter((e: any) => e.eventType === 'user_confirmed_sent').length,
+      1,
+      'Must emit exactly 1 user_confirmed_sent event across idempotent repeat and rejected cross-user attempts'
+    );
+
+    // Concurrent confirmation race by two different authorized admins
+    const racePrep = await c.request('POST', '/api/communications/device-handoff/prepare', {
+      body: {
+        channel: 'sms',
+        recipient: '+265999555666',
+        body: 'Concurrent confirmation race test',
+        category: 'transactional',
+        purpose: 'send_invoice',
+        customerId,
+      },
+    });
+    const raceMsgId = Number(racePrep.json.message.id);
+    await c.request('POST', `/api/communications/messages/${raceMsgId}/handoff`, {
+      body: { action: 'handed_off', platform: 'desktop' },
+    });
+
+    const [r1, r2] = await Promise.all([
+      c.request('POST', `/api/communications/messages/${raceMsgId}/handoff`, {
+        body: { action: 'user_confirmed_sent', platform: 'desktop' },
+      }),
+      admin2.request('POST', `/api/communications/messages/${raceMsgId}/handoff`, {
+        body: { action: 'user_confirmed_sent', platform: 'desktop' },
+      }),
+    ]);
+    const raceStatuses = [r1.status, r2.status].sort();
+    assert.deepEqual(raceStatuses, [200, 409], `Expected exactly one 200 and one 409 under concurrency, got ${JSON.stringify(raceStatuses)}`);
+    const winnerId = r1.status === 200 ? admin1Id : admin2Id;
+    const loserRes = r1.status === 409 ? r1 : r2;
+    assert.equal(loserRes.json.code, 'CONFIRMATION_ALREADY_RECORDED');
+
+    const raceFinal = await c.request('GET', `/api/communications/messages/${raceMsgId}`);
+    assert.equal(raceFinal.json.message.status, 'user_confirmed_sent');
+    assert.equal(Number(raceFinal.json.message.confirmedSentBy), winnerId);
+    assert.ok(raceFinal.json.message.confirmedSentAt);
+    assert.equal(raceFinal.json.message.deliveredAt, null);
+    assert.equal(
+      raceFinal.json.events.filter((e: any) => e.eventType === 'user_confirmed_sent').length,
+      1,
+      'Concurrent confirmations must produce strictly 1 user_confirmed_sent event'
+    );
+
+    console.log('✓ Device-assisted API & DB lifecycle + hardening regression tests passed');
   } finally {
     await srv.close();
   }

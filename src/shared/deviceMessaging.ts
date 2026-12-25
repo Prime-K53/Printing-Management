@@ -274,7 +274,12 @@ export function buildEmailHandoffUrl(params: {
   if (cleanSubject) qp.push(`subject=${encodeURIComponent(cleanSubject)}`);
   if (cleanBody) qp.push(`body=${encodeURIComponent(cleanBody)}`);
 
-  const url = `mailto:${encodeURIComponent(toCheck.email)}${qp.length ? `?${qp.join('&')}` : ''}`;
+  const atIdx = toCheck.email.indexOf('@');
+  const encodedTo =
+    atIdx > 0
+      ? `${encodeURIComponent(toCheck.email.slice(0, atIdx))}@${encodeURIComponent(toCheck.email.slice(atIdx + 1))}`
+      : encodeURIComponent(toCheck.email);
+  const url = `mailto:${encodedTo}${qp.length ? `?${qp.join('&')}` : ''}`;
   const tooLong = url.length > MAILTO_SAFE_MAX_LENGTH;
 
   return {
@@ -305,7 +310,7 @@ export function maskEmailForAudit(email: string | null | undefined): string | nu
   if (at <= 0) return '***';
   const local = s.slice(0, at);
   const domain = s.slice(at + 1);
-  const maskedLocal = local.length <= 2 ? `${local[0] || '*'}***` : `${local.slice(0, 2)}***`;
+  const maskedLocal = `${local[0] || '*'}***`;
   return `${maskedLocal}@${domain}`;
 }
 
@@ -371,3 +376,80 @@ export function isProviderEvidenceStatus(status: string | null | undefined): boo
   const s = String(status || '').toLowerCase();
   return s === 'delivered' || s === 'read' || s === 'undelivered';
 }
+
+export type FallbackCopyKind = 'message' | 'recipient' | 'handoff_url' | 'share_link';
+
+/**
+ * Builds a strictly non-PII audit detail description for fallback clipboard copies.
+ * Never embeds message bodies, email addresses, phone numbers, or tokenized URLs.
+ */
+export function buildFallbackCopyDetail(kind: FallbackCopyKind, channel: DeviceChannel): string {
+  switch (kind) {
+    case 'message':
+      return `Copied ${channel} message text fallback`;
+    case 'recipient':
+      return `Copied ${channel} recipient fallback`;
+    case 'handoff_url':
+      return `Copied ${channel} fallback handoff link`;
+    case 'share_link':
+      return `Copied ${channel} protected document link fallback`;
+  }
+}
+
+export interface PerformFallbackCopyOptions {
+  kind: FallbackCopyKind;
+  channel: DeviceChannel;
+  text: string;
+  messageId?: number | null;
+  platform?: DevicePlatform;
+  writeClipboard: (text: string) => Promise<void>;
+  recordEvent?: (
+    messageId: number,
+    payload: { action: 'fallback_copied'; detail: string; platform?: DevicePlatform }
+  ) => Promise<unknown>;
+}
+
+export interface PerformFallbackCopyResult {
+  ok: boolean;
+  auditRecorded: boolean;
+}
+
+/**
+ * Copies fallback content to the clipboard first, then emits at most ONE
+ * PII-free `fallback_copied` event if and only if the copy succeeded and a
+ * persisted communication message ID exists.
+ */
+export async function performFallbackCopy(
+  options: PerformFallbackCopyOptions
+): Promise<PerformFallbackCopyResult> {
+  if (!options.text) {
+    return { ok: false, auditRecorded: false };
+  }
+  try {
+    await options.writeClipboard(options.text);
+  } catch {
+    return { ok: false, auditRecorded: false };
+  }
+
+  let auditRecorded = false;
+  if (
+    options.messageId != null &&
+    Number.isFinite(Number(options.messageId)) &&
+    Number(options.messageId) > 0 &&
+    options.recordEvent
+  ) {
+    try {
+      await options.recordEvent(Number(options.messageId), {
+        action: 'fallback_copied',
+        detail: buildFallbackCopyDetail(options.kind, options.channel),
+        platform: options.platform,
+      });
+      auditRecorded = true;
+    } catch {
+      auditRecorded = false;
+    }
+  }
+
+  return { ok: true, auditRecorded };
+}
+

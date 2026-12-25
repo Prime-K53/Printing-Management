@@ -2,7 +2,8 @@ import 'dotenv/config';
 import path from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
-import { migrateUp, type SqlExecutor } from '../db/migrator.ts';
+import { type SqlExecutor } from '../db/migrator.ts';
+import { runMigrationsWithAdvisoryLock } from '../src/server/dbPostgres.ts';
 import { resolveDatabaseSsl, loadServerConfig } from '../src/server/config.ts';
 import {
   detectSupabasePoolMode,
@@ -77,6 +78,7 @@ async function main() {
     },
   };
 
+  let destroyClient = false;
   try {
     if (reconcileOnly) {
       const sourceSnap = await captureReconciliationSnapshot(sourcePg);
@@ -88,9 +90,18 @@ async function main() {
     }
 
     if (!dryRun) {
-      console.log('[supabase:migrate] Applying schema migrations on target...');
-      const migRes = await migrateUp(targetExec);
-      console.log(`[supabase:migrate] Schema migrations: applied=${migRes.applied.length}, skipped=${migRes.skipped.length}`);
+      console.log('[supabase:migrate] Applying schema migrations on target under advisory lock...');
+      try {
+        const migRes = await runMigrationsWithAdvisoryLock(client, { connectionString: targetUrl });
+        console.log(
+          `[supabase:migrate] Schema migrations (lock=${migRes.lockId}): applied=${migRes.applied.length}, skipped=${migRes.skipped.length}`
+        );
+      } catch (err) {
+        if (err && typeof err === 'object' && (err as { advisoryLockReleaseFailed?: boolean }).advisoryLockReleaseFailed) {
+          destroyClient = true;
+        }
+        throw err;
+      }
     }
 
     const report = await copyDatabaseDataAndReconcile({
@@ -122,7 +133,7 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
-    client.release();
+    client.release(destroyClient);
     await pool.end();
     await sourcePg.close();
   }

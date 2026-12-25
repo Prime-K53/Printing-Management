@@ -19,6 +19,8 @@ import {
   detectDevicePlatform,
   estimateSmsSegments,
   formatMessageStatusLabel,
+  performFallbackCopy,
+  type FallbackCopyKind,
 } from '../../shared/deviceMessaging';
 import { ModalHeader, ModalShell } from '../common/ui';
 import { useAccounting } from '../../context/AccountingContext';
@@ -125,11 +127,13 @@ export const SendDocumentModal: React.FC<{
   const [deviceHandoff, setDeviceHandoff] = useState<DeviceHandoffPrepareResponse | null>(null);
   const [deviceStatus, setDeviceStatus] = useState<'idle' | 'handed_off' | 'user_confirmed_sent' | 'cancelled' | 'unknown'>('idle');
   const [copiedRecipient, setCopiedRecipient] = useState(false);
+  const [copiedLaunchUrl, setCopiedLaunchUrl] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [authorizedContacts, setAuthorizedContacts] = useState<Array<{ contactId: number | null; name: string; role: string | null; email: string | null; phone: string | null; eligibleForCategory: boolean }>>([]);
   const clientReqRef = useRef<string>('');
   const customSendRanRef = useRef(false);
   const initializedKeyRef = useRef<string | null>(null);
+  const copyInFlightRef = useRef<Set<FallbackCopyKind>>(new Set());
   const latestDocRef = useRef<SendDocumentPayload | null>(doc);
   latestDocRef.current = doc;
   const devicePlatform = useMemo(() => detectDevicePlatform(), []);
@@ -244,49 +248,96 @@ export const SendDocumentModal: React.FC<{
   const phoneValidation = normalizePhoneToInternational(recipient, countryContext);
   const canSend = body.trim().length > 0 && !sending;
 
-  const handleCopy = async () => {
+  const activeFallbackMessageId =
+    deviceHandoff?.message.id ?? activeDelivery?.communicationMessageId ?? null;
+
+  const runAuditedCopy = async (
+    kind: FallbackCopyKind,
+    text: string,
+    onSuccess: () => void,
+    failureMessage: string
+  ) => {
+    if (!text || copyInFlightRef.current.has(kind)) return;
+    copyInFlightRef.current.add(kind);
     try {
-      await navigator.clipboard.writeText(body);
-      setCopied(true);
-      triggerShortcutNotice?.('Document message copied to clipboard');
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      triggerShortcutNotice?.('Unable to copy to clipboard', 'error');
+      const res = await performFallbackCopy({
+        kind,
+        channel,
+        text,
+        messageId: activeFallbackMessageId,
+        platform: devicePlatform,
+        writeClipboard: val => {
+          if (!navigator.clipboard?.writeText) {
+            return Promise.reject(new Error('Clipboard unavailable'));
+          }
+          return navigator.clipboard.writeText(val);
+        },
+        recordEvent: (msgId, payload) => commsApi.recordHandoffEvent(msgId, payload),
+      });
+      if (res.ok) {
+        onSuccess();
+      } else {
+        triggerShortcutNotice?.(failureMessage, 'error');
+      }
+    } finally {
+      copyInFlightRef.current.delete(kind);
     }
+  };
+
+  const handleCopy = async () => {
+    await runAuditedCopy(
+      'message',
+      body,
+      () => {
+        setCopied(true);
+        triggerShortcutNotice?.('Document message copied to clipboard');
+        window.setTimeout(() => setCopied(false), 2000);
+      },
+      'Unable to copy to clipboard'
+    );
   };
 
   const handleCopyShareLink = async () => {
     if (!shareUrl) return;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopiedLink(true);
-      triggerShortcutNotice?.('Protected document link copied');
-      window.setTimeout(() => setCopiedLink(false), 2000);
-    } catch {
-      triggerShortcutNotice?.('Unable to copy link', 'error');
-    }
+    await runAuditedCopy(
+      'share_link',
+      shareUrl,
+      () => {
+        setCopiedLink(true);
+        triggerShortcutNotice?.('Protected document link copied');
+        window.setTimeout(() => setCopiedLink(false), 2000);
+      },
+      'Unable to copy link'
+    );
+  };
+
+  const handleCopyLaunchUrl = async () => {
+    if (!launchUrl) return;
+    await runAuditedCopy(
+      'handoff_url',
+      launchUrl,
+      () => {
+        setCopiedLaunchUrl(true);
+        triggerShortcutNotice?.('Fallback handoff link copied to clipboard');
+        window.setTimeout(() => setCopiedLaunchUrl(false), 2000);
+      },
+      'Unable to copy fallback link'
+    );
   };
 
   const handleCopyRecipient = async () => {
     const val = channel === 'email' ? emailTo.trim() : phoneValidation.ok ? phoneValidation.e164 : recipient.trim();
     if (!val) return;
-    try {
-      await navigator.clipboard.writeText(val);
-      setCopiedRecipient(true);
-      if (deviceHandoff?.message.id) {
-        void commsApi
-          .recordHandoffEvent(deviceHandoff.message.id, {
-            action: 'fallback_copied',
-            detail: `Copied ${channel} recipient fallback`,
-            platform: devicePlatform,
-          })
-          .catch(() => undefined);
-      }
-      triggerShortcutNotice?.('Recipient copied to clipboard');
-      window.setTimeout(() => setCopiedRecipient(false), 2000);
-    } catch {
-      triggerShortcutNotice?.('Unable to copy recipient', 'error');
-    }
+    await runAuditedCopy(
+      'recipient',
+      val,
+      () => {
+        setCopiedRecipient(true);
+        triggerShortcutNotice?.('Recipient copied to clipboard');
+        window.setTimeout(() => setCopiedRecipient(false), 2000);
+      },
+      'Unable to copy recipient'
+    );
   };
 
   const handleDownloadPdfForEmail = async () => {
@@ -933,8 +984,18 @@ export const SendDocumentModal: React.FC<{
                     )}
                     <button type="button" onClick={() => void handleCopy()} className="btn btn-secondary btn-sm">
                       <Copy className="h-3.5 w-3.5" />
-                      Copy Message
+                      {copied ? 'Copied Message' : 'Copy Message'}
                     </button>
+                    <button type="button" onClick={() => void handleCopyRecipient()} className="btn btn-secondary btn-sm">
+                      <Copy className="h-3.5 w-3.5" />
+                      {copiedRecipient ? 'Copied Recipient' : 'Copy Recipient'}
+                    </button>
+                    {launchUrl && (
+                      <button type="button" onClick={() => void handleCopyLaunchUrl()} className="btn btn-secondary btn-sm">
+                        <Copy className="h-3.5 w-3.5" />
+                        {copiedLaunchUrl ? 'Copied Link' : 'Copy Link'}
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -1043,11 +1104,27 @@ export const SendDocumentModal: React.FC<{
                           </a>
                           <button
                             type="button"
-                            onClick={handleCopy}
+                            onClick={() => void handleCopy()}
                             className="btn btn-secondary btn-sm"
                           >
                             <Copy className="h-3.5 w-3.5" />
-                            Copy Message
+                            {copied ? 'Copied Message' : 'Copy Message'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyRecipient()}
+                            className="btn btn-secondary btn-sm"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            {copiedRecipient ? 'Copied Recipient' : 'Copy Recipient'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyLaunchUrl()}
+                            className="btn btn-secondary btn-sm"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            {copiedLaunchUrl ? 'Copied Link' : 'Copy Link'}
                           </button>
                           {activeDelivery && (
                             <button
@@ -1141,7 +1218,7 @@ export const SendDocumentModal: React.FC<{
 
               <button
                 type="button"
-                onClick={handleCopy}
+                onClick={() => void handleCopy()}
                 className="btn btn-secondary mt-2 w-full justify-center text-2xs"
               >
                 {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
