@@ -60,7 +60,8 @@ jobs:
       - name: Print disposable PostgreSQL server version (no credentials)
         env:
           TEST_POSTGRES_URL: postgresql://pms_ci:pms_ci_ephemeral_only@localhost:5432/pms_test_disposable
-        run: node -e "import('pg').then(async ({default: pg}) => { const c = new pg.Client({connectionString: process.env.TEST_POSTGRES_URL}); await c.connect(); const r = await c.query('SHOW server_version'); console.log('PostgreSQL server_version:', r.rows[0].server_version); await c.end(); })"
+        run: |
+          node -e "import('pg').then(async ({default: pg}) => { const c = new pg.Client({connectionString: process.env.TEST_POSTGRES_URL}); await c.connect(); const r = await c.query('SHOW server_version'); console.log('PostgreSQL server_version:', r.rows[0].server_version); await c.end(); })"
 
       - name: Run 6-scenario PostgreSQL concurrency suite (ephemeral container)
         env:
