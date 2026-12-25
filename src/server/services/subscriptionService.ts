@@ -96,18 +96,48 @@ export const TRIAL_DURATION_DAYS = 14;
 export const GRACE_PERIOD_DAYS = 7;
 
 // ─── Exact-Decimal MWK Helpers (NUMERIC(14,2) via BigInt minor units) ────────
+export const MAX_MONEY_CENTS = 99999999999999n; // 999,999,999,999.99 (NUMERIC(14,2) max)
+
 export function parseMoneyCents(value: string | number | bigint | null | undefined): bigint {
   if (value === null || value === undefined || value === '') return 0n;
-  if (typeof value === 'bigint') return value;
+  if (typeof value === 'bigint') {
+    const abs = value < 0n ? -value : value;
+    if (abs > MAX_MONEY_CENTS) {
+      throw new AccountingError(400, 'Monetary amount exceeds supported limit', 'INVALID_MONEY_AMOUNT');
+    }
+    return value;
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new AccountingError(400, 'Invalid monetary amount', 'INVALID_MONEY_AMOUNT');
+  }
   const s = String(value).trim();
   if (!/^-?\d+(\.\d{1,2})?$/.test(s)) {
-    throw new AccountingError(400, `Invalid monetary amount: ${s}`, 'INVALID_MONEY_AMOUNT');
+    throw new AccountingError(400, 'Invalid monetary amount format (max 2 decimal places)', 'INVALID_MONEY_AMOUNT');
   }
   const neg = s.startsWith('-');
   const unsigned = neg ? s.slice(1) : s;
   const [whole, frac = ''] = unsigned.split('.');
   const cents = BigInt(whole) * 100n + BigInt(frac.padEnd(2, '0'));
+  if (cents > MAX_MONEY_CENTS) {
+    throw new AccountingError(400, 'Monetary amount exceeds supported limit', 'INVALID_MONEY_AMOUNT');
+  }
   return neg ? -cents : cents;
+}
+
+export function parsePositivePaymentAmountCents(value: string | number | bigint | null | undefined): bigint {
+  if (value === null || value === undefined || String(value).trim() === '') {
+    throw new AccountingError(400, 'Payment amount is required', 'INVALID_PAYMENT_AMOUNT');
+  }
+  let cents: bigint;
+  try {
+    cents = parseMoneyCents(value);
+  } catch {
+    throw new AccountingError(400, 'Payment amount must be a valid decimal with up to 2 decimal places and within supported limits', 'INVALID_PAYMENT_AMOUNT');
+  }
+  if (cents <= 0n) {
+    throw new AccountingError(400, 'Payment amount must be greater than zero', 'INVALID_PAYMENT_AMOUNT');
+  }
+  return cents;
 }
 
 export function formatMoneyCents(cents: bigint): string {
@@ -965,6 +995,190 @@ export async function createSubscriptionInvoice(
   return res.rows[0];
 }
 
+function mapPgPaymentError(err: unknown): AccountingError | null {
+  const pgErr = err as { code?: string; constraint?: string; message?: string } | null;
+  const pgCode = pgErr?.code;
+  if (!pgCode) return null;
+  const constraint = String(pgErr?.constraint || '').toLowerCase();
+  const msg = String(pgErr?.message || '').toLowerCase();
+
+  if (pgCode === '23505') {
+    if (constraint === 'uq_sub_pay_normalized_ref' || msg.includes('uq_sub_pay_normalized_ref')) {
+      return new AccountingError(
+        409,
+        'This payment reference has already been submitted.',
+        'DUPLICATE_PAYMENT_REFERENCE'
+      );
+    }
+    if (constraint === 'uq_sub_pay_one_pending_per_invoice' || msg.includes('uq_sub_pay_one_pending_per_invoice')) {
+      return new AccountingError(
+        409,
+        'A payment submission is already pending verification for this invoice.',
+        'PAYMENT_ALREADY_PENDING'
+      );
+    }
+    if (constraint === 'uq_sub_pay_one_approved_per_invoice' || msg.includes('uq_sub_pay_one_approved_per_invoice')) {
+      return new AccountingError(
+        409,
+        'This invoice has already been settled by an approved payment.',
+        'INVOICE_ALREADY_PAID'
+      );
+    }
+    if (constraint === 'uq_sub_pay_company_idempotency' || msg.includes('uq_sub_pay_company_idempotency')) {
+      return new AccountingError(
+        409,
+        'This idempotency key has already been used for a different payment submission.',
+        'IDEMPOTENCY_KEY_CONFLICT'
+      );
+    }
+    return new AccountingError(409, 'Duplicate payment submission conflict.', 'DUPLICATE_PAYMENT_SUBMISSION');
+  }
+  if (pgCode === '23503') {
+    return new AccountingError(400, 'Referenced subscription, invoice, or evidence record is invalid.', 'INVALID_PAYMENT_REFERENCE_DATA');
+  }
+  if (pgCode === '22003') {
+    return new AccountingError(400, 'Payment amount exceeds supported monetary precision.', 'INVALID_PAYMENT_AMOUNT');
+  }
+  if (pgCode === '22P02') {
+    return new AccountingError(400, 'Invalid payment field format.', 'INVALID_PAYMENT_INPUT');
+  }
+  return null;
+}
+
+function normalizeIdempotencyKey(raw?: string | null): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 128 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new AccountingError(400, 'Invalid idempotency-key header (max 128 printable characters).', 'INVALID_IDEMPOTENCY_KEY');
+  }
+  return trimmed;
+}
+
+/**
+ * Canonical notes normalization policy for payment submissions and idempotency:
+ *   - null/undefined -> null
+ *   - CRLF normalized to LF, leading/trailing whitespace trimmed
+ *   - empty string after trim -> null
+ */
+export function normalizePaymentNotes(raw?: string | null): string | null {
+  if (raw === null || raw === undefined) return null;
+  const normalized = String(raw).replace(/\r\n/g, '\n').trim();
+  return normalized.length > 0 ? normalized : null;
+}
+
+function normalizeOptionalEvidenceId(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const fileId = Number(raw);
+  if (!Number.isInteger(fileId) || fileId <= 0) {
+    throw new AccountingError(400, 'Invalid evidence file identifier.', 'INVALID_EVIDENCE_FILE');
+  }
+  return fileId;
+}
+
+function normalizeDbDateText(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  if (raw instanceof Date) {
+    if (Number.isNaN(raw.getTime())) return null;
+    return raw.toISOString().slice(0, 10);
+  }
+  const s = String(raw).trim();
+  return s ? s.slice(0, 10) : null;
+}
+
+export function computePaymentRequestFingerprint(input: {
+  companyId: number;
+  invoiceId: number;
+  paymentMethod: string;
+  normalizedReference: string;
+  amountPaid: string;
+  paidOn: string | null;
+  evidenceStoredFileId: number | null;
+  notes: string | null;
+}): string {
+  const canonical = JSON.stringify({
+    v: 1,
+    companyId: input.companyId,
+    invoiceId: input.invoiceId,
+    paymentMethod: input.paymentMethod.trim().toLowerCase(),
+    normalizedReference: input.normalizedReference,
+    amountPaid: input.amountPaid,
+    paidOn: input.paidOn ?? null,
+    evidenceStoredFileId: input.evidenceStoredFileId ?? null,
+    notes: input.notes ?? null,
+  });
+  return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+function deriveIdempotencyAdvisoryKeys(companyId: number, idempotencyKey: string): [number, number] {
+  const digest = crypto
+    .createHash('sha256')
+    .update(`sub_pay_idem_v1:${companyId}:${idempotencyKey}`, 'utf8')
+    .digest();
+  // Two signed 32-bit integers for pg_advisory_xact_lock(int4, int4)
+  return [digest.readInt32BE(0), digest.readInt32BE(4)];
+}
+
+function validatePaidOnDate(raw?: string | null): string | null {
+  if (raw === null || raw === undefined) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    throw new AccountingError(400, 'paidOn must be a valid YYYY-MM-DD date.', 'INVALID_PAID_ON_DATE');
+  }
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    throw new AccountingError(400, 'paidOn must be a valid calendar date.', 'INVALID_PAID_ON_DATE');
+  }
+  return s;
+}
+
+async function validateEvidenceFileOwnership(
+  tx: Queryable,
+  params: {
+    companyId: number;
+    evidenceStoredFileId: unknown;
+    actor: { userId: number; scope: ActorScope };
+  }
+): Promise<number | null> {
+  const fileId = normalizeOptionalEvidenceId(params.evidenceStoredFileId);
+  if (fileId === null) {
+    return null;
+  }
+  const fileRes = await tx.query<{ id: number; company_id: number; created_by: number | null }>(
+    `SELECT id, company_id, created_by FROM stored_files WHERE id = $1 LIMIT 1`,
+    [fileId]
+  );
+  if (fileRes.rows.length === 0) {
+    throw new AccountingError(400, 'Evidence file not found.', 'EVIDENCE_FILE_NOT_FOUND');
+  }
+  const file = fileRes.rows[0];
+  if (Number(file.company_id) !== params.companyId) {
+    throw new AccountingError(403, 'Evidence file is not accessible for this company.', 'EVIDENCE_FILE_UNAUTHORIZED');
+  }
+  if (params.actor.scope !== 'platform_admin' && params.actor.scope !== 'system') {
+    const isCreator = file.created_by !== null && Number(file.created_by) === params.actor.userId;
+    if (!isCreator) {
+      const [ownerOk, billingOk, membershipRes] = await Promise.all([
+        isSubscriptionOwner(tx, params.companyId, params.actor.userId),
+        isBillingAdmin(tx, params.companyId, params.actor.userId),
+        tx.query<{ role: string }>(
+          `SELECT role FROM company_memberships
+            WHERE company_id = $1 AND user_id = $2 AND is_active = TRUE AND revoked_at IS NULL
+            LIMIT 1`,
+          [params.companyId, params.actor.userId]
+        ),
+      ]);
+      const isCompanyAdmin = membershipRes.rows[0]?.role === 'Administrator';
+      if (!ownerOk && !billingOk && !isCompanyAdmin) {
+        throw new AccountingError(403, 'You are not authorized to attach this evidence file.', 'EVIDENCE_FILE_UNAUTHORIZED');
+      }
+    }
+  }
+  return fileId;
+}
+
 export async function submitManualPayment(
   tx: Queryable,
   params: {
@@ -976,18 +1190,90 @@ export async function submitManualPayment(
     paidOn?: string | null;
     evidenceStoredFileId?: number | null;
     notes?: string | null;
+    idempotencyKey?: string | null;
     actor: { userId: number; username: string; scope: ActorScope };
   }
 ) {
-  const normalizedRef = normalizePaymentReference(params.paymentReference);
+  const paymentMethod = String(params.paymentMethod || '').trim();
+  if (!paymentMethod || paymentMethod.length > 40) {
+    throw new AccountingError(400, 'A valid payment method is required (max 40 characters).', 'INVALID_PAYMENT_METHOD');
+  }
+  const rawReference = String(params.paymentReference || '').trim();
+  if (!rawReference || rawReference.length > 120) {
+    throw new AccountingError(400, 'A valid payment reference is required (max 120 characters).', 'INVALID_PAYMENT_REFERENCE');
+  }
+  const normalizedRef = normalizePaymentReference(rawReference);
   if (normalizedRef.length < 4) {
     throw new AccountingError(400, 'A valid payment reference is required', 'INVALID_PAYMENT_REFERENCE');
   }
-  const amountCents = parseMoneyCents(params.amountPaid);
-  if (amountCents <= 0n) {
-    throw new AccountingError(400, 'Payment amount must be greater than zero', 'INVALID_PAYMENT_AMOUNT');
+  const amountCents = parsePositivePaymentAmountCents(params.amountPaid);
+  const formattedAmount = formatMoneyCents(amountCents);
+  const paidOn = validatePaidOnDate(params.paidOn);
+  const normalizedEvidenceFileId = normalizeOptionalEvidenceId(params.evidenceStoredFileId);
+  const normalizedNotes = normalizePaymentNotes(params.notes);
+  const idempotencyKey = normalizeIdempotencyKey(params.idempotencyKey);
+  const requestFingerprint = idempotencyKey
+    ? computePaymentRequestFingerprint({
+        companyId: params.companyId,
+        invoiceId: params.invoiceId,
+        paymentMethod,
+        normalizedReference: normalizedRef,
+        amountPaid: formattedAmount,
+        paidOn,
+        evidenceStoredFileId: normalizedEvidenceFileId,
+        notes: normalizedNotes,
+      })
+    : null;
+
+  // Global lock order #0 (submitManualPayment only): transaction-scoped advisory lock
+  // on (company_id, idempotency_key). Strictly precedes table row locks (#1 invoice ->
+  // #2 submission -> #3 subscription), preventing deadlocks with verifyManualPayment and
+  // ensuring concurrent same-key requests serialize cleanly with zero false 409 conflicts.
+  if (idempotencyKey && requestFingerprint) {
+    const [lockK1, lockK2] = deriveIdempotencyAdvisoryKeys(params.companyId, idempotencyKey);
+    await tx.query(`SELECT pg_advisory_xact_lock($1::integer, $2::integer)`, [lockK1, lockK2]);
+
+    const existingByKey = await tx.query<any>(
+      `SELECT *, paid_on::text AS paid_on_text
+         FROM subscription_payment_submissions
+        WHERE company_id = $1 AND idempotency_key = $2
+        LIMIT 1`,
+      [params.companyId, idempotencyKey]
+    );
+    if (existingByKey.rows.length > 0) {
+      const prev = existingByKey.rows[0];
+      const storedHash =
+        typeof prev.idempotency_request_hash === 'string' && prev.idempotency_request_hash.trim().length === 64
+          ? prev.idempotency_request_hash.trim().toLowerCase()
+          : computePaymentRequestFingerprint({
+              companyId: Number(prev.company_id),
+              invoiceId: Number(prev.invoice_id),
+              paymentMethod: String(prev.payment_method || ''),
+              normalizedReference: String(prev.normalized_reference || ''),
+              amountPaid: formatMoneyCents(parseMoneyCents(prev.amount_paid)),
+              paidOn: normalizeDbDateText(prev.paid_on_text ?? prev.paid_on),
+              evidenceStoredFileId:
+                prev.evidence_stored_file_id === null || prev.evidence_stored_file_id === undefined
+                  ? null
+                  : Number(prev.evidence_stored_file_id),
+              notes: normalizePaymentNotes(prev.notes),
+            });
+
+      const hashA = Buffer.from(storedHash, 'hex');
+      const hashB = Buffer.from(requestFingerprint, 'hex');
+      if (hashA.length === hashB.length && crypto.timingSafeEqual(hashA, hashB)) {
+        const { paid_on_text: _ignored, ...safePrev } = prev;
+        return { ...safePrev, idempotentReplay: true };
+      }
+      throw new AccountingError(
+        409,
+        'This idempotency key has already been used for a different payment submission.',
+        'IDEMPOTENCY_KEY_CONFLICT'
+      );
+    }
   }
 
+  // Global lock order #1: lock subscription_invoices row FOR UPDATE.
   const invRes = await tx.query<any>(
     `SELECT * FROM subscription_invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
     [params.companyId, params.invoiceId]
@@ -996,10 +1282,17 @@ export async function submitManualPayment(
     throw new AccountingError(404, 'Subscription invoice not found', 'INVOICE_NOT_FOUND');
   }
   const inv = invRes.rows[0];
-  if (inv.status === 'paid' || inv.status === 'void') {
-    throw new AccountingError(409, `Invoice is already ${inv.status}`, 'INVOICE_NOT_PAYABLE');
+
+  // Re-evaluate invoice terminal status after acquiring lock.
+  if (inv.status === 'paid') {
+    throw new AccountingError(409, 'This invoice has already been paid.', 'INVOICE_ALREADY_PAID');
+  }
+  if (inv.status === 'void' || inv.status === 'cancelled') {
+    throw new AccountingError(409, `Invoice is not payable (${inv.status}).`, 'INVOICE_NOT_PAYABLE');
   }
 
+  // Pre-check existing duplicate reference (DB unique index uq_sub_pay_normalized_ref guards races).
+  // Checking reference before pending_verification surfaces the more specific DUPLICATE_PAYMENT_REFERENCE error.
   const dup = await tx.query<{ id: number }>(
     `SELECT id FROM subscription_payment_submissions WHERE normalized_reference = $1 LIMIT 1`,
     [normalizedRef]
@@ -1012,32 +1305,108 @@ export async function submitManualPayment(
     );
   }
 
-  const res = await tx.query<any>(
-    `INSERT INTO subscription_payment_submissions (
-       company_id, subscription_id, invoice_id, payment_method, payment_reference,
-       normalized_reference, amount_paid, currency, paid_on, evidence_stored_file_id,
-       status, submitted_by, notes
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7::NUMERIC(14,2), 'MWK', $8::date, $9, 'pending_verification', $10, $11)
-     RETURNING *`,
-    [
-      params.companyId,
-      Number(inv.subscription_id),
-      params.invoiceId,
-      params.paymentMethod.trim(),
-      params.paymentReference.trim(),
-      normalizedRef,
-      formatMoneyCents(amountCents),
-      params.paidOn ?? null,
-      params.evidenceStoredFileId ?? null,
-      params.actor.userId,
-      params.notes ?? null,
-    ]
-  );
+  if (inv.status === 'pending_verification') {
+    throw new AccountingError(
+      409,
+      'A payment submission is already pending verification for this invoice.',
+      'PAYMENT_ALREADY_PENDING'
+    );
+  }
+  if (inv.status !== 'open' && inv.status !== 'rejected') {
+    throw new AccountingError(409, `Invoice is not payable (${inv.status}).`, 'INVOICE_NOT_PAYABLE');
+  }
 
-  await tx.query(
-    `UPDATE subscription_invoices SET status = 'pending_verification' WHERE company_id = $1 AND id = $2`,
+  // Exact minor-unit comparison (BigInt cents, zero float): reject underpayment and overpayment.
+  const invoiceTotalCents = parseMoneyCents(inv.total_amount);
+  if (invoiceTotalCents <= 0n) {
+    throw new AccountingError(
+      409,
+      'Invoice total must be greater than zero before manual payment can be submitted.',
+      'INVOICE_NOT_PAYABLE'
+    );
+  }
+  if (amountCents < invoiceTotalCents) {
+    throw new AccountingError(
+      400,
+      `Submitted amount (${formattedAmount} ${inv.currency || 'MWK'}) is less than the exact invoice amount (${formatMoneyCents(invoiceTotalCents)} ${inv.currency || 'MWK'}). Partial payments are not supported.`,
+      'PAYMENT_AMOUNT_UNDERPAID'
+    );
+  }
+  if (amountCents > invoiceTotalCents) {
+    throw new AccountingError(
+      400,
+      `Submitted amount (${formattedAmount} ${inv.currency || 'MWK'}) exceeds the exact invoice amount (${formatMoneyCents(invoiceTotalCents)} ${inv.currency || 'MWK'}).`,
+      'PAYMENT_AMOUNT_OVERPAID'
+    );
+  }
+
+  // Verify evidence file existence, company ownership, and submitting user authorization.
+  const verifiedEvidenceFileId = await validateEvidenceFileOwnership(tx, {
+    companyId: params.companyId,
+    evidenceStoredFileId: normalizedEvidenceFileId,
+    actor: params.actor,
+  });
+
+  // Pre-check existing pending or approved submissions for this invoice (DB partial unique indexes guard races).
+  const existingForInv = await tx.query<{ status: string }>(
+    `SELECT status FROM subscription_payment_submissions
+      WHERE invoice_id = $1 AND status IN ('pending_verification', 'approved')
+      LIMIT 1`,
+    [params.invoiceId]
+  );
+  if (existingForInv.rows.length > 0) {
+    if (existingForInv.rows[0].status === 'approved') {
+      throw new AccountingError(409, 'This invoice has already been settled.', 'INVOICE_ALREADY_PAID');
+    }
+    throw new AccountingError(
+      409,
+      'A payment submission is already pending verification for this invoice.',
+      'PAYMENT_ALREADY_PENDING'
+    );
+  }
+
+  let inserted: any;
+  try {
+    const res = await tx.query<any>(
+      `INSERT INTO subscription_payment_submissions (
+         company_id, subscription_id, invoice_id, payment_method, payment_reference,
+         normalized_reference, amount_paid, currency, paid_on, evidence_stored_file_id,
+         status, submitted_by, notes, idempotency_key, idempotency_request_hash
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7::NUMERIC(14,2), $8, $9::date, $10, 'pending_verification', $11, $12, $13, $14)
+       RETURNING *`,
+      [
+        params.companyId,
+        Number(inv.subscription_id),
+        params.invoiceId,
+        paymentMethod,
+        rawReference,
+        normalizedRef,
+        formattedAmount,
+        String(inv.currency || 'MWK'),
+        paidOn,
+        verifiedEvidenceFileId,
+        params.actor.userId,
+        normalizedNotes,
+        idempotencyKey,
+        requestFingerprint,
+      ]
+    );
+    inserted = res.rows[0];
+  } catch (err) {
+    const mapped = mapPgPaymentError(err);
+    if (mapped) throw mapped;
+    throw err;
+  }
+
+  const invUpd = await tx.query(
+    `UPDATE subscription_invoices
+        SET status = 'pending_verification'
+      WHERE company_id = $1 AND id = $2 AND status IN ('open', 'rejected')`,
     [params.companyId, params.invoiceId]
   );
+  if (invUpd.rowCount !== 1) {
+    throw new AccountingError(409, 'Invoice state changed concurrently; payment submission rolled back.', 'INVOICE_STATE_CONFLICT');
+  }
 
   await writeSubscriptionAuditEvent(tx, {
     companyId: params.companyId,
@@ -1046,16 +1415,21 @@ export async function submitManualPayment(
     actorScope: params.actor.scope,
     eventType: 'PAYMENT_SUBMITTED',
     entityType: 'subscription_payment_submissions',
-    entityId: Number(res.rows[0].id),
+    entityId: Number(inserted.id),
     newState: {
       invoiceId: params.invoiceId,
-      amountPaid: formatMoneyCents(amountCents),
+      subscriptionId: Number(inv.subscription_id),
+      amountPaid: formattedAmount,
+      invoiceTotal: formatMoneyCents(invoiceTotalCents),
+      currency: String(inv.currency || 'MWK'),
+      paymentMethod,
       normalizedReference: normalizedRef,
+      evidenceStoredFileId: verifiedEvidenceFileId,
       status: 'pending_verification',
     },
   });
 
-  return res.rows[0];
+  return { ...inserted, idempotentReplay: false };
 }
 
 export async function verifyManualPayment(
@@ -1067,14 +1441,62 @@ export async function verifyManualPayment(
     actor: { userId: number; username: string };
   }
 ) {
-  const subRes = await tx.query<any>(
-    `SELECT * FROM subscription_payment_submissions WHERE id = $1 FOR UPDATE`,
+  // Non-locking lookup of immutable association keys so locks are always acquired
+  // in strict global order: subscription_invoices -> subscription_payment_submissions -> subscriptions.
+  const lookupRes = await tx.query<{ company_id: number; invoice_id: number }>(
+    `SELECT company_id, invoice_id FROM subscription_payment_submissions WHERE id = $1 LIMIT 1`,
     [params.submissionId]
+  );
+  if (lookupRes.rows.length === 0) {
+    throw new AccountingError(404, 'Payment submission not found', 'PAYMENT_SUBMISSION_NOT_FOUND');
+  }
+  const lookupCompanyId = Number(lookupRes.rows[0].company_id);
+  const lookupInvoiceId = Number(lookupRes.rows[0].invoice_id);
+
+  // Lock #1: invoice row FOR UPDATE.
+  const invRes = await tx.query<any>(
+    `SELECT * FROM subscription_invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [lookupCompanyId, lookupInvoiceId]
+  );
+  if (invRes.rows.length === 0) {
+    throw new AccountingError(404, 'Linked subscription invoice not found', 'INVOICE_NOT_FOUND');
+  }
+  const inv = invRes.rows[0];
+
+  // Lock #2: payment submission row FOR UPDATE.
+  const subRes = await tx.query<any>(
+    `SELECT * FROM subscription_payment_submissions
+      WHERE id = $1 AND company_id = $2 AND invoice_id = $3
+      FOR UPDATE`,
+    [params.submissionId, lookupCompanyId, lookupInvoiceId]
   );
   if (subRes.rows.length === 0) {
     throw new AccountingError(404, 'Payment submission not found', 'PAYMENT_SUBMISSION_NOT_FOUND');
   }
   const submission = subRes.rows[0];
+  const companyId = Number(submission.company_id);
+  const invoiceId = Number(submission.invoice_id);
+
+  // Re-check submission status after acquiring locks (with safe idempotent replays).
+  if (submission.status === 'approved' && params.decision === 'approve') {
+    const subscription = await getCompanySubscription(tx, companyId);
+    return {
+      submissionId: params.submissionId,
+      status: 'approved' as const,
+      companyId,
+      subscription,
+      idempotentReplay: true,
+    };
+  }
+  if (submission.status === 'rejected' && params.decision === 'reject') {
+    return {
+      submissionId: params.submissionId,
+      status: 'rejected' as const,
+      companyId,
+      subscription: null,
+      idempotentReplay: true,
+    };
+  }
   if (submission.status !== 'pending_verification') {
     throw new AccountingError(
       409,
@@ -1083,25 +1505,30 @@ export async function verifyManualPayment(
     );
   }
 
-  const companyId = Number(submission.company_id);
-  const invoiceId = Number(submission.invoice_id);
-
   if (params.decision === 'reject') {
     const reason = String(params.rejectionReason || '').trim();
     if (!reason) {
       throw new AccountingError(400, 'A rejection reason is required', 'REJECTION_REASON_REQUIRED');
     }
-    await tx.query(
+    if (inv.status === 'paid') {
+      throw new AccountingError(409, 'Cannot reject a submission against an already-paid invoice.', 'INVOICE_ALREADY_PAID');
+    }
+    const updSub = await tx.query(
       `UPDATE subscription_payment_submissions
           SET status = 'rejected',
               verified_by = $2,
               verified_at = NOW(),
               rejection_reason = $3
-        WHERE id = $1`,
+        WHERE id = $1 AND status = 'pending_verification'`,
       [params.submissionId, params.actor.userId, reason]
     );
+    if (updSub.rowCount !== 1) {
+      throw new AccountingError(409, 'Payment submission state changed concurrently.', 'PAYMENT_ALREADY_DECIDED');
+    }
     await tx.query(
-      `UPDATE subscription_invoices SET status = 'rejected' WHERE company_id = $1 AND id = $2`,
+      `UPDATE subscription_invoices
+          SET status = 'rejected'
+        WHERE company_id = $1 AND id = $2 AND status = 'pending_verification'`,
       [companyId, invoiceId]
     );
     await writeSubscriptionAuditEvent(tx, {
@@ -1112,35 +1539,126 @@ export async function verifyManualPayment(
       eventType: 'PAYMENT_REJECTED',
       entityType: 'subscription_payment_submissions',
       entityId: params.submissionId,
-      previousState: { status: 'pending_verification' },
-      newState: { status: 'rejected', invoiceId },
+      previousState: { status: 'pending_verification', invoiceStatus: inv.status },
+      newState: { status: 'rejected', invoiceId, normalizedReference: submission.normalized_reference },
       reason,
     });
-    return { submissionId: params.submissionId, status: 'rejected' as const, companyId, subscription: null };
+    return {
+      submissionId: params.submissionId,
+      status: 'rejected' as const,
+      companyId,
+      subscription: null,
+      idempotentReplay: false,
+    };
   }
 
-  const invRes = await tx.query<any>(
-    `SELECT * FROM subscription_invoices WHERE company_id = $1 AND id = $2 FOR UPDATE`,
-    [companyId, invoiceId]
-  );
-  if (invRes.rows.length === 0) {
-    throw new AccountingError(404, 'Linked subscription invoice not found', 'INVOICE_NOT_FOUND');
+  // Approval path: re-validate invoice status strictly after locking invoice row.
+  if (inv.status === 'paid') {
+    throw new AccountingError(409, 'This invoice has already been paid.', 'INVOICE_ALREADY_PAID');
   }
-  const inv = invRes.rows[0];
+  if (inv.status === 'void' || inv.status === 'cancelled') {
+    throw new AccountingError(
+      409,
+      `Cannot approve payment against a ${inv.status} invoice.`,
+      'INVOICE_NOT_PAYABLE'
+    );
+  }
+  if (inv.status !== 'pending_verification' && inv.status !== 'open') {
+    throw new AccountingError(
+      409,
+      `Invoice cannot be settled from status '${inv.status}'.`,
+      'INVOICE_NOT_PAYABLE'
+    );
+  }
+  if (Number(inv.subscription_id) !== Number(submission.subscription_id)) {
+    throw new AccountingError(409, 'Payment submission does not match the invoice subscription.', 'SUBSCRIPTION_MISMATCH');
+  }
 
-  await tx.query(
-    `UPDATE subscription_payment_submissions
-        SET status = 'approved', verified_by = $2, verified_at = NOW()
-      WHERE id = $1`,
-    [params.submissionId, params.actor.userId]
+  // Belt-and-suspenders check alongside uq_sub_pay_one_approved_per_invoice.
+  const otherApproved = await tx.query<{ id: number }>(
+    `SELECT id FROM subscription_payment_submissions
+      WHERE invoice_id = $1 AND status = 'approved' AND id <> $2
+      LIMIT 1`,
+    [invoiceId, params.submissionId]
   );
-  await tx.query(
-    `UPDATE subscription_invoices SET status = 'paid', paid_at = NOW() WHERE company_id = $1 AND id = $2`,
+  if (otherApproved.rows.length > 0) {
+    throw new AccountingError(409, 'This invoice has already been settled by another payment.', 'INVOICE_ALREADY_PAID');
+  }
+
+  // Independent exact amount & currency validation inside approval transaction (zero float).
+  const paidCents = parsePositivePaymentAmountCents(submission.amount_paid);
+  const invoiceTotalCents = parseMoneyCents(inv.total_amount);
+  if (invoiceTotalCents <= 0n) {
+    throw new AccountingError(409, 'Invoice total must be greater than zero to approve payment.', 'INVOICE_NOT_PAYABLE');
+  }
+  if (paidCents < invoiceTotalCents) {
+    throw new AccountingError(
+      400,
+      `Submitted amount (${formatMoneyCents(paidCents)} ${submission.currency}) is less than invoice total (${formatMoneyCents(invoiceTotalCents)} ${inv.currency}).`,
+      'PAYMENT_AMOUNT_UNDERPAID'
+    );
+  }
+  if (paidCents > invoiceTotalCents) {
+    throw new AccountingError(
+      400,
+      `Submitted amount (${formatMoneyCents(paidCents)} ${submission.currency}) exceeds invoice total (${formatMoneyCents(invoiceTotalCents)} ${inv.currency}).`,
+      'PAYMENT_AMOUNT_OVERPAID'
+    );
+  }
+  if (String(submission.currency || 'MWK').toUpperCase() !== String(inv.currency || 'MWK').toUpperCase()) {
+    throw new AccountingError(400, 'Payment currency does not match invoice currency.', 'PAYMENT_CURRENCY_MISMATCH');
+  }
+
+  // Re-verify evidence file ownership if attached.
+  if (submission.evidence_stored_file_id !== null && submission.evidence_stored_file_id !== undefined) {
+    await validateEvidenceFileOwnership(tx, {
+      companyId,
+      evidenceStoredFileId: submission.evidence_stored_file_id,
+      actor: { userId: params.actor.userId, scope: 'platform_admin' },
+    });
+  }
+
+  // Lock #3: lock target subscription row FOR UPDATE before mutating payment/invoice.
+  const targetSubRes = await tx.query<{ id: number }>(
+    `SELECT id FROM subscriptions WHERE company_id = $1 AND id = $2 FOR UPDATE`,
+    [companyId, Number(inv.subscription_id)]
+  );
+  if (targetSubRes.rows.length === 0) {
+    throw new AccountingError(404, 'Linked subscription not found', 'SUBSCRIPTION_NOT_FOUND');
+  }
+
+  try {
+    const updSub = await tx.query(
+      `UPDATE subscription_payment_submissions
+          SET status = 'approved', verified_by = $2, verified_at = NOW()
+        WHERE id = $1 AND status = 'pending_verification'`,
+      [params.submissionId, params.actor.userId]
+    );
+    if (updSub.rowCount !== 1) {
+      throw new AccountingError(409, 'Payment submission state changed concurrently.', 'PAYMENT_ALREADY_DECIDED');
+    }
+  } catch (err) {
+    const mapped = mapPgPaymentError(err);
+    if (mapped) throw mapped;
+    throw err;
+  }
+
+  const updInv = await tx.query(
+    `UPDATE subscription_invoices
+        SET status = 'paid', paid_at = NOW()
+      WHERE company_id = $1 AND id = $2 AND status IN ('open', 'pending_verification')`,
     [companyId, invoiceId]
   );
+  if (updInv.rowCount !== 1) {
+    throw new AccountingError(409, 'Invoice state changed concurrently; approval rolled back.', 'INVOICE_STATE_CONFLICT');
+  }
 
   let subscription: CompanySubscriptionRecord | null = null;
   if (inv.plan_id && ['new', 'renewal', 'upgrade_proration'].includes(inv.invoice_type)) {
+    const targetPlan = await getPlanById(tx, Number(inv.plan_id));
+    if (!targetPlan) {
+      throw new AccountingError(404, 'Subscription plan linked to invoice not found', 'PLAN_NOT_FOUND');
+    }
     subscription = await activateOrRenewSubscription(tx, {
       companyId,
       planId: Number(inv.plan_id),
@@ -1159,16 +1677,26 @@ export async function verifyManualPayment(
     eventType: 'PAYMENT_APPROVED',
     entityType: 'subscription_payment_submissions',
     entityId: params.submissionId,
-    previousState: { status: 'pending_verification' },
+    previousState: { status: 'pending_verification', invoiceStatus: inv.status },
     newState: {
       status: 'approved',
       invoiceId,
-      amountPaid: String(submission.amount_paid),
+      subscriptionId: Number(inv.subscription_id),
+      amountPaid: formatMoneyCents(paidCents),
+      invoiceTotal: formatMoneyCents(invoiceTotalCents),
+      currency: String(submission.currency || 'MWK'),
       normalizedReference: submission.normalized_reference,
+      planId: inv.plan_id ? Number(inv.plan_id) : null,
     },
   });
 
-  return { submissionId: params.submissionId, status: 'approved' as const, companyId, subscription };
+  return {
+    submissionId: params.submissionId,
+    status: 'approved' as const,
+    companyId,
+    subscription,
+    idempotentReplay: false,
+  };
 }
 
 // ─── Delegated Billing Administrator Authority ───────────────────────────────

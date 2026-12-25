@@ -51,6 +51,41 @@ function handleErr(res: Response, err: unknown): Response {
   if (err instanceof AccountingError) {
     return res.status(err.statusCode).json({ error: err.message, code: err.code });
   }
+  const pgErr = err as { code?: string; constraint?: string } | null;
+  if (pgErr?.code === '23505') {
+    const constraint = String(pgErr.constraint || '').toLowerCase();
+    if (constraint === 'uq_sub_pay_normalized_ref') {
+      return res.status(409).json({
+        error: 'This payment reference has already been submitted.',
+        code: 'DUPLICATE_PAYMENT_REFERENCE',
+      });
+    }
+    if (constraint === 'uq_sub_pay_one_pending_per_invoice') {
+      return res.status(409).json({
+        error: 'A payment submission is already pending verification for this invoice.',
+        code: 'PAYMENT_ALREADY_PENDING',
+      });
+    }
+    if (constraint === 'uq_sub_pay_one_approved_per_invoice') {
+      return res.status(409).json({
+        error: 'This invoice has already been settled by an approved payment.',
+        code: 'INVOICE_ALREADY_PAID',
+      });
+    }
+    if (constraint === 'uq_sub_pay_company_idempotency') {
+      return res.status(409).json({
+        error: 'This idempotency key has already been used for a different payment submission.',
+        code: 'IDEMPOTENCY_KEY_CONFLICT',
+      });
+    }
+    return res.status(409).json({ error: 'Duplicate record conflict.', code: 'DUPLICATE_RECORD' });
+  }
+  if (pgErr?.code === '22003') {
+    return res.status(400).json({ error: 'Amount exceeds supported numeric limit.', code: 'INVALID_MONEY_AMOUNT' });
+  }
+  if (pgErr?.code === '22P02' || pgErr?.code === '23503') {
+    return res.status(400).json({ error: 'Invalid input or referenced record.', code: 'INVALID_INPUT' });
+  }
   console.error('[Subscription Route Error]', err);
   return res.status(500).json({ error: 'Internal server error' });
 }
@@ -410,6 +445,29 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
         if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
           return res.status(400).json({ error: 'Valid invoiceId is required' });
         }
+        const rawEvidenceId = req.body?.evidenceStoredFileId;
+        const hasEvidence =
+          rawEvidenceId !== undefined && rawEvidenceId !== null && String(rawEvidenceId).trim() !== '';
+        const evidenceStoredFileId = hasEvidence ? Number(rawEvidenceId) : null;
+        if (hasEvidence && (!Number.isInteger(evidenceStoredFileId) || (evidenceStoredFileId as number) <= 0)) {
+          return res.status(400).json({ error: 'Invalid evidence file identifier.', code: 'INVALID_EVIDENCE_FILE' });
+        }
+        const hasIdempotencyHeader = req.headers['idempotency-key'] !== undefined;
+        const rawIdempotencyHeader = Array.isArray(req.headers['idempotency-key'])
+          ? req.headers['idempotency-key'][0]
+          : req.headers['idempotency-key'];
+        if (hasIdempotencyHeader && (!rawIdempotencyHeader || !String(rawIdempotencyHeader).trim())) {
+          return res.status(400).json({
+            error: 'Invalid idempotency-key header (must not be blank).',
+            code: 'INVALID_IDEMPOTENCY_KEY',
+          });
+        }
+        const idempotencyKey = hasIdempotencyHeader
+          ? String(rawIdempotencyHeader).trim()
+          : req.body?.idempotencyKey !== undefined && req.body?.idempotencyKey !== null
+            ? String(req.body.idempotencyKey)
+            : null;
+
         const payment = await db.withSystemDb(async tx => {
           const owner = await isSubscriptionOwner(tx, auth.companyId, auth.userId);
           const platform = await isPlatformAdmin(tx, auth.userId);
@@ -419,9 +477,10 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
             paymentMethod: String(req.body?.paymentMethod || 'bank_transfer'),
             paymentReference: String(req.body?.paymentReference || ''),
             amountPaid: req.body?.amountPaid,
-            paidOn: req.body?.paidOn ? String(req.body.paidOn).slice(0, 10) : null,
-            evidenceStoredFileId: req.body?.evidenceStoredFileId ? Number(req.body.evidenceStoredFileId) : null,
-            notes: req.body?.notes ? String(req.body.notes) : null,
+            paidOn: req.body?.paidOn !== undefined && req.body?.paidOn !== null ? String(req.body.paidOn) : null,
+            evidenceStoredFileId,
+            notes: req.body?.notes !== undefined && req.body?.notes !== null ? String(req.body.notes) : null,
+            idempotencyKey,
             actor: {
               userId: auth.userId,
               username: auth.username,
@@ -429,7 +488,8 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
             },
           });
         });
-        return res.status(201).json({ payment });
+        const statusCode = payment?.idempotentReplay ? 200 : 201;
+        return res.status(statusCode).json({ payment });
       } catch (err) {
         return handleErr(res, err);
       }
