@@ -1,0 +1,109 @@
+name: Phase 2B-1 PostgreSQL Concurrency
+
+on:
+  pull_request:
+    paths:
+      - 'src/server/services/subscriptionService.ts'
+      - 'src/server/routes/subscriptionRoutes.ts'
+      - 'db/migrator.ts'
+      - 'db/migrations/0163_subscription_foundation*'
+      - 'db/migrations/0170_subscription_payment_integrity*'
+      - 'db/migrations/0171_subscription_payment_idempotency_fingerprint*'
+      - 'tests/subscriptions/phase2b1-payment-concurrency.pg.test.ts'
+      - '.github/workflows/phase2b1-pg-concurrency.yml'
+  workflow_dispatch:
+    inputs:
+      use_external_secret:
+        description: 'Run against encrypted TEST_POSTGRES_URL secret instead of ephemeral CI Postgres'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Default safe path: completely ephemeral PostgreSQL 16 service container.
+  # Zero external secrets required, zero risk of touching production.
+  ephemeral-postgres:
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.use_external_secret != 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pms_ci
+          POSTGRES_PASSWORD: pms_ci_ephemeral_only
+          POSTGRES_DB: pms_test_disposable
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U pms_ci -d pms_test_disposable"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Print disposable PostgreSQL server version (no credentials)
+        env:
+          TEST_POSTGRES_URL: postgresql://pms_ci:pms_ci_ephemeral_only@localhost:5432/pms_test_disposable
+        run: |
+          node -e "import('pg').then(async ({default: pg}) => { const c = new pg.Client({connectionString: process.env.TEST_POSTGRES_URL}); await c.connect(); const r = await c.query('SHOW server_version'); console.log('PostgreSQL server_version:', r.rows[0].server_version); await c.end(); })"
+
+      - name: Run 6-scenario PostgreSQL concurrency suite (ephemeral container)
+        env:
+          TEST_POSTGRES_URL: postgresql://pms_ci:pms_ci_ephemeral_only@localhost:5432/pms_test_disposable
+          TEST_POSTGRES_DISPOSABLE_CONFIRMED: 'true'
+          TEST_POSTGRES_EXPECTED_DB: pms_test_disposable
+          REQUIRE_TEST_POSTGRES: '1'
+        run: npx tsx tests/subscriptions/phase2b1-payment-concurrency.pg.test.ts
+
+  # Optional manual path: runs ONLY when explicitly dispatched with use_external_secret=true.
+  # Refuses to execute if TEST_POSTGRES_URL matches DATABASE_URL, SUPABASE_URL, or blocked refs.
+  external-disposable-postgres:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.use_external_secret == 'true'
+    runs-on: ubuntu-latest
+    environment: disposable-postgres-test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: |
+          if [ -f pnpm-lock.yaml ]; then
+            corepack enable
+            pnpm install --frozen-lockfile
+          elif [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Run 6-scenario PostgreSQL concurrency suite (external disposable DB)
+        env:
+          TEST_POSTGRES_URL: ${{ secrets.TEST_POSTGRES_URL }}
+          TEST_POSTGRES_EXPECTED_DB: ${{ secrets.TEST_POSTGRES_EXPECTED_DB }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          PRODUCTION_SUPABASE_PROJECT_REF: ${{ secrets.PRODUCTION_SUPABASE_PROJECT_REF }}
+          ALLOW_DISPOSABLE_SUPABASE_TEST: ${{ vars.ALLOW_DISPOSABLE_SUPABASE_TEST || 'false' }}
+          TEST_POSTGRES_DISPOSABLE_CONFIRMED: 'true'
+          REQUIRE_TEST_POSTGRES: '1'
+        run: npx tsx tests/subscriptions/phase2b1-payment-concurrency.pg.test.ts
