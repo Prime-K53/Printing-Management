@@ -546,6 +546,7 @@ export interface SalesPosSettings {
   showMissingPicturePlaceholder: boolean;
   autoOptimizeItemPictures: boolean;
   showPicturesInPosVariantPicker: boolean;
+  posItemsPerRow: number;
 }
 
 export interface CustomersSuppliersSettings {
@@ -980,6 +981,7 @@ export const DEFAULT_MASTER_SETTINGS: Omit<MasterSettingsBundle, 'organization' 
     showMissingPicturePlaceholder: false,
     autoOptimizeItemPictures: true,
     showPicturesInPosVariantPicker: true,
+    posItemsPerRow: 3,
   },
   customersSuppliers: {
     defaultCustomerCreditLimit: 0,

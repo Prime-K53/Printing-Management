@@ -139,7 +139,7 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
           title="Item Pictures & POS Visual Catalog"
           subtitle="Choose whether item pictures appear only on POS, in both POS and Inventory, or stay hidden."
         >
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <FieldRow
               label="Where to Show Item Pictures"
               hint="Switch between showing pictures only on POS counter cards or across Inventory too."
@@ -181,6 +181,30 @@ export const SalesAndCustomerPanels: React.FC<SettingsPanelProps> = ({
               >
                 <option value="thumbnail">Compact Thumbnail (next to title)</option>
                 <option value="card_banner">Visual Card Header (top image banner)</option>
+              </select>
+            </FieldRow>
+
+            <FieldRow
+              label="Items per Row on POS"
+              hint="Number of catalog item cards displayed per row on desktop screens."
+            >
+              <select
+                aria-label="Items per Row on POS"
+                className="app-input w-full font-mono tabular-nums"
+                value={String(posForm.posItemsPerRow ?? 3)}
+                disabled={!canEdit}
+                onChange={e =>
+                  setPosForm(prev => ({
+                    ...prev,
+                    posItemsPerRow: Math.max(2, Math.min(6, Number(e.target.value) || 3)),
+                  }))
+                }
+              >
+                <option value="2">2 items per row</option>
+                <option value="3">3 items per row</option>
+                <option value="4">4 items per row</option>
+                <option value="5">5 items per row</option>
+                <option value="6">6 items per row</option>
               </select>
             </FieldRow>
           </div>

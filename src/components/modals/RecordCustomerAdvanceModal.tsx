@@ -66,6 +66,8 @@ export const RecordCustomerAdvanceModal: React.FC<RecordCustomerAdvanceModalProp
   const [depositAccountId, setDepositAccountId] = useState('');
   const [amount, setAmount] = useState('');
   const [referenceNumber, setReferenceNumber] = useState('');
+  const [externalPaymentRef, setExternalPaymentRef] = useState('');
+  const [description, setDescription] = useState('');
   const [evidenceNote, setEvidenceNote] = useState('');
   const [memo, setMemo] = useState('');
 
@@ -77,6 +79,8 @@ export const RecordCustomerAdvanceModal: React.FC<RecordCustomerAdvanceModalProp
     setPaymentMethod('Bank Transfer');
     setAmount('');
     setReferenceNumber('');
+    setExternalPaymentRef('');
+    setDescription('');
     setEvidenceNote('');
     setMemo('');
 
@@ -128,6 +132,8 @@ export const RecordCustomerAdvanceModal: React.FC<RecordCustomerAdvanceModalProp
         paymentDate,
         paymentMethod,
         referenceNumber: referenceNumber.trim() || null,
+        externalPaymentReference: externalPaymentRef.trim() || null,
+        description: description.trim() || null,
         depositToAccountId: Number(depositAccountId),
         amount: numAmt,
         supportingEvidenceNote: evidenceNote.trim() || null,
@@ -241,6 +247,22 @@ export const RecordCustomerAdvanceModal: React.FC<RecordCustomerAdvanceModalProp
                   value={referenceNumber}
                   onChange={(e) => setReferenceNumber(e.target.value)}
                   placeholder="e.g. EFT-10294 / Receipt #"
+                />
+              </FormField>
+
+              <FormField label="External Payment Reference">
+                <Input
+                  value={externalPaymentRef}
+                  onChange={(e) => setExternalPaymentRef(e.target.value)}
+                  placeholder="Bank / mobile money TXN ID"
+                />
+              </FormField>
+
+              <FormField label="Description" className="sm:col-span-2">
+                <Input
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Optional summary of advance purpose"
                 />
               </FormField>
 

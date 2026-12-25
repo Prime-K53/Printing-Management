@@ -6,6 +6,7 @@ import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { hasPermission } from '../permissions.ts';
+import { assertStorageQuota } from '../services/entitlements.ts';
 import { writeAuditLog } from '../audit.ts';
 import { loadCompanyFileBuffer, storeCompanyFile } from '../services/fileVault.ts';
 import { AccountingError, type ActorContext } from '../services/accountingEngine.ts';
@@ -1727,6 +1728,7 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
 
       try {
         return await db.withCompanyDb(auth.companyId, async tx => {
+          await assertStorageQuota(tx, auth.companyId, buffer.length);
           const fRes = await tx.query<{ id: number }>(
             `INSERT INTO stored_files (
                company_id, storage_kind, original_name, content_type, size_bytes, sha256_hex, storage_key, created_by

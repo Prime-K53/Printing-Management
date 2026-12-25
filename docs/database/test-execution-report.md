@@ -1,27 +1,27 @@
 # Phase 2 — Automated Database Migration & Invariant Test Execution Report
 
-- **Execution Timestamp (UTC):** 2026-12-24T08:09:31.647Z
+- **Execution Timestamp (UTC):** 2026-12-25T02:06:45.246Z
 - **Engine:** PostgreSQL (PGlite WASM runtime)
-- **Target Database Schema:** Printing Management System (`0001` through `0161`)
-- **Result Summary:** **9 / 9 tests passed** (49545 ms total)
+- **Target Database Schema:** Printing Management System (`0001` through `0162`)
+- **Result Summary:** **9 / 9 tests passed** (34501 ms total)
 
 ## Test Matrix Results
 
 | # | Suite | Test Case | Status | Duration | Verification Notes |
 |---|---|---|---|---|---|
-| 1 | 1. Empty DB Migration | Apply all migrations 0001 -> latest from empty PostgreSQL instance | PASS | 27495 ms | 312 tables created, 0 floating-point columns |
-| 2 | 2. Upgrade & Rollback | Idempotent re-run, permitted latest rollback, protected 0088 refusal, staged upgrade on a fresh DB | PASS | 14001 ms | Idempotent rerun + 0161 down permitted + 0088 down refused + staged 0004->0161 upgrade clean |
-| 3 | 3. Decimal Precision | NUMERIC(19,4)/(19,6) avoids IEEE-754 drift & computes exact raw unit costs | PASS | 14 ms | Sheet=0.290000, Imp=0.096667, 100s/200i=48.3333 |
-| 4 | 4. FK & Domain Constraints | Enforce ON DELETE RESTRICT, non-stocked printed_product, and no raw_material invoicing | PASS | 48 ms | RESTRICT delete, non-stocked CHECK, and raw_material invoice guard enforced |
-| 5 | 5. Unique Constraints | Enforce unique SKU, account code, invoice#, and exam class/subject pairs per company | PASS | 10 ms | Per-company unique constraints enforced while permitting identical numbers across separate companies |
-| 6 | 6. Company Isolation | Block cross-company FK references and enforce RLS tenant row filtering | PASS | 11 ms | pms_app_role RLS blocks reads/writes across tenants + Composite (company_id, id) FK blocks superuser cross-tenant links |
-| 7 | 7. Transaction Rollback & Ledger Invariants | Reject unbalanced journal at COMMIT, block posted mutation, rollback atomic batch | PASS | 23 ms | Unbalanced COMMIT rolled back, posted entries immutable, audit_log append-only |
-| 8 | 8. Concurrent Writes & Printing Domains | Concurrent stock & contract milestone deductions remain consistent with zero race corruption | PASS | 32 ms | Milestone race prevented (1/2 claimed, bal=5000.0000); Paper stock 6/8 succeeded (final=7.000000); Exam rev=5400.0000; Job profit=203.0000 |
-| 9 | 9. Malawi Kwacha Default | 0094 sets MWK/K defaults and rebases legacy ZMW/ZWG labels without touching amounts | PASS | 7911 ms | Legacy ZMW/ZWG company, customer, vendor, invoice, statement, wallet and FX rows rebased to MWK/K; defaults verified |
+| 1 | 1. Empty DB Migration | Apply all migrations 0001 -> latest from empty PostgreSQL instance | PASS | 16625 ms | 313 tables created, 0 floating-point columns |
+| 2 | 2. Upgrade & Rollback | Idempotent re-run, permitted latest rollback, protected 0088 refusal, staged upgrade on a fresh DB | PASS | 12206 ms | Idempotent rerun + 0162 down permitted + 0088 down refused + staged 0004->0162 upgrade clean |
+| 3 | 3. Decimal Precision | NUMERIC(19,4)/(19,6) avoids IEEE-754 drift & computes exact raw unit costs | PASS | 9 ms | Sheet=0.290000, Imp=0.096667, 100s/200i=48.3333 |
+| 4 | 4. FK & Domain Constraints | Enforce ON DELETE RESTRICT, non-stocked printed_product, and no raw_material invoicing | PASS | 35 ms | RESTRICT delete, non-stocked CHECK, and raw_material invoice guard enforced |
+| 5 | 5. Unique Constraints | Enforce unique SKU, account code, invoice#, and exam class/subject pairs per company | PASS | 41 ms | Per-company unique constraints enforced while permitting identical numbers across separate companies |
+| 6 | 6. Company Isolation | Block cross-company FK references and enforce RLS tenant row filtering | PASS | 13 ms | pms_app_role RLS blocks reads/writes across tenants + Composite (company_id, id) FK blocks superuser cross-tenant links |
+| 7 | 7. Transaction Rollback & Ledger Invariants | Reject unbalanced journal at COMMIT, block posted mutation, rollback atomic batch | PASS | 22 ms | Unbalanced COMMIT rolled back, posted entries immutable, audit_log append-only |
+| 8 | 8. Concurrent Writes & Printing Domains | Concurrent stock & contract milestone deductions remain consistent with zero race corruption | PASS | 62 ms | Milestone race prevented (1/2 claimed, bal=5000.0000); Paper stock 6/8 succeeded (final=7.000000); Exam rev=5400.0000; Job profit=203.0000 |
+| 9 | 9. Malawi Kwacha Default | 0094 sets MWK/K defaults and rebases legacy ZMW/ZWG labels without touching amounts | PASS | 5488 ms | Legacy ZMW/ZWG company, customer, vendor, invoice, statement, wallet and FX rows rebased to MWK/K; defaults verified |
 
 ## Coverage Checklist
 
-- [x] Migrations executed cleanly from a completely empty PostgreSQL database (`0001` -> `0161`)
+- [x] Migrations executed cleanly from a completely empty PostgreSQL database (`0001` -> `0162`)
 - [x] Idempotent re-runs, staged mid-version upgrades (`0001..0004` -> `0005..latest`), permitted latest-version rollback, and refusal of the protected `0087`/`0088` down migrations
 - [x] Malawi Kwacha (MWK, symbol `K`) is the default currency; migration 0094 rebases legacy ZMW/ZWG labels 1:1 without changing amounts
 - [x] SHA-256 migration checksum tracking in `schema_migrations`

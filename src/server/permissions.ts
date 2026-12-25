@@ -203,6 +203,9 @@ export type Permission =
   | 'customer_advances:approve_refunds'
   | 'customer_advances:disburse_refunds'
   | 'customer_advances:reconcile'
+  | 'customer_advances:reverse_allocations'
+  | 'customer_advances:view_audit'
+  | 'customer_advances:view_reports'
   | 'portal:manage'
   | 'catalogue:manage';
 
@@ -405,6 +408,9 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'customer_advances:approve_refunds',
       'customer_advances:disburse_refunds',
       'customer_advances:reconcile',
+      'customer_advances:reverse_allocations',
+      'customer_advances:view_audit',
+      'customer_advances:view_reports',
       'portal:manage',
       'catalogue:manage',
     ],
@@ -502,6 +508,8 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'customer_advances:allocate',
       'customer_advances:request_transfers',
       'customer_advances:request_refunds',
+      'customer_advances:view_audit',
+      'customer_advances:view_reports',
       'portal:manage',
       'catalogue:manage',
     ],
@@ -613,6 +621,9 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'customer_advances:approve_refunds',
       'customer_advances:disburse_refunds',
       'customer_advances:reconcile',
+      'customer_advances:reverse_allocations',
+      'customer_advances:view_audit',
+      'customer_advances:view_reports',
     ],
   },
   ProductionManager: {
@@ -723,6 +734,8 @@ export const ROLE_DEFINITIONS: Record<CompanyRole, RoleDefinition> = {
       'contracts:read',
       'ai:read',
       'customer_advances:view',
+      'customer_advances:view_audit',
+      'customer_advances:view_reports',
     ],
   },
 };

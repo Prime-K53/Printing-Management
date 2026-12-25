@@ -6,6 +6,7 @@ import { parsePositiveIntParam } from '../lib/params.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
   AdvanceAllocationDestinationType,
+  AdvanceReportType,
   allocateCustomerAdvance,
   allocateCustomerAdvanceToContract,
   BranchAccessScope,
@@ -16,14 +17,19 @@ import {
   getAllocationSuggestionsForInvoice,
   getCustomerAdvanceDetails,
   getCustomerAdvanceOptions,
+  getCustomerAdvanceReport,
+  getCustomerAdvanceSummaryForCustomer,
   getCustomerAdvancesOverview,
   getCustomerAdvancesReconciliation,
+  listAdvanceAuditEvents,
   listAdvanceRefunds,
   listAdvanceTransfers,
   listAllAdvanceAllocations,
   listCustomerAdvances,
+  reallocateCustomerAdvance,
   requestAdvanceRefund,
   requestAdvanceTransfer,
+  reverseAdvanceAllocation,
   reverseCustomerAdvanceReceipt,
 } from '../services/customerAdvanceService.ts';
 
@@ -438,6 +444,93 @@ export function createCustomerAdvanceRouter(db: ServerDatabase): Router {
     }
   );
 
+  // ── Customer Account Summary (for Customer Center integration) ─────────────
+  router.get(
+    '/customer-advances/customer/:customerId/summary',
+    requirePermission('customer_advances:view'),
+    async (req: Request, res: Response) => {
+      try {
+        const customerId = parsePositiveIntParam(req.params.customerId, 'customerId');
+        const companyId = req.auth!.companyId;
+        const data = await db.withCompanyDb(
+          companyId,
+          tx => getCustomerAdvanceSummaryForCustomer(tx, companyId, customerId, toBranchScope(req)),
+          req.auth!.userId
+        );
+        return res.json(data);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  // ── Reporting Suite (10 reconciled reports) ────────────────────────────────
+  router.get(
+    '/customer-advances/reports/:reportType',
+    requirePermission('customer_advances:view_reports'),
+    async (req: Request, res: Response) => {
+      try {
+        const companyId = req.auth!.companyId;
+        const reportType = String(req.params.reportType || '').trim() as AdvanceReportType;
+        const data = await db.withCompanyDb(
+          companyId,
+          tx =>
+            getCustomerAdvanceReport(
+              tx,
+              companyId,
+              toActor(req),
+              reportType,
+              {
+                startDate: typeof req.query.startDate === 'string' && req.query.startDate ? req.query.startDate : undefined,
+                endDate: typeof req.query.endDate === 'string' && req.query.endDate ? req.query.endDate : undefined,
+                customerId: parseOptionalPositiveInt(req.query.customerId),
+                status: typeof req.query.status === 'string' && req.query.status ? req.query.status : undefined,
+                paymentMethod: typeof req.query.paymentMethod === 'string' && req.query.paymentMethod ? req.query.paymentMethod : undefined,
+                depositToAccountId: parseOptionalPositiveInt(req.query.depositToAccountId),
+                allocationStatus: typeof req.query.allocationStatus === 'string' && req.query.allocationStatus ? req.query.allocationStatus : undefined,
+              },
+              toBranchScope(req)
+            ),
+          req.auth!.userId
+        );
+        return res.json(data);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  // ── Controlled Single Allocation Reversal ──────────────────────────────────
+  router.post(
+    '/customer-advances/allocations/:allocationId/reverse',
+    requirePermission('customer_advances:reverse_allocations'),
+    async (req: Request, res: Response) => {
+      try {
+        const allocationId = parsePositiveIntParam(req.params.allocationId, 'allocationId');
+        const companyId = req.auth!.companyId;
+        const result = await db.withCompanyDb(
+          companyId,
+          tx =>
+            reverseAdvanceAllocation(
+              tx,
+              companyId,
+              toActor(req),
+              {
+                allocationId,
+                reason: req.body?.reason,
+                idempotencyKey: readIdempotencyKey(req),
+              },
+              toBranchScope(req)
+            ),
+          req.auth!.userId
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
   // ── Advance Receipts CRUD (create / list / detail / allocate / reverse) ────
   router.get(
     '/customer-advances',
@@ -457,6 +550,11 @@ export function createCustomerAdvanceRouter(db: ServerDatabase): Router {
                 status: typeof req.query.status === 'string' && req.query.status ? req.query.status : undefined,
                 sourceType: typeof req.query.sourceType === 'string' && req.query.sourceType ? req.query.sourceType : undefined,
                 search: typeof req.query.search === 'string' ? req.query.search : undefined,
+                startDate: typeof req.query.startDate === 'string' && req.query.startDate ? req.query.startDate : undefined,
+                endDate: typeof req.query.endDate === 'string' && req.query.endDate ? req.query.endDate : undefined,
+                paymentMethod: typeof req.query.paymentMethod === 'string' && req.query.paymentMethod ? req.query.paymentMethod : undefined,
+                depositToAccountId: parseOptionalPositiveInt(req.query.depositToAccountId),
+                allocationStatus: typeof req.query.allocationStatus === 'string' && req.query.allocationStatus ? req.query.allocationStatus : undefined,
               },
               toBranchScope(req)
             ),
@@ -494,6 +592,13 @@ export function createCustomerAdvanceRouter(db: ServerDatabase): Router {
                 amount: req.body?.amount,
                 supportingEvidenceNote: req.body?.supportingEvidenceNote ?? null,
                 supportingEvidenceUrl: req.body?.supportingEvidenceUrl ?? null,
+                externalPaymentReference: req.body?.externalPaymentReference ?? null,
+                description: req.body?.description ?? null,
+                relatedQuoteId: parseOptionalPositiveInt(req.body?.relatedQuoteId) ?? null,
+                relatedSalesOrderId: parseOptionalPositiveInt(req.body?.relatedSalesOrderId) ?? null,
+                relatedContractId: parseOptionalPositiveInt(req.body?.relatedContractId) ?? null,
+                relatedPrintingJobId: parseOptionalPositiveInt(req.body?.relatedPrintingJobId) ?? null,
+                relatedInvoiceId: parseOptionalPositiveInt(req.body?.relatedInvoiceId) ?? null,
                 memo: req.body?.memo ?? null,
                 idempotencyKey: readIdempotencyKey(req),
               },
@@ -587,6 +692,57 @@ export function createCustomerAdvanceRouter(db: ServerDatabase): Router {
           req.auth!.userId
         );
         return res.status(result.idempotentReplay ? 200 : 201).json(result);
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/customer-advances/:id/audit',
+    requirePermission('customer_advances:view_audit'),
+    async (req: Request, res: Response) => {
+      try {
+        const id = parsePositiveIntParam(req.params.id, 'advanceId');
+        const companyId = req.auth!.companyId;
+        const events = await db.withCompanyDb(
+          companyId,
+          tx => listAdvanceAuditEvents(tx, companyId, id, toBranchScope(req)),
+          req.auth!.userId
+        );
+        return res.json({ events });
+      } catch (err) {
+        return handleError(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/customer-advances/:id/reallocate',
+    requirePermission('customer_advances:reverse_allocations'),
+    async (req: Request, res: Response) => {
+      try {
+        const id = parsePositiveIntParam(req.params.id, 'advanceId');
+        const companyId = req.auth!.companyId;
+        const result = await db.withCompanyDb(
+          companyId,
+          tx =>
+            reallocateCustomerAdvance(
+              tx,
+              companyId,
+              toActor(req),
+              {
+                advanceId: id,
+                reverseAllocationId: Number(req.body?.reverseAllocationId),
+                allocations: req.body?.allocations,
+                reason: req.body?.reason,
+                idempotencyKey: readIdempotencyKey(req),
+              },
+              toBranchScope(req)
+            ),
+          req.auth!.userId
+        );
+        return res.json(result);
       } catch (err) {
         return handleError(res, err);
       }

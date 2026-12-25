@@ -63,6 +63,7 @@ import { createTwoFactorRoutes } from './routes/twoFactorRoutes.ts';
 import { createDeliveryRoutes } from './routes/deliveryRoutes.ts';
 import { createSyncRoutes } from './routes/syncRoutes.ts';
 import { createLeaveRoutes } from './routes/leaveRoutes.ts';
+import { createSubscriptionRoutes } from './routes/subscriptionRoutes.ts';
 import { createCommunicationsRoutes } from './routes/communicationsRoutes.ts';
 import { createBiRoutes } from './routes/biRoutes.ts';
 import { createAdminRoutes } from './routes/adminRoutes.ts';
@@ -579,6 +580,7 @@ export function createApiExpressApp(db: ServerDatabase): Express {
   } else {
     app.use('/api/auth', createAuthRouter(db));
   }
+  app.use('/api', createSubscriptionRoutes(db));
   app.use('/api', createCommunicationsRoutes(db));
   app.use('/api', createWhatsAppDeliveryRoutes(db));
   app.use('/api', createNotificationRoutes(db));

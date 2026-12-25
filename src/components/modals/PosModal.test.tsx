@@ -51,6 +51,7 @@ const catalogFixture = {
       sku: 'ST-A4',
       name: 'A4 Ream Counter Pack',
       itemType: 'stationery',
+      unitCost: 150,
       salesPrice: 250,
       availableQty: 15,
       unitLabel: 'ream',
@@ -113,12 +114,31 @@ describe('PosModal', () => {
     expect(await screen.findByRole('heading', { name: 'Point of Sale' })).toBeInTheDocument();
     const dialog = screen.getByRole('dialog');
     expect(dialog.className).toContain('modal-themed');
+    expect(dialog.className).toContain('min-[600px]:!w-[80vw]');
 
-    // Redesigned catalog chrome: category cards, receipts toggle, segmented methods, summary.
-    expect(screen.getByRole('button', { name: /Receipts \(0\)/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Stationery/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Mobile money' })).toBeInTheDocument();
-    expect(screen.getByText('Total due')).toBeInTheDocument();
+    // Redesigned catalog chrome: no left rail, no Custom Line, button-only actions above categories, Price & margin preview summary.
+    expect(screen.queryByLabelText('POS quick navigation')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Quick Print' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Custom Line' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Receipts (0)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reports' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All Items' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Printing' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Printed Products' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stationery' })).toBeInTheDocument();
+    expect(screen.queryByText('Cost a print job')).not.toBeInTheDocument();
+    expect(screen.queryByText('Add a line')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sales history')).not.toBeInTheDocument();
+    expect(screen.queryByText('X & Z summary')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mobile money' })).not.toBeInTheDocument();
+    expect(screen.getByText('Price & margin preview')).toBeInTheDocument();
+    expect(screen.getByText('Cost of Sales')).toBeInTheDocument();
+    expect(screen.getByText('Gross Profit')).toBeInTheDocument();
+    expect(screen.getByText('Subtotal')).toBeInTheDocument();
+    expect(screen.getByText('Total Due')).toBeInTheDocument();
+    expect(
+      screen.getByText('Posted directly to Accounts Receivable, Inventory & General Ledger on save.')
+    ).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole('button', { name: /Add A4 Ream Counter Pack to ticket/i }));
     await waitFor(() => expect(smartOpsApi.previewPos).toHaveBeenCalled());

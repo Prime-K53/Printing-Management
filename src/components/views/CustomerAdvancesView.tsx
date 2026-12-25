@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
+  BarChart3,
   CheckCircle2,
+  Download,
   Eye,
   FileSpreadsheet,
   History,
@@ -84,12 +86,27 @@ import {
   type AdvanceReconciliationResponse,
   type AdvanceRecord,
   type AdvanceRefundRecord,
+  type AdvanceReportResponse,
+  type AdvanceReportType,
   type AdvanceSourceType,
   type AdvanceSuggestion,
   type AdvanceTransferRecord,
 } from '../../services/customerAdvancesApi';
 
-type TabId = 'overview' | 'receipts' | 'allocations' | 'transfers' | 'refunds' | 'reconciliation';
+type TabId = 'overview' | 'receipts' | 'allocations' | 'transfers' | 'refunds' | 'reports' | 'reconciliation';
+
+const REPORT_DEFINITIONS: Array<{ id: AdvanceReportType; label: string; description: string }> = [
+  { id: 'register', label: 'Customer Advance Register', description: 'Complete register of all advance receipts with original, allocated, refunded, and available balances.' },
+  { id: 'available', label: 'Available / Unallocated Advances', description: 'Active advances holding remaining unallocated liability balance.' },
+  { id: 'partially_allocated', label: 'Partially Allocated Advances', description: 'Advances partially applied with remaining carry-forward balances.' },
+  { id: 'fully_allocated', label: 'Fully Allocated Advances', description: 'Advances completely applied with zero available balance remaining.' },
+  { id: 'allocation_history', label: 'Allocation History', description: 'Append-only history of invoice/contract allocations and reversals.' },
+  { id: 'refunds', label: 'Refunds Report', description: 'All pending, approved, rejected, and disbursed customer advance refunds.' },
+  { id: 'liability_summary', label: 'Liability Summary', description: 'Status breakdown of Customer Advances Liability (GL 2320).' },
+  { id: 'ageing', label: 'Advance Ageing', description: 'Open unallocated advance balances aged 0–30, 31–60, 61–90, and 91+ days.' },
+  { id: 'customer_balances', label: 'Customer-Level Balances', description: 'Aggregated advance totals and liability balances per customer.' },
+  { id: 'invoice_reconciliation', label: 'Advance-to-Invoice Reconciliation', description: 'Invoice-level reconciliation of gross, reversed, and net applied advances.' },
+];
 
 const PAYMENT_METHODS = [
   'Bank Transfer',
@@ -175,6 +192,9 @@ const CustomerAdvancesViewInner: React.FC = () => {
   const canRequestRefund = hasPermission('customer_advances:request_refunds');
   const canApproveRefund = hasPermission('customer_advances:approve_refunds');
   const canDisburseRefund = hasPermission('customer_advances:disburse_refunds');
+  const canReverseAllocation = hasPermission('customer_advances:reverse_allocations');
+  const canViewAudit = hasPermission('customer_advances:view_audit');
+  const canViewReports = hasPermission('customer_advances:view_reports');
   const canReconcile = hasPermission('customer_advances:reconcile');
 
   const [activeTab, setActiveTab] = useState<TabId>('overview');
@@ -195,6 +215,24 @@ const CustomerAdvancesViewInner: React.FC = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
+  const [customerFilter, setCustomerFilter] = useState('');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState('');
+  const [accountFilter, setAccountFilter] = useState('');
+  const [allocationStatusFilter, setAllocationStatusFilter] = useState('');
+  const [startDateFilter, setStartDateFilter] = useState('');
+  const [endDateFilter, setEndDateFilter] = useState('');
+
+  // Reports Tab State
+  const [reportType, setReportType] = useState<AdvanceReportType>('register');
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportData, setReportData] = useState<AdvanceReportResponse | null>(null);
+  const [reportStartDate, setReportStartDate] = useState('');
+  const [reportEndDate, setReportEndDate] = useState('');
+  const [reportCustomerId, setReportCustomerId] = useState('');
+  const [reportStatus, setReportStatus] = useState('');
+  const [reportPaymentMethod, setReportPaymentMethod] = useState('');
+  const [reportAccountId, setReportAccountId] = useState('');
+  const [reportAllocStatus, setReportAllocStatus] = useState('');
 
   // Detail Drawer / Selection / Context Menu
   const [detailOpen, setDetailOpen] = useState(false);
@@ -211,16 +249,22 @@ const CustomerAdvancesViewInner: React.FC = () => {
   } | null>(null);
   const [sendDoc, setSendDoc] = useState<SendDocumentPayload | null>(null);
 
-  // Record Receipt Modal
+  // Record Receipt Modal (defaults to standalone unallocated advance)
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formCustomerId, setFormCustomerId] = useState('');
   const [formBranchId, setFormBranchId] = useState('');
-  const [formSourceType, setFormSourceType] = useState<AdvanceSourceType>('quote');
+  const [formSourceType, setFormSourceType] = useState<AdvanceSourceType>('unallocated');
   const [formSourceId, setFormSourceId] = useState('');
   const [formPaymentDate, setFormPaymentDate] = useState(todayIso());
   const [formPaymentMethod, setFormPaymentMethod] = useState('Bank Transfer');
   const [formRefNumber, setFormRefNumber] = useState('');
+  const [formExternalPaymentRef, setFormExternalPaymentRef] = useState('');
+  const [formDescription, setFormDescription] = useState('');
+  const [formRelatedQuoteId, setFormRelatedQuoteId] = useState('');
+  const [formRelatedSoId, setFormRelatedSoId] = useState('');
+  const [formRelatedContractId, setFormRelatedContractId] = useState('');
+  const [formRelatedInvoiceId, setFormRelatedInvoiceId] = useState('');
   const [formAccountId, setFormAccountId] = useState('');
   const [formAmount, setFormAmount] = useState('');
   const [formEvidenceNote, setFormEvidenceNote] = useState('');
@@ -230,6 +274,17 @@ const CustomerAdvancesViewInner: React.FC = () => {
   // Reverse Receipt Modal
   const [reverseTarget, setReverseTarget] = useState<AdvanceRecord | null>(null);
   const [reverseReason, setReverseReason] = useState('');
+
+  // Reverse Allocation Modal
+  const [reverseAllocTarget, setReverseAllocTarget] = useState<AdvanceAllocationRecord | null>(null);
+  const [reverseAllocReason, setReverseAllocReason] = useState('');
+
+  // Reallocate Modal
+  const [reallocTarget, setReallocTarget] = useState<AdvanceAllocationRecord | null>(null);
+  const [reallocLines, setReallocLines] = useState<Array<{ invoiceId: string; amount: string }>>([
+    { invoiceId: '', amount: '' },
+  ]);
+  const [reallocReason, setReallocReason] = useState('');
 
   // Allocations: suggestions for selected invoice
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
@@ -297,6 +352,12 @@ const CustomerAdvancesViewInner: React.FC = () => {
           customerAdvancesApi.listAdvances({
             status: statusFilter || undefined,
             sourceType: sourceFilter || undefined,
+            customerId: customerFilter ? Number(customerFilter) : undefined,
+            paymentMethod: paymentMethodFilter || undefined,
+            depositToAccountId: accountFilter ? Number(accountFilter) : undefined,
+            allocationStatus: allocationStatusFilter || undefined,
+            startDate: startDateFilter || undefined,
+            endDate: endDateFilter || undefined,
             search: search.trim() || undefined,
           }),
           customerAdvancesApi.listAllocations(),
@@ -325,12 +386,62 @@ const CustomerAdvancesViewInner: React.FC = () => {
         setRefreshing(false);
       }
     },
-    [canReconcile, search, sourceFilter, statusFilter, formAccountId, disbAccountId]
+    [
+      canReconcile,
+      search,
+      sourceFilter,
+      statusFilter,
+      customerFilter,
+      paymentMethodFilter,
+      accountFilter,
+      allocationStatusFilter,
+      startDateFilter,
+      endDateFilter,
+      formAccountId,
+      disbAccountId,
+    ]
   );
 
   useEffect(() => {
     void loadAll(false);
   }, [loadAll]);
+
+  const loadReport = useCallback(async () => {
+    if (!canViewReports) return;
+    setReportLoading(true);
+    try {
+      const res = await customerAdvancesApi.getReport(reportType, {
+        startDate: reportStartDate || undefined,
+        endDate: reportEndDate || undefined,
+        customerId: reportCustomerId ? Number(reportCustomerId) : undefined,
+        status: reportStatus || undefined,
+        paymentMethod: reportPaymentMethod || undefined,
+        depositToAccountId: reportAccountId ? Number(reportAccountId) : undefined,
+        allocationStatus: reportAllocStatus || undefined,
+      });
+      setReportData(res);
+    } catch (err: any) {
+      setBanner({ tone: 'error', text: err?.message || 'Failed to generate advance report.' });
+    } finally {
+      setReportLoading(false);
+    }
+  }, [
+    canViewReports,
+    reportType,
+    reportStartDate,
+    reportEndDate,
+    reportCustomerId,
+    reportStatus,
+    reportPaymentMethod,
+    reportAccountId,
+    reportAllocStatus,
+  ]);
+
+  useEffect(() => {
+    if (activeTab === 'reports' && canViewReports) {
+      void loadReport();
+    }
+  }, [activeTab, canViewReports, loadReport]);
 
   useEffect(() => {
     selection.setOrderedIds(advances.map(a => a.id));
@@ -621,11 +732,17 @@ const CustomerAdvancesViewInner: React.FC = () => {
   const resetCreateForm = () => {
     setFormCustomerId('');
     setFormBranchId('');
-    setFormSourceType('quote');
+    setFormSourceType('unallocated');
     setFormSourceId('');
     setFormPaymentDate(todayIso());
     setFormPaymentMethod('Bank Transfer');
     setFormRefNumber('');
+    setFormExternalPaymentRef('');
+    setFormDescription('');
+    setFormRelatedQuoteId('');
+    setFormRelatedSoId('');
+    setFormRelatedContractId('');
+    setFormRelatedInvoiceId('');
     setFormAmount('');
     setFormEvidenceNote('');
     setFormEvidenceUrl('');
@@ -652,6 +769,33 @@ const CustomerAdvancesViewInner: React.FC = () => {
     const cid = Number(formCustomerId);
     return options.eligibleSalesOrders.filter(so => so.customerId === cid);
   }, [options, formCustomerId]);
+
+  const filteredContractsForReceipt = useMemo(() => {
+    if (!options || !formCustomerId) return [];
+    const cid = Number(formCustomerId);
+    return (options.eligibleContracts || []).filter(c => c.customerId === cid);
+  }, [options, formCustomerId]);
+
+  const filteredInvoicesForReceipt = useMemo(() => {
+    if (!options || !formCustomerId) return [];
+    const cid = Number(formCustomerId);
+    return options.openInvoices.filter(inv => inv.customerId === cid);
+  }, [options, formCustomerId]);
+
+  const eligibleInvoicesForRealloc = useMemo(() => {
+    if (!options || !reallocTarget) return [];
+    const targetAdv = advances.find(a => a.id === reallocTarget.advanceId) || detailData?.advance || null;
+    const custId = reallocTarget.customerId ?? targetAdv?.customerId;
+    if (!custId) return [];
+    return options.openInvoices.filter(
+      inv =>
+        inv.customerId === custId &&
+        (!targetAdv ||
+          targetAdv.receivingBranchId === null ||
+          inv.branchId === null ||
+          inv.branchId === targetAdv.receivingBranchId)
+    );
+  }, [options, reallocTarget, advances, detailData]);
 
   const selectedTransferAdvance = useMemo(
     () => advances.find(a => String(a.id) === xferAdvanceId) || null,
@@ -721,6 +865,12 @@ const CustomerAdvancesViewInner: React.FC = () => {
         paymentDate: formPaymentDate,
         paymentMethod: formPaymentMethod,
         referenceNumber: formRefNumber.trim() || null,
+        externalPaymentReference: formExternalPaymentRef.trim() || null,
+        description: formDescription.trim() || null,
+        relatedQuoteId: formRelatedQuoteId ? Number(formRelatedQuoteId) : null,
+        relatedSalesOrderId: formRelatedSoId ? Number(formRelatedSoId) : null,
+        relatedContractId: formRelatedContractId ? Number(formRelatedContractId) : null,
+        relatedInvoiceId: formRelatedInvoiceId ? Number(formRelatedInvoiceId) : null,
         depositToAccountId: Number(formAccountId),
         amount: formAmount.trim(),
         supportingEvidenceNote: formEvidenceNote.trim() || null,
@@ -733,7 +883,7 @@ const CustomerAdvancesViewInner: React.FC = () => {
           : '';
       setBanner({
         tone: 'success',
-        text: `Advance receipt ${res.advance.advanceNumber} posted to liability account.${excessNote}`,
+        text: `Advance receipt ${res.advance.advanceNumber} posted to liability account (GL 2320).${excessNote}`,
       });
       setCreateOpen(false);
       resetCreateForm();
@@ -760,6 +910,70 @@ const CustomerAdvancesViewInner: React.FC = () => {
       await loadAll(true);
     } catch (err: any) {
       setBanner({ tone: 'error', text: err?.message || 'Failed to reverse advance receipt.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReverseAllocation = async () => {
+    if (!reverseAllocTarget || !reverseAllocReason.trim()) return;
+    setSaving(true);
+    setBanner(null);
+    try {
+      const res = await customerAdvancesApi.reverseAllocation(
+        reverseAllocTarget.id,
+        reverseAllocReason.trim()
+      );
+      setBanner({
+        tone: 'success',
+        text: `Allocation reversed (${formatCurrency(res.restoredAmount, 'MWK')}) and restored to ${res.advanceNumber}.`,
+      });
+      const refreshId = detailData?.advance?.id ?? reverseAllocTarget.advanceId;
+      setReverseAllocTarget(null);
+      setReverseAllocReason('');
+      await loadAll(true);
+      if (detailOpen && refreshId) {
+        await openDetails(refreshId);
+      }
+    } catch (err: any) {
+      setBanner({ tone: 'error', text: err?.message || 'Failed to reverse allocation.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReallocateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reallocTarget || !reallocReason.trim()) return;
+    const cleanLines = reallocLines
+      .filter(l => l.invoiceId && l.amount.trim())
+      .map(l => ({ invoiceId: Number(l.invoiceId), amount: l.amount.trim() }));
+    if (cleanLines.length === 0) {
+      setBanner({ tone: 'error', text: 'Add at least one destination invoice line.' });
+      return;
+    }
+    setSaving(true);
+    setBanner(null);
+    try {
+      const res = await customerAdvancesApi.reallocate(reallocTarget.advanceId, {
+        reverseAllocationId: reallocTarget.id,
+        allocations: cleanLines,
+        reason: reallocReason.trim(),
+      });
+      setBanner({
+        tone: 'success',
+        text: `Reallocated ${formatCurrency(res.reallocated?.allocatedTotal ?? reallocTarget.amount, 'MWK')} atomically to ${cleanLines.length} invoice(s).`,
+      });
+      const refreshId = reallocTarget.advanceId;
+      setReallocTarget(null);
+      setReallocReason('');
+      setReallocLines([{ invoiceId: '', amount: '' }]);
+      await loadAll(true);
+      if (detailOpen && refreshId) {
+        await openDetails(refreshId);
+      }
+    } catch (err: any) {
+      setBanner({ tone: 'error', text: err?.message || 'Failed to reallocate customer advance.' });
     } finally {
       setSaving(false);
     }
@@ -1015,11 +1229,14 @@ const CustomerAdvancesViewInner: React.FC = () => {
             : undefined,
       },
     ];
+    if (canViewReports) {
+      list.push({ id: 'reports', label: 'Reports', icon: <BarChart3 className="h-3.5 w-3.5" /> });
+    }
     if (canReconcile) {
       list.push({ id: 'reconciliation', label: 'Reconciliation', icon: <Scale className="h-3.5 w-3.5" /> });
     }
     return list;
-  }, [canReconcile, overview]);
+  }, [canReconcile, canViewReports, overview]);
 
   const availableAdvances = useMemo(
     () => advances.filter(a => a.status !== 'reversed' && a.refundableBalance > 0),
@@ -1074,6 +1291,17 @@ const CustomerAdvancesViewInner: React.FC = () => {
               summaryText: `Advance ${adv.advanceNumber} · Available: ${formatCurrency(adv.availableBalance, adv.currencyCode || 'MWK')}`,
             })
           }
+          canReverseAllocation={canReverseAllocation}
+          canViewAudit={canViewAudit}
+          onReverseAllocation={(al) => {
+            setReverseAllocTarget(al);
+            setReverseAllocReason('');
+          }}
+          onReallocate={(al) => {
+            setReallocTarget(al);
+            setReallocLines([{ invoiceId: '', amount: al.amount.toFixed(2) }]);
+            setReallocReason(`Reallocated from ${al.invoiceNumber}`);
+          }}
           actionsSlot={
             (detailData?.advance ?? detailRecord)
               ? (() => {
@@ -1157,26 +1385,50 @@ const CustomerAdvancesViewInner: React.FC = () => {
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <MetricTile
-              label="Total Advances Received"
+              label="Total Received"
               value={formatCurrency(overview.totalAdvancesReceived, 'MWK')}
               hint={`${overview.activeReceiptCount} active receipt(s)`}
               tone="blue"
               icon={<Landmark className="h-4 w-4" />}
             />
             <MetricTile
-              label="Total Allocated"
-              value={formatCurrency(overview.totalAllocated, 'MWK')}
-              hint="Applied to customer invoices"
+              label="Available / Unallocated"
+              value={formatCurrency(overview.totalUnallocated, 'MWK')}
+              hint={`${overview.unallocatedCount ?? 0} unallocated receipt(s)`}
+              tone="neutral"
+              icon={<Wallet className="h-4 w-4" />}
+            />
+            <MetricTile
+              label="Partially Allocated"
+              value={formatCurrency(overview.partiallyAllocatedAmount ?? 0, 'MWK')}
+              hint={`${overview.partiallyAllocatedCount ?? 0} receipt(s) carrying balance`}
+              tone="amber"
+              icon={<FileSpreadsheet className="h-4 w-4" />}
+            />
+            <MetricTile
+              label="Fully Allocated"
+              value={formatCurrency(overview.fullyAllocatedAmount ?? overview.totalAllocated, 'MWK')}
+              hint={`${overview.fullyAllocatedCount ?? 0} receipt(s) fully applied`}
               tone="emerald"
               icon={<CheckCircle2 className="h-4 w-4" />}
             />
             <MetricTile
-              label="Total Unallocated"
-              value={formatCurrency(overview.totalUnallocated, 'MWK')}
-              hint="Customer advance liability remaining"
-              tone="neutral"
-              icon={<Wallet className="h-4 w-4" />}
+              label="Total Refunded"
+              value={formatCurrency(overview.totalRefunded, 'MWK')}
+              hint={`${overview.outstandingRefundDisbursements} awaiting payout`}
+              tone={overview.totalRefunded > 0 ? 'rose' : 'neutral'}
+              icon={<Undo2 className="h-4 w-4" />}
             />
+            <MetricTile
+              label={`Outstanding Liability (GL ${overview.liabilityAccountCode || '2320'})`}
+              value={formatCurrency(overview.outstandingLiability ?? overview.totalUnallocated, 'MWK')}
+              hint={overview.liabilityAccountName || 'Customer Advances Liability'}
+              tone="blue"
+              icon={<Scale className="h-4 w-4" />}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <MetricTile
               label="Pending Transfer Approvals"
               value={String(overview.pendingTransferApprovals)}
@@ -1192,7 +1444,7 @@ const CustomerAdvancesViewInner: React.FC = () => {
               icon={<ShieldCheck className="h-4 w-4" />}
             />
             <MetricTile
-              label="Outstanding Refund Disbursements"
+              label="Approved Refunds Awaiting Payout"
               value={String(overview.outstandingRefundDisbursements)}
               hint={formatCurrency(overview.outstandingRefundDisbursementAmount, 'MWK')}
               tone={overview.outstandingRefundDisbursements > 0 ? 'rose' : 'neutral'}
@@ -1302,16 +1554,24 @@ const CustomerAdvancesViewInner: React.FC = () => {
           title="Advance Receipts"
           description="Immutable verified receipts linked to accepted quotations, confirmed sales orders, or unallocated departmental ownership."
         >
-          <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <div className="relative">
+          <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="relative lg:col-span-2">
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-text-muted" />
               <Input
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Search advance #, reference, customer…"
+                placeholder="Search advance #, reference, external ref, description, customer…"
                 className="pl-8"
               />
             </div>
+            <Select value={customerFilter} onChange={e => setCustomerFilter(e.target.value)}>
+              <option value="">All Customers</option>
+              {(options?.customers || []).map(c => (
+                <option key={c.id} value={String(c.id)}>
+                  {c.name}
+                </option>
+              ))}
+            </Select>
             <Select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
               <option value="">All Statuses</option>
               <option value="posted">Posted</option>
@@ -1321,12 +1581,56 @@ const CustomerAdvancesViewInner: React.FC = () => {
               <option value="refunded">Refunded</option>
               <option value="reversed">Reversed</option>
             </Select>
+            <Select value={allocationStatusFilter} onChange={e => setAllocationStatusFilter(e.target.value)}>
+              <option value="">All Allocation States</option>
+              <option value="unallocated">Unallocated</option>
+              <option value="partially_allocated">Partially Allocated</option>
+              <option value="fully_allocated">Fully Allocated</option>
+            </Select>
+            <Select value={paymentMethodFilter} onChange={e => setPaymentMethodFilter(e.target.value)}>
+              <option value="">All Methods</option>
+              {PAYMENT_METHODS.map(m => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </Select>
+            <Select value={accountFilter} onChange={e => setAccountFilter(e.target.value)}>
+              <option value="">All Cash / Bank Accounts</option>
+              {(options?.financialAccounts || []).map(acc => (
+                <option key={acc.id} value={String(acc.id)}>
+                  {acc.code ? `${acc.code} — ` : ''}{acc.name}
+                </option>
+              ))}
+            </Select>
             <Select value={sourceFilter} onChange={e => setSourceFilter(e.target.value)}>
               <option value="">All Source Types</option>
+              <option value="unallocated">Standalone / Unallocated</option>
               <option value="quote">Accepted Quotation</option>
               <option value="sales_order">Confirmed Sales Order</option>
-              <option value="unallocated">Unallocated</option>
+              <option value="printing_contract">Printing Contract</option>
             </Select>
+            <Input type="date" value={startDateFilter} onChange={e => setStartDateFilter(e.target.value)} aria-label="From date" />
+            <Input type="date" value={endDateFilter} onChange={e => setEndDateFilter(e.target.value)} aria-label="To date" />
+            {(search || statusFilter || sourceFilter || customerFilter || paymentMethodFilter || accountFilter || allocationStatusFilter || startDateFilter || endDateFilter) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setSearch('');
+                  setStatusFilter('');
+                  setSourceFilter('');
+                  setCustomerFilter('');
+                  setPaymentMethodFilter('');
+                  setAccountFilter('');
+                  setAllocationStatusFilter('');
+                  setStartDateFilter('');
+                  setEndDateFilter('');
+                }}
+              >
+                Clear Filters
+              </Button>
+            )}
           </div>
 
           <TableSelectionBar
@@ -1423,13 +1727,14 @@ const CustomerAdvancesViewInner: React.FC = () => {
                     </th>
                     <th>Receipt Ref</th>
                     <th>Customer</th>
-                    <th>Department</th>
-                    <th>Source Doc</th>
-                    <th>Branch</th>
+                    <th>Method</th>
+                    <th>Source / Ref</th>
                     <th>Date</th>
                     <th className="text-right">Original</th>
                     <th className="text-right">Allocated</th>
-                    <th className="text-right">Unallocated</th>
+                    <th className="text-right">Refunded</th>
+                    <th className="text-right">Available</th>
+                    <th>Created By</th>
                     <th>Status</th>
                     <th className="text-right">Actions</th>
                   </tr>
@@ -1480,23 +1785,34 @@ const CustomerAdvancesViewInner: React.FC = () => {
                         <td>
                           <div className="font-mono font-medium">{a.advanceNumber}</div>
                           {a.referenceNumber && <div className="text-text-muted">{a.referenceNumber}</div>}
+                          {a.externalPaymentReference && (
+                            <div className="font-mono text-[10px] text-text-muted">Ext: {a.externalPaymentReference}</div>
+                          )}
                         </td>
-                        <td>{a.customerName}</td>
-                        <td>{a.departmentCode || statusLabel(a.customerAccountRole)}</td>
+                        <td>
+                          <div>{a.customerName}</div>
+                          {a.receivingBranchName && <div className="text-[10px] text-text-muted">{a.receivingBranchName}</div>}
+                        </td>
+                        <td>{a.paymentMethod}</td>
                         <td>
                           {a.sourceNumber ? (
                             <span>
-                              {a.sourceType === 'quote' ? 'Quote' : 'SO'}: <span className="font-mono">{a.sourceNumber}</span>
+                              {a.sourceType === 'quote' ? 'Quote' : a.sourceType === 'printing_contract' ? 'Contract' : 'SO'}: <span className="font-mono">{a.sourceNumber}</span>
+                            </span>
+                          ) : a.relatedQuoteNumber || a.relatedSalesOrderNumber || a.relatedContractNumber || a.relatedInvoiceNumber ? (
+                            <span className="font-mono text-[11px] text-text-muted">
+                              {a.relatedQuoteNumber || a.relatedSalesOrderNumber || a.relatedContractNumber || a.relatedInvoiceNumber}
                             </span>
                           ) : (
-                            <span className="text-text-muted">Unallocated</span>
+                            <span className="text-text-muted">Standalone</span>
                           )}
                         </td>
-                        <td>{a.receivingBranchName || '—'}</td>
                         <td className="whitespace-nowrap">{a.paymentDate}</td>
                         <td className="text-right font-mono">{formatCurrency(a.amount, 'MWK')}</td>
                         <td className="text-right font-mono">{formatCurrency(a.allocatedAmount, 'MWK')}</td>
+                        <td className="text-right font-mono">{formatCurrency(a.refundedAmount, 'MWK')}</td>
                         <td className="text-right font-mono font-medium">{formatCurrency(a.availableBalance, 'MWK')}</td>
+                        <td className="text-text-muted">{a.createdByUsername || '—'}</td>
                         <td>
                           <StatusBadge tone={statusTone(a.status)}>{statusLabel(a.status)}</StatusBadge>
                         </td>
@@ -1653,26 +1969,65 @@ const CustomerAdvancesViewInner: React.FC = () => {
                       <th className="text-right">Inv Balance</th>
                       <th>By</th>
                       <th>Reason</th>
+                      {canReverseAllocation && <th className="text-right">Actions</th>}
                     </tr>
                   </thead>
                   <tbody>
-                    {allocations.map(al => (
-                      <tr key={al.id}>
-                        <td className="whitespace-nowrap">{formatDateTime(al.createdAt)}</td>
-                        <td>
-                          <StatusBadge tone={al.entryType === 'reversal' ? 'warning' : 'success'}>
-                            {statusLabel(al.entryType)}
-                          </StatusBadge>
-                        </td>
-                        <td className="font-mono font-medium">{al.advanceNumber}</td>
-                        <td>{al.customerName}</td>
-                        <td className="font-mono">{al.invoiceNumber}</td>
-                        <td className="text-right font-mono">{formatCurrency(al.amount, 'MWK')}</td>
-                        <td className="text-right font-mono">{formatCurrency(al.invoiceBalanceDue, 'MWK')}</td>
-                        <td>{al.createdByUsername || '—'}</td>
-                        <td className="max-w-xs truncate">{al.reason || '—'}</td>
-                      </tr>
-                    ))}
+                    {allocations.map(al => {
+                      const canAct =
+                        canReverseAllocation &&
+                        al.entryType === 'allocation' &&
+                        al.destinationType !== 'printing_contract' &&
+                        !al.isReversed;
+                      return (
+                        <tr key={al.id}>
+                          <td className="whitespace-nowrap">{formatDateTime(al.createdAt)}</td>
+                          <td>
+                            <StatusBadge tone={al.entryType === 'reversal' ? 'warning' : al.isReversed ? 'neutral' : 'success'}>
+                              {al.isReversed ? 'Reversed' : statusLabel(al.entryType)}
+                            </StatusBadge>
+                          </td>
+                          <td className="font-mono font-medium">{al.advanceNumber}</td>
+                          <td>{al.customerName}</td>
+                          <td className="font-mono">{al.invoiceNumber || al.contractNumber || '—'}</td>
+                          <td className="text-right font-mono">{formatCurrency(al.amount, 'MWK')}</td>
+                          <td className="text-right font-mono">{formatCurrency(al.invoiceBalanceDue, 'MWK')}</td>
+                          <td>{al.createdByUsername || '—'}</td>
+                          <td className="max-w-xs truncate">{al.reason || '—'}</td>
+                          {canReverseAllocation && (
+                            <td className="text-right whitespace-nowrap">
+                              {canAct ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => {
+                                      setReallocTarget(al);
+                                      setReallocLines([{ invoiceId: '', amount: al.amount.toFixed(2) }]);
+                                      setReallocReason(`Reallocated from ${al.invoiceNumber}`);
+                                    }}
+                                  >
+                                    Reallocate
+                                  </Button>
+                                  <Button
+                                    variant="danger"
+                                    size="sm"
+                                    onClick={() => {
+                                      setReverseAllocTarget(al);
+                                      setReverseAllocReason('');
+                                    }}
+                                  >
+                                    Reverse
+                                  </Button>
+                                </div>
+                              ) : (
+                                <span className="text-text-muted">—</span>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </DataTableShell>
@@ -1957,6 +2312,193 @@ const CustomerAdvancesViewInner: React.FC = () => {
         </Panel>
       )}
 
+      {/* ── REPORTS TAB ───────────────────────────────────────────────────── */}
+      {activeTab === 'reports' && canViewReports && (() => {
+        const activeDef = REPORT_DEFINITIONS.find(d => d.id === reportType) || REPORT_DEFINITIONS[0];
+        const rows = reportData?.rows || [];
+        const advanceReportCols = ['advanceNumber', 'customerName', 'paymentDate', 'paymentMethod', 'referenceNumber', 'depositToAccountName', 'sourceType', 'sourceNumber', 'amount', 'allocatedAmount', 'refundedAmount', 'availableBalance', 'status'];
+        const columns: string[] = rows.length === 0
+          ? []
+          : ['register', 'available', 'partially_allocated', 'fully_allocated'].includes(reportType)
+            ? advanceReportCols.filter(k => k in rows[0])
+            : Object.keys(rows[0]).filter(k => k !== 'advanceId' && k !== 'customerId' && k !== 'invoiceId' && k !== 'journalTxnId' && k !== 'bankTxnId' && k !== 'departmentCustomerId' && k !== 'parentSchoolCustomerId' && k !== 'receivingBranchId' && k !== 'depositToAccountId' && k !== 'liabilityAccountId' && k !== 'originalLiabilityAccountId' && k !== 'reclassifiedToAccountId' && k !== 'reclassificationJournalTxnId' && k !== 'createdByUserId' && k !== 'reversalJournalTxnId' && k !== 'sourceId' && k !== 'relatedQuoteId' && k !== 'relatedSalesOrderId' && k !== 'relatedContractId' && k !== 'relatedPrintingJobId' && k !== 'relatedInvoiceId' && k !== 'exchangeRate' && k !== 'amount4' && k !== 'allocatedAmount4' && k !== 'refundedAmount4' && k !== 'availableBalance4' && k !== 'supportingEvidenceUrl' && k !== 'memo' && k !== 'reversedAt' && k !== 'reversedByUsername' && k !== 'reversalReason' && k !== 'updatedAt' && k !== 'payoutAccountId' && k !== 'requestedByUserId' && k !== 'approvedByUserId' && k !== 'disbursedByUserId' && k !== 'reversesAllocationId' && k !== 'reversedByAllocationId' && k !== 'printingContractId' && k !== 'sourceDocId').slice(0, 12);
+        const handleExportReport = () => {
+          if (!rows.length) return;
+          downloadSafeCsv(
+            `customer-advances-${reportType}-${reportData?.asOfDate || todayIso()}.csv`,
+            columns.map(c => c.replace(/([A-Z])/g, ' $1').replace(/^./, s => s.toUpperCase())),
+            rows.map(row => columns.map(c => {
+              const v = row[c];
+              return v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : v;
+            }))
+          );
+          notifyBanner(`Exported ${rows.length} row(s) from ${activeDef.label}`, 'success');
+        };
+        const moneyKeys = /amount|balance|total|received|allocated|refunded|due|bucket|gross|net|reversed|liability/i;
+        return (
+          <div className="space-y-4">
+            <Panel
+              title={activeDef.label}
+              description={activeDef.description}
+              actions={
+                <div className="flex items-center gap-2">
+                  <Button variant="secondary" size="sm" onClick={() => void loadReport()} disabled={reportLoading}>
+                    <RefreshCw className={`h-3.5 w-3.5 ${reportLoading ? 'animate-spin' : ''}`} />
+                    Run Report
+                  </Button>
+                  <Button variant="primary" size="sm" onClick={handleExportReport} disabled={rows.length === 0}>
+                    <Download className="h-3.5 w-3.5" />
+                    Export CSV
+                  </Button>
+                </div>
+              }
+            >
+              <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <FormField label="Report Type">
+                  <Select value={reportType} onChange={e => setReportType(e.target.value as AdvanceReportType)}>
+                    {REPORT_DEFINITIONS.map(def => (
+                      <option key={def.id} value={def.id}>
+                        {def.label}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                <FormField label="Customer">
+                  <Select value={reportCustomerId} onChange={e => setReportCustomerId(e.target.value)}>
+                    <option value="">All Customers</option>
+                    {(options?.customers || []).map(c => (
+                      <option key={c.id} value={String(c.id)}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                <FormField label="From Date">
+                  <Input type="date" value={reportStartDate} onChange={e => setReportStartDate(e.target.value)} />
+                </FormField>
+                <FormField label="To / As-Of Date">
+                  <Input type="date" value={reportEndDate} onChange={e => setReportEndDate(e.target.value)} />
+                </FormField>
+                <FormField label="Status">
+                  <Select value={reportStatus} onChange={e => setReportStatus(e.target.value)}>
+                    <option value="">All Statuses</option>
+                    <option value="posted">Posted</option>
+                    <option value="partially_allocated">Partially Allocated</option>
+                    <option value="allocated">Allocated</option>
+                    <option value="partially_refunded">Partially Refunded</option>
+                    <option value="refunded">Refunded</option>
+                    <option value="reversed">Reversed</option>
+                    <option value="pending_approval">Pending Approval</option>
+                    <option value="approved">Approved</option>
+                    <option value="disbursed">Disbursed</option>
+                  </Select>
+                </FormField>
+                <FormField label="Payment Method">
+                  <Select value={reportPaymentMethod} onChange={e => setReportPaymentMethod(e.target.value)}>
+                    <option value="">All Methods</option>
+                    {PAYMENT_METHODS.map(m => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                <FormField label="Cash / Bank Account">
+                  <Select value={reportAccountId} onChange={e => setReportAccountId(e.target.value)}>
+                    <option value="">All Accounts</option>
+                    {(options?.financialAccounts || []).map(acc => (
+                      <option key={acc.id} value={String(acc.id)}>
+                        {acc.code ? `${acc.code} — ` : ''}{acc.name}
+                      </option>
+                    ))}
+                  </Select>
+                </FormField>
+                <FormField label="Allocation Status">
+                  <Select value={reportAllocStatus} onChange={e => setReportAllocStatus(e.target.value)}>
+                    <option value="">All States</option>
+                    <option value="unallocated">Unallocated</option>
+                    <option value="partially_allocated">Partially Allocated</option>
+                    <option value="fully_allocated">Fully Allocated</option>
+                  </Select>
+                </FormField>
+              </div>
+
+              {reportData?.reconciliation && (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2 text-xs">
+                  <span>
+                    As of <strong className="font-mono">{reportData.asOfDate}</strong> · Subledger Liability:{' '}
+                    <strong className="font-mono">{formatCurrency(reportData.reconciliation.subledger.netSubledgerLiability, 'MWK')}</strong> · GL {reportData.reconciliation.liabilityAccount.code || '2320'}:{' '}
+                    <strong className="font-mono">{formatCurrency(reportData.reconciliation.generalLedger.customerAdvanceModuleBalance, 'MWK')}</strong>
+                  </span>
+                  <StatusBadge tone={reportData.reconciliation.isReconciled ? 'success' : 'danger'}>
+                    {reportData.reconciliation.isReconciled
+                      ? 'Reconciled to GL 2320'
+                      : `Variance ${formatCurrency(reportData.reconciliation.variance, 'MWK')}`}
+                  </StatusBadge>
+                </div>
+              )}
+
+              {reportData?.summary && (
+                <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                  {Object.entries(reportData.summary).map(([key, val]) => (
+                    <MetricTile
+                      key={key}
+                      label={key.replace(/([A-Z])/g, ' $1').replace(/^./, s => s.toUpperCase())}
+                      value={key.toLowerCase().includes('count') ? String(val) : formatCurrency(Number(val) || 0, 'MWK')}
+                      tone="neutral"
+                    />
+                  ))}
+                </div>
+              )}
+
+              {reportLoading ? (
+                <LoadingState label="Generating report…" />
+              ) : rows.length === 0 ? (
+                <EmptyState title="No records match this report" description="Adjust filters and re-run the report." />
+              ) : (
+                <DataTableShell>
+                  <table className="table w-full text-xs">
+                    <thead>
+                      <tr>
+                        {columns.map(col => (
+                          <th key={col} className={moneyKeys.test(col) ? 'text-right' : undefined}>
+                            {col.replace(/([A-Z])/g, ' $1').replace(/^./, s => s.toUpperCase())}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row, idx) => (
+                        <tr key={row.id ?? idx}>
+                          {columns.map(col => {
+                            const val = row[col];
+                            const isMoney = typeof val === 'number' && moneyKeys.test(col);
+                            const isStatus = col === 'status' || col === 'invoiceStatus' || col === 'reconciliationStatus';
+                            return (
+                              <td key={col} className={isMoney ? 'text-right font-mono' : 'whitespace-nowrap'}>
+                                {isStatus && val ? (
+                                  <StatusBadge tone={statusTone(String(val))}>{statusLabel(String(val))}</StatusBadge>
+                                ) : isMoney ? (
+                                  formatCurrency(val, 'MWK')
+                                ) : val === null || val === undefined || val === '' ? (
+                                  '—'
+                                ) : (
+                                  String(val)
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </DataTableShell>
+              )}
+            </Panel>
+          </div>
+        );
+      })()}
+
       {/* ── RECONCILIATION TAB ─────────────────────────────────────────────── */}
       {activeTab === 'reconciliation' && canReconcile && (
         <div className="space-y-4">
@@ -2090,7 +2632,7 @@ const CustomerAdvancesViewInner: React.FC = () => {
                 </Select>
               </FormField>
 
-              <FormField label="Source Transaction Type" required>
+              <FormField label="Receipt / Source Mode" required>
                 <Select
                   value={formSourceType}
                   onChange={e => {
@@ -2098,9 +2640,9 @@ const CustomerAdvancesViewInner: React.FC = () => {
                     setFormSourceId('');
                   }}
                 >
-                  <option value="quote">Accepted Quotation</option>
-                  <option value="sales_order">Confirmed Sales Order</option>
-                  <option value="unallocated">Unallocated Advance</option>
+                  <option value="unallocated">Standalone / Unallocated Advance (Recommended)</option>
+                  <option value="quote">Link to Accepted Quotation</option>
+                  <option value="sales_order">Link to Confirmed Sales Order</option>
                 </Select>
               </FormField>
 
@@ -2125,7 +2667,7 @@ const CustomerAdvancesViewInner: React.FC = () => {
                 </FormField>
               ) : (
                 <div className="flex items-end pb-2 text-xs text-text-muted">
-                  Held as unallocated liability under the selected customer/department.
+                  Standalone advance held in GL 2320 liability with no auto-allocation. Optional references below are metadata only.
                 </div>
               )}
 
@@ -2180,6 +2722,22 @@ const CustomerAdvancesViewInner: React.FC = () => {
                 />
               </FormField>
 
+              <FormField label="External Payment Reference">
+                <Input
+                  value={formExternalPaymentRef}
+                  onChange={e => setFormExternalPaymentRef(e.target.value)}
+                  placeholder="e.g. Bank EFT / Mobile Money TXN ID"
+                />
+              </FormField>
+
+              <FormField label="Description" className="min-[600px]:col-span-2">
+                <Input
+                  value={formDescription}
+                  onChange={e => setFormDescription(e.target.value)}
+                  placeholder="Purpose or summary of this customer advance"
+                />
+              </FormField>
+
               <FormField label="Supporting Evidence URL">
                 <Input
                   value={formEvidenceUrl}
@@ -2199,6 +2757,70 @@ const CustomerAdvancesViewInner: React.FC = () => {
               <FormField label="Memo" className="min-[600px]:col-span-2 min-[900px]:col-span-3">
                 <Textarea value={formMemo} onChange={e => setFormMemo(e.target.value)} rows={2} />
               </FormField>
+
+              <div className="min-[600px]:col-span-2 min-[900px]:col-span-3 rounded-lg border border-border bg-surface-muted/50 p-3">
+                <div className="mb-2 text-xs font-semibold text-text-primary">
+                  Optional Commercial References (Informational Only — Does Not Auto-Allocate)
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <FormField label="Related Quotation">
+                    <Select
+                      value={formRelatedQuoteId}
+                      onChange={e => setFormRelatedQuoteId(e.target.value)}
+                      disabled={!formCustomerId}
+                    >
+                      <option value="">None</option>
+                      {filteredQuotesForReceipt.map(q => (
+                        <option key={q.id} value={String(q.id)}>
+                          {q.quoteNumber} ({formatCurrency(q.total, 'MWK')})
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                  <FormField label="Related Sales Order">
+                    <Select
+                      value={formRelatedSoId}
+                      onChange={e => setFormRelatedSoId(e.target.value)}
+                      disabled={!formCustomerId}
+                    >
+                      <option value="">None</option>
+                      {filteredSosForReceipt.map(so => (
+                        <option key={so.id} value={String(so.id)}>
+                          {so.salesOrderNumber} ({formatCurrency(so.total, 'MWK')})
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                  <FormField label="Related Contract">
+                    <Select
+                      value={formRelatedContractId}
+                      onChange={e => setFormRelatedContractId(e.target.value)}
+                      disabled={!formCustomerId}
+                    >
+                      <option value="">None</option>
+                      {filteredContractsForReceipt.map(c => (
+                        <option key={c.id} value={String(c.id)}>
+                          {c.contractNumber} ({c.status})
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                  <FormField label="Related Invoice">
+                    <Select
+                      value={formRelatedInvoiceId}
+                      onChange={e => setFormRelatedInvoiceId(e.target.value)}
+                      disabled={!formCustomerId}
+                    >
+                      <option value="">None</option>
+                      {filteredInvoicesForReceipt.map(inv => (
+                        <option key={inv.id} value={String(inv.id)}>
+                          {inv.invoiceNumber} (Due {formatCurrency(inv.balanceDue, 'MWK')})
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                </div>
+              </div>
             </div>
           </div>
           <ModalFooter
@@ -2289,6 +2911,132 @@ const CustomerAdvancesViewInner: React.FC = () => {
           disabled={!reverseReason.trim()}
           onSubmit={() => void handleReverseReceipt()}
         />
+      </ModalShell>
+
+      {/* ── MODAL: REVERSE SINGLE ALLOCATION ───────────────────────────────── */}
+      <ModalShell open={Boolean(reverseAllocTarget)} onClose={() => setReverseAllocTarget(null)} size="md">
+        <ModalHeader
+          title="Reverse Invoice Allocation"
+          subtitle={
+            reverseAllocTarget
+              ? `Restore ${formatCurrency(reverseAllocTarget.amount, 'MWK')} from ${reverseAllocTarget.invoiceNumber} back to ${reverseAllocTarget.advanceNumber || 'advance'} (no duplicate cash receipt).`
+              : ''
+          }
+          tone="rose"
+          icon={<RotateCcw className="h-4 w-4" />}
+          onClose={() => setReverseAllocTarget(null)}
+        />
+        <ModalBody>
+          <FormField label="Reversal Reason" required>
+            <Textarea
+              value={reverseAllocReason}
+              onChange={e => setReverseAllocReason(e.target.value)}
+              rows={3}
+              placeholder="Explain why this allocation is being reversed (posts Dr AR / Cr GL 2320)"
+              required
+            />
+          </FormField>
+        </ModalBody>
+        <ModalFooter
+          onCancel={() => setReverseAllocTarget(null)}
+          submitLabel="Reverse Allocation"
+          tone="rose"
+          busy={saving}
+          disabled={!reverseAllocReason.trim()}
+          onSubmit={() => void handleReverseAllocation()}
+        />
+      </ModalShell>
+
+      {/* ── MODAL: REALLOCATE ADVANCE ──────────────────────────────────────── */}
+      <ModalShell open={Boolean(reallocTarget)} onClose={() => setReallocTarget(null)} size="xl">
+        <ModalHeader
+          title="Reallocate Customer Advance"
+          subtitle={
+            reallocTarget
+              ? `Atomically reverse ${formatCurrency(reallocTarget.amount, 'MWK')} from ${reallocTarget.invoiceNumber} and apply to new invoice(s).`
+              : ''
+          }
+          icon={<ArrowLeftRight className="h-4 w-4" />}
+          onClose={() => setReallocTarget(null)}
+        />
+        <form onSubmit={e => void handleReallocateSubmit(e)}>
+          <ModalBody>
+            <div className="space-y-2">
+              {reallocLines.map((line, idx) => (
+                <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                  <div className="sm:col-span-7">
+                    <Select
+                      value={line.invoiceId}
+                      onChange={e => {
+                        const val = e.target.value;
+                        const inv = eligibleInvoicesForRealloc.find(x => String(x.id) === val);
+                        setReallocLines(prev =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? { ...row, invoiceId: val, amount: row.amount || (inv ? inv.balanceDue.toFixed(2) : '') }
+                              : row
+                          )
+                        );
+                      }}
+                      required
+                    >
+                      <option value="">Select destination invoice…</option>
+                      {eligibleInvoicesForRealloc.map(inv => (
+                        <option key={inv.id} value={String(inv.id)}>
+                          {inv.invoiceNumber} (Due {formatCurrency(inv.balanceDue, 'MWK')})
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className="sm:col-span-4">
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={line.amount}
+                      onChange={e =>
+                        setReallocLines(prev => prev.map((row, i) => (i === idx ? { ...row, amount: e.target.value } : row)))
+                      }
+                      placeholder="Amount"
+                      required
+                    />
+                  </div>
+                  <div className="flex items-center justify-end sm:col-span-1">
+                    {reallocLines.length > 1 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setReallocLines(prev => prev.filter((_, i) => i !== idx))}
+                      >
+                        <XCircle className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setReallocLines(prev => [...prev, { invoiceId: '', amount: '' }])}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Invoice Line
+              </Button>
+            </div>
+            <FormField label="Reallocation Reason" required>
+              <Textarea
+                value={reallocReason}
+                onChange={e => setReallocReason(e.target.value)}
+                rows={2}
+                placeholder="Reason for moving this allocation"
+                required
+              />
+            </FormField>
+          </ModalBody>
+          <ModalFooter onCancel={() => setReallocTarget(null)} submitLabel="Confirm Reallocation" busy={saving} />
+        </form>
       </ModalShell>
 
       {/* ── MODAL: MULTI-INVOICE ALLOCATION ────────────────────────────────── */}

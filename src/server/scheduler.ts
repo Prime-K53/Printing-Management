@@ -15,6 +15,8 @@ import { runDueRecurringInvoices, syncOverdueInvoices } from './services/salesSe
 import { runContractRecoveryTickForCompany } from './services/contractRecoveryService.ts';
 import { runPhase2FollowUpSweep } from './services/phase2AutomationService.ts';
 import { runScheduledBackupTick, ScheduledBackupResult } from './services/backupService.ts';
+import { hasEntitlement, resolveCompanyEntitlements } from './services/entitlements.ts';
+import { syncSubscriptionLifecycleStatus } from './services/subscriptionService.ts';
 
 let nodemailer: any = null;
 try {
@@ -416,13 +418,31 @@ export async function runTenantTick(
   let recurring: RecurringTickSummary | null = null;
   let overdueSynced = 0;
   try {
+    // Essential platform check: synchronise derived expiry/grace status (never blocks backups/recovery).
+    const ent = await db.withSystemDb(async (tx: any) => {
+      await syncSubscriptionLifecycleStatus(tx, companyId, now);
+      return resolveCompanyEntitlements(tx, companyId, now);
+    });
+    const allowScheduledReports = ent.isWritable && hasEntitlement(ent, 'bi.forecasting');
+    const allowRecurringInvoices = ent.isWritable && hasEntitlement(ent, 'sales.recurring_invoices');
+    const allowAnomalyDetection = ent.isWritable && hasEntitlement(ent, 'ai.intelligence');
+    const allowPredictiveChecks = ent.isWritable && hasEntitlement(ent, 'ai.automations');
+    const allowAiAutomations = ent.isWritable && hasEntitlement(ent, 'ai.automations');
+    const allowContractRecovery = ent.isWritable && hasEntitlement(ent, 'printing.exams');
+    const allowCrmFollowUp = ent.isWritable && hasEntitlement(ent, 'sales.crm');
+    const allowNotifications =
+      ent.isWritable &&
+      (hasEntitlement(ent, 'printing.exams') || hasEntitlement(ent, 'communications.messaging'));
+
     const actor = await getTenantSchedulerActor(db, companyId);
     if (actor) {
-      reportRuns = await db.withCompanyDb(companyId, (tx: any) =>
-        runDueReportSchedules(tx, companyId, actor, now)
-      );
-      // Overdue invoice sync (sent/partial past due -> overdue) so aged AR is
-      // visible even when nobody opens the invoice list.
+      // Subscription-dependent (Diamond): Scheduled reports & snapshots.
+      if (allowScheduledReports) {
+        reportRuns = await db.withCompanyDb(companyId, (tx: any) =>
+          runDueReportSchedules(tx, companyId, actor, now)
+        );
+      }
+      // Essential platform integrity job: overdue invoice sync always runs so aged AR stays accurate.
       try {
         overdueSynced = await db.withCompanyDb(companyId, (tx: any) =>
           syncOverdueInvoices(tx, companyId)
@@ -430,78 +450,90 @@ export async function runTenantTick(
       } catch (err) {
         console.error('[Scheduler] overdue invoice sync failed for company', companyId, err);
       }
-      // Due recurring invoices under the same per-tenant lease. skipAttemptedToday
-      // prevents re-logging skipped/failed schedules on every tick; the manual
-      // run-due route remains the forced-retry path.
-      try {
-        const run = await db.withCompanyDb(companyId, (tx: any) =>
-          runDueRecurringInvoices(tx, companyId, actor, now.toISOString().slice(0, 10), {
-            skipAttemptedToday: true,
-          })
-        );
-        recurring = {
-          runDate: run.runDate,
-          generatedCount: run.generatedCount,
-          skippedCount: run.skippedCount,
-          failedCount: run.failedCount,
-          pendingApprovalCount: run.pendingApprovalCount,
-        };
-        if (run.failedCount > 0) {
-          console.error(
-            `[Scheduler] recurring invoices for company ${companyId}: ${run.failedCount} failed, ${run.skippedCount} skipped on ${run.runDate}`
+      // Subscription-dependent (Gold+): Due recurring invoices.
+      if (allowRecurringInvoices) {
+        try {
+          const run = await db.withCompanyDb(companyId, (tx: any) =>
+            runDueRecurringInvoices(tx, companyId, actor, now.toISOString().slice(0, 10), {
+              skipAttemptedToday: true,
+            })
           );
+          recurring = {
+            runDate: run.runDate,
+            generatedCount: run.generatedCount,
+            skippedCount: run.skippedCount,
+            failedCount: run.failedCount,
+            pendingApprovalCount: run.pendingApprovalCount,
+          };
+          if (run.failedCount > 0) {
+            console.error(
+              `[Scheduler] recurring invoices for company ${companyId}: ${run.failedCount} failed, ${run.skippedCount} skipped on ${run.runDate}`
+            );
+          }
+        } catch (err) {
+          console.error('[Scheduler] recurring invoice run failed for company', companyId, err);
         }
-      } catch (err) {
-        console.error('[Scheduler] recurring invoice run failed for company', companyId, err);
       }
     }
-    // Operational anomaly detection (low stock, wastage, delays, unprofitable jobs).
-    try {
-      await db.withCompanyDb(companyId, (tx: any) => detectAnomalies(tx, companyId));
-    } catch (err) {
-      console.error('[Scheduler] anomaly detection failed for company', companyId, err);
+    // Subscription-dependent (Diamond): Operational anomaly detection.
+    if (allowAnomalyDetection) {
+      try {
+        await db.withCompanyDb(companyId, (tx: any) => detectAnomalies(tx, companyId));
+      } catch (err) {
+        console.error('[Scheduler] anomaly detection failed for company', companyId, err);
+      }
     }
-    // Predictive signals (duplicate/unusual expense, likely shortages).
-    try {
-      await db.withCompanyDb(companyId, (tx: any) => runPredictiveChecks(tx, companyId));
-    } catch (err) {
-      console.error('[Scheduler] predictive checks failed for company', companyId, err);
+    // Subscription-dependent (Diamond): Predictive signals.
+    if (allowPredictiveChecks) {
+      try {
+        await db.withCompanyDb(companyId, (tx: any) => runPredictiveChecks(tx, companyId));
+      } catch (err) {
+        console.error('[Scheduler] predictive checks failed for company', companyId, err);
+      }
     }
-    // Recurring Prime Intelligence automations.
-    try {
-      await db.withCompanyDb(companyId, (tx: any) => runDueAutomationsForCompany(tx, companyId, now));
-    } catch (err) {
-      console.error('[Scheduler] AI automations failed for company', companyId, err);
+    // Subscription-dependent (Diamond): Recurring Prime Intelligence automations.
+    if (allowAiAutomations) {
+      try {
+        await db.withCompanyDb(companyId, (tx: any) => runDueAutomationsForCompany(tx, companyId, now));
+      } catch (err) {
+        console.error('[Scheduler] AI automations failed for company', companyId, err);
+      }
     }
-    // Centralized notification engine (reconcile 14-day assessment reminders + deliver due notifications).
-    try {
-      notifications = await processDueNotificationsForCompany(db, companyId, {
-        now,
-        workerId: SCHEDULER_OWNER_ID,
-      });
-    } catch (err) {
-      console.error('[Scheduler] notification processing failed for company', companyId, err);
+    // Subscription-dependent (Gold+): Centralized notification engine.
+    if (allowNotifications) {
+      try {
+        notifications = await processDueNotificationsForCompany(db, companyId, {
+          now,
+          workerId: SCHEDULER_OWNER_ID,
+        });
+      } catch (err) {
+        console.error('[Scheduler] notification processing failed for company', companyId, err);
+      }
     }
-    // Contract SIG 14-day payment deadline monitoring, simple-interest accrual,
-    // and automated debt-recovery stage progression (never auto-posts or auto-suspends).
-    try {
-      await db.withCompanyDb(companyId, (tx: any) =>
-        runContractRecoveryTickForCompany(tx, companyId, {
-          asOfDate: now.toISOString().slice(0, 10),
-          runSource: 'scheduler',
-        })
-      );
-    } catch (err) {
-      console.error('[Scheduler] contract SIG recovery tick failed for company', companyId, err);
+    // Subscription-dependent (Diamond): Contract SIG 14-day recovery tick.
+    if (allowContractRecovery) {
+      try {
+        await db.withCompanyDb(companyId, (tx: any) =>
+          runContractRecoveryTickForCompany(tx, companyId, {
+            asOfDate: now.toISOString().slice(0, 10),
+            runSource: 'scheduler',
+          })
+        );
+      } catch (err) {
+        console.error('[Scheduler] contract SIG recovery tick failed for company', companyId, err);
+      }
     }
-    // Phase 2 idempotent CRM follow-up sweep (flags expiring quotes & new enquiries; never posts financials).
-    try {
-      await db.withCompanyDb(companyId, (tx: any) =>
-        runPhase2FollowUpSweep(tx, companyId, { queueExternalReminders: false })
-      );
-    } catch (err) {
-      console.error('[Scheduler] Phase 2 follow-up sweep failed for company', companyId, err);
+    // Subscription-dependent (Gold+): Phase 2 CRM follow-up sweep.
+    if (allowCrmFollowUp) {
+      try {
+        await db.withCompanyDb(companyId, (tx: any) =>
+          runPhase2FollowUpSweep(tx, companyId, { queueExternalReminders: false })
+        );
+      } catch (err) {
+        console.error('[Scheduler] Phase 2 follow-up sweep failed for company', companyId, err);
+      }
     }
+    // Essential platform delivery: queued system/billing/recovery mail continues delivering.
     email = await processQueuedEmailsForCompany(db, companyId);
   } catch (err: any) {
     error = err?.message || String(err);

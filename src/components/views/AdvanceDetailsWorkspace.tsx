@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
+  BookOpen,
   Building2,
   CheckCircle2,
   Download,
@@ -9,8 +10,11 @@ import {
   History,
   Landmark,
   Mail,
+  Paperclip,
   Printer,
+  ReceiptText,
   RefreshCw,
+  RotateCcw,
   Undo2,
   Wallet,
 } from 'lucide-react';
@@ -38,7 +42,11 @@ import {
   openQuoteRecord,
   openSalesOrderRecord,
 } from '../../services/recordNavigation';
-import type { AdvanceDetailResponse, AdvanceRecord } from '../../services/customerAdvancesApi';
+import type {
+  AdvanceAllocationRecord,
+  AdvanceDetailResponse,
+  AdvanceRecord,
+} from '../../services/customerAdvancesApi';
 import { documentsApi } from '../../services/documentsApi';
 import { mapApiPreviewToModel } from '../../types/documents';
 import { mapPreviewModelToPrimeDoc } from '../../pdf/previewModelMapper';
@@ -53,10 +61,20 @@ export interface AdvanceDetailsWorkspaceProps {
   onRefresh: () => void;
   onPrint: (advance: AdvanceRecord) => void;
   onSend: (advance: AdvanceRecord) => void;
+  canReverseAllocation?: boolean;
+  canViewAudit?: boolean;
+  onReverseAllocation?: (allocation: AdvanceAllocationRecord) => void;
+  onReallocate?: (allocation: AdvanceAllocationRecord) => void;
   actionsSlot?: React.ReactNode;
 }
 
-type AdvanceTabId = 'overview' | 'allocations' | 'transfers_refunds' | 'activity';
+type AdvanceTabId =
+  | 'overview'
+  | 'allocations'
+  | 'receipt_details'
+  | 'accounting_entries'
+  | 'audit_history'
+  | 'attachments';
 
 function statusTone(status: string): Tone {
   switch (status) {
@@ -120,6 +138,10 @@ export const AdvanceDetailsWorkspace: React.FC<AdvanceDetailsWorkspaceProps> = (
   onRefresh,
   onPrint,
   onSend,
+  canReverseAllocation = false,
+  canViewAudit = true,
+  onReverseAllocation,
+  onReallocate,
   actionsSlot,
 }) => {
   const { setCurrentView, triggerShortcutNotice } = useAccounting();
@@ -131,17 +153,24 @@ export const AdvanceDetailsWorkspace: React.FC<AdvanceDetailsWorkspaceProps> = (
   const allocations = detail?.allocations ?? [];
   const transfers = detail?.transfers ?? [];
   const refunds = detail?.refunds ?? [];
+  const journalEntries = detail?.journalEntries ?? [];
+  const auditEvents = detail?.auditEvents ?? [];
+  const attachments = detail?.attachments ?? [];
   const ccy = adv?.currencyCode || 'MWK';
 
-  const tabs = useMemo<TabOption<AdvanceTabId>[]>(
-    () => [
-      { id: 'overview', label: 'Overview & Buckets', badge: buckets.length },
-      { id: 'allocations', label: 'Allocations & Reversals', badge: allocations.length },
-      { id: 'transfers_refunds', label: 'Transfers & Refunds', badge: transfers.length + refunds.length },
-      { id: 'activity', label: 'Accounting & Audit' },
-    ],
-    [buckets.length, allocations.length, transfers.length, refunds.length]
-  );
+  const tabs = useMemo<TabOption<AdvanceTabId>[]>(() => {
+    const list: TabOption<AdvanceTabId>[] = [
+      { id: 'overview', label: 'Overview', badge: buckets.length },
+      { id: 'allocations', label: 'Allocations', badge: allocations.length },
+      { id: 'receipt_details', label: 'Receipt & Payment Details' },
+      { id: 'accounting_entries', label: 'Accounting Entries', badge: journalEntries.length || undefined },
+    ];
+    if (canViewAudit) {
+      list.push({ id: 'audit_history', label: 'Audit History', badge: auditEvents.length || undefined });
+    }
+    list.push({ id: 'attachments', label: 'Attachments', badge: attachments.length || undefined });
+    return list;
+  }, [buckets.length, allocations.length, journalEntries.length, auditEvents.length, attachments.length, canViewAudit]);
 
   const handleDownloadPdf = async () => {
     if (!adv) return;
@@ -513,6 +542,41 @@ export const AdvanceDetailsWorkspace: React.FC<AdvanceDetailsWorkspaceProps> = (
                           <td className="text-right font-mono font-semibold">{formatCurrency(al.amount, ccy)}</td>
                           <td>{al.createdByUsername || '—'}</td>
                           <td>{al.reason || '—'}</td>
+                          <td className="text-right">
+                            {al.entryType === 'allocation' &&
+                            (al.destinationType || 'invoice') === 'invoice' &&
+                            !al.isReversed &&
+                            canReverseAllocation ? (
+                              <div className="inline-flex items-center gap-1">
+                                {onReallocate && (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => onReallocate(al)}
+                                    title="Reverse and reallocate to another invoice"
+                                  >
+                                    <ArrowLeftRight className="h-3 w-3" />
+                                    Reallocate
+                                  </Button>
+                                )}
+                                {onReverseAllocation && (
+                                  <Button
+                                    size="sm"
+                                    variant="danger"
+                                    onClick={() => onReverseAllocation(al)}
+                                    title="Reverse this allocation and restore available balance"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                    Reverse
+                                  </Button>
+                                )}
+                              </div>
+                            ) : al.isReversed ? (
+                              <StatusBadge tone="neutral">Reversed</StatusBadge>
+                            ) : (
+                              <span className="text-text-muted">—</span>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -522,51 +586,71 @@ export const AdvanceDetailsWorkspace: React.FC<AdvanceDetailsWorkspaceProps> = (
             </Panel>
           )}
 
-          {activeTab === 'transfers_refunds' && (
+          {activeTab === 'receipt_details' && (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <Panel title={`Transfers (${transfers.length})`} icon={<ArrowLeftRight className="h-4 w-4" />}>
-                {transfers.length === 0 ? (
-                  <p className="text-xs text-text-muted">No transfers recorded for this advance.</p>
-                ) : (
-                  <div className="space-y-2 text-xs">
-                    {transfers.map((t) => (
-                      <div key={t.id} className="rounded-lg border border-border p-2.5">
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono font-semibold">{t.transferNumber}</span>
-                          <StatusBadge tone={statusTone(t.status)}>{statusLabel(t.status)}</StatusBadge>
-                        </div>
-                        <div className="mt-1">
-                          {t.sourceDocNumber || statusLabel(t.sourceDocType)} → {t.destDocNumber} (
-                          <span className="font-mono font-semibold">{formatCurrency(t.amount, ccy)}</span>)
-                        </div>
-                        <div className="mt-0.5 text-text-muted">
-                          Requested: {t.requestedByUsername || '—'} · Approved: {t.approvedByUsername || '—'}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+              <Panel
+                title="Receipt & Payment Details"
+                description="Immutable posted receipt metadata captured upon verification."
+                icon={<ReceiptText className="h-4 w-4" />}
+              >
+                <div className="space-y-2 text-xs">
+                  <SummaryRow label="Receipt #" value={adv.advanceNumber} />
+                  <SummaryRow label="Customer" value={adv.customerName} />
+                  <SummaryRow label="Branch" value={adv.receivingBranchName || 'Head Office'} />
+                  <SummaryRow label="Receipt Date" value={adv.paymentDate} />
+                  <SummaryRow label="Payment Method" value={adv.paymentMethod} />
+                  <SummaryRow label="Cash / Bank Account" value={adv.depositToAccountName} />
+                  <SummaryRow label="Liability Account" value={`${adv.liabilityAccountCode || '2320'} — ${adv.liabilityAccountName}`} />
+                  <SummaryRow label="Receipt Reference #" value={adv.referenceNumber || '—'} />
+                  <SummaryRow label="External Payment Ref" value={adv.externalPaymentReference || '—'} />
+                  <SummaryRow label="Description" value={adv.description || '—'} />
+                  <SummaryRow label="Memo / Notes" value={adv.memo || '—'} />
+                  <SummaryRow label="Created By" value={adv.createdByUsername || '—'} />
+                  <SummaryRow label="Created At" value={formatDateTime(adv.createdAt)} />
+                  <SummaryRow label="Bank Txn ID" value={adv.bankTxnId ? `#${adv.bankTxnId}` : '—'} />
+                </div>
               </Panel>
 
-              <Panel title={`Refunds (${refunds.length})`} icon={<Undo2 className="h-4 w-4" />}>
-                {refunds.length === 0 ? (
-                  <p className="text-xs text-text-muted">No refunds recorded for this advance.</p>
-                ) : (
-                  <div className="space-y-2 text-xs">
+              <Panel
+                title="Optional Commercial References"
+                description="Informational links do not restrict allocation reuse or trigger premature revenue recognition."
+                icon={<Building2 className="h-4 w-4" />}
+              >
+                <div className="space-y-2 text-xs">
+                  <SummaryRow label="Primary Source Type" value={statusLabel(adv.sourceType)} />
+                  <SummaryRow label="Primary Source Doc" value={adv.sourceNumber || 'None (Standalone)'} />
+                  <SummaryRow label="Related Quotation" value={adv.relatedQuoteNumber || '—'} />
+                  <SummaryRow label="Related Sales Order" value={adv.relatedSalesOrderNumber || '—'} />
+                  <SummaryRow label="Related Printing Contract" value={adv.relatedContractNumber || '—'} />
+                  <SummaryRow label="Related Production Job" value={adv.relatedPrintingJobNumber || '—'} />
+                  <SummaryRow label="Related Invoice" value={adv.relatedInvoiceNumber || '—'} />
+                </div>
+
+                {(transfers.length > 0 || refunds.length > 0) && (
+                  <div className="mt-4 space-y-2 border-t border-border pt-3 text-xs">
+                    <div className="font-semibold text-text-primary">
+                      Transfers ({transfers.length}) &amp; Refunds ({refunds.length})
+                    </div>
+                    {transfers.map((t) => (
+                      <div key={`tr-${t.id}`} className="flex items-center justify-between rounded-md border border-border px-2.5 py-1.5">
+                        <span>
+                          <span className="font-mono font-semibold">{t.transferNumber}</span> → {t.destDocNumber}
+                        </span>
+                        <span className="inline-flex items-center gap-2">
+                          <span className="font-mono">{formatCurrency(t.amount, ccy)}</span>
+                          <StatusBadge tone={statusTone(t.status)}>{statusLabel(t.status)}</StatusBadge>
+                        </span>
+                      </div>
+                    ))}
                     {refunds.map((r) => (
-                      <div key={r.id} className="rounded-lg border border-border p-2.5">
-                        <div className="flex items-center justify-between">
-                          <span className="font-mono font-semibold">{r.refundNumber}</span>
+                      <div key={`rf-${r.id}`} className="flex items-center justify-between rounded-md border border-border px-2.5 py-1.5">
+                        <span>
+                          <span className="font-mono font-semibold">{r.refundNumber}</span> ({r.paymentMethod || 'Pending'})
+                        </span>
+                        <span className="inline-flex items-center gap-2">
+                          <span className="font-mono">{formatCurrency(r.amount, ccy)}</span>
                           <StatusBadge tone={statusTone(r.status)}>{statusLabel(r.status)}</StatusBadge>
-                        </div>
-                        <div className="mt-1">
-                          <span className="font-mono font-semibold">{formatCurrency(r.amount, ccy)}</span> ·{' '}
-                          {r.paymentMethod || 'Pending method'}
-                        </div>
-                        <div className="mt-0.5 text-text-muted">
-                          Requested: {r.requestedByUsername || '—'} · Approved: {r.approvedByUsername || '—'} · Paid:{' '}
-                          {r.disbursedByUsername || '—'}
-                        </div>
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -575,29 +659,192 @@ export const AdvanceDetailsWorkspace: React.FC<AdvanceDetailsWorkspaceProps> = (
             </div>
           )}
 
-          {activeTab === 'activity' && (
+          {activeTab === 'accounting_entries' && (
             <Panel
-              title="Accounting & Audit Trail"
-              description="Immutable customer advance subledger (GL 2320)."
+              title="General Ledger Accounting Entries"
+              description="Balanced double-entry journal postings linked to this customer advance receipt, allocations, reversals, and refunds."
+              icon={<BookOpen className="h-4 w-4" />}
+            >
+              {journalEntries.length === 0 ? (
+                <EmptyState
+                  title="No posted journals found"
+                  description="Double-entry journals linked to this advance will appear here."
+                />
+              ) : (
+                <div className="space-y-4">
+                  {journalEntries.map((je) => (
+                    <div key={je.id} className="rounded-lg border border-border overflow-hidden">
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-surface-muted px-3 py-2 text-xs">
+                        <div className="flex items-center gap-2">
+                          <RecordNumberLink
+                            number={je.entryNumber}
+                            onClick={() => {
+                              openJournalRecord({ recordId: je.id, recordNumber: je.entryNumber });
+                              setCurrentView('accounts');
+                            }}
+                          />
+                          <StatusBadge tone={je.isReversal ? 'warning' : 'info'}>
+                            {je.isReversal ? 'Reversal' : statusLabel(je.sourceType)}
+                          </StatusBadge>
+                          <span className="text-text-muted">{je.txnDate}</span>
+                        </div>
+                        <span className="text-text-muted truncate max-w-md">{je.description}</span>
+                      </div>
+                      <DataTableShell>
+                        <table className="table w-full text-xs">
+                          <thead>
+                            <tr>
+                              <th>Account</th>
+                              <th>Description</th>
+                              <th className="text-right">Debit</th>
+                              <th className="text-right">Credit</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {je.lines.map((line) => (
+                              <tr key={line.id}>
+                                <td className="font-medium">
+                                  {line.accountCode ? `${line.accountCode} — ` : ''}
+                                  {line.accountName}
+                                </td>
+                                <td className="text-text-muted">{line.description || '—'}</td>
+                                <td className="text-right font-mono">
+                                  {line.debit > 0 ? formatCurrency(line.debit, ccy) : '—'}
+                                </td>
+                                <td className="text-right font-mono">
+                                  {line.credit > 0 ? formatCurrency(line.credit, ccy) : '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </DataTableShell>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {activeTab === 'audit_history' && canViewAudit && (
+            <Panel
+              title="Immutable Audit History"
+              description="Append-only record of every receipt, allocation, partial allocation, reversal, reallocation, approval, and refund event."
               icon={<History className="h-4 w-4" />}
             >
-              <div className="space-y-2 text-xs">
-                <SummaryRow label="Journal Txn ID" value={adv.journalTxnId ? `#${adv.journalTxnId}` : '—'} />
-                <SummaryRow label="Bank Txn ID" value={adv.bankTxnId ? `#${adv.bankTxnId}` : '—'} />
-                <SummaryRow label="Created By" value={adv.createdByUsername || '—'} />
-                <SummaryRow label="Created At" value={formatDateTime(adv.createdAt)} />
-                {adv.reversedAt && (
-                  <>
-                    <SummaryRow label="Reversed At" value={formatDateTime(adv.reversedAt)} />
-                    <SummaryRow label="Reversed By" value={adv.reversedByUsername || '—'} />
-                    <SummaryRow label="Reversal Reason" value={adv.reversalReason || '—'} />
-                    <SummaryRow
-                      label="Reversal Journal Txn"
-                      value={adv.reversalJournalTxnId ? `#${adv.reversalJournalTxnId}` : '—'}
-                    />
-                  </>
-                )}
-              </div>
+              {auditEvents.length === 0 ? (
+                <EmptyState
+                  title="No audit events recorded"
+                  description="Lifecycle events for this customer advance will appear here chronologically."
+                />
+              ) : (
+                <DataTableShell>
+                  <table className="table w-full text-xs">
+                    <thead>
+                      <tr>
+                        <th>Timestamp</th>
+                        <th>Event</th>
+                        <th className="text-right">Amount</th>
+                        <th className="text-right">Prev Avail</th>
+                        <th className="text-right">Result Avail</th>
+                        <th>Document</th>
+                        <th>Journal</th>
+                        <th>User</th>
+                        <th>Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {auditEvents.map((ev) => (
+                        <tr key={ev.id}>
+                          <td className="whitespace-nowrap">{formatDateTime(ev.createdAt)}</td>
+                          <td>
+                            <StatusBadge
+                              tone={
+                                ev.eventType.includes('reversed') || ev.eventType.includes('rejected')
+                                  ? 'warning'
+                                  : ev.eventType.includes('approved') || ev.eventType.includes('disbursed') || ev.eventType.includes('posted') || ev.eventType.includes('received')
+                                    ? 'success'
+                                    : 'info'
+                              }
+                            >
+                              {statusLabel(ev.eventType)}
+                            </StatusBadge>
+                          </td>
+                          <td className="text-right font-mono">{formatCurrency(ev.amount, ccy)}</td>
+                          <td className="text-right font-mono text-text-muted">
+                            {ev.previousAvailableBalance !== null ? formatCurrency(ev.previousAvailableBalance, ccy) : '—'}
+                          </td>
+                          <td className="text-right font-mono font-medium">
+                            {ev.resultingAvailableBalance !== null ? formatCurrency(ev.resultingAvailableBalance, ccy) : '—'}
+                          </td>
+                          <td className="font-mono">{ev.relatedDocNumber || '—'}</td>
+                          <td className="font-mono">
+                            {ev.journalEntryNumber || ev.journalTxnId ? (
+                              <RecordNumberLink
+                                number={ev.journalEntryNumber || `JE-${ev.journalTxnId}`}
+                                onClick={() => {
+                                  if (ev.journalTxnId) {
+                                    openJournalRecord({
+                                      recordId: ev.journalTxnId,
+                                      recordNumber: ev.journalEntryNumber || undefined,
+                                    });
+                                    setCurrentView('accounts');
+                                  }
+                                }}
+                              />
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td>{ev.actorUsername || '—'}</td>
+                          <td className="max-w-xs truncate" title={ev.reason || ''}>{ev.reason || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </DataTableShell>
+              )}
+            </Panel>
+          )}
+
+          {activeTab === 'attachments' && (
+            <Panel
+              title="Supporting Evidence & Attachments"
+              description="Verified payment proofs and refund disbursement evidence linked to this advance."
+              icon={<Paperclip className="h-4 w-4" />}
+            >
+              {attachments.length === 0 && !evidenceUrl ? (
+                <EmptyState
+                  title="No supporting attachments"
+                  description="Evidence notes or verified document links entered during receipt or refund posting appear here."
+                />
+              ) : (
+                <div className="space-y-2 text-xs">
+                  {attachments.map((att) => {
+                    const href = safeHref(att.url);
+                    return (
+                      <div key={att.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                        <div className="space-y-0.5">
+                          <div className="font-semibold text-text-primary">{att.label}</div>
+                          {att.note && <div className="text-text-muted">{att.note}</div>}
+                          <div className="text-[11px] text-text-muted">{formatDateTime(att.createdAt)}</div>
+                        </div>
+                        {href && (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-brand-700 hover:bg-surface-muted dark:text-brand-300"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            Open Evidence
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </Panel>
           )}
         </>

@@ -1,5 +1,6 @@
 import { Transaction } from '@electric-sql/pglite';
 import { writeAuditLog } from '../audit.ts';
+import { assertCanAddVehicle } from './entitlements.ts';
 import { hasPermission } from '../permissions.ts';
 import { AccountingError, type ActorContext } from './accountingEngine.ts';
 import { formatDecimal4, parseDecimal4 } from '../lib/decimal.ts';
@@ -306,6 +307,7 @@ export async function listVehicles(tx: Transaction, companyId: number): Promise<
 }
 
 export async function createVehicle(tx: Transaction, companyId: number, input: any): Promise<Vehicle> {
+  await assertCanAddVehicle(tx, companyId);
   const res = await tx.query<any>(
     `INSERT INTO vehicles (company_id, registration, make, model, capacity_kg, capacity_volume)
      VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,

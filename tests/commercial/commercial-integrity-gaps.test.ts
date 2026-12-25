@@ -344,7 +344,7 @@ async function main() {
     await runTest('Void after delivery', 'Voiding a delivered invoice is blocked; stock invariant holds', async () => {
       const { invoiceId, deliveryNote } = await makeStockSalesOrder('delivered', 2, 100, true);
       assert.ok(deliveryNote, 'Expected delivery note from complete-and-invoice');
-      assert.equal(String(deliveryNote.status).toLowerCase(), 'delivered', `Expected delivered DN, got ${deliveryNote.status}`);
+      assert.equal(String(deliveryNote.status).toLowerCase(), 'prepared', `Expected prepared DN, got ${deliveryNote.status}`);
       const voidRes = await admin.request('POST', `/api/invoices/${invoiceId}/void`, { body: { reason: 'gap test' } });
       assert.equal(voidRes.status, 409, `Expected 409 void block, got ${voidRes.status}: ${voidRes.text}`);
       assert.equal(voidRes.json.code, 'INVOICE_HAS_DELIVERIES');

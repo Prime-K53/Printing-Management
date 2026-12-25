@@ -6,6 +6,7 @@ import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { writeAuditLog } from '../audit.ts';
+import { assertCanAddWarehouse } from '../services/entitlements.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
   listDomainTables,
@@ -303,6 +304,9 @@ export function createSettingsRouter(db: ServerDatabase): Router {
           ? b.locationType
           : 'warehouse';
         const row = await db.withCompanyDb(auth.companyId, async (tx: Transaction) => {
+          if (b.isActive !== false) {
+            await assertCanAddWarehouse(tx, auth.companyId);
+          }
           if (b.isDefault) {
             await tx.query(`UPDATE warehouses SET is_default = FALSE WHERE company_id = $1`, [auth.companyId]);
           }

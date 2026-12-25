@@ -6,7 +6,6 @@ import { WORKSPACE_READY_EVENT } from '../../services/workspaceEvents';
 import { ApiBankTransaction, commercialApi } from '../../services/commercialApi';
 import { financeControlsApi } from '../../services/financeControlsApi';
 import type { DashboardAlerts } from '../../services/financeControlsApi';
-import { ExpenseBreakdownDonut } from '../charts/FinancialCharts';
 import { SalesOverviewChart } from '../charts/SalesOverviewChart';
 import { Button, EmptyState, InlineAlert, MetricTile, PageHeader, PageShell, StatCard } from '../common/ui';
 import { AnimatedCounter, AnimatedHorizontalBar } from '../animation';
@@ -25,7 +24,6 @@ import {
   ChevronRight,
   Landmark,
   BarChart3,
-  PieChart,
   AlertTriangle,
   RefreshCw,
   History,
@@ -34,6 +32,7 @@ import {
   Factory,
   FileCheck2,
   Printer,
+  Package,
 } from 'lucide-react';
 
 /** Compact mobile KPI money: K222.5k / K1.2M style (exact value stays in reports). */
@@ -105,6 +104,7 @@ export const DashboardView: React.FC = () => {
   const [alertsError, setAlertsError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(() => cachedDash?.lastUpdated ?? null);
   const [loading, setLoading] = useState(() => !cachedDash?.overview);
+  const [docTab, setDocTab] = useState<'invoices' | 'sales-orders' | 'quotes'>('invoices');
   const { isPhone } = useResponsiveHeader();
 
   useEffect(() => {
@@ -282,28 +282,37 @@ export const DashboardView: React.FC = () => {
         ? 100
         : 0;
 
-  // Cost & Operating Expense Mix: flow expenses only. Credit-card debt is a
-  // balance-sheet stock (shown in the Liquid Funds KPI footer), not an
-  // expense — mixing it into this donut made the percentages imply parts of
-  // a single whole.
-  const expenseSlices = [
-    {
-      label: 'Cost of Goods Sold',
-      shortLabel: 'COGS',
-      amount: Math.max(0, totalCogs),
-      color: '#146b60',
-      strokeClass: 'stroke-brand-600',
-      dotClass: 'bg-brand-600',
-    },
-    {
-      label: 'Operating Expenses',
-      shortLabel: 'OpEx',
-      amount: Math.max(0, totalExpenses),
-      color: '#d99a3f',
-      strokeClass: 'stroke-amber-500',
-      dotClass: 'bg-amber-500',
-    },
-  ].filter(s => s.amount > 0);
+  const topProducts: Array<{ key: string; name: string; sku: string | null; quantity: number; amount: number }> =
+    overview?.topProducts || [];
+  const topProductMaxQty = topProducts.reduce((max, item) => Math.max(max, Number(item.quantity || 0)), 0);
+
+  const recentDocuments: {
+    invoices: Array<{ id: number; number: string; customerName: string; date: string; dueDate?: string | null; status: string; total: number; balanceDue?: number }>;
+    salesOrders: Array<{ id: number; number: string; customerName: string; date: string; status: string; total: number }>;
+    quotes: Array<{ id: number; number: string; customerName: string; title?: string | null; date: string; validUntil?: string | null; status: string; total: number }>;
+  } = overview?.recentDocuments || { invoices: [], salesOrders: [], quotes: [] };
+
+  const formatDocStatus = (status: string) =>
+    String(status || '')
+      .replace(/_/g, ' ')
+      .replace(/\b\w/g, c => c.toUpperCase());
+
+  const getDocStatusTone = (status: string) => {
+    const s = String(status || '').toLowerCase();
+    if (['paid', 'accepted', 'fulfilled', 'converted', 'invoiced'].includes(s)) {
+      return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300';
+    }
+    if (['overdue', 'rejected', 'expired', 'voided', 'cancelled'].includes(s)) {
+      return 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300';
+    }
+    if (['sent', 'confirmed', 'partial', 'partially_paid', 'in_progress'].includes(s)) {
+      return 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300';
+    }
+    return 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300';
+  };
+
+  const formatQty = (value: number) =>
+    Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
 
   const topDebtors: Array<{ customerId: number; name: string; balance: number }> = overview?.topDebtors || [];
   const topCreditors: Array<{ vendorId: number; name: string; balance: number }> = overview?.topCreditors || [];
@@ -1030,103 +1039,179 @@ export const DashboardView: React.FC = () => {
         </section>
       )}
 
-      {/* Alerts + Cost & Expense Mix Row */}
+      {/* Invoices, Sales Orders & Quotations + Top Products Row */}
       <div className={isPhone ? 'dashboard-grid' : 'dashboard-grid dashboard-grid-alerts'}>
-        {alerts && alerts.alerts.length > 0 ? (
-          <section className="surface dashboard-panel" aria-label="Operational risk alerts">
-            <div className="dashboard-panel-header">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 text-amber-500" aria-hidden="true" />
-                <h2 className="section-title">Operational Alerts</h2>
-                <span className="dashboard-panel-meta font-mono tabular-nums">{alerts.alerts.length} active</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCurrentView('finance-controls')}
-                className="btn btn-ghost btn-sm text-brand-600 dark:text-brand-400"
-              >
-                Open alert center →
-              </button>
+        <section className="surface dashboard-panel" aria-label="Invoices, Sales Orders, and Quotations">
+          <div className="dashboard-panel-header flex-wrap gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <FileText className="h-4 w-4 text-brand-600 dark:text-brand-400 shrink-0" aria-hidden="true" />
+              <h2 className="section-title truncate">Invoices, Sales Orders &amp; Quotations</h2>
             </div>
-            <div className="dashboard-panel-body alerts-list">
-              {alerts.alerts.slice(0, 6).map(a => {
-                const key = String(a.key || '').toLowerCase();
-                const target = key.includes('pay')
-                  ? 'bills'
-                  : key.includes('receiv') || key.includes('invoice')
-                  ? 'invoices'
-                  : key.includes('stock') || key.includes('inventory')
-                  ? 'inventory'
-                  : key.includes('bank') || key.includes('recon')
-                  ? 'reconciliation'
-                  : 'reports';
-                const critical = a.severity === 'critical';
-                const warning = a.severity === 'warning';
-                const dotClass = critical
-                  ? 'bg-rose-500 dark:bg-rose-400'
-                  : warning
-                  ? 'bg-amber-500 dark:bg-amber-400'
-                  : 'bg-brand-500 dark:bg-brand-400';
-                const hasAmount = a.amount !== undefined && Number(a.amount) > 0;
+            <button
+              type="button"
+              onClick={() => setCurrentView(docTab)}
+              className="btn btn-ghost btn-sm text-brand-600 dark:text-brand-400 whitespace-nowrap"
+            >
+              {docTab === 'invoices'
+                ? 'View invoices →'
+                : docTab === 'sales-orders'
+                  ? 'View sales orders →'
+                  : 'View quotations →'}
+            </button>
+          </div>
+          <div className="px-4 pt-2.5 min-[600px]:px-5 flex items-center gap-1 border-b border-slate-100 dark:border-slate-800 overflow-x-auto">
+            {(
+              [
+                { id: 'invoices' as const, label: 'Invoices', count: recentDocuments.invoices.length },
+                { id: 'sales-orders' as const, label: 'Sales Orders', count: recentDocuments.salesOrders.length },
+                { id: 'quotes' as const, label: 'Quotations', count: recentDocuments.quotes.length },
+              ] as const
+            ).map(tab => {
+              const active = docTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setDocTab(tab.id)}
+                  className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-1.5 ${
+                    active
+                      ? 'border-brand-600 text-brand-700 dark:border-brand-400 dark:text-brand-300'
+                      : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                  aria-pressed={active}
+                >
+                  <span>{tab.label}</span>
+                  <span className="font-mono text-[11px] opacity-75 tabular-nums">{tab.count}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="dashboard-panel-body divide-y divide-slate-100 dark:divide-slate-800">
+            {(() => {
+              const activeRows =
+                docTab === 'invoices'
+                  ? recentDocuments.invoices
+                  : docTab === 'sales-orders'
+                    ? recentDocuments.salesOrders
+                    : recentDocuments.quotes;
+              if (activeRows.length === 0) {
                 return (
-                  <button
-                    key={a.key}
-                    type="button"
-                    onClick={() => setCurrentView(target)}
-                    className="alert-row"
-                    title={a.detail ?? a.title}
-                  >
-                    <span className="alert-row-dot" aria-hidden="true">
-                      <span className={`h-2 w-2 rounded-full ${dotClass}`} />
-                    </span>
-                    <span className="alert-row-copy">
-                      <span className="alert-row-title">{a.title}</span>
-                      {a.detail && <span className="alert-row-detail">{a.detail}</span>}
-                    </span>
-                    <span className="alert-row-amount tabular-nums">
-                      {hasAmount ? (
-                        <span className="alert-row-value">{formatCurrency(Number(a.amount), currency)}</span>
-                      ) : typeof a.count === 'number' ? (
-                        <span className="alert-row-count">{a.count} item{a.count === 1 ? '' : 's'}</span>
-                      ) : null}
-                    </span>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-300 dark:text-slate-600" aria-hidden="true" />
-                  </button>
+                  <EmptyState
+                    title={
+                      docTab === 'invoices'
+                        ? 'No invoices yet'
+                        : docTab === 'sales-orders'
+                          ? 'No sales orders yet'
+                          : 'No quotations yet'
+                    }
+                    description={
+                      docTab === 'invoices'
+                        ? 'Create an invoice to track receivables here.'
+                        : docTab === 'sales-orders'
+                          ? 'Convert an accepted quotation to a sales order to track fulfilment here.'
+                          : 'Create a quotation to start tracking customer proposals.'
+                    }
+                    icon={<FileText className="w-5 h-5" strokeWidth={1.75} />}
+                  />
                 );
-              })}
-            </div>
-          </section>
-        ) : (
-          <section className="surface dashboard-panel" aria-label="Operational risk alerts">
-            <div className="dashboard-panel-header">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                <h2 className="section-title">Operational Controls</h2>
-              </div>
-              <span className="dashboard-panel-meta">All clear</span>
-            </div>
-            <div className="dashboard-panel-body flex flex-1 items-center text-xs text-slate-600 dark:text-slate-300">
-              No operational alerts. Receivables, payables, stock and period controls are clear.
-            </div>
-          </section>
-        )}
+              }
+              return activeRows.slice(0, 6).map(row => (
+                <button
+                  key={`${docTab}-${row.id}`}
+                  type="button"
+                  onClick={() => setCurrentView(docTab)}
+                  className="w-full py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 dark:hover:bg-white/[0.03] rounded-md px-1 -mx-1 transition-colors"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono text-xs font-bold text-slate-900 dark:text-white shrink-0">
+                        {row.number}
+                      </span>
+                      <span className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                        {row.customerName}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-2 text-2xs text-slate-500 dark:text-slate-400">
+                      <span className="font-mono tabular-nums">{row.date}</span>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${getDocStatusTone(row.status)}`}>
+                        {formatDocStatus(row.status)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 flex items-center gap-2">
+                    <span className="font-mono text-xs font-bold tabular-nums text-slate-900 dark:text-white">
+                      {formatCurrency(Number(row.total || 0), currency)}
+                    </span>
+                    <ChevronRight className="h-4 w-4 text-slate-300 dark:text-slate-600" aria-hidden="true" />
+                  </div>
+                </button>
+              ));
+            })()}
+          </div>
+        </section>
 
         {!isPhone && (
-          <section className="surface dashboard-panel">
+          <section className="surface dashboard-panel" aria-label="Top products ranked by quantity">
             <div className="dashboard-panel-header">
               <div className="flex items-center gap-2">
-                <PieChart className="w-4 h-4 text-brand-600 dark:text-brand-400" aria-hidden="true" />
-                <h2 className="section-title">Cost &amp; Operating Expense Mix</h2>
+                <Package className="w-4 h-4 text-brand-600 dark:text-brand-400" aria-hidden="true" />
+                <h2 className="section-title">Top Products</h2>
               </div>
               <span className="dashboard-panel-meta font-mono">
-                {activeFinancialYear ? activeFinancialYear.code : activeFinancialYearId === 'all' ? 'ALL FY' : 'YTD GL'}
+                By qty · {activeFinancialYear ? activeFinancialYear.code : activeFinancialYearId === 'all' ? 'ALL FY' : 'YTD'}
               </span>
             </div>
 
-            <div className="dashboard-panel-body flex flex-1 items-center">
-              <div className="w-full">
-                <ExpenseBreakdownDonut slices={expenseSlices} currency={currency} />
-              </div>
+            <div className="dashboard-panel-body flex flex-1 flex-col justify-center">
+              {topProducts.length === 0 ? (
+                <EmptyState
+                  title="No product sales or orders yet"
+                  description="Invoiced and ordered item quantities for this period will rank here."
+                  icon={<Package className="w-5 h-5" strokeWidth={1.75} />}
+                />
+              ) : (
+                <div className="space-y-3">
+                  {topProducts.slice(0, 6).map((item, idx) => {
+                    const pct = topProductMaxQty > 0 ? Math.min(100, (Number(item.quantity || 0) / topProductMaxQty) * 100) : 0;
+                    return (
+                      <div key={item.key || `${item.name}-${idx}`} className="space-y-1">
+                        <div className="flex items-center justify-between gap-3 text-xs">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400 w-5 shrink-0 tabular-nums">
+                              #{idx + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-800 dark:text-slate-100 truncate" title={item.name}>
+                                {item.name}
+                              </div>
+                              {item.sku && (
+                                <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  {item.sku}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="font-mono font-bold tabular-nums text-brand-700 dark:text-brand-300">
+                              {formatQty(Number(item.quantity || 0))} qty
+                            </div>
+                            <div className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                              {formatCurrency(Number(item.amount || 0), currency)}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="kpi-progress-track" aria-hidden="true">
+                          <AnimatedHorizontalBar
+                            className="kpi-progress-fill bg-brand-600 dark:bg-brand-400"
+                            index={idx}
+                            percent={pct}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </section>
         )}

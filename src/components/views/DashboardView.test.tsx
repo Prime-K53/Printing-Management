@@ -221,9 +221,9 @@ describe('DashboardView (desktop)', () => {
     expect(container.textContent).toContain('-K1.4M'); // Net Operating Income
     expect(container.textContent).toContain('K86.2k'); // Liquid Business Funds
 
-    // KPI grid should no longer show Cost of Goods Sold card (the donut chart slice keeps its COGS label).
+    // KPI grid should no longer show Cost of Goods Sold card.
     expect(screen.queryByText('BOM & material cost')).not.toBeInTheDocument();
-    expect(screen.getAllByText('Cost of Goods Sold')).toHaveLength(1);
+    expect(screen.queryByText('Cost of Goods Sold')).not.toBeInTheDocument();
 
     screen.getByText('Unpaid Invoices').closest('.kpi-card')?.dispatchEvent(
       new MouseEvent('click', { bubbles: true })
@@ -327,7 +327,8 @@ describe('DashboardView (desktop)', () => {
       expect(screen.getByText(/Total income/)).toBeInTheDocument();
       expect(screen.getByText(/Total expenses/)).toBeInTheDocument();
       expect(screen.getByText('GL revenue vs COGS + operating expenses')).toBeInTheDocument();
-      expect(screen.getAllByText(/4 overdue invoices/).length).toBeGreaterThan(0);
+      expect(screen.getByText('Invoices, Sales Orders & Quotations')).toBeInTheDocument();
+      expect(screen.getByText('Top Products')).toBeInTheDocument();
 
       // Full KPI grid + pipeline + A/R vs A/P panel
       expect(screen.getByText('Total Revenue')).toBeInTheDocument();
@@ -430,16 +431,42 @@ describe('DashboardView (desktop)', () => {
     expect(screen.getByRole('button', { name: /Liquid Business Funds: K86,150\.00/ })).toBeInTheDocument();
   });
 
-  it('does not mix credit-card debt into the Cost & Operating Expense Mix donut', async () => {
+  it('renders Top Products ranked by quantity and Invoices, Sales Orders & Quotations tabs', async () => {
     getAnalyticsOverviewMock.mockResolvedValue({
       ...anomalyOverview,
       kpis: { ...anomalyOverview.kpis, creditCardDebt: 999999 },
+      topProducts: [
+        { key: 'item:1', name: 'Exam Booklets A4', sku: 'EX-A4', quantity: 250, amount: 5000 },
+        { key: 'item:2', name: 'Flyers A5 Gloss', sku: 'FL-A5', quantity: 100, amount: 1200 },
+      ],
+      recentDocuments: {
+        invoices: [
+          { id: 10, number: 'INV-1001', customerName: 'Acme School', date: '2026-11-20', status: 'sent', total: 2500 },
+        ],
+        salesOrders: [
+          { id: 20, number: 'SO-2001', customerName: 'Beta Press', date: '2026-11-19', status: 'confirmed', total: 4200 },
+        ],
+        quotes: [
+          { id: 30, number: 'QT-3001', customerName: 'Gamma Academy', date: '2026-11-18', status: 'draft', total: 1800 },
+        ],
+      },
     });
 
     render(<DashboardView />);
-    expect(await screen.findByText('Cost & Operating Expense Mix')).toBeInTheDocument();
+    expect(await screen.findByText('Top Products')).toBeInTheDocument();
+    expect(screen.getByText('Exam Booklets A4')).toBeInTheDocument();
+    expect(screen.getByText('250 qty')).toBeInTheDocument();
+    expect(screen.getByText('Flyers A5 Gloss')).toBeInTheDocument();
 
-    expect(screen.queryByText('Credit Card & Short-Term Debt')).not.toBeInTheDocument();
+    expect(screen.getByText('Invoices, Sales Orders & Quotations')).toBeInTheDocument();
+    expect(screen.getByText('INV-1001')).toBeInTheDocument();
+
+    screen.getByRole('button', { name: /Sales Orders/ }).click();
+    expect(await screen.findByText('SO-2001')).toBeInTheDocument();
+
+    screen.getByRole('button', { name: /Quotations/ }).click();
+    expect(await screen.findByText('QT-3001')).toBeInTheDocument();
+
     // Debt stock is still disclosed in the Liquid Funds KPI footer.
     expect(screen.getByText(/Less: Card \/ Short-Term Debt/)).toBeInTheDocument();
   });

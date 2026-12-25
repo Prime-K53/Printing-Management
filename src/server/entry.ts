@@ -96,6 +96,12 @@ async function startServer() {
         : Promise.resolve(null),
     ]);
 
+    const { bootstrapPlatformSuperAdmin } = await import('./services/subscriptionService.ts');
+    const bootstrapResult = await db.withSystemDb(tx => bootstrapPlatformSuperAdmin(tx));
+    if (bootstrapResult.bootstrapped) {
+      console.log(`[subscription] Initial Platform Super Administrator bootstrapped (userId=${bootstrapResult.userId}).`);
+    }
+
     const app = createApiExpressApp(db);
     const schedulerHandle = startScheduler(db);
 

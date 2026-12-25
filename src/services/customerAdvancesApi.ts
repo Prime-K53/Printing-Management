@@ -4,6 +4,18 @@ export type AdvanceSourceType = 'quote' | 'sales_order' | 'printing_contract' | 
 export type AdvanceDestType = 'quote' | 'sales_order';
 export type AdvanceAllocationDestinationType = 'invoice' | 'printing_contract';
 
+export type AdvanceReportType =
+  | 'register'
+  | 'available'
+  | 'partially_allocated'
+  | 'fully_allocated'
+  | 'allocation_history'
+  | 'refunds'
+  | 'liability_summary'
+  | 'ageing'
+  | 'customer_balances'
+  | 'invoice_reconciliation';
+
 export interface AdvanceOverview {
   totalAdvancesReceived: number;
   totalAdvancesReceived4: string;
@@ -13,6 +25,17 @@ export interface AdvanceOverview {
   totalRefunded4: string;
   totalUnallocated: number;
   totalUnallocated4: string;
+  unallocatedCount?: number;
+  partiallyAllocatedCount?: number;
+  partiallyAllocatedAmount?: number;
+  partiallyAllocatedAmount4?: string;
+  fullyAllocatedCount?: number;
+  fullyAllocatedAmount?: number;
+  fullyAllocatedAmount4?: string;
+  outstandingLiability?: number;
+  outstandingLiability4?: string;
+  liabilityAccountCode?: string;
+  liabilityAccountName?: string;
   activeReceiptCount: number;
   pendingTransferApprovals: number;
   pendingTransferAmount: number;
@@ -64,6 +87,18 @@ export interface AdvanceRecord {
   status: string;
   supportingEvidenceNote: string | null;
   supportingEvidenceUrl: string | null;
+  externalPaymentReference?: string | null;
+  description?: string | null;
+  relatedQuoteId?: number | null;
+  relatedQuoteNumber?: string | null;
+  relatedSalesOrderId?: number | null;
+  relatedSalesOrderNumber?: string | null;
+  relatedContractId?: number | null;
+  relatedContractNumber?: string | null;
+  relatedPrintingJobId?: number | null;
+  relatedPrintingJobNumber?: string | null;
+  relatedInvoiceId?: number | null;
+  relatedInvoiceNumber?: string | null;
   memo: string | null;
   journalTxnId: number | null;
   bankTxnId: number | null;
@@ -106,6 +141,8 @@ export interface AdvanceAllocationRecord {
   contractRemainingBalance?: number | null;
   entryType: 'allocation' | 'reversal';
   reversesAllocationId: number | null;
+  reversedByAllocationId?: number | null;
+  isReversed?: boolean;
   amount: number;
   sourceDocType: AdvanceSourceType;
   sourceDocId: number | null;
@@ -179,12 +216,89 @@ export interface AdvanceRefundRecord {
   reconciliationStatus: string;
 }
 
+export interface AdvanceJournalEntryDto {
+  id: number;
+  entryNumber: string;
+  txnDate: string;
+  description: string;
+  reference: string | null;
+  sourceType: string;
+  isReversal: boolean;
+  lines: Array<{
+    id: number;
+    accountId: number;
+    accountCode: string | null;
+    accountName: string;
+    debit: number;
+    credit: number;
+    description: string | null;
+  }>;
+}
+
+export interface AdvanceAuditEventDto {
+  id: number;
+  advanceId: number;
+  customerId: number;
+  eventType: string;
+  amount: number;
+  previousAvailableBalance: number | null;
+  resultingAvailableBalance: number | null;
+  relatedDocType: string | null;
+  relatedDocId: number | null;
+  relatedDocNumber: string | null;
+  journalTxnId: number | null;
+  journalEntryNumber: string | null;
+  actorUserId: number | null;
+  actorUsername: string | null;
+  reason: string | null;
+  metadata: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface AdvanceAttachmentDto {
+  id: string;
+  label: string;
+  source: 'receipt' | 'refund';
+  url: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
 export interface AdvanceDetailResponse {
   advance: AdvanceRecord;
   buckets: AdvanceBucketDto[];
   allocations: AdvanceAllocationRecord[];
   transfers: AdvanceTransferRecord[];
   refunds: AdvanceRefundRecord[];
+  journalEntries?: AdvanceJournalEntryDto[];
+  auditEvents?: AdvanceAuditEventDto[];
+  attachments?: AdvanceAttachmentDto[];
+}
+
+export interface CustomerAdvanceSummaryResponse {
+  customerId: number;
+  summary: {
+    activeCount: number;
+    totalReceived: number;
+    totalAllocated: number;
+    totalRefunded: number;
+    availableBalance: number;
+    reservedForPendingRefunds: number;
+    ordinaryUnappliedPaymentsCount: number;
+    ordinaryUnappliedPaymentsTotal: number;
+  };
+  advances: AdvanceRecord[];
+  allocations: AdvanceAllocationRecord[];
+}
+
+export interface AdvanceReportResponse {
+  reportType: AdvanceReportType;
+  title: string;
+  asOfDate: string;
+  filters: Record<string, unknown>;
+  rows: any[];
+  summary: Record<string, number>;
+  reconciliation: AdvanceReconciliationResponse | null;
 }
 
 export interface AdvanceSuggestion {
@@ -333,6 +447,11 @@ export const customerAdvancesApi = {
     status?: string;
     sourceType?: string;
     search?: string;
+    startDate?: string;
+    endDate?: string;
+    paymentMethod?: string;
+    depositToAccountId?: number;
+    allocationStatus?: string;
   } = {}): Promise<{ advances: AdvanceRecord[] }> {
     return requestJson(`/api/customer-advances${buildQuery(params)}`);
   },
@@ -341,14 +460,83 @@ export const customerAdvancesApi = {
     return requestJson(`/api/customer-advances/${id}`);
   },
 
+  getAdvanceAudit(id: number): Promise<{ events: AdvanceAuditEventDto[] }> {
+    return requestJson(`/api/customer-advances/${id}/audit`);
+  },
+
+  getCustomerSummary(customerId: number): Promise<CustomerAdvanceSummaryResponse> {
+    return requestJson(`/api/customer-advances/customer/${customerId}/summary`);
+  },
+
+  getReport(
+    reportType: AdvanceReportType,
+    params: {
+      startDate?: string;
+      endDate?: string;
+      customerId?: number;
+      status?: string;
+      paymentMethod?: string;
+      depositToAccountId?: number;
+      allocationStatus?: string;
+    } = {}
+  ): Promise<AdvanceReportResponse> {
+    return requestJson(`/api/customer-advances/reports/${reportType}${buildQuery(params)}`);
+  },
+
+  reverseAllocation(
+    allocationId: number,
+    reason: string
+  ): Promise<{
+    reversalId: number;
+    reversedAllocationId: number;
+    advanceId: number;
+    advanceNumber: string;
+    invoiceId: number;
+    invoiceNumber: string;
+    restoredAmount: number;
+    availableBalance: number;
+    advanceStatus: string;
+    invoiceStatus: string;
+    invoiceBalanceDue: number;
+    reversalJournalTxnId: number;
+  }> {
+    return requestJson(`/api/customer-advances/allocations/${allocationId}/reverse`, {
+      method: 'POST',
+      headers: { 'idempotency-key': makeIdempotencyKey('adv-alloc-rev') },
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  reallocate(
+    advanceId: number,
+    payload: {
+      reverseAllocationId: number;
+      allocations: Array<{ invoiceId: number; amount: string | number }>;
+      reason: string;
+    }
+  ): Promise<{ reversed: any; reallocated: any }> {
+    return requestJson(`/api/customer-advances/${advanceId}/reallocate`, {
+      method: 'POST',
+      headers: { 'idempotency-key': makeIdempotencyKey('adv-realloc') },
+      body: JSON.stringify(payload),
+    });
+  },
+
   createReceipt(payload: {
     customerId: number;
     receivingBranchId?: number | null;
-    sourceType: AdvanceSourceType;
+    sourceType?: AdvanceSourceType;
     sourceId?: number | null;
     paymentDate: string;
     paymentMethod: string;
     referenceNumber?: string | null;
+    externalPaymentReference?: string | null;
+    description?: string | null;
+    relatedQuoteId?: number | null;
+    relatedSalesOrderId?: number | null;
+    relatedContractId?: number | null;
+    relatedPrintingJobId?: number | null;
+    relatedInvoiceId?: number | null;
     depositToAccountId: number;
     amount: string | number;
     supportingEvidenceNote?: string | null;

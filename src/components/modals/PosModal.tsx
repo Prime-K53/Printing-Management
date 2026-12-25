@@ -1,25 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AiAssistPanel } from '../ai/AiAssistPanel';
 import {
-  ArrowLeft,
-  Banknote,
   BarChart3,
   BookOpen,
   ChevronDown,
-  CreditCard,
+  FileText,
   Layers,
   LayoutGrid,
   Minus,
   Package,
   PencilLine,
   Plus,
-  PlusSquare,
   Printer,
   ReceiptText,
   RotateCcw,
   Search,
   ShoppingCart,
-  Smartphone,
   Sparkles,
   Trash2,
   X,
@@ -129,12 +125,8 @@ export const PosModal: React.FC = () => {
   const isCompactPos = width < 1024;
   const [mobilePane, setMobilePane] = useState<'catalog' | 'checkout'>('catalog');
 
-  // Quick Photocopy / Print job capture & Custom line
+  // Quick Photocopy / Print job capture
   const [showQuickPrint, setShowQuickPrint] = useState(false);
-  const [showCustomForm, setShowCustomForm] = useState(false);
-  const [customDesc, setCustomDesc] = useState('');
-  const [customPrice, setCustomPrice] = useState('');
-  const [customQty, setCustomQty] = useState('1');
 
   // Cart & Customer State
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -321,16 +313,6 @@ export const PosModal: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [isPosModalOpen, cart, customerId, promoCode, referralCode, taxRate, isTaxExempt]);
 
-  const categoryCounts = useMemo(() => {
-    const items = catalog?.items ?? [];
-    return {
-      all: items.length,
-      printing_service: items.filter(i => i.itemType === 'printing_service').length,
-      printed_product: items.filter(i => i.itemType === 'printed_product').length,
-      stationery: items.filter(i => i.itemType === 'stationery').length,
-    };
-  }, [catalog]);
-
   const cartQtyByItemId = useMemo(() => {
     const map = new Map<number, number>();
     for (const line of cart) {
@@ -366,6 +348,20 @@ export const PosModal: React.FC = () => {
   const posPictureLayout = resolvePosPictureLayout(catalog?.posSettings);
   const showMissingPicturePlaceholder = Boolean(catalog?.posSettings?.showMissingPicturePlaceholder);
   const showPicturesInVariantPicker = catalog?.posSettings?.showPicturesInPosVariantPicker !== false;
+  const posItemsPerRow = Math.min(
+    6,
+    Math.max(2, Math.trunc(Number(catalog?.posSettings?.posItemsPerRow) || 3))
+  );
+  const posGridColsClass =
+    posItemsPerRow === 2
+      ? 'grid-cols-1 sm:grid-cols-2'
+      : posItemsPerRow === 4
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+      : posItemsPerRow === 5
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'
+      : posItemsPerRow === 6
+      ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6'
+      : 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-3';
 
   const addItemToCart = (
     item: ApiPosCatalog['items'][number],
@@ -393,6 +389,7 @@ export const PosModal: React.FC = () => {
           itemType: item.itemType,
           quantity: 1,
           unitPrice: price,
+          unitCost: variant ? variant.unitCost : item.unitCost,
           isTaxable: item.isTaxable,
         },
       ];
@@ -419,28 +416,6 @@ export const PosModal: React.FC = () => {
     }
   };
 
-  const handleAddCustomLine = (e: React.FormEvent) => {
-    e.preventDefault();
-    const price = Number(customPrice);
-    const qty = Number(customQty) || 1;
-    if (!customDesc.trim() || !(price >= 0)) return;
-    setCart(prev => [
-      ...prev,
-      {
-        key: `custom-${Date.now()}`,
-        description: customDesc.trim(),
-        sku: 'CUSTOM',
-        quantity: qty,
-        unitPrice: price,
-        isTaxable: true,
-      },
-    ]);
-    setCustomDesc('');
-    setCustomPrice('');
-    setCustomQty('1');
-    setShowCustomForm(false);
-  };
-
   const addQuickPrintJob = (draft: QuickPrintJobDraft) => {
     const jobLabel =
       draft.jobType === 'quick_photocopy'
@@ -458,6 +433,7 @@ export const PosModal: React.FC = () => {
         sku: 'PRINT-JOB',
         quantity: 1,
         unitPrice: draft.estimate.sellingPriceTotal,
+        unitCost: draft.estimate.totalCost,
         isTaxable: true,
         quickPrint: draft,
       },
@@ -515,6 +491,16 @@ export const PosModal: React.FC = () => {
   };
 
   const totalDue = totalsForModal.total;
+  const hasUnknownCost = cart.some(l => l.unitCost == null);
+  const costKnown = !hasUnknownCost;
+  const totalCost = costKnown
+    ? cart.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.unitCost) || 0), 0)
+    : 0;
+  const grossProfit = costKnown ? totalsForModal.netSubtotal - totalCost : null;
+  const grossMarginPct =
+    costKnown && grossProfit != null && totalsForModal.netSubtotal > 0
+      ? (grossProfit / totalsForModal.netSubtotal) * 100
+      : null;
   const parsedTendered = Number(amountTendered) || 0;
   const splitSum = splitTenders.reduce((s, t) => s + (Number(t.amount) || 0), 0);
   const splitRemaining = Math.round((totalDue - splitSum) * 100) / 100;
@@ -917,41 +903,29 @@ export const PosModal: React.FC = () => {
 
   const totalQty = cart.reduce((s, l) => s + l.quantity, 0);
 
-  const isMethodAllowed = (mode: TenderMode) =>
-    mode === 'split'
-      ? catalog?.posSettings?.allowSplitPayments ?? true
-      : catalog?.acceptedMethods
-      ? catalog.acceptedMethods[mode] !== false
-      : true;
-
   const categoryCards: Array<{
     id: 'all' | 'printing_service' | 'printed_product' | 'stationery';
     label: string;
-    subtitle: string;
     icon: React.FC<{ className?: string }>;
   }> = [
     {
       id: 'all',
       label: 'All Items',
-      subtitle: `${categoryCounts.all} ${categoryCounts.all === 1 ? 'item' : 'items'}`,
       icon: LayoutGrid,
     },
     {
       id: 'printing_service',
       label: 'Printing',
-      subtitle: `${categoryCounts.printing_service} ${categoryCounts.printing_service === 1 ? 'service' : 'services'}`,
       icon: Printer,
     },
     {
       id: 'printed_product',
       label: 'Printed Products',
-      subtitle: `${categoryCounts.printed_product} ${categoryCounts.printed_product === 1 ? 'item' : 'items'}`,
       icon: BookOpen,
     },
     {
       id: 'stationery',
       label: 'Stationery',
-      subtitle: `${categoryCounts.stationery} in catalog`,
       icon: PencilLine,
     },
   ];
@@ -964,93 +938,13 @@ export const PosModal: React.FC = () => {
         size="5xl"
         titleId="pos-modal-title"
         beforeClose={() => !paymentModalOpen && !completedOrder && !variantPickerItem}
-        className="min-[600px]:!h-[92vh] min-[600px]:!max-w-[1360px]"
+        className="min-[600px]:!h-[92vh] min-[600px]:!w-[80vw] min-[600px]:!max-w-[80vw]"
       >
         <h2 id="pos-modal-title" className="sr-only">
           Point of Sale
         </h2>
 
         <div className="flex min-h-0 flex-1 overflow-hidden bg-paper-subtle text-ink">
-          {/* Desktop Slim Icon Rail */}
-          <aside
-            aria-label="POS quick navigation"
-            className="hidden w-[58px] shrink-0 flex-col items-center justify-between border-r border-hairline bg-paper py-3.5 lg:flex"
-          >
-            <div className="flex flex-col items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setCatalogTab('all')}
-                title="Catalog & Sales"
-                aria-label="Catalog & Sales"
-                className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
-                  catalogTab !== 'orders' && catalogTab !== 'reports'
-                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
-                    : 'text-ink-3 hover:bg-paper-subtle hover:text-ink-heading'
-                }`}
-              >
-                <Printer className="h-5 w-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setCatalogTab(prev => (prev === 'reports' ? 'all' : 'reports'))}
-                title="Reports"
-                aria-label="Reports"
-                className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
-                  catalogTab === 'reports'
-                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
-                    : 'text-ink-3 hover:bg-paper-subtle hover:text-ink-heading'
-                }`}
-              >
-                <BarChart3 className="h-5 w-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setCatalogTab(prev => (prev === 'orders' ? 'all' : 'orders'))}
-                title="Receipts History"
-                aria-label="Receipts History"
-                className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
-                  catalogTab === 'orders'
-                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
-                    : 'text-ink-3 hover:bg-paper-subtle hover:text-ink-heading'
-                }`}
-              >
-                <ReceiptText className="h-5 w-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowQuickPrint(true)}
-                title="Quick copy / print"
-                aria-label="Quick copy / print"
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-gold-600 transition hover:bg-gold-100/70 dark:text-gold-300 dark:hover:bg-gold-500/15"
-              >
-                <Sparkles className="h-5 w-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowCustomForm(v => !v)}
-                title="Add custom line"
-                aria-label="Add custom line"
-                className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
-                  showCustomForm
-                    ? 'bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
-                    : 'text-ink-3 hover:bg-paper-subtle hover:text-ink-heading'
-                }`}
-              >
-                <PlusSquare className="h-5 w-5" />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setIsPosModalOpen(false)}
-              title="Back to ERP"
-              aria-label="Back to ERP"
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-ink-3 transition hover:bg-paper-subtle hover:text-ink-heading"
-            >
-              <ArrowLeft className="h-5 w-5" />
-            </button>
-          </aside>
-
           {/* Main Split Workspace: Catalog + Invoice */}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             {/* Compact Mobile / Tablet Pane Toggle */}
@@ -1138,8 +1032,50 @@ export const PosModal: React.FC = () => {
 
                   {/* Scrollable Main Area: Categories + Actions + Grid / Orders / Reports */}
                   <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-5 sm:px-6">
-                    {/* Row 1: Category Cards */}
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    {/* Row 1: Quick Actions (buttons only, no descriptions) */}
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowQuickPrint(true)}
+                        className="flex items-center justify-center gap-2 rounded-xl border border-hairline bg-paper px-3.5 py-2.5 text-xs font-semibold text-ink-heading transition hover:border-gold-300 dark:hover:border-gold-500/40"
+                      >
+                        <Sparkles className="h-4 w-4 shrink-0 text-gold-600 dark:text-gold-300" aria-hidden="true" />
+                        <span className="truncate">Quick Print</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={catalogTab === 'orders'}
+                        onClick={() => setCatalogTab(prev => (prev === 'orders' ? 'all' : 'orders'))}
+                        className={`flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition ${
+                          catalogTab === 'orders'
+                            ? 'border-brand-600 bg-brand-50/80 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+                            : 'border-hairline bg-paper text-ink-heading hover:border-brand-300'
+                        }`}
+                      >
+                        <ReceiptText className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span className="truncate">
+                          Receipts ({catalog?.recentOrders.length || 0})
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-pressed={catalogTab === 'reports'}
+                        onClick={() => setCatalogTab(prev => (prev === 'reports' ? 'all' : 'reports'))}
+                        className={`flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition ${
+                          catalogTab === 'reports'
+                            ? 'border-brand-600 bg-brand-50/80 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'
+                            : 'border-hairline bg-paper text-ink-heading hover:border-brand-300'
+                        }`}
+                      >
+                        <BarChart3 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span className="truncate">Reports</span>
+                      </button>
+                    </div>
+
+                    {/* Row 2: Category Buttons (buttons only, no descriptions) */}
+                    <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                       {categoryCards.map(card => {
                         const Icon = card.icon;
                         const active = catalogTab === card.id;
@@ -1149,166 +1085,18 @@ export const PosModal: React.FC = () => {
                             type="button"
                             aria-pressed={active}
                             onClick={() => setCatalogTab(card.id)}
-                            className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition ${
+                            className={`flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition ${
                               active
                                 ? 'border-brand-600 bg-brand-600 text-white shadow-sm'
                                 : 'border-hairline bg-paper text-ink-heading hover:border-brand-300 dark:hover:border-brand-500/40'
                             }`}
                           >
-                            <span
-                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-                                active
-                                  ? 'bg-white text-brand-700'
-                                  : 'bg-paper-subtle text-ink-2'
-                              }`}
-                            >
-                              <Icon className="h-4 w-4" aria-hidden="true" />
-                            </span>
-                            <span className="min-w-0">
-                              <span className="block truncate text-xs font-semibold">
-                                {card.label}
-                              </span>
-                              <span
-                                className={`block truncate text-[11px] tabular-nums ${
-                                  active ? 'text-white/80' : 'text-ink-3'
-                                }`}
-                              >
-                                {card.subtitle}
-                              </span>
-                            </span>
+                            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{card.label}</span>
                           </button>
                         );
                       })}
                     </div>
-
-                    {/* Row 2: Real Quick Actions */}
-                    <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                      <button
-                        type="button"
-                        onClick={() => setShowQuickPrint(true)}
-                        className="flex items-center gap-3 rounded-xl border border-hairline bg-paper px-3.5 py-2.5 text-left transition hover:border-gold-300 dark:hover:border-gold-500/40"
-                      >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gold-100/80 text-gold-600 dark:bg-gold-500/15 dark:text-gold-300">
-                          <Sparkles className="h-4 w-4" aria-hidden="true" />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate text-xs font-semibold text-ink-heading">
-                            Quick Print
-                          </span>
-                          <span className="block truncate text-[11px] text-ink-3">
-                            Cost a print job
-                          </span>
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowCustomForm(v => !v)}
-                        aria-expanded={showCustomForm}
-                        className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
-                          showCustomForm
-                            ? 'border-brand-500 bg-brand-50/70 dark:bg-brand-500/15'
-                            : 'border-hairline bg-paper hover:border-brand-300'
-                        }`}
-                      >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper-subtle text-ink-2">
-                          <PlusSquare className="h-4 w-4" aria-hidden="true" />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate text-xs font-semibold text-ink-heading">
-                            Custom Line
-                          </span>
-                          <span className="block truncate text-[11px] text-ink-3">
-                            Add a line
-                          </span>
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        aria-pressed={catalogTab === 'orders'}
-                        onClick={() => setCatalogTab(prev => (prev === 'orders' ? 'all' : 'orders'))}
-                        className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
-                          catalogTab === 'orders'
-                            ? 'border-brand-600 bg-brand-50/80 dark:bg-brand-500/15'
-                            : 'border-hairline bg-paper hover:border-brand-300'
-                        }`}
-                      >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper-subtle text-ink-2">
-                          <ReceiptText className="h-4 w-4" aria-hidden="true" />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate text-xs font-semibold text-ink-heading">
-                            Receipts ({catalog?.recentOrders.length || 0})
-                          </span>
-                          <span className="block truncate text-[11px] text-ink-3">
-                            Sales history
-                          </span>
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        aria-pressed={catalogTab === 'reports'}
-                        onClick={() => setCatalogTab(prev => (prev === 'reports' ? 'all' : 'reports'))}
-                        className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition ${
-                          catalogTab === 'reports'
-                            ? 'border-brand-600 bg-brand-50/80 dark:bg-brand-500/15'
-                            : 'border-hairline bg-paper hover:border-brand-300'
-                        }`}
-                      >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-paper-subtle text-ink-2">
-                          <BarChart3 className="h-4 w-4" aria-hidden="true" />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate text-xs font-semibold text-ink-heading">
-                            Reports
-                          </span>
-                          <span className="block truncate text-[11px] text-ink-3">
-                            X &amp; Z summary
-                          </span>
-                        </span>
-                      </button>
-                    </div>
-
-                    {/* Inline Custom Line Form */}
-                    {showCustomForm && (
-                      <form
-                        onSubmit={handleAddCustomLine}
-                        className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-brand-200 bg-paper p-3 sm:grid-cols-[1fr_84px_112px_auto] dark:border-brand-500/30"
-                      >
-                        <input
-                          type="text"
-                          className="app-input text-xs"
-                          placeholder="Custom print or lamination description..."
-                          value={customDesc}
-                          onChange={e => setCustomDesc(e.target.value)}
-                          required
-                        />
-                        <input
-                          type="number"
-                          min="1"
-                          className="app-input app-input-mono text-right text-xs"
-                          placeholder="Qty"
-                          value={customQty}
-                          onChange={e => setCustomQty(e.target.value)}
-                          required
-                        />
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          className="app-input app-input-mono text-right text-xs"
-                          placeholder={`Price (${currency})`}
-                          value={customPrice}
-                          onChange={e => setCustomPrice(e.target.value)}
-                          required
-                        />
-                        <button type="submit" className="btn btn-primary btn-sm whitespace-nowrap">
-                          Add Line
-                        </button>
-                      </form>
-                    )}
 
                     {/* Section Title */}
                     <div className="mb-3 mt-5 flex items-center justify-between gap-2">
@@ -1324,7 +1112,7 @@ export const PosModal: React.FC = () => {
 
                     {/* Active View Content */}
                     {loading && !catalog ? (
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                      <div className={`grid gap-3 ${posGridColsClass}`}>
                         {Array.from({ length: 9 }).map((_, idx) => (
                           <div
                             key={idx}
@@ -1420,12 +1208,12 @@ export const PosModal: React.FC = () => {
                           No matching items found
                         </p>
                         <p className="mt-0.5 text-xs text-ink-3">
-                          Try another category, clear your search, or add a custom line.
+                          Try another category or clear your search.
                         </p>
                       </div>
                     ) : (
                       <div className="space-y-4">
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                        <div className={`grid gap-3 ${posGridColsClass}`}>
                           {filteredItems.map(item => {
                             const qtyInCart = cartQtyByItemId.get(item.id) || 0;
                             const hasCardPicture =
@@ -1739,70 +1527,74 @@ export const PosModal: React.FC = () => {
                       </div>
                     )}
 
-                    <div className="rounded-2xl border border-hairline bg-paper-subtle p-4">
-                      <div className="mb-2.5 text-sm font-bold text-ink-heading">
-                        Payment Summary
+                    <div className="modal-paper space-y-1.5 p-3 text-caption">
+                      <div className="modal-section-title">
+                        <span>Price &amp; margin preview</span>
                       </div>
-                      <div className="space-y-1.5 text-xs">
-                        <div className="flex items-center justify-between text-ink-2">
-                          <span>Sub Total</span>
-                          <span className="font-semibold tabular-nums text-ink-heading">
-                            {formatCurrency(totalsForModal.grossSubtotal, currency)}
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">Cost of Sales</span>
+                        <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                          {costKnown ? formatCurrency(totalCost, currency) : 'Unavailable'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">
+                          Gross Profit
+                          {costKnown && grossMarginPct != null
+                            ? ` (${Math.round(grossMarginPct) || 0}%)`
+                            : ''}
+                        </span>
+                        <span
+                          className={`font-mono font-semibold tabular-nums ${
+                            costKnown
+                              ? (grossProfit ?? 0) >= 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          {costKnown && grossProfit != null
+                            ? formatCurrency(grossProfit, currency)
+                            : 'Unavailable'}
+                        </span>
+                      </div>
+                      {!costKnown && (
+                        <p className="text-2xs text-slate-500 dark:text-slate-400">
+                          Cost unavailable for one or more lines; profit is shown once authoritative costing is known.
+                        </p>
+                      )}
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">Subtotal</span>
+                        <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                          {formatCurrency(totalsForModal.grossSubtotal, currency)}
+                        </span>
+                      </div>
+                      {totalsForModal.totalDiscount > 0 && (
+                        <div className="flex justify-between gap-2">
+                          <span className="text-slate-500 dark:text-slate-400">Discount</span>
+                          <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                            -{formatCurrency(totalsForModal.totalDiscount, currency)}
                           </span>
                         </div>
-                        {totalsForModal.totalDiscount > 0 && (
-                          <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-400">
-                            <span>Discount</span>
-                            <span className="font-semibold tabular-nums">
-                              −{formatCurrency(totalsForModal.totalDiscount, currency)}
-                            </span>
-                          </div>
-                        )}
-                        <div className="flex items-center justify-between text-ink-2">
-                          <span>Tax ({isTaxExempt ? 0 : taxRate}%)</span>
-                          <span className="font-semibold tabular-nums text-ink-heading">
-                            {formatCurrency(totalsForModal.taxAmount, currency)}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between border-t border-hairline pt-2 text-sm font-bold text-ink-heading">
-                          <span>Total due</span>
-                          <span className="font-bold tabular-nums">
-                            {formatCurrency(totalDue, currency)}
-                          </span>
-                        </div>
+                      )}
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">
+                          Sales Tax ({isTaxExempt ? 0 : taxRate}%)
+                        </span>
+                        <span className="font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                          {formatCurrency(totalsForModal.taxAmount, currency)}
+                        </span>
                       </div>
-
-                      {/* Segmented Method Selector */}
-                      <div className="mt-3.5 grid grid-cols-3 gap-1 rounded-xl bg-paper-inset/80 p-1">
-                        {(
-                          [
-                            { id: 'cash', label: 'Cash', icon: Banknote },
-                            { id: 'mobile_money', label: 'Mobile money', icon: Smartphone },
-                            { id: 'card', label: 'Card', icon: CreditCard },
-                          ] as const
-                        ).map(opt => {
-                          const Icon = opt.icon;
-                          const active = tenderMode === opt.id;
-                          const allowed = isMethodAllowed(opt.id);
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              disabled={!allowed}
-                              aria-pressed={active}
-                              onClick={() => setTenderMode(opt.id)}
-                              className={`flex flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-2 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                                active
-                                  ? 'border border-hairline bg-paper text-brand-700 shadow-xs dark:text-brand-300'
-                                  : 'border border-transparent text-ink-2 hover:text-ink-heading'
-                              }`}
-                            >
-                              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span className="truncate">{opt.label}</span>
-                            </button>
-                          );
-                        })}
+                      <div className="flex justify-between gap-2 border-t border-slate-200 pt-1.5 font-semibold dark:border-white/[0.08]">
+                        <span className="text-slate-600 dark:text-slate-300">Total Due</span>
+                        <span className="font-mono text-[15px] tabular-nums text-brand-600 dark:text-brand-400">
+                          {formatCurrency(totalDue, currency)}
+                        </span>
                       </div>
+                      <p className="flex items-start gap-1.5 pt-1 text-2xs text-slate-500 dark:text-slate-400">
+                        <FileText className="mt-0.5 h-3 w-3 shrink-0" />
+                        Posted directly to Accounts Receivable, Inventory &amp; General Ledger on save.
+                      </p>
                     </div>
 
                     <button

@@ -1905,14 +1905,14 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isPosModalOpen, setIsPosModalOpen] = useState(false);
   const [previewDocument, setPreviewDocument] = useState<DocumentPreviewModel | null>(null);
-  const openDocumentPreview = (doc: DocumentPreviewModel) => setPreviewDocument(doc);
-  const closeDocumentPreview = () => setPreviewDocument(null);
+  const openDocumentPreview = React.useCallback((doc: DocumentPreviewModel) => setPreviewDocument(doc), []);
+  const closeDocumentPreview = React.useCallback(() => setPreviewDocument(null), []);
   const [primePreview, setPrimePreview] = useState<{ type: string; data: any; title?: string } | null>(null);
-  const openPrimePreview = (type: string, data: any, title?: string) => setPrimePreview({ type, data, title });
-  const closePrimePreview = () => setPrimePreview(null);
+  const openPrimePreview = React.useCallback((type: string, data: any, title?: string) => setPrimePreview({ type, data, title }), []);
+  const closePrimePreview = React.useCallback(() => setPrimePreview(null), []);
   const [transactionSuccess, setTransactionSuccess] = useState<TransactionSuccessPayload | null>(null);
-  const showTransactionSuccess = (payload: TransactionSuccessPayload) => setTransactionSuccess(payload);
-  const closeTransactionSuccess = () => setTransactionSuccess(null);
+  const showTransactionSuccess = React.useCallback((payload: TransactionSuccessPayload) => setTransactionSuccess(payload), []);
+  const closeTransactionSuccess = React.useCallback(() => setTransactionSuccess(null), []);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('prime:isSidebarCollapsed') === '1';
@@ -1934,7 +1934,7 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
   // Keeps the global key handler stable while always calling the latest notice fn.
   const triggerShortcutNoticeRef = React.useRef<(text: string, tone?: ToastTone, options?: ToastNoticeOptions) => void>(() => {});
 
-  const triggerShortcutNotice = (text: string, tone: ToastTone = 'success', options?: ToastNoticeOptions) => {
+  const triggerShortcutNotice = React.useCallback((text: string, tone: ToastTone = 'success', options?: ToastNoticeOptions) => {
     setActiveShortcutNotice({
       text,
       tone,
@@ -1948,16 +1948,16 @@ export const AccountingProvider: React.FC<{ children: ReactNode }> = ({ children
     noticeTimerRef.current = window.setTimeout(() => {
       setActiveShortcutNotice(null);
     }, timeoutMs);
-  };
+  }, []);
 
   triggerShortcutNoticeRef.current = triggerShortcutNotice;
 
-  const dismissShortcutNotice = () => {
+  const dismissShortcutNotice = React.useCallback(() => {
     if (noticeTimerRef.current) {
       window.clearTimeout(noticeTimerRef.current);
     }
     setActiveShortcutNotice(null);
-  };
+  }, []);
 
   // Sync theme class to document element
   useEffect(() => {

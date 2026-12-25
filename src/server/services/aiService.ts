@@ -5,6 +5,7 @@ import { hasPermission } from '../permissions.ts';
 import { buildEvidenceSet, renderEvidenceForPrompt, type EvidenceSet } from './aiFinancialGrounding.ts';
 import { verifyClaims, type FinancialClaim } from './aiClaimVerifier.ts';
 import { getConfiguredAiSettings } from './settingsService.ts';
+import { assertPrimeAiAllowance } from './entitlements.ts';
 
 export interface AiConversation {
   id: number;
@@ -627,9 +628,10 @@ export async function reserveAttempt(
   model: string | null,
   messages: { role: string; content: string }[],
   maxOutputTokens = MAX_OUTPUT_TOKENS,
-  opts: { tokenOverride?: number } = {}
+  opts: { tokenOverride?: number; fundingSource?: 'prime_managed' | 'byok' } = {}
 ): Promise<{ attemptId: number; reservationTokens: number }> {
   const budget = await getAiBudget(tx, companyId);
+  const fundingSource = opts.fundingSource === 'prime_managed' ? 'prime_managed' : 'byok';
   // Additive, backward-compatible: callers may supply a provably conservative
   // total reservation (e.g. OCR text+image+output upper bound). When omitted,
   // the legacy estimator is used unchanged (chat path unaffected).
@@ -641,6 +643,11 @@ export async function reserveAttempt(
   const costLimit = budget.monthlyCostLimit;
   const costPer1k = budget.costPer1kTokens;
   const period = utcPeriod();
+
+  // Enforce hard package-level Prime-managed monthly allowance against ai_usage_attempts.
+  if (fundingSource === 'prime_managed') {
+    await assertPrimeAiAllowance(tx, companyId, period, tokens);
+  }
 
   const curUsage = await tx.query<{ reserved_tokens: string; settled_tokens: string }>(
     `SELECT reserved_tokens::text AS reserved_tokens, settled_tokens::text AS settled_tokens
@@ -678,10 +685,10 @@ export async function reserveAttempt(
     throw new AccountingError(429, 'Monthly AI token budget exceeded', 'AI_TOKEN_BUDGET_EXCEEDED');
   }
   const a = await tx.query<any>(
-    `INSERT INTO ai_usage_attempts (company_id, request_id, attempt_no, provider, model, reservation_tokens, state, period)
-     VALUES ($1, $2::UUID, $3, $4, $5, $6, 'reserved', $7)
+    `INSERT INTO ai_usage_attempts (company_id, request_id, attempt_no, provider, model, reservation_tokens, state, period, funding_source)
+     VALUES ($1, $2::UUID, $3, $4, $5, $6, 'reserved', $7, $8)
      RETURNING id`,
-    [companyId, requestId, attemptNo, provider, model || null, tokens, period]
+    [companyId, requestId, attemptNo, provider, model || null, tokens, period, fundingSource]
   );
   return { attemptId: Number(a.rows[0].id), reservationTokens: tokens };
 }

@@ -604,6 +604,10 @@ export async function getFinancialAnalyticsDashboard(
     pipelineRes,
     unpaidInvoicesRes,
     latestUnpaidInvoiceRes,
+    topProductsRes,
+    recentInvoicesRes,
+    recentSalesOrdersRes,
+    recentQuotesRes,
   ] = await Promise.all([
     getProfitAndLoss(tx, companyId, { startDate: yearStart, endDate: rangeEnd }),
     getArAgingReport(tx, companyId, agingAsOf),
@@ -703,6 +707,124 @@ export async function getFinancialAnalyticsDashboard(
         LIMIT 1`,
       [companyId]
     ),
+    tx.query<{
+      product_key: string;
+      name: string;
+      sku: string | null;
+      total_qty: string;
+      total_amount: string;
+    }>(
+      `WITH line_activity AS (
+         SELECT
+           COALESCE('item:' || il.item_id::text, 'desc:' || LOWER(BTRIM(COALESCE(il.description, '')))) AS product_key,
+           COALESCE(NULLIF(BTRIM(ii.name), ''), NULLIF(BTRIM(il.description), ''), 'Item') AS name,
+           NULLIF(BTRIM(ii.sku), '') AS sku,
+           COALESCE(il.quantity, 0)::NUMERIC(19,6) AS qty,
+           COALESCE(il.amount, 0)::NUMERIC(19,4) AS amt
+         FROM invoice_lines il
+         JOIN invoices i ON i.company_id = il.company_id AND i.id = il.invoice_id
+         LEFT JOIN inventory_items ii ON ii.company_id = il.company_id AND ii.id = il.item_id
+         WHERE il.company_id = $1
+           AND i.status NOT IN ('voided', 'cancelled', 'written_off')
+           AND i.invoice_date >= $2::DATE
+           AND i.invoice_date <= $3::DATE
+           AND COALESCE(il.quantity, 0) > 0
+         UNION ALL
+         SELECT
+           COALESCE('item:' || sol.item_id::text, 'desc:' || LOWER(BTRIM(COALESCE(sol.description, '')))) AS product_key,
+           COALESCE(NULLIF(BTRIM(ii.name), ''), NULLIF(BTRIM(sol.description), ''), 'Item') AS name,
+           NULLIF(BTRIM(ii.sku), '') AS sku,
+           GREATEST(0, (COALESCE(sol.quantity, 0) - COALESCE(sol.qty_cancelled, 0)) - COALESCE(sol.qty_invoiced, 0))::NUMERIC(19,6) AS qty,
+           (GREATEST(0, (COALESCE(sol.quantity, 0) - COALESCE(sol.qty_cancelled, 0)) - COALESCE(sol.qty_invoiced, 0)) * COALESCE(sol.rate, 0))::NUMERIC(19,4) AS amt
+         FROM sales_order_lines sol
+         JOIN sales_orders so ON so.company_id = sol.company_id AND so.id = sol.sales_order_id
+         LEFT JOIN inventory_items ii ON ii.company_id = sol.company_id AND ii.id = sol.item_id
+         WHERE sol.company_id = $1
+           AND so.status NOT IN ('cancelled', 'draft')
+           AND so.order_date >= $2::DATE
+           AND so.order_date <= $3::DATE
+           AND GREATEST(0, (COALESCE(sol.quantity, 0) - COALESCE(sol.qty_cancelled, 0)) - COALESCE(sol.qty_invoiced, 0)) > 0
+       )
+       SELECT
+         product_key,
+         MAX(name) AS name,
+         MAX(sku) AS sku,
+         SUM(qty)::NUMERIC(19,6)::text AS total_qty,
+         SUM(amt)::NUMERIC(19,4)::text AS total_amount
+       FROM line_activity
+       GROUP BY product_key
+       ORDER BY SUM(qty) DESC, SUM(amt) DESC
+       LIMIT 8`,
+      [companyId, yearStart, rangeEnd]
+    ).catch(() => ({ rows: [] })),
+    tx.query<{
+      id: number;
+      invoice_number: string;
+      customer_name: string;
+      invoice_date: string;
+      due_date: string | null;
+      status: string;
+      total: string;
+      balance_due: string;
+    }>(
+      `SELECT i.id, i.invoice_number, c.company_name AS customer_name,
+              i.invoice_date::text AS invoice_date,
+              i.due_date::text AS due_date,
+              i.status,
+              COALESCE(i.total, 0)::NUMERIC(19,4)::text AS total,
+              COALESCE(i.balance_due, 0)::NUMERIC(19,4)::text AS balance_due
+         FROM invoices i
+         JOIN customers c ON c.company_id = i.company_id AND c.id = i.customer_id
+        WHERE i.company_id = $1
+          AND i.is_sales_receipt = FALSE
+        ORDER BY i.invoice_date DESC, i.id DESC
+        LIMIT 6`,
+      [companyId]
+    ).catch(() => ({ rows: [] })),
+    tx.query<{
+      id: number;
+      sales_order_number: string;
+      customer_name: string;
+      order_date: string;
+      status: string;
+      total: string;
+    }>(
+      `SELECT so.id, so.sales_order_number,
+              COALESCE(c.company_name, 'Customer') AS customer_name,
+              so.order_date::text AS order_date,
+              so.status,
+              COALESCE(so.total, 0)::NUMERIC(19,4)::text AS total
+         FROM sales_orders so
+         LEFT JOIN customers c ON c.company_id = so.company_id AND c.id = so.customer_id
+        WHERE so.company_id = $1
+        ORDER BY so.order_date DESC, so.id DESC
+        LIMIT 6`,
+      [companyId]
+    ).catch(() => ({ rows: [] })),
+    tx.query<{
+      id: number;
+      quote_number: string;
+      customer_name: string;
+      title: string | null;
+      valid_until: string | null;
+      status: string;
+      total: string;
+      created_at: string;
+    }>(
+      `SELECT q.id, q.quote_number,
+              COALESCE(c.company_name, 'Customer') AS customer_name,
+              q.title,
+              q.valid_until::text AS valid_until,
+              q.status,
+              COALESCE(q.total, 0)::NUMERIC(19,4)::text AS total,
+              q.created_at::text AS created_at
+         FROM quotes q
+         LEFT JOIN customers c ON c.company_id = q.company_id AND c.id = q.customer_id
+        WHERE q.company_id = $1
+        ORDER BY q.created_at DESC, q.id DESC
+        LIMIT 6`,
+      [companyId]
+    ).catch(() => ({ rows: [] })),
   ]);
 
   let bankCash4 = 0n;
@@ -818,5 +940,42 @@ export async function getFinancialAnalyticsDashboard(
         status: r.status,
       };
     })(),
+    topProducts: topProductsRes.rows.map(p => ({
+      key: p.product_key,
+      name: p.name,
+      sku: p.sku || null,
+      quantity: Number(p.total_qty || 0),
+      amount: toMoneyNumber(parseDecimal4(p.total_amount)),
+    })),
+    recentDocuments: {
+      invoices: recentInvoicesRes.rows.map(r => ({
+        id: Number(r.id),
+        number: r.invoice_number,
+        customerName: r.customer_name,
+        date: r.invoice_date,
+        dueDate: r.due_date,
+        status: r.status,
+        total: toMoneyNumber(parseDecimal4(r.total)),
+        balanceDue: toMoneyNumber(parseDecimal4(r.balance_due)),
+      })),
+      salesOrders: recentSalesOrdersRes.rows.map(r => ({
+        id: Number(r.id),
+        number: r.sales_order_number,
+        customerName: r.customer_name,
+        date: r.order_date,
+        status: r.status,
+        total: toMoneyNumber(parseDecimal4(r.total)),
+      })),
+      quotes: recentQuotesRes.rows.map(r => ({
+        id: Number(r.id),
+        number: r.quote_number,
+        customerName: r.customer_name,
+        title: r.title,
+        date: r.created_at ? r.created_at.slice(0, 10) : '',
+        validUntil: r.valid_until,
+        status: r.status,
+        total: toMoneyNumber(parseDecimal4(r.total)),
+      })),
+    },
   };
 }

@@ -9,6 +9,7 @@ import {
 } from '../supabaseAuth.ts';
 import { writeAuditLog } from '../audit.ts';
 import { logger } from '../logger.ts';
+import { isAllowedInReadOnlyMode, resolveCompanyEntitlements } from '../services/entitlements.ts';
 
 export interface AuthContext {
   sessionId: number | null;
@@ -437,6 +438,25 @@ export function createAuthMiddleware(db: ServerDatabase) {
           ? authHeader.slice(7).trim()
           : null;
 
+      const enforceReadOnlyIfNeeded = async (authCtx: AuthContext): Promise<boolean> => {
+        if (isAllowedInReadOnlyMode(req.method, req.originalUrl || req.path || '')) {
+          return true;
+        }
+        const ent = await db.withSystemDb(tx => resolveCompanyEntitlements(tx, authCtx.companyId));
+        if (ent.isTestDemo || ent.isWritable) {
+          return true;
+        }
+        res.status(403).json({
+          error:
+            ent.status === 'missing'
+              ? 'This production company has no active subscription or trial. Write operations are disabled.'
+              : `Subscription is ${ent.status} (read-only mode). View, export, and subscription renewal remain available.`,
+          code: 'SUBSCRIPTION_READ_ONLY',
+          subscriptionStatus: ent.status,
+        });
+        return false;
+      };
+
       // Path 1: Cookie-backed server-tracked session
       if (rawCookie) {
         const rawToken = verifySignedSessionCookieValue(rawCookie, db.config.authSessionSecret);
@@ -454,6 +474,7 @@ export function createAuthMiddleware(db: ServerDatabase) {
         }
 
         req.auth = validation.auth;
+        if (!(await enforceReadOnlyIfNeeded(validation.auth))) return;
         return next();
       }
 
@@ -466,6 +487,7 @@ export function createAuthMiddleware(db: ServerDatabase) {
             return res.status(validation.status).json({ error: validation.error });
           }
           req.auth = validation.auth;
+          if (!(await enforceReadOnlyIfNeeded(validation.auth))) return;
           return next();
         }
       }
@@ -608,6 +630,7 @@ export function createAuthMiddleware(db: ServerDatabase) {
           return res.status(jwtLookup.status).json({ error: jwtLookup.error });
         }
         req.auth = jwtLookup.auth;
+        if (!(await enforceReadOnlyIfNeeded(jwtLookup.auth))) return;
         return next();
       }
 

@@ -16,6 +16,8 @@ import {
   syncUserToSupabaseAdmin,
 } from '../supabaseAuth.ts';
 import { writeAuditLog } from '../audit.ts';
+import { AccountingError } from '../services/accountingEngine.ts';
+import { assertCanAllocateSeat } from '../services/entitlements.ts';
 
 export function createUserRouter(db: ServerDatabase): Router {
   const router = Router();
@@ -157,31 +159,43 @@ export function createUserRouter(db: ServerDatabase): Router {
       const rawToken = generateOpaqueToken(24);
       const tokenHash = sha256Hex(rawToken);
 
-      const invite = await db.withCompanyDb(auth.companyId, async tx => {
-        const resInv = await tx.query<{ id: number; invite_expires_at: string }>(
-          `INSERT INTO user_invitations (
-             company_id, email, username, display_name, role, token_hash,
-             invited_by, expires_on, invite_expires_at
-           ) VALUES (
-             $1, $2, $3, $4, $5, $6,
-             $7, $8::date, NOW() + INTERVAL '72 hours'
-           ) RETURNING id, invite_expires_at::text`,
-          [auth.companyId, email, username, displayName, role, tokenHash, auth.userId, expiresOn]
-        );
-        const inviteId = Number(resInv.rows[0].id);
+      let invite: { id: number; inviteExpiresAt: string };
+      try {
+        invite = await db.withSystemDb(async tx => {
+          // Ensure active billable seats are not already full before issuing new invites.
+          // Pending invitations themselves are NOT counted as active seats per approved policy.
+          await assertCanAllocateSeat(tx, auth.companyId);
 
-        await writeAuditLog(tx, {
-          companyId: auth.companyId,
-          actorUserId: auth.userId,
-          actorUsername: auth.username,
-          action: 'USER_INVITED',
-          tableName: 'user_invitations',
-          recordId: inviteId,
-          newValues: { email, username, role, expiresOn },
+          const resInv = await tx.query<{ id: number; invite_expires_at: string }>(
+            `INSERT INTO user_invitations (
+               company_id, email, username, display_name, role, token_hash,
+               invited_by, expires_on, invite_expires_at
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6,
+               $7, $8::date, NOW() + INTERVAL '72 hours'
+             ) RETURNING id, invite_expires_at::text`,
+            [auth.companyId, email, username, displayName, role, tokenHash, auth.userId, expiresOn]
+          );
+          const inviteId = Number(resInv.rows[0].id);
+
+          await writeAuditLog(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            action: 'USER_INVITED',
+            tableName: 'user_invitations',
+            recordId: inviteId,
+            newValues: { email, username, role, expiresOn },
+          });
+
+          return { id: inviteId, inviteExpiresAt: resInv.rows[0].invite_expires_at };
         });
-
-        return { id: inviteId, inviteExpiresAt: resInv.rows[0].invite_expires_at };
-      });
+      } catch (err) {
+        if (err instanceof AccountingError) {
+          return res.status(err.statusCode).json({ error: err.message, code: err.code });
+        }
+        throw err;
+      }
 
       return res.status(201).json({
         invitation: {
@@ -238,6 +252,17 @@ export function createUserRouter(db: ServerDatabase): Router {
       const inv = invRes.rows[0];
       if (inv.status !== 'pending' || new Date(inv.invite_expires_at).getTime() <= Date.now()) {
         return { ok: false as const, status: 400, error: 'Invitation has already been used, revoked, or expired' };
+      }
+
+      // Lock company & subscription rows and verify active seat capacity atomically
+      // so concurrent invitation acceptances can never exceed purchased seats.
+      try {
+        await assertCanAllocateSeat(tx, Number(inv.company_id));
+      } catch (err) {
+        if (err instanceof AccountingError) {
+          return { ok: false as const, status: err.statusCode, error: err.message };
+        }
+        throw err;
       }
 
       // Security guard: NEVER overwrite the global password of an existing user
@@ -371,6 +396,18 @@ export function createUserRouter(db: ServerDatabase): Router {
         const cur = curRes.rows[0];
         const effectiveRole = (nextRole ?? cur.role) as CompanyRole;
         const effectiveActive = nextIsActive ?? cur.is_active;
+
+        // Reactivating an inactive membership increases active seats and must obey limits transactionally.
+        if (!cur.is_active && effectiveActive) {
+          try {
+            await assertCanAllocateSeat(tx, auth.companyId);
+          } catch (err) {
+            if (err instanceof AccountingError) {
+              return { ok: false as const, status: err.statusCode, error: err.message };
+            }
+            throw err;
+          }
+        }
 
         // Enforce last-active-administrator invariant (SlowBooks #admin-guard)
         if (cur.role === 'Administrator' && cur.is_active && (effectiveRole !== 'Administrator' || !effectiveActive)) {

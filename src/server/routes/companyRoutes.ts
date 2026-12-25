@@ -4,6 +4,7 @@ import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { writeAuditLog } from '../audit.ts';
 import { getRolePermissions } from '../permissions.ts';
+import { isPlatformAdmin } from '../services/subscriptionService.ts';
 
 /**
  * Print-desk pricing defaults. These live in `company_settings` (company-scoped
@@ -214,6 +215,17 @@ export function createCompanyRouter(db: ServerDatabase): Router {
 
       if (!name || name.length < 2) {
         return res.status(400).json({ error: 'Company name must be at least 2 characters' });
+      }
+
+      // Commercial rule: one company per subscription across all three tiers.
+      // Only Platform Super Administrators may create additional companies directly.
+      const allowedPlatformAdmin = await db.withSystemDb(tx => isPlatformAdmin(tx, auth.userId));
+      if (!allowedPlatformAdmin) {
+        return res.status(403).json({
+          error:
+            'Each subscription covers one company only. Register a separate business account and subscription to create an additional company.',
+          code: 'ONE_COMPANY_PER_SUBSCRIPTION',
+        });
       }
 
       const created = await db.withSystemDb(async tx => {

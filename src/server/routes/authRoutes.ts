@@ -17,6 +17,8 @@ import { recordLoginAttempt, writeAuditLog } from '../audit.ts';
 import { getTwoFactorStatus, verifyTwoFactorLogin } from '../services/twoFactorService.ts';
 import { SqlExecutor } from '../../../db/migrator.ts';
 import { logger } from '../logger.ts';
+import { AccountingError } from '../services/accountingEngine.ts';
+import { createTrialSubscriptionForNewCompany } from '../services/subscriptionService.ts';
 
 /** Bounded in-memory failed-login tracker for per-IP and per-account lockout. */
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
@@ -323,6 +325,14 @@ export function createAuthRouter(db: ServerDatabase): Router {
           makeDefault: true,
         });
 
+        await createTrialSubscriptionForNewCompany(tx, {
+          companyId: comp.companyId,
+          companyName,
+          ownerUserId: userId,
+          ownerUsername: username,
+          ownerEmail: email,
+        });
+
         const issued = await issueServerSession(tx, db, req, res, {
           userId,
           companyId: comp.companyId,
@@ -375,6 +385,9 @@ export function createAuthRouter(db: ServerDatabase): Router {
         companies: created.companies,
       });
     } catch (err: any) {
+      if (err instanceof AccountingError) {
+        return res.status(err.statusCode).json({ error: err.message, code: err.code });
+      }
       logger.error('auth_register_failed', { error: err?.message || String(err) });
       return res.status(500).json({ error: 'Registration failed' });
     }
@@ -475,6 +488,13 @@ export function createAuthRouter(db: ServerDatabase): Router {
           ownerUserId: newUserId,
           ownerUsername: username,
           makeDefault: true,
+        });
+        await createTrialSubscriptionForNewCompany(tx, {
+          companyId: comp.companyId,
+          companyName,
+          ownerUserId: newUserId,
+          ownerUsername: username,
+          ownerEmail: email,
         });
 
         u = {
@@ -749,6 +769,13 @@ export function createAuthRouter(db: ServerDatabase): Router {
           ownerUserId: newUserId,
           ownerUsername: username,
           makeDefault: true,
+        });
+        await createTrialSubscriptionForNewCompany(tx, {
+          companyId: comp.companyId,
+          companyName,
+          ownerUserId: newUserId,
+          ownerUsername: username,
+          ownerEmail: email,
         });
         await writeAuditLog(tx, {
           companyId: comp.companyId,

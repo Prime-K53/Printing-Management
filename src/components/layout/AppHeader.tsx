@@ -8,7 +8,6 @@ import {
   HelpCircle,
   Landmark,
   Menu,
-  Moon,
   Package,
   Percent,
   Printer,
@@ -17,7 +16,6 @@ import {
   Settings,
   Shield,
   Sparkles,
-  Sun,
 } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
 import { useAuth } from '../../context/AuthContext';
@@ -32,8 +30,6 @@ import { DropdownPanel } from './header/DropdownPanel';
 import { HeaderHelpContent, HeaderMenuItems } from './header/HeaderMenuItems';
 import { appDialog } from '../../design-system';
 import { printWorkspaceWithVerifiedQr } from '../../pdf/verifiedPrint';
-import { settingsApi } from '../../services/settingsApi';
-import { useSpotlight } from '../animation';
 
 /**
  * Application top bar.
@@ -59,7 +55,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     currentView,
     setCurrentView,
     companyProfile,
-    updateCompanyProfile,
     setIsNewInvoiceOpen,
     setNewInvoiceMode,
     setIsEnterBillOpen,
@@ -81,7 +76,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     setIsMobileDrawerOpen,
   } = useAccounting();
 
-  const { triggerSpotlight } = useSpotlight();
   const { tier, band, width, isPhone, isTablet, isNarrow } = useResponsiveHeader();
   const effectiveSearchTier = isPhone ? 'mobile' : tier === 'mobile' ? 'compact' : tier;
 
@@ -350,19 +344,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 
   if (isTablet) {
     const showExpandedTabletActions = width >= 900;
-    const isDarkTheme = companyProfile.theme === 'dark';
-
-    const handleQuickThemeToggle = (event: React.MouseEvent<HTMLButtonElement>) => {
-      const nextTheme = isDarkTheme ? 'light' : 'dark';
-      setOpenMenuId(null);
-      triggerSpotlight({
-        origin: event,
-        onReveal: () => {
-          updateCompanyProfile({ theme: nextTheme });
-          void settingsApi.updateSection('appearance', { theme: nextTheme }).catch(() => {});
-        },
-      });
-    };
 
     return (
       <header
@@ -676,22 +657,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                       <Receipt aria-hidden="true" className="hdr-menu-item-icon" />
                       <span className="hdr-menu-item-label">AI Receipt OCR Scanner</span>
                     </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-menu-item
-                      className="hdr-menu-item"
-                      onClick={handleQuickThemeToggle}
-                    >
-                      {isDarkTheme ? (
-                        <Sun aria-hidden="true" className="hdr-menu-item-icon" />
-                      ) : (
-                        <Moon aria-hidden="true" className="hdr-menu-item-icon" />
-                      )}
-                      <span className="hdr-menu-item-label">
-                        {isDarkTheme ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
-                      </span>
-                    </button>
                   </>
                 )}
                 <div className="hdr-menu-separator" role="separator" />
@@ -733,24 +698,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                 </button>
               </DropdownPanel>
             </div>
-
-            {/* Theme toggle (landscape tablets 900px+) */}
-            {showExpandedTabletActions && (
-              <button
-                id="hdr-theme-button"
-                type="button"
-                className="hdr-icon-btn"
-                aria-label={isDarkTheme ? 'Switch to light theme' : 'Switch to dark theme'}
-                title={isDarkTheme ? 'Switch to light theme' : 'Switch to dark theme'}
-                onClick={handleQuickThemeToggle}
-              >
-                {isDarkTheme ? (
-                  <Sun aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.85} />
-                ) : (
-                  <Moon aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.85} />
-                )}
-              </button>
-            )}
 
             <span className="hdr-tablet-divider" aria-hidden="true" />
 
@@ -1141,32 +1088,6 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             </DropdownPanel>
           </div>
           )}
-
-          {/* Quick Spotlight Theme Switcher (desktop header bar) */}
-          <button
-            id="hdr-theme-button"
-            type="button"
-            className="hdr-icon-btn"
-            aria-label={companyProfile.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            title={companyProfile.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            onClick={event => {
-              const nextTheme = companyProfile.theme === 'dark' ? 'light' : 'dark';
-              setOpenMenuId(null);
-              triggerSpotlight({
-                origin: event,
-                onReveal: () => {
-                  updateCompanyProfile({ theme: nextTheme });
-                  void settingsApi.updateSection('appearance', { theme: nextTheme }).catch(() => {});
-                },
-              });
-            }}
-          >
-            {companyProfile.theme === 'dark' ? (
-              <Sun aria-hidden="true" className="h-[18px] w-[18px]" strokeWidth={1.75} />
-            ) : (
-              <Moon aria-hidden="true" className="h-[18px] w-[18px]" strokeWidth={1.75} />
-            )}
-          </button>
 
           {/* Blue User Initial Circle */}
           <UserProfileMenu

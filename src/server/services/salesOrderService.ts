@@ -1475,33 +1475,17 @@ export async function completeAndInvoiceSalesOrder(
     }
 
     if (completeDelivery && linkedDeliveryNoteId != null) {
-      const prevDnStatus = linkedDeliveryStatus || 'prepared';
-      await tx.query(
-        `UPDATE delivery_notes
-            SET status = 'delivered',
-                delivered_at = COALESCE(delivered_at, NOW()),
-                delivered_by = COALESCE(delivered_by, $3),
-                recipient_name = COALESCE($4, recipient_name)
-          WHERE company_id = $1 AND id = $2 AND status <> 'cancelled'`,
-        [companyId, linkedDeliveryNoteId, actor.userId ?? null, input.recipientName?.trim() || null]
-      );
-      if (prevDnStatus !== 'delivered') {
+      if (input.recipientName?.trim()) {
         await tx.query(
-          `INSERT INTO delivery_status_history (
-             company_id, delivery_note_id, from_status, to_status, event_type,
-             actor_user_id, actor_username, reason, metadata
-           ) VALUES ($1, $2, $3, 'delivered', 'pod_confirmed', $4, $5, 'Completed & delivered with Sales Order invoice', $6::jsonb)`,
-          [
-            companyId,
-            linkedDeliveryNoteId,
-            prevDnStatus,
-            actor.userId ?? null,
-            actor.username ?? null,
-            JSON.stringify({ salesOrderId, salesOrderNumber: so.sales_order_number }),
-          ]
+          `UPDATE delivery_notes
+              SET recipient_name = COALESCE($3, recipient_name)
+            WHERE company_id = $1 AND id = $2 AND status <> 'cancelled'`,
+          [companyId, linkedDeliveryNoteId, input.recipientName.trim()]
         );
       }
-      linkedDeliveryStatus = 'delivered';
+      if (!linkedDeliveryStatus) {
+        linkedDeliveryStatus = 'prepared';
+      }
       await writeAuditLog(tx, {
         companyId,
         actorUserId: actor.userId,
@@ -1509,7 +1493,7 @@ export async function completeAndInvoiceSalesOrder(
         action: 'DELIVERY_FULFILLMENT_APPLIED',
         tableName: 'delivery_notes',
         recordId: linkedDeliveryNoteId,
-        newValues: { salesOrderIds: [salesOrderId], deliveryNumber: linkedDeliveryNumber },
+        newValues: { salesOrderIds: [salesOrderId], deliveryNumber: linkedDeliveryNumber, deliveryStatus: linkedDeliveryStatus },
       });
     }
   } else if (latestExistingDn) {
@@ -1539,32 +1523,13 @@ export async function completeAndInvoiceSalesOrder(
           [companyId, solId]
         );
       }
-      if (linkedDeliveryStatus !== 'delivered' && linkedDeliveryNoteId != null) {
-        const prevDnStatus = linkedDeliveryStatus || 'prepared';
+      if (linkedDeliveryNoteId != null && input.recipientName?.trim()) {
         await tx.query(
           `UPDATE delivery_notes
-              SET status = 'delivered',
-                  delivered_at = COALESCE(delivered_at, NOW()),
-                  delivered_by = COALESCE(delivered_by, $3),
-                  recipient_name = COALESCE($4, recipient_name)
+              SET recipient_name = COALESCE($3, recipient_name)
             WHERE company_id = $1 AND id = $2 AND status <> 'cancelled'`,
-          [companyId, linkedDeliveryNoteId, actor.userId ?? null, input.recipientName?.trim() || null]
+          [companyId, linkedDeliveryNoteId, input.recipientName.trim()]
         );
-        await tx.query(
-          `INSERT INTO delivery_status_history (
-             company_id, delivery_note_id, from_status, to_status, event_type,
-             actor_user_id, actor_username, reason, metadata
-           ) VALUES ($1, $2, $3, 'delivered', 'pod_confirmed', $4, $5, 'Completed & delivered with Sales Order invoice', $6::jsonb)`,
-          [
-            companyId,
-            linkedDeliveryNoteId,
-            prevDnStatus,
-            actor.userId ?? null,
-            actor.username ?? null,
-            JSON.stringify({ salesOrderId, salesOrderNumber: so.sales_order_number }),
-          ]
-        );
-        linkedDeliveryStatus = 'delivered';
       }
     }
   }
@@ -2530,33 +2495,18 @@ export async function completeSalesOrderFulfilment(
     }
 
     if (linkedDeliveryNoteId != null) {
-      const prevDnStatus = linkedDeliveryStatus || 'prepared';
-      await tx.query(
-        `UPDATE delivery_notes
-            SET status = 'delivered',
-                delivered_at = COALESCE(delivered_at, NOW()),
-                delivered_by = COALESCE(delivered_by, $3),
-                recipient_name = COALESCE($4, recipient_name)
-          WHERE company_id = $1 AND id = $2 AND status <> 'cancelled'`,
-        [companyId, linkedDeliveryNoteId, actor.userId ?? null, input.recipientName?.trim() || so.customer_name || null]
-      );
-      if (prevDnStatus !== 'delivered') {
+      const recipientName = input.recipientName?.trim() || so.customer_name || null;
+      if (recipientName) {
         await tx.query(
-          `INSERT INTO delivery_status_history (
-             company_id, delivery_note_id, from_status, to_status, event_type,
-             actor_user_id, actor_username, reason, metadata
-           ) VALUES ($1, $2, $3, 'delivered', 'pod_confirmed', $4, $5, 'Fulfilment completed directly on Sales Order', $6::jsonb)`,
-          [
-            companyId,
-            linkedDeliveryNoteId,
-            prevDnStatus,
-            actor.userId ?? null,
-            actor.username ?? null,
-            JSON.stringify({ salesOrderId, salesOrderNumber: so.sales_order_number }),
-          ]
+          `UPDATE delivery_notes
+              SET recipient_name = COALESCE($3, recipient_name)
+            WHERE company_id = $1 AND id = $2 AND status <> 'cancelled'`,
+          [companyId, linkedDeliveryNoteId, recipientName]
         );
       }
-      linkedDeliveryStatus = 'delivered';
+      if (!linkedDeliveryStatus) {
+        linkedDeliveryStatus = 'prepared';
+      }
       await writeAuditLog(tx, {
         companyId,
         actorUserId: actor.userId,
@@ -2564,7 +2514,7 @@ export async function completeSalesOrderFulfilment(
         action: 'DELIVERY_FULFILLMENT_APPLIED',
         tableName: 'delivery_notes',
         recordId: linkedDeliveryNoteId,
-        newValues: { salesOrderIds: [salesOrderId], deliveryNumber: linkedDeliveryNumber },
+        newValues: { salesOrderIds: [salesOrderId], deliveryNumber: linkedDeliveryNumber, deliveryStatus: linkedDeliveryStatus },
       });
     }
   } else {

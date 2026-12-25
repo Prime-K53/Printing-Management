@@ -619,7 +619,7 @@ export const NewInvoiceModal: React.FC<{
   // Internal-only Transport Reserve percentage estimation (Quotation modal ONLY; never fetched for invoices/receipts).
   useEffect(() => {
     if (!open || !isQuoteMode || !canReadTransportReserve) {
-      setReserveConfig({ reservePercentage: 0, loaded: false });
+      setReserveConfig(prev => (prev.loaded || prev.reservePercentage !== 0 ? { reservePercentage: 0, loaded: false } : prev));
       return;
     }
     let cancelled = false;
@@ -713,6 +713,26 @@ export const NewInvoiceModal: React.FC<{
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiApplyConfirm, setAiApplyConfirm] = useState(false);
   const [mode, setMode] = useState<'manual' | 'ai'>('manual');
+
+  // Load real active promotions/coupons when the user enables Other charges & adjustments.
+  useEffect(() => {
+    if (!open || !otherChargesEnabled) return;
+    let cancelled = false;
+    smartOpsApi
+      .listPromotions()
+      .then(res => {
+        if (!cancelled) {
+          const active = (res?.promotions || []).filter(p => p.isActive);
+          setPromotions(active);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setPromotions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, otherChargesEnabled]);
 
   if (!open) return null;
 
@@ -958,26 +978,6 @@ export const NewInvoiceModal: React.FC<{
         ? projectedBase > creditProfile.availableCredit
         : projectedBase > creditProfile.creditLimit)
   );
-
-  // Load real active promotions/coupons when the user enables Other charges & adjustments.
-  useEffect(() => {
-    if (!open || !otherChargesEnabled) return;
-    let cancelled = false;
-    smartOpsApi
-      .listPromotions()
-      .then(res => {
-        if (!cancelled) {
-          const active = (res?.promotions || []).filter(p => p.isActive);
-          setPromotions(active);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setPromotions([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, otherChargesEnabled]);
 
   const addAdjustmentItem = (overrideLabel?: string, overrideKind?: ChargeAdjustmentItem['kind']) => {
     const label = (overrideLabel ?? adjLabel).trim();

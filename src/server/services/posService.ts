@@ -1,5 +1,6 @@
 import { Transaction } from '@electric-sql/pglite';
 import { writeAuditLog } from '../audit.ts';
+import { assertCanOpenPosShift } from './entitlements.ts';
 import { formatDecimal4, parseDecimal4, toMoneyNumber } from '../lib/decimal.ts';
 import {
   AccountingError,
@@ -1858,6 +1859,8 @@ export async function openPosShift(
   if (openShiftRes.rows.length > 0) {
     throw new AccountingError(409, 'Cashier already has an open shift', 'SHIFT_ALREADY_OPEN');
   }
+
+  await assertCanOpenPosShift(tx, companyId);
 
   const shiftIns = await tx.query<{ id: number }>(
     `INSERT INTO pos_shifts (company_id, cashier_id, opening_float, status)

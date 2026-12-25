@@ -1209,6 +1209,7 @@ export async function updateSettingsSection(
           patch.showPicturesInPosVariantPicker,
           prev.showPicturesInPosVariantPicker
         ),
+        posItemsPerRow: Math.trunc(clampNum(patch.posItemsPerRow, 2, 6, prev.posItemsPerRow ?? 3)),
       };
       await upsertSettingKey(tx, companyId, `${SECTION_SETTING_PREFIX}salesPos`, JSON.stringify(next));
       break;

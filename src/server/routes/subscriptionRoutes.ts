@@ -1,0 +1,749 @@
+/**
+ * Prime ERP — Subscription & Platform Administration Routes (Phase 1B)
+ *
+ * Tenant routes (/api/subscriptions/*):
+ *   Strictly scoped to req.auth.companyId, separating Business Owner and
+ *   delegated Billing Administrator authority from ordinary ERP Administrator.
+ *
+ * Platform routes (/api/platform/*):
+ *   Strictly gated by requirePlatformAdmin (platform_admins table).
+ *   Ordinary company Administrators ALWAYS receive 403 Forbidden.
+ */
+import { Router, Request, Response } from 'express';
+import type { ServerDatabase } from '../db.ts';
+import { createAuthMiddleware } from '../middleware/auth.ts';
+import { csrfProtection } from '../middleware/csrf.ts';
+import { AccountingError } from '../services/accountingEngine.ts';
+import { parsePositiveIntParam } from '../lib/params.ts';
+import {
+  type BillingCycle,
+  calculateUpgradeProration,
+  createSubscriptionInvoice,
+  formatMoneyCents,
+  getCompanySubscription,
+  getPlanById,
+  getPlanBySlug,
+  grantPlatformAdmin,
+  isBillingAdmin,
+  isPlatformAdmin,
+  isSubscriptionOwner,
+  listPlans,
+  parseMoneyCents,
+  requestCancellationAtPeriodEnd,
+  revokePlatformAdmin,
+  scheduleDowngrade,
+  setBillingAdmin,
+  setCompanyClassification,
+  submitManualPayment,
+  switchTrialPreviewPlan,
+  verifyManualPayment,
+  writeSubscriptionAuditEvent,
+} from '../services/subscriptionService.ts';
+import {
+  countActiveSeats,
+  createEntitlementMiddleware,
+  getCompanyStorageBytes,
+  getPrimeAiMonthlyUsage,
+  resolveCompanyEntitlements,
+} from '../services/entitlements.ts';
+
+function handleErr(res: Response, err: unknown): Response {
+  if (err instanceof AccountingError) {
+    return res.status(err.statusCode).json({ error: err.message, code: err.code });
+  }
+  console.error('[Subscription Route Error]', err);
+  return res.status(500).json({ error: 'Internal server error' });
+}
+
+function utcPeriod(): string {
+  return new Date().toISOString().slice(0, 7);
+}
+
+export function createSubscriptionRoutes(db: ServerDatabase): Router {
+  const router = Router();
+  const { requireAuth, rejectCrossCompanyParams } = createAuthMiddleware(db);
+  const { requirePlatformAdmin, requireBillingAuthority } = createEntitlementMiddleware(db);
+
+  // ─── Public Plan Catalogue ─────────────────────────────────────────────────
+  router.get('/subscriptions/plans', async (_req: Request, res: Response) => {
+    try {
+      const plans = await db.withSystemDb(tx => listPlans(tx, { publicOnly: true }));
+      return res.json({ currency: 'MWK', currencySymbol: 'K', plans });
+    } catch (err) {
+      return handleErr(res, err);
+    }
+  });
+
+  // ─── Authenticated Tenant Subscription Summary & Live Usage ────────────────
+  router.get(
+    '/subscriptions/current',
+    requireAuth,
+    rejectCrossCompanyParams,
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const payload = await db.withSystemDb(async tx => {
+          const [
+            ent,
+            sub,
+            seats,
+            presses,
+            shifts,
+            vehicles,
+            warehouses,
+            storageBytes,
+            aiUsage,
+            owner,
+            billing,
+            platform,
+          ] = await Promise.all([
+            resolveCompanyEntitlements(tx, auth.companyId),
+            getCompanySubscription(tx, auth.companyId),
+            countActiveSeats(tx, auth.companyId),
+            tx.query<{ cnt: string }>(
+              `SELECT COUNT(*)::text AS cnt FROM printing_machines
+                WHERE company_id = $1 AND status <> 'retired'
+                  AND machine_type IN ('digital_press', 'offset_press', 'photocopier')`,
+              [auth.companyId]
+            ),
+            tx.query<{ cnt: string }>(
+              `SELECT COUNT(*)::text AS cnt FROM pos_shifts WHERE company_id = $1 AND status = 'open'`,
+              [auth.companyId]
+            ),
+            tx.query<{ cnt: string }>(
+              `SELECT COUNT(*)::text AS cnt FROM vehicles WHERE company_id = $1 AND status <> 'retired'`,
+              [auth.companyId]
+            ),
+            tx.query<{ cnt: string }>(
+              `SELECT COUNT(*)::text AS cnt FROM warehouses WHERE company_id = $1 AND is_active = TRUE`,
+              [auth.companyId]
+            ),
+            getCompanyStorageBytes(tx, auth.companyId),
+            getPrimeAiMonthlyUsage(tx, auth.companyId, utcPeriod()),
+            isSubscriptionOwner(tx, auth.companyId, auth.userId),
+            isBillingAdmin(tx, auth.companyId, auth.userId),
+            isPlatformAdmin(tx, auth.userId),
+          ]);
+
+          return {
+            classification: ent.classification,
+            isTestDemo: ent.isTestDemo,
+            status: ent.status,
+            isWritable: ent.isWritable,
+            isReadOnly: ent.isReadOnly,
+            planSlug: ent.planSlug,
+            planDisplayName: ent.planDisplayName,
+            trialEndsAt: ent.trialEndsAt,
+            currentPeriodEnd: ent.currentPeriodEnd,
+            graceEndsAt: ent.graceEndsAt,
+            allowances: ent.allowances,
+            features: Array.from(ent.features).sort(),
+            activeAddons: ent.activeAddons,
+            subscription: sub,
+            authority: {
+              isOwner: owner,
+              isBillingAdmin: billing,
+              isPlatformAdmin: platform,
+              canManageBilling: owner || billing || platform,
+              canCancelOrDelegate: owner || platform,
+            },
+            usage: {
+              activeSeats: seats,
+              presses: Number(presses.rows[0]?.cnt ?? 0),
+              openPosShifts: Number(shifts.rows[0]?.cnt ?? 0),
+              vehicles: Number(vehicles.rows[0]?.cnt ?? 0),
+              warehouses: Number(warehouses.rows[0]?.cnt ?? 0),
+              storageBytes,
+              primeAiPeriod: utcPeriod(),
+              primeAiUsedTokens: aiUsage.usedTokens,
+              primeAiReservedTokens: aiUsage.reservedTokens,
+              primeAiTotalTokens: aiUsage.totalTokens,
+            },
+          };
+        });
+        return res.json(payload);
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  // Switch preview package during an active trial (does NOT reset trial clock)
+  router.post(
+    '/subscriptions/trial/switch-plan',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requireBillingAuthority(),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const planSlug = String(req.body?.planSlug || '').trim();
+        if (!planSlug) return res.status(400).json({ error: 'planSlug is required' });
+        const subscription = await db.withSystemDb(async tx => {
+          const owner = await isSubscriptionOwner(tx, auth.companyId, auth.userId);
+          const platform = await isPlatformAdmin(tx, auth.userId);
+          return switchTrialPreviewPlan(
+            tx,
+            auth.companyId,
+            {
+              userId: auth.userId,
+              username: auth.username,
+              scope: platform ? 'platform_admin' : owner ? 'owner' : 'billing_admin',
+            },
+            planSlug
+          );
+        });
+        return res.json({ subscription });
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  // Upgrade proration quote
+  router.post(
+    '/subscriptions/upgrade-quote',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requireBillingAuthority(),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const targetPlanSlug = String(req.body?.planSlug || '').trim();
+        const billingCycle = (req.body?.billingCycle === 'annual' ? 'annual' : 'monthly') as BillingCycle;
+        const quote = await db.withSystemDb(async tx => {
+          const sub = await getCompanySubscription(tx, auth.companyId);
+          if (!sub) throw new AccountingError(404, 'Subscription not found', 'SUBSCRIPTION_NOT_FOUND');
+          const [curPlan, targetPlan] = await Promise.all([
+            getPlanById(tx, sub.planId),
+            getPlanBySlug(tx, targetPlanSlug),
+          ]);
+          if (!curPlan || !targetPlan) {
+            throw new AccountingError(404, 'Plan not found', 'PLAN_NOT_FOUND');
+          }
+          const curAmount = sub.billingCycle === 'annual' ? curPlan.annualPrice : curPlan.monthlyPrice;
+          const targetAmount = billingCycle === 'annual' ? targetPlan.annualPrice : targetPlan.monthlyPrice;
+          if (sub.status !== 'active' || !sub.currentPeriodStart || !sub.currentPeriodEnd) {
+            return {
+              currency: 'MWK',
+              targetPlanSlug: targetPlan.slug,
+              billingCycle,
+              totalDays: 0,
+              remainingDays: 0,
+              unusedCredit: '0.00',
+              targetCharge: targetAmount,
+              amountDue: targetAmount,
+            };
+          }
+          const proration = calculateUpgradeProration({
+            currentPeriodAmount: curAmount,
+            targetPeriodAmount: targetAmount,
+            currentPeriodStart: new Date(sub.currentPeriodStart),
+            currentPeriodEnd: new Date(sub.currentPeriodEnd),
+          });
+          return { currency: 'MWK', targetPlanSlug: targetPlan.slug, billingCycle, ...proration };
+        });
+        return res.json(quote);
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  // Schedule downgrade at next renewal
+  router.post(
+    '/subscriptions/downgrade',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requireBillingAuthority(),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const targetPlanSlug = String(req.body?.planSlug || '').trim();
+        const billingCycle = req.body?.billingCycle === 'annual' ? 'annual' : 'monthly';
+        const subscription = await db.withSystemDb(async tx => {
+          const owner = await isSubscriptionOwner(tx, auth.companyId, auth.userId);
+          const platform = await isPlatformAdmin(tx, auth.userId);
+          return scheduleDowngrade(tx, {
+            companyId: auth.companyId,
+            targetPlanSlug,
+            billingCycle,
+            actor: {
+              userId: auth.userId,
+              username: auth.username,
+              scope: platform ? 'platform_admin' : owner ? 'owner' : 'billing_admin',
+            },
+          });
+        });
+        return res.json({ subscription });
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  // Cancel at end of paid period (Owner / Platform Admin only)
+  router.post(
+    '/subscriptions/cancel',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requireBillingAuthority({ ownerOnly: true }),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const subscription = await db.withSystemDb(async tx => {
+          const platform = await isPlatformAdmin(tx, auth.userId);
+          return requestCancellationAtPeriodEnd(tx, {
+            companyId: auth.companyId,
+            reason: req.body?.reason ? String(req.body.reason) : null,
+            actor: {
+              userId: auth.userId,
+              username: auth.username,
+              scope: platform ? 'platform_admin' : 'owner',
+            },
+          });
+        });
+        return res.json({ subscription });
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  // Invoices
+  router.get(
+    '/subscriptions/invoices',
+    requireAuth,
+    rejectCrossCompanyParams,
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const invoices = await db.withCompanyDb(auth.companyId, async tx => {
+          const r = await tx.query<any>(
+            `SELECT i.*, sp.slug AS plan_slug, sp.display_name AS plan_display_name
+               FROM subscription_invoices i
+               LEFT JOIN subscription_plans sp ON sp.id = i.plan_id
+              WHERE i.company_id = $1
+              ORDER BY i.created_at DESC`,
+            [auth.companyId]
+          );
+          return r.rows;
+        });
+        return res.json({ invoices });
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/subscriptions/invoices',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requireBillingAuthority(),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const planSlug = String(req.body?.planSlug || '').trim();
+        const billingCycle = (req.body?.billingCycle === 'annual' ? 'annual' : 'monthly') as BillingCycle;
+        const invoiceType = req.body?.invoiceType === 'renewal' ? 'renewal' : req.body?.invoiceType === 'upgrade_proration' ? 'upgrade_proration' : 'new';
+        const invoice = await db.withSystemDb(async tx => {
+          const sub = await getCompanySubscription(tx, auth.companyId);
+          if (!sub) throw new AccountingError(404, 'Subscription not found', 'SUBSCRIPTION_NOT_FOUND');
+          const plan = await getPlanBySlug(tx, planSlug || sub.planSlug);
+          if (!plan) throw new AccountingError(404, 'Plan not found', 'PLAN_NOT_FOUND');
+          const price = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
+          return createSubscriptionInvoice(tx, {
+            companyId: auth.companyId,
+            subscriptionId: sub.id,
+            invoiceType,
+            planId: plan.id,
+            billingCycle,
+            subtotal: price,
+            createdBy: auth.userId,
+          });
+        });
+        return res.status(201).json({ invoice });
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  // Manual payment submissions
+  router.get(
+    '/subscriptions/payments',
+    requireAuth,
+    rejectCrossCompanyParams,
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const payments = await db.withCompanyDb(auth.companyId, async tx => {
+          const r = await tx.query<any>(
+            `SELECT * FROM subscription_payment_submissions WHERE company_id = $1 ORDER BY submitted_at DESC`,
+            [auth.companyId]
+          );
+          return r.rows;
+        });
+        return res.json({ payments });
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/subscriptions/payments',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requireBillingAuthority(),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const invoiceId = Number(req.body?.invoiceId);
+        if (!Number.isInteger(invoiceId) || invoiceId <= 0) {
+          return res.status(400).json({ error: 'Valid invoiceId is required' });
+        }
+        const payment = await db.withSystemDb(async tx => {
+          const owner = await isSubscriptionOwner(tx, auth.companyId, auth.userId);
+          const platform = await isPlatformAdmin(tx, auth.userId);
+          return submitManualPayment(tx, {
+            companyId: auth.companyId,
+            invoiceId,
+            paymentMethod: String(req.body?.paymentMethod || 'bank_transfer'),
+            paymentReference: String(req.body?.paymentReference || ''),
+            amountPaid: req.body?.amountPaid,
+            paidOn: req.body?.paidOn ? String(req.body.paidOn).slice(0, 10) : null,
+            evidenceStoredFileId: req.body?.evidenceStoredFileId ? Number(req.body.evidenceStoredFileId) : null,
+            notes: req.body?.notes ? String(req.body.notes) : null,
+            actor: {
+              userId: auth.userId,
+              username: auth.username,
+              scope: platform ? 'platform_admin' : owner ? 'owner' : 'billing_admin',
+            },
+          });
+        });
+        return res.status(201).json({ payment });
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  // Delegated Billing Administrators (Owner / Platform Admin only for write/delete)
+  router.get(
+    '/subscriptions/billing-admins',
+    requireAuth,
+    rejectCrossCompanyParams,
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const billingAdmins = await db.withCompanyDb(auth.companyId, async tx => {
+          const r = await tx.query<any>(
+            `SELECT cba.*, u.username, u.display_name, u.email
+               FROM company_billing_admins cba
+               JOIN users u ON u.id = cba.user_id
+              WHERE cba.company_id = $1 AND cba.is_active = TRUE
+              ORDER BY cba.granted_at ASC`,
+            [auth.companyId]
+          );
+          return r.rows;
+        });
+        return res.json({ billingAdmins });
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  router.post(
+    '/subscriptions/billing-admins',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requireBillingAuthority({ ownerOnly: true }),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const targetUserId = Number(req.body?.userId);
+        if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+          return res.status(400).json({ error: 'Valid userId is required' });
+        }
+        const record = await db.withSystemDb(async tx => {
+          const platform = await isPlatformAdmin(tx, auth.userId);
+          return setBillingAdmin(tx, {
+            companyId: auth.companyId,
+            targetUserId,
+            active: true,
+            actor: { userId: auth.userId, username: auth.username, scope: platform ? 'platform_admin' : 'owner' },
+          });
+        });
+        return res.status(201).json({ billingAdmin: record });
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  router.delete(
+    '/subscriptions/billing-admins/:userId',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requireBillingAuthority({ ownerOnly: true }),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const targetUserId = parsePositiveIntParam(req.params.userId, 'userId');
+        const record = await db.withSystemDb(async tx => {
+          const platform = await isPlatformAdmin(tx, auth.userId);
+          return setBillingAdmin(tx, {
+            companyId: auth.companyId,
+            targetUserId,
+            active: false,
+            actor: { userId: auth.userId, username: auth.username, scope: platform ? 'platform_admin' : 'owner' },
+          });
+        });
+        return res.json({ billingAdmin: record });
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  router.get(
+    '/subscriptions/audit',
+    requireAuth,
+    rejectCrossCompanyParams,
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const limit = Math.min(200, Math.max(1, Number(req.query?.limit || 50)));
+        const events = await db.withCompanyDb(auth.companyId, async tx => {
+          const r = await tx.query<any>(
+            `SELECT * FROM subscription_audit_events WHERE company_id = $1 ORDER BY id DESC LIMIT $2`,
+            [auth.companyId, limit]
+          );
+          return r.rows;
+        });
+        return res.json({ events });
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  // ─── Platform Super Administrator Routes (/api/platform/*) ─────────────────
+  router.use('/platform', requireAuth, csrfProtection, requirePlatformAdmin);
+
+  router.get('/platform/companies', async (_req: Request, res: Response) => {
+    try {
+      const companies = await db.withSystemDb(async tx => {
+        const r = await tx.query<any>(
+          `SELECT c.id, c.slug, c.name, c.account_classification, c.classification_reason,
+                  c.is_active, c.created_at,
+                  s.id AS subscription_id, s.status AS subscription_status,
+                  s.billing_cycle, s.trial_ends_at, s.current_period_end, s.grace_ends_at,
+                  sp.slug AS plan_slug, sp.display_name AS plan_display_name
+             FROM companies c
+             LEFT JOIN subscriptions s ON s.company_id = c.id
+             LEFT JOIN subscription_plans sp ON sp.id = s.plan_id
+            ORDER BY c.id ASC`
+        );
+        return r.rows;
+      });
+      return res.json({ companies });
+    } catch (err) {
+      return handleErr(res, err);
+    }
+  });
+
+  router.patch('/platform/companies/:companyId/classification', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const companyId = parsePositiveIntParam(req.params.companyId, 'companyId');
+      const classification = String(req.body?.classification || '').trim() as 'test_demo' | 'production';
+      const reason = String(req.body?.reason || '').trim();
+      const result = await db.withSystemDb(tx =>
+        setCompanyClassification(tx, { userId: auth.userId, username: auth.username }, companyId, classification, reason)
+      );
+      return res.json(result);
+    } catch (err) {
+      return handleErr(res, err);
+    }
+  });
+
+  router.get('/platform/payments', async (req: Request, res: Response) => {
+    try {
+      const statusFilter = req.query?.status ? String(req.query.status).trim() : null;
+      const payments = await db.withSystemDb(async tx => {
+        const r = await tx.query<any>(
+          `SELECT p.*, c.name AS company_name, i.invoice_number, i.total_amount AS invoice_total,
+                  sp.slug AS plan_slug
+             FROM subscription_payment_submissions p
+             JOIN companies c ON c.id = p.company_id
+             JOIN subscription_invoices i ON i.company_id = p.company_id AND i.id = p.invoice_id
+             LEFT JOIN subscription_plans sp ON sp.id = i.plan_id
+            ${statusFilter ? 'WHERE p.status = $1' : ''}
+            ORDER BY p.submitted_at DESC
+            LIMIT 200`,
+          statusFilter ? [statusFilter] : []
+        );
+        return r.rows;
+      });
+      return res.json({ payments });
+    } catch (err) {
+      return handleErr(res, err);
+    }
+  });
+
+  router.post('/platform/payments/:submissionId/verify', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const submissionId = parsePositiveIntParam(req.params.submissionId, 'submissionId');
+      const decision = String(req.body?.decision || '').trim();
+      if (decision !== 'approve' && decision !== 'reject') {
+        return res.status(400).json({ error: "decision must be 'approve' or 'reject'" });
+      }
+      const result = await db.withSystemDb(tx =>
+        verifyManualPayment(tx, {
+          submissionId,
+          decision,
+          rejectionReason: req.body?.rejectionReason ? String(req.body.rejectionReason) : null,
+          actor: { userId: auth.userId, username: auth.username },
+        })
+      );
+      return res.json(result);
+    } catch (err) {
+      return handleErr(res, err);
+    }
+  });
+
+  router.patch('/platform/plans/:planId', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const planId = parsePositiveIntParam(req.params.planId, 'planId');
+      const updated = await db.withSystemDb(async tx => {
+        const prev = await getPlanById(tx, planId);
+        if (!prev) throw new AccountingError(404, 'Plan not found', 'PLAN_NOT_FOUND');
+
+        const rawMonthly = req.body?.monthlyPrice !== undefined ? req.body.monthlyPrice : prev.monthlyPrice;
+        const rawAnnual = req.body?.annualPrice !== undefined ? req.body.annualPrice : prev.annualPrice;
+        const monthlyCents = parseMoneyCents(rawMonthly);
+        const annualCents = parseMoneyCents(rawAnnual);
+        if (monthlyCents < 0n || annualCents < 0n) {
+          throw new AccountingError(400, 'Plan prices cannot be negative', 'INVALID_PLAN_PRICE');
+        }
+        const monthlyPrice = formatMoneyCents(monthlyCents);
+        const annualPrice = formatMoneyCents(annualCents);
+        const allowances =
+          req.body?.allowances && typeof req.body.allowances === 'object' ? req.body.allowances : prev.allowances;
+        const features =
+          req.body?.features && typeof req.body.features === 'object' ? req.body.features : prev.features;
+        const maxUsers =
+          allowances.maxUsers !== undefined && allowances.maxUsers !== null
+            ? Number(allowances.maxUsers)
+            : prev.maxUsers;
+
+        const r = await tx.query<any>(
+          `UPDATE subscription_plans
+              SET monthly_price = $2::NUMERIC(14,2),
+                  annual_price = $3::NUMERIC(14,2),
+                  price = $2::NUMERIC(12,2),
+                  max_users = $4,
+                  allowances = $5::jsonb,
+                  features = $6::jsonb
+            WHERE id = $1
+            RETURNING *`,
+          [planId, monthlyPrice, annualPrice, maxUsers, JSON.stringify(allowances), JSON.stringify(features)]
+        );
+        await writeSubscriptionAuditEvent(tx, {
+          companyId: null,
+          actorUserId: auth.userId,
+          actorUsername: auth.username,
+          actorScope: 'platform_admin',
+          eventType: 'PLAN_UPDATED',
+          entityType: 'subscription_plans',
+          entityId: planId,
+          previousState: { monthlyPrice: prev.monthlyPrice, annualPrice: prev.annualPrice, allowances: prev.allowances },
+          newState: { monthlyPrice, annualPrice, allowances },
+        });
+        return r.rows[0];
+      });
+      return res.json({ plan: updated });
+    } catch (err) {
+      return handleErr(res, err);
+    }
+  });
+
+  router.get('/platform/admins', async (_req: Request, res: Response) => {
+    try {
+      const admins = await db.withSystemDb(async tx => {
+        const r = await tx.query<any>(
+          `SELECT pa.*, u.username, u.display_name
+             FROM platform_admins pa
+             JOIN users u ON u.id = pa.user_id
+            ORDER BY pa.granted_at ASC`
+        );
+        return r.rows;
+      });
+      return res.json({ admins });
+    } catch (err) {
+      return handleErr(res, err);
+    }
+  });
+
+  router.post('/platform/admins', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const targetUserId = Number(req.body?.userId);
+      if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+        return res.status(400).json({ error: 'Valid userId is required' });
+      }
+      const admin = await db.withSystemDb(tx =>
+        grantPlatformAdmin(tx, { userId: auth.userId, username: auth.username }, targetUserId, req.body?.notes)
+      );
+      return res.status(201).json({ admin });
+    } catch (err) {
+      return handleErr(res, err);
+    }
+  });
+
+  router.delete('/platform/admins/:userId', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const targetUserId = parsePositiveIntParam(req.params.userId, 'userId');
+      const reason = String(req.body?.reason || req.query?.reason || '').trim();
+      const admin = await db.withSystemDb(tx =>
+        revokePlatformAdmin(tx, { userId: auth.userId, username: auth.username }, targetUserId, reason)
+      );
+      return res.json({ admin });
+    } catch (err) {
+      return handleErr(res, err);
+    }
+  });
+
+  router.get('/platform/audit', async (req: Request, res: Response) => {
+    try {
+      const limit = Math.min(200, Math.max(1, Number(req.query?.limit || 100)));
+      const events = await db.withSystemDb(async tx => {
+        const r = await tx.query<any>(
+          `SELECT * FROM subscription_audit_events ORDER BY id DESC LIMIT $1`,
+          [limit]
+        );
+        return r.rows;
+      });
+      return res.json({ events });
+    } catch (err) {
+      return handleErr(res, err);
+    }
+  });
+
+  return router;
+}

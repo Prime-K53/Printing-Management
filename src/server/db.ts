@@ -139,9 +139,14 @@ export async function createCompanyInTx(
     ownerUserId: number;
     ownerUsername: string;
     makeDefault?: boolean;
+    accountClassification?: 'test_demo' | 'production';
   }
 ): Promise<{ companyId: number; membershipId: number; slug: string; accountsByCode: Record<string, number> }> {
   await tx.exec(`SET LOCAL app.bypass_rls = 'on';`);
+  const classification = params.accountClassification === 'test_demo' ? 'test_demo' : 'production';
+  if (classification === 'test_demo') {
+    await tx.query(`SELECT set_config('app.platform_admin_op', 'on', true)`);
+  }
 
   const baseSlug = slugify(params.name);
   let slug = baseSlug;
@@ -154,8 +159,8 @@ export async function createCompanyInTx(
   const compRes = await tx.query<{ id: number }>(
     `INSERT INTO companies (
        slug, name, legal_name, tax_id_ein, base_currency, currency_symbol,
-       fiscal_year_start_month, accounting_method
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       fiscal_year_start_month, accounting_method, account_classification, classification_reason
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      RETURNING id`,
     [
       slug,
@@ -166,8 +171,13 @@ export async function createCompanyInTx(
       params.currencySymbol || 'K',
       params.fiscalYearStartMonth ?? 1,
       params.accountingMethod || 'accrual',
+      classification,
+      classification === 'test_demo' ? 'Internal seedDemo / test fixture company' : null,
     ]
   );
+  if (classification === 'test_demo') {
+    await tx.query(`SELECT set_config('app.platform_admin_op', 'off', true)`);
+  }
   const companyId = Number(compRes.rows[0].id);
 
   if (params.makeDefault) {
@@ -278,7 +288,7 @@ export async function seedDemoWorkspaceIfEmpty(db: ServerDatabase): Promise<void
     );
     const prodId = Number(uProd.rows[0].id);
 
-    // Company A: Prime Educational Press Ltd
+    // Company A: Prime Educational Press Ltd (testing/demo company)
     const compA = await createCompanyInTx(tx, {
       name: 'Prime Educational Press Ltd',
       legalName: 'Prime Educational Press Limited',
@@ -286,6 +296,7 @@ export async function seedDemoWorkspaceIfEmpty(db: ServerDatabase): Promise<void
       ownerUserId: adminId,
       ownerUsername: 'admin',
       makeDefault: true,
+      accountClassification: 'test_demo',
     });
 
     // Grant Company A memberships across roles
@@ -302,7 +313,7 @@ export async function seedDemoWorkspaceIfEmpty(db: ServerDatabase): Promise<void
       );
     }
 
-    // Company B: Copperbelt Printers & Stationery (Isolated second company)
+    // Company B: Copperbelt Printers & Stationery (Isolated second testing/demo company)
     const compB = await createCompanyInTx(tx, {
       name: 'Copperbelt Printers & Stationery',
       legalName: 'Copperbelt Printers & Stationery Ltd',
@@ -310,6 +321,7 @@ export async function seedDemoWorkspaceIfEmpty(db: ServerDatabase): Promise<void
       ownerUserId: adminId,
       ownerUsername: 'admin',
       makeDefault: false,
+      accountClassification: 'test_demo',
     });
 
     // Default Malawi statutory configuration (editable per effective date).

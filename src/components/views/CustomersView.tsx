@@ -106,8 +106,9 @@ import {
 } from 'lucide-react';
 
 import { CustomerContractsTab } from '../customers/CustomerContractsTab';
+import { CustomerAdvancesTab } from '../customers/CustomerAdvancesTab';
 
-type DetailTab = 'invoices' | 'statements' | 'open' | 'crm_360' | 'contacts_branches' | 'communications' | 'permits_fx' | 'pricing' | 'contracts';
+type DetailTab = 'invoices' | 'statements' | 'open' | 'crm_360' | 'contacts_branches' | 'communications' | 'permits_fx' | 'pricing' | 'contracts' | 'advances';
 type ListFilter = 'all' | 'active' | 'balance' | 'hold';
 
 function initialsFor(name: string): string {
@@ -2521,6 +2522,7 @@ export const CustomersView: React.FC = () => {
                     { id: 'contacts_branches', label: 'Contacts & Addresses', badge: customerBranches.length },
                     { id: 'pricing', label: 'Pricing' },
                     { id: 'contracts', label: 'Contracts' },
+                    { id: 'advances', label: 'Advances' },
                     { id: 'communications', label: 'Communication History' },
                     { id: 'permits_fx', label: 'Permits & FX', badge: customerPermits.length },
                   ]}
@@ -3069,6 +3071,15 @@ export const CustomersView: React.FC = () => {
                 customerPhone={selectedCustomer.phone}
                 customerEmail={selectedCustomer.email}
                 branches={customerBranches.map(b => ({ id: b.id, branchName: b.branchName }))}
+              />
+            )}
+
+            {detailTab === 'advances' && selectedCustomer && (
+              <CustomerAdvancesTab
+                customerId={selectedCustomer.id}
+                customerName={selectedCustomer.companyName || selectedCustomer.name || 'Customer'}
+                onOpenAdvancesView={() => setCurrentView('customer-advances')}
+                onOpenPaymentsView={() => setCurrentView('invoices')}
               />
             )}
 

@@ -4,13 +4,11 @@ import {
   ChevronDown,
   Download,
   LogOut,
-  Moon,
   Pin,
   Search,
   Settings,
   Shield,
   Sparkles,
-  Sun,
   X,
 } from 'lucide-react';
 import { useAccounting } from '../../context/AccountingContext';
@@ -34,7 +32,6 @@ import {
 import { QUICK_ACTIONS, type HeaderActionId } from '../../config/navigation';
 import type { WorkspaceRouteQuery } from '../../routing/workspaceRoutes';
 import { FinancialYearSwitcher } from './header/FinancialYearSwitcher';
-import { settingsApi } from '../../services/settingsApi';
 import { requestInstall, useInstaller } from '../../pwa/installer';
 import { preloadViewModule } from '../../routing/lazyViews';
 
@@ -55,7 +52,6 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
     currentView,
     setCurrentView,
     companyProfile,
-    updateCompanyProfile,
     setIsCommandPaletteOpen,
     setIsNewInvoiceOpen,
     setNewInvoiceMode,
@@ -510,24 +506,6 @@ export const MobileNavigationOverlay: React.FC<MobileNavigationOverlayProps> = (
                   </div>
                 </div>
                 <div className="mobile-nav-account-actions">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextTheme = companyProfile.theme === 'dark' ? 'light' : 'dark';
-                      updateCompanyProfile({ theme: nextTheme });
-                      void settingsApi.updateSection('appearance', { theme: nextTheme }).catch(() => {});
-                    }}
-                    className="mobile-nav-pill-btn"
-                  >
-                    {companyProfile.theme === 'dark' ? (
-                      <Sun className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <Moon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    )}
-                    <span className="truncate">
-                      {companyProfile.theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
-                    </span>
-                  </button>
                   <button
                     type="button"
                     onClick={() => navigate('settings')}

@@ -315,7 +315,7 @@ async function main() {
       const fulfilRes = await admin.req('POST', `/api/sales-orders/${soId}/complete-fulfilment`, {});
       assert.equal(fulfilRes.status, 200, fulfilRes.text);
       assert.equal(fulfilRes.json.salesOrder.status, 'fulfilled');
-      assert.equal(fulfilRes.json.deliveryNote.status, 'delivered');
+      assert.equal(fulfilRes.json.deliveryNote.status, 'prepared');
 
       const wsAfter = await admin.req('GET', `/api/sales-orders/${soId}/workspace`);
       const ws2 = wsAfter.json.workspace;

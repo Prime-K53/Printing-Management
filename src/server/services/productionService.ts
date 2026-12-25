@@ -1,5 +1,6 @@
 import { Transaction } from '@electric-sql/pglite';
 import { writeAuditLog } from '../audit.ts';
+import { assertCanAddPress } from './entitlements.ts';
 import {
   AccountingError,
   ActorContext,
@@ -105,6 +106,7 @@ export async function createMachine(
   if (!machineCode || !name) {
     throw new AccountingError(400, 'machineCode and name are required');
   }
+  await assertCanAddPress(tx, companyId, input.machineType || 'digital_press');
   const ins = await tx.query<{ id: number }>(
     `INSERT INTO printing_machines (
        company_id, machine_code, name, machine_type, manufacturer, model,

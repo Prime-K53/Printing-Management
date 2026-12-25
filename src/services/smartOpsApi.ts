@@ -377,6 +377,7 @@ export interface ApiPosCatalog {
     showMissingPicturePlaceholder?: boolean;
     autoOptimizeItemPictures?: boolean;
     showPicturesInPosVariantPicker?: boolean;
+    posItemsPerRow?: number;
   };
   acceptedMethods?: {
     cash: boolean;

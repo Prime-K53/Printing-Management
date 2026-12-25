@@ -17,6 +17,7 @@ export interface CartLine {
   itemType?: string;
   quantity: number;
   unitPrice: number;
+  unitCost?: number | null;
   isTaxable: boolean;
   manualOverride?: boolean;
   quickPrint?: QuickPrintJobDraft;

@@ -218,6 +218,13 @@ test('Sign-off 1: Migration 0156 safely reclassifies ONLY customer_advances from
     assert.equal(Number(legRow1.reclassified_to_account_id), Number(a2320.id));
     assert.ok(legRow1.reclassification_journal_txn_id);
 
+    // Now apply remaining migrations (0157..latest, including 0162 audit events) before invoking current services
+    const post0156 = upFiles.filter(f => f > '0156' && !f.startsWith('0156_'));
+    for (const file of post0156) {
+      const sql = fs.readFileSync(path.join(migDir, file), 'utf8');
+      await db.exec(sql);
+    }
+
     // Run real service operations on the reclassified advances inside transactions!
     const actor: ActorContext = { userId, username: 'reclass_admin', role: 'Administrator' };
 
@@ -306,10 +313,16 @@ test('Sign-off 2: Clean rollback of 0156 and 0155 succeeds on an empty database 
       await db.exec(fs.readFileSync(path.join(migDir, file), 'utf8'));
     }
 
-    await db.exec(
-      fs.readFileSync(path.join(migDir, '0156_customer_advances_account_2320_and_branch_scope.down.sql'), 'utf8')
-    );
-    await db.exec(fs.readFileSync(path.join(migDir, '0155_customer_advances.down.sql'), 'utf8'));
+    // Roll back migrations from latest down through 0155 in strict reverse order
+    // (0162 creates trg_cust_adv_audit_immutable referencing trg_append_only_guard from 0155).
+    const downFiles = fs
+      .readdirSync(migDir)
+      .filter(f => f.endsWith('.down.sql') && f >= '0155')
+      .sort()
+      .reverse();
+    for (const file of downFiles) {
+      await db.exec(fs.readFileSync(path.join(migDir, file), 'utf8'));
+    }
 
     const tbl = await db.query(`SELECT to_regclass('public.customer_advances') AS t`);
     assert.equal((tbl.rows[0] as any).t, null, 'Empty DB rolled back cleanly');
@@ -408,7 +421,16 @@ test('Sign-off 3: 6-persona HTTP API branch & role isolation + concurrent refund
           )
         ).rows[0].id
       );
-      return { bankId, incId, custId, branchA, branchB, quoteA, quoteB };
+      const quoteB2 = Number(
+        (
+          await tx.query<{ id: number }>(
+            `INSERT INTO quotes (company_id, quote_number, customer_id, branch_id, title, status, total)
+             VALUES ($1, 'QT-BRB-2', $2, $3, 'Branch B Dest Quote', 'accepted', 300000.0000) RETURNING id`,
+            [companyId, custId, branchB]
+          )
+        ).rows[0].id
+      );
+      return { bankId, incId, custId, branchA, branchB, quoteA, quoteB, quoteB2 };
     });
 
     // Scope Accountant to Branch A only; create Branch B Accountant & Read-Only Viewer
@@ -497,15 +519,31 @@ test('Sign-off 3: 6-persona HTTP API branch & role isolation + concurrent refund
         lines: [{ description: 'Branch B Invoice', quantity: 1, rate: '50000.00', incomeAccountId: fx.incId, taxable: false }],
       })
     );
+    // Cross-branch transfer MUST be rejected even for Head Office Admin (enforced since migration 0157)
+    await assert.rejects(
+      () =>
+        db.withCompanyDb(companyId, tx =>
+          requestAdvanceTransfer(tx, companyId, adminActor, {
+            advanceId: advB.advance.id,
+            sourceDocType: 'quote',
+            sourceDocId: fx.quoteB,
+            destDocType: 'quote',
+            destDocId: fx.quoteA,
+            amount: '10000.00',
+            reason: 'Cross-branch HO transfer should be blocked',
+          })
+        ),
+      (err: any) => err instanceof AccountingError && err.code === 'BRANCH_OWNERSHIP_MISMATCH'
+    );
     const xferB = await db.withCompanyDb(companyId, tx =>
       requestAdvanceTransfer(tx, companyId, adminActor, {
         advanceId: advB.advance.id,
         sourceDocType: 'quote',
         sourceDocId: fx.quoteB,
         destDocType: 'quote',
-        destDocId: fx.quoteA, // same customer, different branch (allowed at HO level)
+        destDocId: fx.quoteB2, // same customer & same branch
         amount: '10000.00',
-        reason: 'HO transfer test',
+        reason: 'Valid same-branch transfer test',
       })
     );
     const rfdB = await db.withCompanyDb(companyId, tx =>
@@ -524,10 +562,16 @@ test('Sign-off 3: 6-persona HTTP API branch & role isolation + concurrent refund
     const viewerSession = await loginAs(srv.baseUrl, 'adv_viewer'); // Read-Only
     const opsSession = await loginAs(srv.baseUrl, 'bookkeeper'); // Bookkeeper (no approve/disburse/reconcile)
 
-    // 1. Head Office sees all 3 advances & reconciliation
+    // 1. Head Office sees all 3 test advances (plus demo-seeded contract advance) & reconciliation
     const hoList = await hoSession.client.request('GET', '/api/customer-advances');
     assert.equal(hoList.status, 200);
-    assert.equal(hoList.json.advances.length, 3);
+    const hoCustAdvances = hoList.json.advances.filter((a: any) => a.customerId === fx.custId);
+    assert.equal(hoCustAdvances.length, 3);
+    assert.ok(hoList.json.advances.length >= 4, 'Includes demo-seeded SEED-ADV-CONTRACT-1');
+    assert.deepEqual(
+      hoCustAdvances.map((a: any) => a.id).sort((x: number, y: number) => x - y),
+      [advA.advance.id, advB.advance.id, advHO.advance.id].sort((x, y) => x - y)
+    );
     const hoRecon = await hoSession.client.request('GET', '/api/customer-advances/reconciliation');
     assert.equal(hoRecon.status, 200);
     assert.equal(hoRecon.json.isReconciled, true);

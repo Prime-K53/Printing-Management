@@ -42,4 +42,6 @@ In production the server **refuses to start** without `AUTH_SESSION_SECRET` and 
 - `docs/security/*`, `docs/release/*`
 
 ## Security
-Row-level security with a least-privilege DB role, scrypt password hashing, HMAC-signed sessions, CSRF protection, Helmet headers, CORS allowlist, encrypted secrets at rest, and an append-only (hash-chained) audit log. Backups are admin-only with a fixed server-side directory.# Printing-Management-System
+Row-level security with a least-privilege DB role, scrypt password hashing, HMAC-signed sessions, CSRF protection, Helmet headers, CORS allowlist, encrypted secrets at rest, and an append-only (hash-chained) audit log. Backups are admin-only with a fixed server-side directory.
+
+# Printflow-Manager

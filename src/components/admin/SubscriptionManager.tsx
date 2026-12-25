@@ -5,6 +5,7 @@ import { useAccounting } from '../../context/AccountingContext';
 import { Button, PageHeader, PageShell, Tabs } from '../common/ui';
 import { IntegrationManager } from './IntegrationManager';
 import { ReleaseManager } from './ReleaseManager';
+import { SubscriptionOverviewPanel } from './SubscriptionOverviewPanel';
 
 type Tab = 'integrations' | 'billing' | 'releases';
 
@@ -79,7 +80,7 @@ export const SubscriptionManager: React.FC = () => {
       />
 
       {tab === 'integrations' && <IntegrationManager />}
-      {tab === 'billing' && <ReleaseManager />}
+      {tab === 'billing' && <SubscriptionOverviewPanel />}
       {tab === 'releases' && (
         <div className="space-y-4">
           <div className="grid gap-4 lg:grid-cols-2">
