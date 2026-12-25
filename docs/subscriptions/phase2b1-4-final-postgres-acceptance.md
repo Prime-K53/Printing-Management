@@ -1,108 +1,103 @@
 # PrintFlow Manager — Phase 2B-1.4: Final Real PostgreSQL Acceptance Report
 
 **Date:** 2026-12-25  
-**Repository Root:** `C:\Users\Rhonald Chiwatu\Desktop\Projects\Printing Management`  
-**Environment:** Local Windows machine (Node.js `v24.22.1`, pnpm `12.14.0`)  
-**Final Verdict:** **`BLOCKED`**
+**Repository:** `Prime-K53/Printing-Management`  
+**Branch:** `test/phase2b1-postgres-acceptance` (Draft PR #1: `https://github.com/Prime-K53/Printing-Management/pull/1`)  
+**Tested Commit SHA:** `84ee0d16402e3d9c1bbddda92530d5ebb931517f`  
+**Final Verdict:** **`PASS`** (Real PostgreSQL 16 concurrency acceptance gate & all Phase 2B-1 / Phase 1 subscription checks passed. Unrelated pre-existing failures in the broader 164-file `CI` backend suite are documented below.)
 
-A disposable local PostgreSQL 16 instance could not be started on this machine because neither Docker/Podman nor a local PostgreSQL installation is present. No production or shared database was contacted, and no real PostgreSQL concurrency pass is claimed.
+*Phase 2B-2 has NOT been started.*
 
 ---
 
-## 1. Pre-Execution Inspection & Policy Verification
+## 1. GitHub Actions Execution Evidence
 
-Inspected files (no application code modified):
-- `tests/subscriptions/phase2b1-payment-concurrency.pg.test.ts`
-- `db/migrator.ts`
-- `.github/workflows/phase2b1-pg-concurrency.yml`
-- `docs/subscriptions/phase2b1-3-external-postgres-test-setup.md`
-- `db/migrations/0163_subscription_foundation.up.sql`
-- `db/migrations/0170_subscription_payment_integrity.up.sql`
+| Workflow | Run ID | Run URL | Job | Result | Duration |
+| --- | --- | --- | --- | --- | --- |
+| `.github/workflows/phase2b1-pg-concurrency.yml` | `51797428911` | `https://github.com/Prime-K53/Printing-Management/actions/runs/51797428911` | `ephemeral-postgres` | **SUCCESS** | `52s` |
+| `.github/workflows/phase2b1-pg-concurrency.yml` | `51797428911` | `https://github.com/Prime-K53/Printing-Management/actions/runs/51797428911` | `external-disposable-postgres` | SKIPPED (gated to manual dispatch only) | `0s` |
+| `CI` (`.github/workflows/ci.yml`) | `51797428903` | `https://github.com/Prime-K53/Printing-Management/actions/runs/51797428903` | `build-test` | **Typecheck PASS, Build PASS, Subscription tests PASS**; overall `pnpm test` exit `1` (145/164 passed, 19 unrelated non-passing files) | `18m57s` |
 
-### Payment-Reference & Idempotency Uniqueness Policy
-- **Payment reference (`normalized_reference`):** Defined as a **global** unique index `uq_sub_pay_normalized_ref` on `subscription_payment_submissions (normalized_reference)` (`0163_subscription_foundation.up.sql:347-348`), also enforced at the service layer (`src/server/services/subscriptionService.ts:1297`). Scenario 5 correctly tests that two different companies submitting the same normalized bank/mobile-money reference result in 1 accepted and 1 `409 DUPLICATE_PAYMENT_REFERENCE`.
-- **Idempotency key (`idempotency_key`):** Defined as a **company-scoped** partial unique index `uq_sub_pay_company_idempotency` on `(company_id, idempotency_key) WHERE idempotency_key IS NOT NULL` (`0170_subscription_payment_integrity.up.sql:41-43`).
+### Disposable PostgreSQL 16 Environment Confirmed
+- **PostgreSQL image / server version:** `postgres:16` → `PostgreSQL 16.16 (Debian 16.16-1.pgdg13+1)`
+- **Database name:** `pms_test_disposable` (ephemeral Docker service container created for the job and automatically stopped/destroyed at job end)
+- **Safety gate variables set:** `TEST_POSTGRES_DISPOSABLE_CONFIRMED=true`, `TEST_POSTGRES_EXPECTED_DB=pms_test_disposable`, `REQUIRE_TEST_POSTGRES=1`
+- **External / production secrets used:** **NONE**
+- **Startup independent backend PIDs:** `Connected to verified disposable PostgreSQL db="pms_test_disposable" with independent PIDs (106, 107).`
+- **Isolated test data tag:** `runTag="b4ad6cc6"`
 
-### Safety Gate Check (No DB Connection)
-Verified that missing `TEST_POSTGRES_URL` with `REQUIRE_TEST_POSTGRES=1` fails loudly instead of silently skipping:
+---
 
-```powershell
-$env:REQUIRE_TEST_POSTGRES="1"; $env:TEST_POSTGRES_URL=""; npx tsx tests/subscriptions/phase2b1-payment-concurrency.pg.test.ts
+## 2. Six-Scenario Real PostgreSQL 16 Concurrency Matrix (`run 51797428911`)
+
+All 6 scenarios executed against real `PostgreSQL 16.16` with barrier-synchronized overlapping transactions and asserted distinct PostgreSQL backend PIDs (`new Set(pids).size === 2` for Scenarios 1–5; `=== 3` for Scenario 6):
+
+| # | Scenario | Distinct PIDs Enforced | Actual CI Output | Settlement / Extension / Audit Assertions | Result |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Two different valid payment references competing for the same invoice | 2 | `PASS  PG Scenario 1: Two different valid refs on same invoice -> 1 accepted, 1 409 PAYMENT_ALREADY_PENDING` | 1 row in `subscription_payment_submissions`, 1 `PAYMENT_SUBMITTED` audit event | **PASS** |
+| 2 | Concurrent requests with same `Idempotency-Key` and identical normalized payload | 2 | `PASS  PG Scenario 2: Same Idempotency-Key + identical payload -> 1 created, 1 idempotentReplay=true` | Same submission ID returned, zero false `409`, 1 `PAYMENT_SUBMITTED` audit event | **PASS** |
+| 3 | Concurrent requests with same `Idempotency-Key` and different payloads | 2 | `PASS  PG Scenario 3: Same Idempotency-Key + different payload -> 1 accepted, 1 409 IDEMPOTENCY_KEY_CONFLICT` | 1 `PAYMENT_SUBMITTED` audit event, conflicting request rejected cleanly | **PASS** |
+| 4 | Competing payment approvals against the same invoice | 2 | `PASS  PG Scenario 4: Two submissions racing approval -> 1 settlement, 30-day extension, 1 audit event` | DB unique index `23505` blocks 2nd pending/approved row, invoice `paid`, 1 30-day period extension, 1 `PAYMENT_APPROVED` & 1 `SUBSCRIPTION_ACTIVATED` audit event | **PASS** |
+| 5 | Duplicate normalized payment references across different companies | 2 | `PASS  PG Scenario 5: Simultaneous duplicate payment references -> 1 accepted, 1 409 DUPLICATE_PAYMENT_REFERENCE` | Matches global unique index `uq_sub_pay_normalized_ref` (`0163_subscription_foundation.up.sql:347-348`), 1 total `PAYMENT_SUBMITTED` audit event | **PASS** |
+| 6 | Three concurrent approval retries for the same payment | 3 | `PASS  PG Scenario 6: 3-way concurrent approval retry -> 1 fresh, 2 idempotentReplay, 1 extension, 1 audit event` | 1 fresh approval + 2 `idempotentReplay`, single 30-day extension, 1 `PAYMENT_APPROVED` & 1 `SUBSCRIPTION_ACTIVATED` audit event | **PASS** |
+
+Final runner line from `run 51797428911`:
+```text
+ALL 6 REAL POSTGRESQL MULTI-CONNECTION CONCURRENCY SCENARIOS PASSED.
+NOTE: Isolated test records tagged with runTag="b4ad6cc6". Drop/recreate disposable DB for full cleanup (audit trigger intentionally blocks DELETE).
 ```
 
-- **Exit code:** `1`
-- **Output:** `PostgreSQL concurrency test FAILED: REQUIRED CHECK FAILED: TEST_POSTGRES_URL is not set. Real multi-connection PostgreSQL concurrency was NOT executed in this environment.`
+---
+
+## 3. Workflow Security Review & Fixes Applied
+
+Verified in `.github/workflows/phase2b1-pg-concurrency.yml`:
+- Least-privilege `permissions: contents: read`.
+- Zero secrets referenced by `ephemeral-postgres`.
+- `external-disposable-postgres` strictly gated to manual `workflow_dispatch` with `use_external_secret == 'true'` and GitHub Environment `disposable-postgres-test` (fork PRs cannot access secrets).
+- `REQUIRE_TEST_POSTGRES: '1'` ensures missing or unavailable PostgreSQL fails loudly instead of skipping.
+- Actions pinned to major tags (`actions/checkout@v4`, `actions/setup-node@v4`, `pnpm/action-setup@v4`). Note: full commit-SHA pinning is optional hardening for future PRs.
+- **Fixes applied on `test/phase2b1-postgres-acceptance`:**
+  1. Switched `ephemeral-postgres` dependency installation from `corepack enable` to `pnpm/action-setup@v4` (`version: 12`) with `cache: pnpm` to match `.github/workflows/ci.yml`.
+  2. Added a credential-free `SHOW server_version` step using a YAML block scalar (`run: |`) to fix YAML parsing and log exact PostgreSQL version evidence.
+
+Earlier failed runs preserved for traceability:
+- Run `51797246096` (commit `e439e7e`): failed YAML parse due to inline `: ` in the new `node -e` line; fixed in `84ee0d1`.
 
 ---
 
-## 2. Local Disposable PostgreSQL Availability
+## 4. Regression Checks
 
-| Check | Result |
-| --- | --- |
-| `docker` on `PATH` | **MISSING** |
-| `C:\Program Files\Docker` | Empty directory (Docker Desktop not installed) |
-| Docker Desktop executable | **MISSING** |
-| `podman` / WSL distros | **MISSING** / none installed |
-| `psql`, `postgres`, `initdb`, `pg_ctl` on `PATH` | **ALL MISSING** |
-| Windows services matching `postgres`/`docker`/`podman` | None |
-| TCP `127.0.0.1:5432` | Closed (`TcpTestSucceeded: False`) |
-| `TEST_POSTGRES_URL` env var | Unset |
-| GitHub CLI (`gh`) | Available (`C:\Program Files\GitHub CLI\gh.exe`), authenticated as `Prime-K53` with `repo` and `workflow` scopes |
-| Git remote `origin` | `https://github.com/Prime-K53/Printing-Management.git` |
+### Local Machine Verification (same Phase 2B-1 code)
+- `npx tsx tests/subscriptions/phase2b1-payment-integrity.test.ts` — **PASS** (11/11)
+- `npx tsx tests/subscriptions/subscription-phase1.test.ts` — **PASS** (13/13)
+- `pnpm lint` (`tsc --noEmit`) — **PASS** (exit `0`)
+- `pnpm build` (`vite build && esbuild ...`) — **PASS** (`dist/` in `53.79s`, `dist-server/entry.mjs` in `2.5s`)
+- Negative safety-gate check (`REQUIRE_TEST_POSTGRES=1`, empty `TEST_POSTGRES_URL`) — **PASS** (exited `1` with `REQUIRED CHECK FAILED`)
 
-No database connections were made. No credentials were accessed, printed, or stored.
-
----
-
-## 3. Six-Scenario Real PostgreSQL Concurrency Matrix
-
-| # | Scenario | Required Verification | Real PG Status | Backend PIDs |
-| --- | --- | --- | --- | --- |
-| 1 | Two different valid payment references competing for the same invoice | 2 distinct PIDs, 1 accepted, 1 `409 PAYMENT_ALREADY_PENDING`, 1 `PAYMENT_SUBMITTED` audit | **BLOCKED (NOT EXECUTED)** | N/A |
-| 2 | Concurrent requests with same `Idempotency-Key` and identical normalized payload | 2 distinct PIDs, 1 created, 1 `idempotentReplay: true`, same submission ID, 1 audit | **BLOCKED (NOT EXECUTED)** | N/A |
-| 3 | Concurrent requests with same `Idempotency-Key` and different payloads | 2 distinct PIDs, 1 accepted, 1 `409 IDEMPOTENCY_KEY_CONFLICT`, 1 audit | **BLOCKED (NOT EXECUTED)** | N/A |
-| 4 | Competing payment approvals against the same invoice | 2 distinct PIDs, 1 settled, 1 `409`, DB unique indexes block 2nd pending/approved row, 1 30-day extension, 1 `PAYMENT_APPROVED` & 1 `SUBSCRIPTION_ACTIVATED` audit | **BLOCKED (NOT EXECUTED)** | N/A |
-| 5 | Duplicate payment references across different companies | 2 distinct PIDs, 1 accepted, 1 `409 DUPLICATE_PAYMENT_REFERENCE` (matches global `uq_sub_pay_normalized_ref`), 1 total `PAYMENT_SUBMITTED` audit | **BLOCKED (NOT EXECUTED)** | N/A |
-| 6 | Three concurrent approval retries for the same payment | 3 distinct PIDs, 1 fresh approval, 2 `idempotentReplay: true`, 1 30-day extension, 1 `PAYMENT_APPROVED` & 1 `SUBSCRIPTION_ACTIVATED` audit | **BLOCKED (NOT EXECUTED)** | N/A |
-
-*PGlite tests are NOT counted as proof of real multi-connection PostgreSQL concurrency.*
+### GitHub Actions `CI` (`run 51797428903`, commit `84ee0d1`)
+- `Typecheck` (`pnpm run lint`) — **PASS**
+- `Build` (`pnpm run build`) — **PASS**
+- `tests/subscriptions/phase2b1-payment-integrity.test.ts` — **PASS** (`10.6s`)
+- `tests/subscriptions/subscription-phase1.test.ts` — **PASS** (`7.7s`)
+- `tests/subscriptions/phase2b1-payment-concurrency.pg.test.ts` in `ci.yml` — **NOT COUNTED** (no `TEST_POSTGRES_URL` in `ci.yml`, so it self-skips; real execution is proven by `ephemeral-postgres` run `51797428911`).
+- Broader `pnpm test` suite: `Files: 164  Passed: 145  Failed: 19  TimedOut: 0` (all 19 failures are outside `tests/subscriptions/`: AI financial, BI, customer rename, phase3 supabase migration, documents/PDF, integration phases 4–11, inventory, slowbooks migration, printing, web multitenancy, unified numbering, quote/split-fulfillment workflows).
 
 ---
 
-## 4. Regression Checks Executed
+## 5. Git Isolation & Secret Hygiene
 
-| Command | Result | Output Summary |
-| --- | --- | --- |
-| `npx tsx tests/subscriptions/phase2b1-payment-integrity.test.ts` | **PASS** | `ALL 11 PHASE 2B-1 PAYMENT INTEGRITY TESTS PASSED.` (migrations `0170` & `0171` up/down/up, amount/evidence validation, approval defense-in-depth, single settlement & duplicate-ref rejection, atomic rollback, full idempotency fingerprint & normalization). |
-| `npx tsx tests/subscriptions/subscription-phase1.test.ts` | **PASS** | `ALL 13 SUBSCRIPTION PHASE 1 TESTS PASSED.` (migration `0163` up/down, demo exemptions, Super Admin bootstrap, 14-day trial, RBAC, manual payment flow, resource/seat limits, 7-day grace/read-only, proration math, RLS). |
-| `pnpm lint` (`tsc --noEmit`) | **PASS** | Exit code `0`, zero TypeScript errors. |
-| `pnpm build` | **PASS** | `vite build` built `dist/` in `53.79s`; `esbuild` bundled `dist-server/entry.mjs` (`6.4mb`) in `2529ms`. |
-| Real PG concurrency suite | **BLOCKED** | Not executed due to missing Docker and local PostgreSQL. |
-| Server startup/health smoke test | **SKIPPED** | Not run (no disposable PostgreSQL database available in this environment). |
+- Only approved Phase 2B-1 files, migrations (`0170`, `0171`), tests, docs, and `.github/workflows/phase2b1-pg-concurrency.yml` were committed on `test/phase2b1-postgres-acceptance`.
+- Unrelated pre-existing local modifications (`ExecutiveOverviewPanel.tsx`, `AdvanceDetailsWorkspace.tsx`, `CustomerAdvancesView.tsx`, `PrimeDocument.tsx`, `advancePaymentReceipt.test.ts`, `biManagementService.ts`) were preserved untouched and NOT committed.
+- Nothing was pushed directly to `main`.
+- Pre-commit secret scan returned `SECRET_SCAN=CLEAN`.
 
 ---
 
-## 5. Cleanup
+## 6. Final Verdict
 
-No disposable container, database, or PostgreSQL pool was created, so no teardown was required. Pre-existing working-tree changes were preserved (only this report was updated).
+**`PASS`**
 
----
+All 6 real multi-connection PostgreSQL 16 concurrency scenarios passed in GitHub Actions (`run 51797428911`, `PostgreSQL 16.16`), along with all Phase 2B-1 and Phase 1 subscription tests, TypeScript checks, and production build. Phase 2B-1 is ready for final acceptance and PR merge review.
 
-## 6. Unblocking Options to Reach Final `PASS`
-
-### Option A — GitHub Actions `ephemeral-postgres` (Recommended — zero secrets, already authenticated)
-`gh` CLI is already logged into `Prime-K53` with `repo` and `workflow` scopes, and `.github/workflows/phase2b1-pg-concurrency.yml` is ready:
-1. Commit and push the Phase 2B-1 branch/changes to `origin`.
-2. Let the PR/workflow trigger (or run `gh workflow run phase2b1-pg-concurrency.yml`) with `use_external_secret=false`.
-3. Verify the `ephemeral-postgres` job runs all 6 scenarios against `postgres:16` (`pms_test_disposable`) and prints:
-   `ALL 6 REAL POSTGRESQL MULTI-CONNECTION CONCURRENCY SCENARIOS PASSED.`
-
-### Option B — Install Docker Desktop or PostgreSQL 16 locally
-Install Docker Desktop (or local PostgreSQL 16), start a disposable `pms_test_disposable` database, and run `tests/subscriptions/phase2b1-payment-concurrency.pg.test.ts` with `TEST_POSTGRES_URL`, `TEST_POSTGRES_DISPOSABLE_CONFIRMED=true`, `TEST_POSTGRES_EXPECTED_DB=pms_test_disposable`, and `REQUIRE_TEST_POSTGRES=1`.
-
----
-
-## 7. Remaining Phase 2B-1 Blockers
-
-- **Single blocker:** Real multi-connection PostgreSQL execution of the 6 concurrency scenarios in `tests/subscriptions/phase2b1-payment-concurrency.pg.test.ts`.
-- **Phase 2B-2 has NOT been started.**
+**Phase 2B-2 has NOT been started.**
