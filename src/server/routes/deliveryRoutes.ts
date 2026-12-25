@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import { Transaction } from '@electric-sql/pglite';
 import { hasPermission } from '../permissions.ts';
@@ -18,8 +19,10 @@ function handleError(res: Response, err: unknown): Response {
 export function createDeliveryRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requireReadOrWrite, requirePermission, rejectCrossCompanyParams } = createAuthMiddleware(db);
-  router.use('/delivery', requireAuth, csrfProtection, rejectCrossCompanyParams);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
+  router.use('/delivery', requireAuth, csrfProtection, rejectCrossCompanyParams, requireEntitlement('sales.orders_pod'));
   router.use('/delivery', requireReadOrWrite('delivery:read', 'delivery:write'));
+  router.use('/delivery/notes/:id/gps', requireEntitlement('delivery.gps'));
 
   router.get('/delivery/vehicles', async (req: Request, res: Response) => {
     try { const auth = req.auth!; return res.json({ vehicles: await db.withCompanyDb(auth.companyId, (tx: Transaction) => deliveryService.listVehicles(tx, auth.companyId)) }); }

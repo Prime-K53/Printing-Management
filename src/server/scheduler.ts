@@ -447,11 +447,13 @@ export async function runTenantTick(
     const allowAnomalyDetection = ent.isWritable && hasEntitlement(ent, 'ai.intelligence');
     const allowPredictiveChecks = ent.isWritable && hasEntitlement(ent, 'ai.automations');
     const allowAiAutomations = ent.isWritable && hasEntitlement(ent, 'ai.automations');
-    const allowContractRecovery = ent.isWritable && hasEntitlement(ent, 'printing.exams');
+    const allowContractRecovery = ent.isWritable && hasEntitlement(ent, 'printing.contracts.enterprise');
     const allowCrmFollowUp = ent.isWritable && hasEntitlement(ent, 'sales.crm');
     const allowNotifications =
       ent.isWritable &&
-      (hasEntitlement(ent, 'printing.exams') || hasEntitlement(ent, 'communications.messaging'));
+      (hasEntitlement(ent, 'printing.contracts.enterprise') ||
+        hasEntitlement(ent, 'communications.messaging') ||
+        hasEntitlement(ent, 'notifications.rules'));
 
     const actor = await getTenantSchedulerActor(db, companyId);
     if (actor) {

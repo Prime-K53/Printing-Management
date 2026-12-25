@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { parsePositiveIntParam } from '../lib/params.ts';
 import { hasPermission } from '../permissions.ts';
@@ -31,7 +32,16 @@ function handleError(res: Response, err: unknown): Response {
 export function createQuoteRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
   router.use(requireAuth, csrfProtection);
+  const goldQuoteGuard = requireEntitlement('sales.crm');
+  router.use('/quotes/pipeline', goldQuoteGuard);
+  router.post('/quotes/:id/approve', goldQuoteGuard);
+  router.post('/quotes/:id/reject', goldQuoteGuard);
+  router.post('/quotes/:id/resend', goldQuoteGuard);
+  router.post('/quotes/:id/renew', goldQuoteGuard);
+  router.post('/quotes/:id/duplicate', goldQuoteGuard);
+  router.patch('/quotes/:id/commercial', goldQuoteGuard);
 
   const runIdem = async <T>(
     companyId: number,

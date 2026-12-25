@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { notifyTenantScheduler } from '../scheduler.ts';
@@ -27,6 +28,18 @@ function handleError(res: Response, err: unknown): Response {
 export function createNotificationRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
+  router.use(['/notifications/rules', '/notifications/reconcile'], requireAuth, requireEntitlement('notifications.rules'));
+  router.use(
+    [
+      '/notifications/customers',
+      '/notifications/deliveries',
+      '/notifications/:id/retry',
+      '/notifications/:id/cancel',
+    ],
+    requireAuth,
+    requireEntitlement('communications.messaging')
+  );
 
   // All notification endpoints require authentication; mutations also enforce CSRF.
   router.get(

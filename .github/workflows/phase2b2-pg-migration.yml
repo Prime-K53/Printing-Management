@@ -1,0 +1,55 @@
+name: Phase 2B-2 PostgreSQL Migration Acceptance
+
+on:
+  pull_request:
+    paths:
+      - 'db/migrations/0172_subscription_entitlement_reconciliation*'
+      - 'src/server/services/entitlements.ts'
+      - 'src/server/services/subscriptionService.ts'
+      - 'src/server/scheduler.ts'
+      - 'tests/subscriptions/phase2b2-migration-0172.pg.test.ts'
+      - '.github/workflows/phase2b2-pg-migration.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ephemeral-postgres-migration-0172:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pms_ci
+          POSTGRES_PASSWORD: pms_ci_ephemeral_only
+          POSTGRES_DB: pms_test_disposable
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U pms_ci -d pms_test_disposable"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run migration 0172 real PostgreSQL 16 acceptance
+        env:
+          TEST_POSTGRES_URL: postgresql://pms_ci:pms_ci_ephemeral_only@localhost:5432/pms_test_disposable
+          TEST_POSTGRES_DISPOSABLE_CONFIRMED: 'true'
+          TEST_POSTGRES_EXPECTED_DB: pms_test_disposable
+          REQUIRE_TEST_POSTGRES: '1'
+        run: npx tsx tests/subscriptions/phase2b2-migration-0172.pg.test.ts

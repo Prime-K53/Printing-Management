@@ -2,6 +2,7 @@ import path from 'node:path';
 import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
   buildReconciliationMarkdownReport,
@@ -70,8 +71,9 @@ function resolveBundleFromBody(body: any, allowedBaseDir: string): SlowBooksSour
 export function createMigrationRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
-  router.use('/migrations/slowbooks', requireAuth, rejectCrossCompanyParams);
+  router.use('/migrations/slowbooks', requireAuth, rejectCrossCompanyParams, requireEntitlement('admin.enterprise_ops'));
 
   // Dry-run simulation (SAVEPOINT rollback, zero live business-table mutations)
   router.post(

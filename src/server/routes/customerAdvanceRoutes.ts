@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware, hasEntitlement, resolveCompanyEntitlements } from '../services/entitlements.ts';
 import { parsePositiveIntParam } from '../lib/params.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
@@ -85,8 +86,58 @@ function handleError(res: Response, err: unknown): Response {
 export function createCustomerAdvanceRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
+  const coreAdvanceGuard = requireEntitlement('customer_advances.core');
+  const enterpriseAdvanceGuard = requireEntitlement('customer_advances.enterprise');
+  const enterpriseAdvanceReportsGuard = requireEntitlement('customer_advances.reports');
+  const silverSalesGuard = requireEntitlement('sales.core');
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+
+  // Diamond: maker-checker transfers and SoD refunds.
+  // Note: Matrix F-B29 mentions Gold "manual refund" vs Diamond "full SoD transfer/refund workflow".
+  // Because no separate non-SoD manual refund endpoint exists, /refunds remains default-deny
+  // behind Diamond customer_advances.enterprise pending commercial sign-off.
+  router.use(['/customer-advances/transfers', '/customer-advances/refunds'], enterpriseAdvanceGuard);
+
+  // Tiered 10-report suite (Matrix F-I11):
+  //   Silver: register, available
+  //   Gold:   + customer_balances, ageing
+  //   Diamond: remaining 6 reports (and unknown report types fail closed to Diamond)
+  const silverAdvanceReports = new Set(['register', 'available']);
+  const goldAdvanceReports = new Set(['customer_balances', 'ageing']);
+  router.use('/customer-advances/reports/:reportType', (req: Request, res: Response, next) => {
+    const reportType = String(req.params.reportType || '').trim().toLowerCase();
+    if (silverAdvanceReports.has(reportType)) {
+      return silverSalesGuard(req, res, next);
+    }
+    if (goldAdvanceReports.has(reportType)) {
+      return coreAdvanceGuard(req, res, next);
+    }
+    return enterpriseAdvanceReportsGuard(req, res, next);
+  });
+
+  // Gold-only advanced Customer Advances mutations (reversals, reallocations, contract funding).
+  router.use(
+    [
+      '/customer-advances/:id/allocate-contract',
+      '/customer-advances/:id/reallocate',
+      '/customer-advances/:id/reverse',
+      '/customer-advances/allocations/:allocationId/reverse',
+    ],
+    coreAdvanceGuard
+  );
+
+  // Silver limited Customer Advances reads & basic actions require sales.core;
+  // Universal (deliberately NOT gated): GET /customer-advances/reconciliation (GL 2320 integrity)
+  // and GET /customer-advances/:id/audit (immutable audit trail).
+  router.use('/customer-advances', (req: Request, res: Response, next) => {
+    const p = req.path.toLowerCase();
+    if (p === '/reconciliation' || /^\/\d+\/audit$/.test(p) || p.startsWith('/reports/')) {
+      return next();
+    }
+    return silverSalesGuard(req, res, next);
+  });
 
   // ── Overview KPIs ──────────────────────────────────────────────────────────
   router.get(
@@ -573,6 +624,19 @@ export function createCustomerAdvanceRouter(db: ServerDatabase): Router {
     async (req: Request, res: Response) => {
       try {
         const companyId = req.auth!.companyId;
+        const sourceType = req.body?.sourceType || 'unallocated';
+        const relatedContractId = parseOptionalPositiveInt(req.body?.relatedContractId) ?? null;
+        if (sourceType === 'printing_contract' || relatedContractId !== null) {
+          const ent = await db.withSystemDb(tx => resolveCompanyEntitlements(tx, companyId));
+          if (!hasEntitlement(ent, 'customer_advances.core')) {
+            return res.status(403).json({
+              error: 'Your current subscription plan does not include customer_advances.core.',
+              code: 'ENTITLEMENT_REQUIRED',
+              feature: 'customer_advances.core',
+              planSlug: ent.planSlug,
+            });
+          }
+        }
         const result = await db.withCompanyDb(
           companyId,
           tx =>
@@ -639,6 +703,18 @@ export function createCustomerAdvanceRouter(db: ServerDatabase): Router {
       try {
         const id = parsePositiveIntParam(req.params.id, 'advanceId');
         const companyId = req.auth!.companyId;
+        const allocations = Array.isArray(req.body?.allocations) ? req.body.allocations : [];
+        if (allocations.length > 1) {
+          const ent = await db.withSystemDb(tx => resolveCompanyEntitlements(tx, companyId));
+          if (!hasEntitlement(ent, 'customer_advances.core')) {
+            return res.status(403).json({
+              error: 'Your current subscription plan does not include customer_advances.core.',
+              code: 'ENTITLEMENT_REQUIRED',
+              feature: 'customer_advances.core',
+              planSlug: ent.planSlug,
+            });
+          }
+        }
         const result = await db.withCompanyDb(
           companyId,
           tx =>

@@ -3,6 +3,7 @@ import type { Transaction } from '@electric-sql/pglite';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import * as aiService from '../services/aiService.ts';
 import * as redesignService from '../services/redesignService.ts';
@@ -33,8 +34,11 @@ function handleError(res: Response, err: unknown): Response {
 export function createRedesignRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   router.use(requireAuth, csrfProtection);
+  router.use('/redesigns', requireEntitlement('ai.ocr_redesign'));
+  router.use('/transcriptions/:transcriptionId/redesign', requireEntitlement('ai.ocr_redesign'));
 
   router.post(
     '/transcriptions/:transcriptionId/redesign',

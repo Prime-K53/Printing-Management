@@ -301,6 +301,16 @@ export async function getPlanById(tx: Queryable, id: number): Promise<Subscripti
   return res.rows.length > 0 ? mapPlan(res.rows[0]) : null;
 }
 
+const VALID_SUBSCRIPTION_STATUSES = new Set<SubscriptionStatus>([
+  'trial',
+  'active',
+  'grace',
+  'read_only',
+  'pending_payment',
+  'suspended',
+  'cancelled',
+]);
+
 // ─── Subscription Fetch & Lifecycle Derivation ───────────────────────────────
 export function deriveEffectiveSubscriptionStatus(
   sub: Pick<
@@ -310,6 +320,11 @@ export function deriveEffectiveSubscriptionStatus(
   now: Date = new Date()
 ): { status: SubscriptionStatus; isWritable: boolean; isReadOnly: boolean; graceEndsAt: Date | null } {
   const nowMs = now.getTime();
+
+  // Fail closed when status is missing, malformed, or unrecognized.
+  if (!sub || !sub.status || !VALID_SUBSCRIPTION_STATUSES.has(sub.status)) {
+    return { status: 'read_only', isWritable: false, isReadOnly: true, graceEndsAt: null };
+  }
 
   if (sub.status === 'suspended' || sub.status === 'cancelled') {
     return { status: sub.status, isWritable: false, isReadOnly: true, graceEndsAt: null };
@@ -332,6 +347,9 @@ export function deriveEffectiveSubscriptionStatus(
   }
 
   const endDate = new Date(endRaw);
+  if (Number.isNaN(endDate.getTime())) {
+    return { status: 'read_only', isWritable: false, isReadOnly: true, graceEndsAt: null };
+  }
   if (nowMs <= endDate.getTime()) {
     return { status: sub.status, isWritable: true, isReadOnly: false, graceEndsAt: null };
   }
@@ -341,6 +359,9 @@ export function deriveEffectiveSubscriptionStatus(
   }
 
   const graceEnd = sub.graceEndsAt ? new Date(sub.graceEndsAt) : addDays(endDate, GRACE_PERIOD_DAYS);
+  if (Number.isNaN(graceEnd.getTime())) {
+    return { status: 'read_only', isWritable: false, isReadOnly: true, graceEndsAt: null };
+  }
   if (nowMs <= graceEnd.getTime()) {
     return { status: 'grace', isWritable: true, isReadOnly: false, graceEndsAt: graceEnd };
   }
@@ -373,8 +394,50 @@ export async function syncSubscriptionLifecycleStatus(
   companyId: number,
   now: Date = new Date()
 ): Promise<CompanySubscriptionRecord | null> {
-  const sub = await getCompanySubscription(tx, companyId);
+  const lockRes = await tx.query<{ id: number }>(
+    `SELECT id FROM subscriptions WHERE company_id = $1 FOR UPDATE`,
+    [companyId]
+  );
+  if (lockRes.rows.length === 0) return null;
+
+  let sub = await getCompanySubscription(tx, companyId);
   if (!sub) return null;
+
+  // Apply a scheduled downgrade once its effective timestamp has arrived.
+  if (sub.pendingPlanId && sub.pendingChangeEffectiveAt) {
+    const effDate = new Date(sub.pendingChangeEffectiveAt);
+    if (!Number.isNaN(effDate.getTime()) && now.getTime() >= effDate.getTime()) {
+      const prevPlanId = sub.planId;
+      const prevBillingCycle = sub.billingCycle;
+      const nextBillingCycle = sub.pendingBillingCycle || sub.billingCycle;
+      await tx.query(
+        `UPDATE subscriptions
+            SET plan_id = $2,
+                billing_cycle = $3,
+                pending_plan_id = NULL,
+                pending_billing_cycle = NULL,
+                pending_change_effective_at = NULL
+          WHERE id = $1`,
+        [sub.id, sub.pendingPlanId, nextBillingCycle]
+      );
+      await writeSubscriptionAuditEvent(tx, {
+        companyId,
+        actorUserId: null,
+        actorUsername: 'system',
+        actorScope: 'system',
+        eventType: 'SUBSCRIPTION_DOWNGRADE_APPLIED',
+        entityType: 'subscriptions',
+        entityId: sub.id,
+        previousState: { planId: prevPlanId, billingCycle: prevBillingCycle },
+        newState: {
+          planId: sub.pendingPlanId,
+          billingCycle: nextBillingCycle,
+          effectiveAt: sub.pendingChangeEffectiveAt,
+        },
+      });
+      sub = (await getCompanySubscription(tx, companyId))!;
+    }
+  }
 
   const derived = deriveEffectiveSubscriptionStatus(sub, now);
   if (derived.status === sub.status) {

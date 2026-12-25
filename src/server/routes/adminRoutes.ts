@@ -3,6 +3,7 @@ import { Transaction } from '@electric-sql/pglite';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import * as adminService from '../services/adminService.ts';
 import { getBackupStatus, resolveBackupDir } from '../services/backupService.ts';
@@ -31,8 +32,10 @@ async function getActiveCompanyCount(db: ServerDatabase): Promise<number> {
 export function createAdminRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requireReadOrWrite } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
   router.use('/admin', requireAuth, csrfProtection);
   router.use('/admin', requireReadOrWrite('admin:read', 'admin:write'));
+  router.post('/admin/integrations/:id/rotate-secret', requireEntitlement('admin.enterprise_ops'));
 
   router.get('/admin/health', async (req: Request, res: Response) => {
     try {

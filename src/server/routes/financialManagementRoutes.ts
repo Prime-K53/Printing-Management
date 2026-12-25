@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
   createSavedReport,
@@ -40,8 +41,20 @@ function handleFinancialMgmtError(res: Response, err: unknown): Response {
 export function createFinancialManagementRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use('/tax/mappings', requireEntitlement('tax.compliance'));
+  router.use(
+    [
+      '/budgets',
+      '/reports/budget-vs-actual',
+      '/fx/rates',
+      '/saved-reports',
+      '/analytics/overview',
+    ],
+    requireEntitlement('finance.budgets')
+  );
 
   // Budgets & Budget vs Actual
   router.get('/budgets', requirePermission('budgets:read'), async (req: Request, res: Response) => {

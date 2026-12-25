@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import { Transaction } from '@electric-sql/pglite';
 import * as commsService from '../services/communicationsService.ts';
@@ -25,6 +26,7 @@ function parsePositiveInt(raw: unknown): number | null {
 export function createCommunicationsRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requireReadOrWrite, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   // Twilio delivery status webhook (public, signature-verified)
   router.post('/communications/webhooks/twilio', async (req: Request, res: Response) => {
@@ -138,6 +140,25 @@ export function createCommunicationsRoutes(db: ServerDatabase): Router {
 
   router.use('/communications', requireAuth, csrfProtection);
   router.use('/communications', requireReadOrWrite('communications:read', 'communications:write'));
+  // Diamond AI drafting/insights inside communications.
+  router.use(
+    ['/communications/ai', '/communications/customers/:customerId/ai-insights'],
+    requireEntitlement('ai.intelligence')
+  );
+  // Gold communications messaging; universal consent & suppression lists remain ALWAYS accessible.
+  const commsEntitlementGuard = requireEntitlement('communications.messaging');
+  router.use('/communications', (req: Request, res: Response, next) => {
+    const p = req.path.toLowerCase();
+    if (
+      p === '/consents' ||
+      p.startsWith('/consents/') ||
+      p === '/suppressions' ||
+      p.startsWith('/suppressions/')
+    ) {
+      return next();
+    }
+    return commsEntitlementGuard(req, res, next);
+  });
 
   // ─── Provider configuration status (honest readiness reporting) ─────
   router.get('/communications/providers', async (req: Request, res: Response) => {

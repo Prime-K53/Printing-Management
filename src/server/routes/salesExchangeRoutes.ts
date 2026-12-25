@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { parsePositiveIntParam } from '../lib/params.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
@@ -67,6 +68,7 @@ function handleError(res: Response, err: unknown): Response {
 export function createSalesExchangeRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   const requireOperational = (req: Request, res: Response, next: () => void) => {
     if (!req.auth || req.auth.role === 'Read-Only') {
@@ -76,6 +78,7 @@ export function createSalesExchangeRouter(db: ServerDatabase): Router {
   };
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use('/sales-exchanges', requireEntitlement('sales.exchanges'));
 
   // Dashboard counts
   router.get('/sales-exchanges/dashboard', requirePermission('invoices:read'), async (req, res) => {

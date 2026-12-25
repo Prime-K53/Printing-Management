@@ -3,6 +3,7 @@ import { Transaction } from '@electric-sql/pglite';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware, setSessionCookie } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { parseCookies, sha256Hex, verifySignedSessionCookieValue } from '../supabaseAuth.ts';
 import { hasPermission } from '../permissions.ts';
@@ -207,6 +208,7 @@ function renderGateHtml(options: {
 export function createWhatsAppDeliveryRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   // ── Protected document share endpoints (access-policy gated, never open public data) ──
 
@@ -400,7 +402,7 @@ export function createWhatsAppDeliveryRoutes(db: ServerDatabase): Router {
 
   // ── Authenticated company WhatsApp delivery routes ──
 
-  router.use('/whatsapp', requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use('/whatsapp', requireAuth, csrfProtection, rejectCrossCompanyParams, requireEntitlement('communications.messaging'));
 
   router.get('/whatsapp/deliveries', async (req: Request, res: Response) => {
     try {
