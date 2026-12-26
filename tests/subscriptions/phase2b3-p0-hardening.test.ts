@@ -22,26 +22,22 @@ import {
 } from '../../src/server/services/subscriptionService.ts';
 import { resolveAiFundingSource, reserveAttempt } from '../../src/server/services/aiService.ts';
 
-function wrapClient(client: CookieClient, csrfToken?: string | null) {
-  const req = async (method: string, path: string, body?: unknown) => {
-    const res = await client.request(path, {
-      method,
-      headers: csrfToken ? { 'x-csrf-token': csrfToken } : undefined,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    const text = await res.text();
-    let data: any = null;
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
-      data = text;
+function wrapClient(client: CookieClient, csrfToken: string | null = null) {
+  let token = csrfToken;
+  const req = async (method: string, pathname: string, body?: unknown, extraHeaders: Record<string, string> = {}) => {
+    const headers: Record<string, string> = { ...extraHeaders };
+    if (token && method !== 'GET') headers['X-CSRF-Token'] = token;
+    const r = await client.request(method, pathname, { body, headers });
+    if (pathname === '/api/auth/login' && r.status === 200) {
+      const csrfRes = await client.request('GET', '/api/auth/csrf-token');
+      token = csrfRes.json?.csrfToken ?? null;
     }
-    return { status: res.status, data, text };
+    return { status: r.status, text: r.text, data: r.json };
   };
   return {
     get: (p: string) => req('GET', p),
-    post: (p: string, b?: unknown) => req('POST', p, b),
-    patch: (p: string, b?: unknown) => req('PATCH', p, b),
+    post: (p: string, b?: unknown, h?: Record<string, string>) => req('POST', p, b, h),
+    patch: (p: string, b?: unknown, h?: Record<string, string>) => req('PATCH', p, b, h),
   };
 }
 
@@ -83,13 +79,13 @@ async function main() {
     assert.equal(regA.status, 201, regA.text);
 
     const rawA = createCookieClient(srv.baseUrl);
-    const loginA = await wrapClient(rawA).post('/api/auth/login', {
+
+    const clientA = wrapClient(rawA);
+    const loginA = await clientA.post('/api/auth/login', {
       identifier: 'p2b3_owner_a',
       password: 'StrongPassword!123',
     });
     assert.equal(loginA.status, 200, loginA.text);
-    const csrfA = String(loginA.data.csrfToken || '');
-    const clientA = wrapClient(rawA, csrfA);
     const companyAId = Number(loginA.data.companyId ?? regA.data.companyId);
     const ownerAId = Number(loginA.data.user?.id ?? regA.data.user?.id);
 
