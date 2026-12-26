@@ -358,9 +358,10 @@ async function main() {
       assert.equal(payRes.status, 201, payRes.text);
       const subId = Number(payRes.data.payment.id);
 
-      const evMeta = await admin.get(`/api/platform/payments/${subId}/evidence`);
-      assert.equal(evMeta.status, 200, evMeta.text);
-      assert.equal(evMeta.data.evidence.fileId, fileId);
+      const evRes = await admin.get(`/api/platform/payments/${subId}/evidence`);
+      assert.equal(evRes.status, 200, evRes.text);
+      assert.ok(evRes.text.includes('%PDF-1.4 sample receipt'), 'Expected streamed PDF bytes from evidence endpoint');
+      assert.ok(fileId > 0);
       console.log('  PASS  6. Read-only billing evidence upload (general writes blocked) & Platform Admin retrieval');
     }
 
