@@ -9,7 +9,8 @@
  *   5. Zero-price, quote-only Diamond, and annual 10x pricing rule enforcement
  */
 import assert from 'node:assert/strict';
-import { createCookieClient, loginAdmin, startTestServer } from '../helpers/testServer.ts';
+import crypto from 'node:crypto';
+import { createCookieClient, loginAdmin, startTestServer, type CookieClient } from '../helpers/testServer.ts';
 import {
   activateOrRenewSubscription,
   addCalendarMonths,
@@ -20,7 +21,29 @@ import {
   setBillingAdmin,
 } from '../../src/server/services/subscriptionService.ts';
 import { resolveAiFundingSource, reserveAttempt } from '../../src/server/services/aiService.ts';
-import crypto from 'node:crypto';
+
+function wrapClient(client: CookieClient, csrfToken?: string | null) {
+  const req = async (method: string, path: string, body?: unknown) => {
+    const res = await client.request(path, {
+      method,
+      headers: csrfToken ? { 'x-csrf-token': csrfToken } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = text;
+    }
+    return { status: res.status, data, text };
+  };
+  return {
+    get: (p: string) => req('GET', p),
+    post: (p: string, b?: unknown) => req('POST', p, b),
+    patch: (p: string, b?: unknown) => req('PATCH', p, b),
+  };
+}
 
 async function main() {
   console.log('Running Phase 2B-3 P0 Hardening Regression Suite...');
@@ -38,55 +61,58 @@ async function main() {
       console.log('  PASS  1. Calendar-correct UTC month arithmetic (Jan 31 clamping & leap years)');
     }
 
-    const admin = await loginAdmin(srv.baseUrl);
-    const csrfHeaders = (tok: string) => ({ 'x-csrf-token': tok, 'Content-Type': 'application/json' });
+    const adminAuth = await loginAdmin(srv.baseUrl);
+    const admin = wrapClient(adminAuth.client, adminAuth.csrfToken);
 
     // Promote seeded admin to Platform Super Admin for platform checks
     await db.withSystemDb(async tx => {
       const u = await tx.query<{ id: number }>(`SELECT id FROM users WHERE username = 'admin' LIMIT 1`);
-      await grantPlatformAdmin(tx, {
-        userId: Number(u.rows[0].id),
-        username: 'admin',
-        actor: { userId: null, username: 'system' },
-        reason: 'Phase 2B-3 test bootstrap',
-      });
+      const adminId = Number(u.rows[0].id);
+      await grantPlatformAdmin(tx, { userId: adminId, username: 'admin' }, adminId, 'Phase 2B-3 test bootstrap');
     });
 
     // Register two production companies (A and B)
-    const regA = await createCookieClient(srv.baseUrl).post('/api/auth/register', {
+    const anon = wrapClient(createCookieClient(srv.baseUrl));
+    const regA = await anon.post('/api/auth/register', {
       username: 'p2b3_owner_a',
       email: 'p2b3_owner_a@example.test',
       displayName: 'Owner A',
       password: 'StrongPassword!123',
       companyName: 'P2B3 Press A',
     });
-    assert.equal(regA.status, 201);
-    const clientA = createCookieClient(srv.baseUrl);
-    const loginA = await clientA.post('/api/auth/login', {
+    assert.equal(regA.status, 201, regA.text);
+
+    const rawA = createCookieClient(srv.baseUrl);
+    const loginA = await wrapClient(rawA).post('/api/auth/login', {
       identifier: 'p2b3_owner_a',
       password: 'StrongPassword!123',
     });
-    assert.equal(loginA.status, 200);
-    const csrfA = loginA.data.csrfToken;
+    assert.equal(loginA.status, 200, loginA.text);
+    const csrfA = String(loginA.data.csrfToken || '');
+    const clientA = wrapClient(rawA, csrfA);
     const companyAId = Number(loginA.data.companyId ?? regA.data.companyId);
+    const ownerAId = Number(loginA.data.user?.id ?? regA.data.user?.id);
 
-    const regB = await createCookieClient(srv.baseUrl).post('/api/auth/register', {
+    const regB = await wrapClient(createCookieClient(srv.baseUrl)).post('/api/auth/register', {
       username: 'p2b3_owner_b',
       email: 'p2b3_owner_b@example.test',
       displayName: 'Owner B',
       password: 'StrongPassword!123',
       companyName: 'P2B3 Press B',
     });
-    assert.equal(regB.status, 201);
+    assert.equal(regB.status, 201, regB.text);
     const ownerBId = Number(regB.data.user?.id ?? regB.data.userId);
 
-    // Non-billing employee in Company A
+    // Non-billing employee in Company A (reuse owner A's valid scrypt hash)
     const empAId = await db.withSystemDb(async tx => {
+      const srcHash = await tx.query<{ password_hash: string }>(
+        `SELECT password_hash FROM users WHERE username = 'p2b3_owner_a' LIMIT 1`
+      );
       const u = await tx.query<{ id: number }>(
         `INSERT INTO users (username, email, display_name, password_hash, is_active)
          VALUES ('p2b3_cashier_a', 'p2b3_cashier_a@example.test', 'Cashier A', $1, TRUE)
          RETURNING id`,
-        [regA.data.user?.password_hash || 'unused']
+        [srcHash.rows[0].password_hash]
       );
       const uid = Number(u.rows[0].id);
       await tx.query(
@@ -97,20 +123,9 @@ async function main() {
       return uid;
     });
 
-    // Update password hash of cashier to match login helper via existing user hash
-    await db.withSystemDb(async tx => {
-      const srcHash = await tx.query<{ password_hash: string }>(
-        `SELECT password_hash FROM users WHERE username = 'p2b3_owner_a' LIMIT 1`
-      );
-      await tx.query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [
-        srcHash.rows[0].password_hash,
-        empAId,
-      ]);
-    });
-
     // 2. Billing authorization on GET reads & cross-tenant delegation block
     {
-      const cashier = createCookieClient(srv.baseUrl);
+      const cashier = wrapClient(createCookieClient(srv.baseUrl));
       assert.equal(
         (await cashier.post('/api/auth/login', { identifier: 'p2b3_cashier_a', password: 'StrongPassword!123' })).status,
         200
@@ -126,12 +141,8 @@ async function main() {
       }
 
       // Cross-tenant delegation must be rejected
-      const crossDelegate = await clientA.post(
-        '/api/subscriptions/billing-admins',
-        { userId: ownerBId },
-        { headers: csrfHeaders(csrfA) }
-      );
-      assert.equal(crossDelegate.status, 400);
+      const crossDelegate = await clientA.post('/api/subscriptions/billing-admins', { userId: ownerBId });
+      assert.equal(crossDelegate.status, 400, crossDelegate.text);
       assert.equal(crossDelegate.data.code, 'TARGET_USER_NOT_MEMBER');
 
       // Same-company active member delegation succeeds
@@ -140,11 +151,11 @@ async function main() {
           companyId: companyAId,
           targetUserId: empAId,
           active: true,
-          actor: { userId: Number(regA.data.user?.id ?? 1), username: 'p2b3_owner_a', scope: 'owner' },
+          actor: { userId: ownerAId, username: 'p2b3_owner_a', scope: 'owner' },
         })
       );
       const allowedRead = await cashier.get('/api/subscriptions/invoices');
-      assert.equal(allowedRead.status, 200);
+      assert.equal(allowedRead.status, 200, allowedRead.text);
       console.log('  PASS  2. Billing read auth (403 for non-billing, 200 after delegation) & cross-tenant delegation block');
     }
 
@@ -152,49 +163,44 @@ async function main() {
     {
       const silverId = await db.withSystemDb(async tx => (await getPlanBySlug(tx, 'silver'))!.id);
       const goldId = await db.withSystemDb(async tx => (await getPlanBySlug(tx, 'gold'))!.id);
-      const diamondId = await db.withSystemDb(async tx => (await getPlanBySlug(tx, 'diamond'))!.id);
 
       // Zero-price self-service checkout blocked
-      const zeroCheckout = await clientA.post(
-        '/api/subscriptions/invoices',
-        { planSlug: 'silver', billingCycle: 'monthly', invoiceType: 'new' },
-        { headers: csrfHeaders(csrfA) }
-      );
-      assert.equal(zeroCheckout.status, 409);
+      const zeroCheckout = await clientA.post('/api/subscriptions/invoices', {
+        planSlug: 'silver',
+        billingCycle: 'monthly',
+        invoiceType: 'new',
+      });
+      assert.equal(zeroCheckout.status, 409, zeroCheckout.text);
       assert.equal(zeroCheckout.data.code, 'PLAN_PRICE_NOT_CONFIGURED');
 
       // Quote-only Diamond checkout blocked
-      const diamondCheckout = await clientA.post(
-        '/api/subscriptions/invoices',
-        { planSlug: 'diamond', billingCycle: 'monthly', invoiceType: 'new' },
-        { headers: csrfHeaders(csrfA) }
-      );
-      assert.equal(diamondCheckout.status, 409);
+      const diamondCheckout = await clientA.post('/api/subscriptions/invoices', {
+        planSlug: 'diamond',
+        billingCycle: 'monthly',
+        invoiceType: 'new',
+      });
+      assert.equal(diamondCheckout.status, 409, diamondCheckout.text);
       assert.equal(diamondCheckout.data.code, 'QUOTE_ONLY_PLAN');
 
       // Annual price != 10x monthly blocked without override reason
-      const badAnnual = await admin.client.patch(
-        `/api/platform/plans/${silverId}`,
-        { monthlyPrice: '20000.00', annualPrice: '240000.00' },
-        { headers: csrfHeaders(admin.csrfToken) }
-      );
-      assert.equal(badAnnual.status, 400);
+      const badAnnual = await admin.patch(`/api/platform/plans/${silverId}`, {
+        monthlyPrice: '20000.00',
+        annualPrice: '240000.00',
+      });
+      assert.equal(badAnnual.status, 400, badAnnual.text);
       assert.equal(badAnnual.data.code, 'ANNUAL_PRICING_RULE_VIOLATION');
 
       // Annual price == 10x monthly succeeds
-      const okSilver = await admin.client.patch(
-        `/api/platform/plans/${silverId}`,
-        { monthlyPrice: '20000.00', annualPrice: '200000.00' },
-        { headers: csrfHeaders(admin.csrfToken) }
-      );
-      assert.equal(okSilver.status, 200);
-      const okGold = await admin.client.patch(
-        `/api/platform/plans/${goldId}`,
-        { monthlyPrice: '50000.00', annualPrice: '500000.00' },
-        { headers: csrfHeaders(admin.csrfToken) }
-      );
-      assert.equal(okGold.status, 200);
-      assert.ok(diamondId > 0);
+      const okSilver = await admin.patch(`/api/platform/plans/${silverId}`, {
+        monthlyPrice: '20000.00',
+        annualPrice: '200000.00',
+      });
+      assert.equal(okSilver.status, 200, okSilver.text);
+      const okGold = await admin.patch(`/api/platform/plans/${goldId}`, {
+        monthlyPrice: '50000.00',
+        annualPrice: '500000.00',
+      });
+      assert.equal(okGold.status, 200, okGold.text);
       console.log('  PASS  3. Zero-price, quote-only Diamond, and annual 10x pricing rule enforced');
     }
 
@@ -216,12 +222,12 @@ async function main() {
       );
 
       // Upgrade quote applied automatically on upgrade_proration invoice
-      const upInvRes = await clientA.post(
-        '/api/subscriptions/invoices',
-        { planSlug: 'gold', billingCycle: 'monthly', invoiceType: 'upgrade_proration' },
-        { headers: csrfHeaders(csrfA) }
-      );
-      assert.equal(upInvRes.status, 201);
+      const upInvRes = await clientA.post('/api/subscriptions/invoices', {
+        planSlug: 'gold',
+        billingCycle: 'monthly',
+        invoiceType: 'upgrade_proration',
+      });
+      assert.equal(upInvRes.status, 201, upInvRes.text);
       assert.ok(Number(upInvRes.data.invoice.proration_credit) >= 0);
 
       // Activating with invoiceType='upgrade_proration' MUST start at `now`, not stack onto existing end
@@ -302,37 +308,25 @@ async function main() {
       );
 
       // General ERP write remains blocked in read-only mode
-      const blockedWrite = await clientA.post(
-        '/api/customers',
-        { name: 'Blocked Customer' },
-        { headers: csrfHeaders(csrfA) }
-      );
-      assert.equal(blockedWrite.status, 403);
+      const blockedWrite = await clientA.post('/api/customers', { name: 'Blocked Customer' });
+      assert.equal(blockedWrite.status, 403, blockedWrite.text);
 
       // Bad MIME type rejected
-      const badMime = await clientA.post(
-        '/api/subscriptions/payments/evidence',
-        {
-          originalName: 'malware.exe',
-          contentType: 'application/octet-stream',
-          contentBase64: Buffer.from('nope').toString('base64'),
-        },
-        { headers: csrfHeaders(csrfA) }
-      );
-      assert.equal(badMime.status, 400);
+      const badMime = await clientA.post('/api/subscriptions/payments/evidence', {
+        originalName: 'malware.exe',
+        contentType: 'application/octet-stream',
+        contentBase64: Buffer.from('nope').toString('base64'),
+      });
+      assert.equal(badMime.status, 400, badMime.text);
       assert.equal(badMime.data.code, 'INVALID_EVIDENCE_TYPE');
 
       // Valid PDF evidence succeeds even while company is read-only
-      const goodEv = await clientA.post(
-        '/api/subscriptions/payments/evidence',
-        {
-          originalName: 'receipt.pdf',
-          contentType: 'application/pdf',
-          contentBase64: Buffer.from('%PDF-1.4 sample receipt').toString('base64'),
-        },
-        { headers: csrfHeaders(csrfA) }
-      );
-      assert.equal(goodEv.status, 201, JSON.stringify(goodEv.data));
+      const goodEv = await clientA.post('/api/subscriptions/payments/evidence', {
+        originalName: 'receipt.pdf',
+        contentType: 'application/pdf',
+        contentBase64: Buffer.from('%PDF-1.4 sample receipt').toString('base64'),
+      });
+      assert.equal(goodEv.status, 201, goodEv.text);
       const fileId = Number(goodEv.data.evidence.id);
 
       // Create invoice & payment referencing evidence, then retrieve as Platform Super Admin
@@ -349,22 +343,18 @@ async function main() {
           createdBy: null,
         })
       );
-      const payRes = await clientA.post(
-        '/api/subscriptions/payments',
-        {
-          invoiceId: Number(inv.id),
-          paymentMethod: 'bank_transfer',
-          paymentReference: 'P2B3-EVIDENCE-001',
-          amountPaid: '20000.00',
-          evidenceStoredFileId: fileId,
-        },
-        { headers: csrfHeaders(csrfA) }
-      );
-      assert.equal(payRes.status, 201, JSON.stringify(payRes.data));
+      const payRes = await clientA.post('/api/subscriptions/payments', {
+        invoiceId: Number(inv.id),
+        paymentMethod: 'bank_transfer',
+        paymentReference: 'P2B3-EVIDENCE-001',
+        amountPaid: '20000.00',
+        evidenceStoredFileId: fileId,
+      });
+      assert.equal(payRes.status, 201, payRes.text);
       const subId = Number(payRes.data.payment.id);
 
-      const evMeta = await admin.client.get(`/api/platform/payments/${subId}/evidence`);
-      assert.equal(evMeta.status, 200);
+      const evMeta = await admin.get(`/api/platform/payments/${subId}/evidence`);
+      assert.equal(evMeta.status, 200, evMeta.text);
       assert.equal(evMeta.data.evidence.fileId, fileId);
       console.log('  PASS  6. Read-only billing evidence upload (general writes blocked) & Platform Admin retrieval');
     }

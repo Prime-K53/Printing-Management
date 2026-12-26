@@ -49,6 +49,7 @@ import pg from 'pg';
 import { migrateUp } from '../../db/migrator.ts';
 import type { PgPoolClient } from '../../src/server/dbPostgres.ts';
 import {
+  addCalendarMonths,
   createSubscriptionInvoice,
   getCompanySubscription,
   getPlanBySlug,
@@ -696,11 +697,12 @@ async function main() {
       assert.equal(state.invStatus, 'paid');
       assert.equal(state.approvedCnt, 1);
       assert.equal(state.sub!.status, 'active');
-      const daysDelta =
-        (new Date(state.sub!.currentPeriodEnd!).getTime() -
-          new Date(state.sub!.currentPeriodStart!).getTime()) /
-        (1000 * 60 * 60 * 24);
-      assert.ok(Math.abs(daysDelta - 30) < 0.01, `Expected 30-day period, got ${daysDelta}`);
+      const expectedEnd = addCalendarMonths(new Date(state.sub!.currentPeriodStart!), 1);
+      assert.equal(
+        new Date(state.sub!.currentPeriodEnd!).toISOString(),
+        expectedEnd.toISOString(),
+        `Expected 1 calendar-month period ending ${expectedEnd.toISOString()}, got ${state.sub!.currentPeriodEnd}`
+      );
       assert.equal(await checkAuditCount(setup.s4.companyId, 'PAYMENT_APPROVED'), 1);
       assert.equal(await checkAuditCount(setup.s4.companyId, 'SUBSCRIPTION_ACTIVATED'), 1);
       console.log('  PASS  PG Scenario 4: Two submissions racing approval -> 1 settlement, 30-day extension, 1 audit event');
@@ -807,11 +809,12 @@ async function main() {
       assert.equal(appRace.filter(r => r.idempotentReplay).length, 2);
 
       const finalSub = await withTx(tx => getCompanySubscription(tx as any, setup.s6.companyId));
-      const daysDelta =
-        (new Date(finalSub!.currentPeriodEnd!).getTime() -
-          new Date(finalSub!.currentPeriodStart!).getTime()) /
-        (1000 * 60 * 60 * 24);
-      assert.ok(Math.abs(daysDelta - 30) < 0.01, `Expected single 30-day extension, got ${daysDelta}`);
+      const expectedFinalEnd = addCalendarMonths(new Date(finalSub!.currentPeriodStart!), 1);
+      assert.equal(
+        new Date(finalSub!.currentPeriodEnd!).toISOString(),
+        expectedFinalEnd.toISOString(),
+        `Expected single 1 calendar-month extension ending ${expectedFinalEnd.toISOString()}, got ${finalSub!.currentPeriodEnd}`
+      );
       assert.equal(await checkAuditCount(setup.s6.companyId, 'PAYMENT_APPROVED'), 1);
       assert.equal(await checkAuditCount(setup.s6.companyId, 'SUBSCRIPTION_ACTIVATED'), 1);
       console.log('  PASS  PG Scenario 6: 3-way concurrent approval retry -> 1 fresh, 2 idempotentReplay, 1 extension, 1 audit event');
