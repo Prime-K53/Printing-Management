@@ -231,7 +231,7 @@ async function main() {
         planSlug: 'gold',
         billingCycle: 'monthly',
         invoiceType: 'upgrade_proration',
-      });
+      }, { 'idempotency-key': 'phase2b3-upgrade-invoice' });
       assert.equal(upInvRes.status, 201, upInvRes.text);
       assert.ok(Number(upInvRes.data.invoice.proration_credit) >= 0);
 

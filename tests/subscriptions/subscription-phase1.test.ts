@@ -521,6 +521,12 @@ async function main() {
 
       await db.withCompanyDb(prodCompanyId, async tx => {
         // Funding source is derived from credential provenance, never caller input.
+        await tx.query(
+          `INSERT INTO ai_config (company_id, provider, model_name, enabled, api_key_encrypted)
+           VALUES ($1, 'openai', 'gpt-4o', TRUE, 'test-byok-provenance')
+           ON CONFLICT (company_id, id) DO NOTHING`,
+          [prodCompanyId]
+        );
         await tx.query(`UPDATE ai_config SET api_key_encrypted = 'test-byok-provenance' WHERE company_id = $1`, [prodCompanyId]);
         const byok = await reserveAttempt(
           tx, prodCompanyId, crypto.randomUUID(), 1, 'openai', 'gpt-4o',
@@ -532,7 +538,7 @@ async function main() {
         );
         assert.equal(rByok.rows[0].funding_source, 'byok');
 
-        await tx.query(`UPDATE ai_config SET api_key_encrypted = NULL WHERE company_id = $1`, [prodCompanyId]);
+        await tx.query(`UPDATE ai_config SET api_key_encrypted = '' WHERE company_id = $1`, [prodCompanyId]);
         const pm1 = await reserveAttempt(
           tx, prodCompanyId, crypto.randomUUID(), 1, 'openai', 'gpt-4o',
           [{ role: 'user', content: 'hi' }], 100, { tokenOverride: 400 }
