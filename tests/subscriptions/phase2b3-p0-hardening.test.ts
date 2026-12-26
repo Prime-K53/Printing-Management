@@ -86,8 +86,14 @@ async function main() {
       password: 'StrongPassword!123',
     });
     assert.equal(loginA.status, 200, loginA.text);
-    const companyAId = Number(loginA.data.companyId ?? regA.data.companyId);
-    const ownerAId = Number(loginA.data.user?.id ?? regA.data.user?.id);
+    const companyAId = await db.withSystemDb(async tx => {
+      const r = await tx.query<{ id: number }>(`SELECT id FROM companies WHERE name = 'P2B3 Press A' LIMIT 1`);
+      return Number(r.rows[0].id);
+    });
+    const ownerAId = await db.withSystemDb(async tx => {
+      const r = await tx.query<{ id: number }>(`SELECT id FROM users WHERE username = 'p2b3_owner_a' LIMIT 1`);
+      return Number(r.rows[0].id);
+    });
 
     const regB = await wrapClient(createCookieClient(srv.baseUrl)).post('/api/auth/register', {
       username: 'p2b3_owner_b',
@@ -97,7 +103,10 @@ async function main() {
       companyName: 'P2B3 Press B',
     });
     assert.equal(regB.status, 201, regB.text);
-    const ownerBId = Number(regB.data.user?.id ?? regB.data.userId);
+    const ownerBId = await db.withSystemDb(async tx => {
+      const r = await tx.query<{ id: number }>(`SELECT id FROM users WHERE username = 'p2b3_owner_b' LIMIT 1`);
+      return Number(r.rows[0].id);
+    });
 
     // Non-billing employee in Company A (reuse owner A's valid scrypt hash)
     const empAId = await db.withSystemDb(async tx => {
