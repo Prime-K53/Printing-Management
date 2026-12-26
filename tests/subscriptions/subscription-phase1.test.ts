@@ -520,9 +520,11 @@ async function main() {
       });
 
       await db.withCompanyDb(prodCompanyId, async tx => {
+        // Funding source is derived from credential provenance, never caller input.
+        await tx.query(`UPDATE ai_config SET api_key_encrypted = 'test-byok-provenance' WHERE company_id = $1`, [prodCompanyId]);
         const byok = await reserveAttempt(
           tx, prodCompanyId, crypto.randomUUID(), 1, 'openai', 'gpt-4o',
-          [{ role: 'user', content: 'hi' }], 100, { tokenOverride: 200, fundingSource: 'byok' }
+          [{ role: 'user', content: 'hi' }], 100, { tokenOverride: 200 }
         );
         const rByok = await tx.query<{ funding_source: string }>(
           `SELECT funding_source FROM ai_usage_attempts WHERE id = $1`,
@@ -530,9 +532,10 @@ async function main() {
         );
         assert.equal(rByok.rows[0].funding_source, 'byok');
 
+        await tx.query(`UPDATE ai_config SET api_key_encrypted = NULL WHERE company_id = $1`, [prodCompanyId]);
         const pm1 = await reserveAttempt(
           tx, prodCompanyId, crypto.randomUUID(), 1, 'openai', 'gpt-4o',
-          [{ role: 'user', content: 'hi' }], 100, { tokenOverride: 400, fundingSource: 'prime_managed' }
+          [{ role: 'user', content: 'hi' }], 100, { tokenOverride: 400 }
         );
         const rPm = await tx.query<{ funding_source: string }>(
           `SELECT funding_source FROM ai_usage_attempts WHERE id = $1`,
@@ -544,7 +547,7 @@ async function main() {
           () =>
             reserveAttempt(
               tx, prodCompanyId, crypto.randomUUID(), 1, 'openai', 'gpt-4o',
-              [{ role: 'user', content: 'hi' }], 100, { tokenOverride: 200, fundingSource: 'prime_managed' }
+              [{ role: 'user', content: 'hi' }], 100, { tokenOverride: 200 }
             ),
           /allowance exceeded/i
         );

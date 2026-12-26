@@ -19,6 +19,7 @@ import { parsePositiveIntParam } from '../lib/params.ts';
 import {
   type BillingCycle,
   calculateUpgradeProration,
+  createUpgradeProrationInvoice,
   createSubscriptionInvoice,
   formatMoneyCents,
   getCompanySubscription,
@@ -42,11 +43,13 @@ import {
 } from '../services/subscriptionService.ts';
 import {
   countActiveSeats,
+  assertStorageQuota,
   createEntitlementMiddleware,
   getCompanyStorageBytes,
   getPrimeAiMonthlyUsage,
   resolveCompanyEntitlements,
 } from '../services/entitlements.ts';
+import { deleteCompanyFile, loadCompanyFileBuffer, storeCompanyFile } from '../services/fileVault.ts';
 
 function handleErr(res: Response, err: unknown): Response {
   if (err instanceof AccountingError) {
@@ -388,7 +391,13 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
         const auth = req.auth!;
         const planSlug = String(req.body?.planSlug || '').trim();
         const billingCycle = (req.body?.billingCycle === 'annual' ? 'annual' : 'monthly') as BillingCycle;
-        const invoiceType = req.body?.invoiceType === 'renewal' ? 'renewal' : req.body?.invoiceType === 'upgrade_proration' ? 'upgrade_proration' : 'new';
+        const invoiceType: 'new' | 'renewal' | 'upgrade_proration' = req.body?.invoiceType === 'renewal' ? 'renewal' : req.body?.invoiceType === 'upgrade_proration' ? 'upgrade_proration' : 'new';
+        const idempotencyKey = String(req.header('idempotency-key') || '').trim();
+        if (invoiceType === 'upgrade_proration') {
+          if (!idempotencyKey) return res.status(400).json({ error: 'idempotency-key header is required for upgrade proration.', code: 'IDEMPOTENCY_KEY_REQUIRED' });
+          const result = await db.withSystemDb(tx => createUpgradeProrationInvoice(tx, { companyId: auth.companyId, targetPlanSlug: planSlug, billingCycle, createdBy: auth.userId, idempotencyKey }));
+          return res.status(result.idempotentReplay ? 200 : 201).json({ invoice: result.invoice, idempotentReplay: result.idempotentReplay });
+        }
         const invoice = await db.withSystemDb(async tx => {
           const sub = await getCompanySubscription(tx, auth.companyId);
           if (!sub) throw new AccountingError(404, 'Subscription not found', 'SUBSCRIPTION_NOT_FOUND');
@@ -404,22 +413,10 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
           }
           const targetPrice = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
           const targetCents = parseMoneyCents(targetPrice);
-          let prorationCredit = '0.00';
-          if (invoiceType === 'upgrade_proration' && sub.status === 'active' && sub.currentPeriodStart && sub.currentPeriodEnd) {
-            const curPlan = await getPlanById(tx, sub.planId);
-            if (!curPlan) throw new AccountingError(404, 'Current plan not found', 'PLAN_NOT_FOUND');
-            const curAmount = sub.billingCycle === 'annual' ? curPlan.annualPrice : curPlan.monthlyPrice;
-            const proration = calculateUpgradeProration({
-              currentPeriodAmount: curAmount,
-              targetPeriodAmount: targetPrice,
-              currentPeriodStart: new Date(sub.currentPeriodStart),
-              currentPeriodEnd: new Date(sub.currentPeriodEnd),
-            });
-            prorationCredit = proration.unusedCredit;
-          }
+          const prorationCredit = '0.00';
           const creditCents = parseMoneyCents(prorationCredit);
           const totalCents = targetCents > creditCents ? targetCents - creditCents : 0n;
-          if (!platform && (targetCents <= 0n || (invoiceType !== 'upgrade_proration' && totalCents <= 0n))) {
+          if (!platform && (targetCents <= 0n || totalCents <= 0n)) {
             throw new AccountingError(
               409,
               'Self-service checkout requires a configured non-zero plan price.',
@@ -507,19 +504,25 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
         const sha256Hex = crypto.createHash('sha256').update(buf).digest('hex');
         const safeName = originalName.replace(/[^a-zA-Z0-9._-]/g, '_');
         const storageKey = `subscription-evidence/${auth.companyId}/${crypto.randomUUID()}-${safeName}`;
-        const stored = await db.withSystemDb(async tx => {
+        let vault: { storageKind: 'local' | 'supabase' } | null = null;
+        try {
+        vault = await storeCompanyFile({ config: db.config, companyId: auth.companyId, storageKey, buffer: buf, contentType });
+        const stored = await db.withCompanyDb(auth.companyId, async tx => {
+          await assertStorageQuota(tx, auth.companyId, buf.length);
+          const [owner, platform] = await Promise.all([isSubscriptionOwner(tx, auth.companyId, auth.userId), isPlatformAdmin(tx, auth.userId)]);
+          const actorScope = platform ? 'platform_admin' : owner ? 'owner' : 'billing_admin';
           const r = await tx.query<any>(
             `INSERT INTO stored_files (
                company_id, storage_kind, original_name, content_type, size_bytes, sha256_hex, storage_key, created_by
-             ) VALUES ($1, 'local', $2, $3, $4, $5, $6, $7)
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              RETURNING id, company_id, original_name, content_type, size_bytes, sha256_hex, created_at`,
-            [auth.companyId, safeName, contentType, buf.length, sha256Hex, storageKey, auth.userId]
+            [auth.companyId, vault!.storageKind, safeName, contentType, buf.length, sha256Hex, storageKey, auth.userId]
           );
           await writeSubscriptionAuditEvent(tx, {
             companyId: auth.companyId,
             actorUserId: auth.userId,
             actorUsername: auth.username,
-            actorScope: 'billing_admin',
+            actorScope,
             eventType: 'PAYMENT_EVIDENCE_UPLOADED',
             entityType: 'stored_files',
             entityId: Number(r.rows[0].id),
@@ -528,6 +531,10 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
           return r.rows[0];
         });
         return res.status(201).json({ evidence: stored });
+        } catch (err) {
+          if (vault) await deleteCompanyFile({ config: db.config, attachmentsDir: db.config.attachmentsDir, companyId: auth.companyId, storageKey, storageKind: vault.storageKind }).catch(() => undefined);
+          throw err;
+        }
       } catch (err) {
         return handleErr(res, err);
       }
@@ -774,7 +781,7 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
       const evidence = await db.withSystemDb(async tx => {
         const r = await tx.query<any>(
           `SELECT p.id AS submission_id, p.company_id, p.evidence_stored_file_id,
-                  f.original_name, f.content_type, f.size_bytes, f.sha256_hex, f.storage_key, f.created_at
+                  f.original_name, f.content_type, f.size_bytes, f.sha256_hex, f.storage_key, f.storage_kind, f.created_at
              FROM subscription_payment_submissions p
              LEFT JOIN stored_files f ON f.company_id = p.company_id AND f.id = p.evidence_stored_file_id
             WHERE p.id = $1
@@ -806,10 +813,19 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
           contentType: row.content_type,
           sizeBytes: Number(row.size_bytes),
           sha256Hex: row.sha256_hex,
+          storageKey: row.storage_key,
+          storageKind: row.storage_kind,
           createdAt: row.created_at,
         };
       });
-      return res.json({ evidence });
+      const bytes = await loadCompanyFileBuffer({ config: db.config, companyId: evidence.companyId, storageKey: evidence.storageKey, storageKind: evidence.storageKind });
+      if (!bytes || crypto.createHash('sha256').update(bytes).digest('hex') !== evidence.sha256Hex) {
+        return res.status(409).json({ error: 'Payment evidence integrity check failed.', code: 'EVIDENCE_INTEGRITY_FAILURE' });
+      }
+      res.setHeader('Content-Type', evidence.contentType);
+      res.setHeader('Content-Length', String(bytes.length));
+      res.setHeader('Content-Disposition', `attachment; filename="${String(evidence.originalName).replace(/[\\\"]/g, '_')}"`);
+      return res.send(bytes);
     } catch (err) {
       return handleErr(res, err);
     }
@@ -895,8 +911,9 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
           eventType: 'PLAN_UPDATED',
           entityType: 'subscription_plans',
           entityId: planId,
-          previousState: { monthlyPrice: prev.monthlyPrice, annualPrice: prev.annualPrice, allowances: prev.allowances },
-          newState: { monthlyPrice, annualPrice, allowances },
+          previousState: { planId, planSlug: prev.slug, monthlyPrice: prev.monthlyPrice, annualPrice: prev.annualPrice, allowances: prev.allowances },
+          newState: { planId, planSlug: prev.slug, monthlyPrice, annualPrice, allowances, annualPriceOverride },
+          reason: annualPriceOverride ? overrideReason : null,
         });
         return r.rows[0];
       });

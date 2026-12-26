@@ -648,13 +648,13 @@ export async function reserveAttempt(
   model: string | null,
   messages: { role: string; content: string }[],
   maxOutputTokens = MAX_OUTPUT_TOKENS,
-  opts: { tokenOverride?: number; fundingSource?: 'prime_managed' | 'byok' } = {}
+  opts: { tokenOverride?: number } = {}
 ): Promise<{ attemptId: number; reservationTokens: number }> {
   const budget = await getAiBudget(tx, companyId);
-  const fundingSource =
-    opts.fundingSource === 'prime_managed' || opts.fundingSource === 'byok'
-      ? opts.fundingSource
-      : await resolveAiFundingSource(tx, companyId, attemptNo);
+  // Credential provenance is the sole funding boundary.  Keep the token
+  // override for deterministic estimation tests, but never let a caller elect
+  // BYOK or Prime-managed accounting.
+  const fundingSource = await resolveAiFundingSource(tx, companyId, attemptNo);
   // Additive, backward-compatible: callers may supply a provably conservative
   // total reservation (e.g. OCR text+image+output upper bound). When omitted,
   // the legacy estimator is used unchanged (chat path unaffected).

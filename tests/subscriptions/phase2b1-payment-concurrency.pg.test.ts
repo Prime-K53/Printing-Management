@@ -51,6 +51,7 @@ import type { PgPoolClient } from '../../src/server/dbPostgres.ts';
 import {
   addCalendarMonths,
   createSubscriptionInvoice,
+  createUpgradeProrationInvoice,
   getCompanySubscription,
   getPlanBySlug,
   submitManualPayment,
@@ -347,7 +348,7 @@ async function main() {
       probeB.release();
     }
 
-    await runMigrationsOnSingleClient(pool, '0171');
+    await runMigrationsOnSingleClient(pool, '0173');
 
     const runTag = crypto.randomBytes(4).toString('hex');
     const setup = await withTx(async tx => {
@@ -371,6 +372,9 @@ async function main() {
 
       const silver = (await getPlanBySlug(tx as any, 'silver'))!;
       assert.ok(silver, 'Silver plan must exist after migrations');
+      // The production catalogue intentionally has no invented prices.  Seed
+      // disposable test-only values so the upgrade ordering path is meaningful.
+      await tx.query(`UPDATE subscription_plans SET monthly_price = CASE slug WHEN 'gold' THEN 100.00 WHEN 'diamond' THEN 200.00 ELSE monthly_price END, annual_price = CASE slug WHEN 'gold' THEN 1000.00 WHEN 'diamond' THEN 2000.00 ELSE annual_price END WHERE slug IN ('gold','diamond')`);
 
       const mkCompanyWithSubAndInv = async (label: string, invoiceCount = 1) => {
         const cid = await mkCompany(label);
@@ -820,7 +824,34 @@ async function main() {
       console.log('  PASS  PG Scenario 6: 3-way concurrent approval retry -> 1 fresh, 2 idempotentReplay, 1 extension, 1 audit event');
     }
 
-    console.log('ALL 6 REAL POSTGRESQL MULTI-CONNECTION CONCURRENCY SCENARIOS PASSED.');
+    // ─── Scenario 7: upgrade-proration request idempotency and obligation lock ───
+    {
+      const barrier = createBarrier(2);
+      const key = `pg-upgrade-${runTag}`;
+      const pids: number[] = [];
+      const same = await Promise.all([
+        withTx((tx, pid) => { pids.push(pid); return createUpgradeProrationInvoice(tx as any, { companyId: setup.s4.companyId, targetPlanSlug: 'gold', billingCycle: 'monthly', createdBy: setup.uid, idempotencyKey: key }); }, { beforeWork: barrier }),
+        withTx((tx, pid) => { pids.push(pid); return createUpgradeProrationInvoice(tx as any, { companyId: setup.s4.companyId, targetPlanSlug: 'gold', billingCycle: 'monthly', createdBy: setup.uid, idempotencyKey: key }); }, { beforeWork: barrier }),
+      ]);
+      assert.equal(new Set(pids).size, 2, 'Scenario 7 must overlap across distinct backend PIDs');
+      assert.equal(same.filter(x => !x.idempotentReplay).length, 1);
+      assert.equal(same.filter(x => x.idempotentReplay).length, 1);
+      await assert.rejects(
+        () => withTx(tx => createUpgradeProrationInvoice(tx as any, { companyId: setup.s4.companyId, targetPlanSlug: 'diamond', billingCycle: 'monthly', createdBy: setup.uid, idempotencyKey: key })),
+        (err: any) => err?.code === 'IDEMPOTENCY_KEY_REUSED'
+      );
+      await assert.rejects(
+        () => withTx(tx => createUpgradeProrationInvoice(tx as any, { companyId: setup.s4.companyId, targetPlanSlug: 'diamond', billingCycle: 'monthly', createdBy: setup.uid, idempotencyKey: `${key}-another` })),
+        (err: any) => err?.code === 'UPGRADE_PRORATION_ALREADY_OPEN'
+      );
+      await assert.rejects(
+        () => withTx(tx => createUpgradeProrationInvoice(tx as any, { companyId: setup.s3.companyId, targetPlanSlug: 'silver', billingCycle: 'monthly', createdBy: setup.uid, idempotencyKey: `${key}-downgrade` })),
+        (err: any) => err?.code === 'DOWNGRADE_PRORATION_FORBIDDEN'
+      );
+      console.log('  PASS  PG Scenario 7: concurrent upgrade requests -> one obligation, replay, and downgrade rejection');
+    }
+
+    console.log('ALL 7 REAL POSTGRESQL MULTI-CONNECTION CONCURRENCY SCENARIOS PASSED.');
     console.log(`NOTE: Isolated test records tagged with runTag="${runTag}". Drop/recreate disposable DB for full cleanup (audit trigger intentionally blocks DELETE).`);
   } finally {
     await pool.end();
