@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import {
   getCogsReconciliationReport,
@@ -33,7 +34,21 @@ function dateOptions(req: Request) {
 export function createReportsRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use(
+    [
+      '/reports/printing-job-profitability',
+      '/reports/wip-aging',
+      '/reports/printing-spoilage',
+      '/reports/estimate-vs-actual',
+    ],
+    requireEntitlement('printing.profitability')
+  );
+  router.use(
+    ['/reports/cogs-reconciliation', '/reports/operational-control-summary'],
+    requireEntitlement('bi.core')
+  );
 
   router.get('/reports/printing-job-profitability', requirePermission('reports:read'), async (req, res) => {
     try {

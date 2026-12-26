@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { writeAuditLog } from '../audit.ts';
 import { hasPermission } from '../permissions.ts';
@@ -91,8 +92,17 @@ function parseBoolQuery(val: unknown): boolean {
 export function createAccountingRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use(
+    ['/periods/:id/checklist', '/periods/checklist-policy'],
+    requireEntitlement('finance.journal_approvals')
+  );
+  router.use(
+    ['/periods/:id/soft-close', '/periods/:id/close', '/periods/:id/reopen'],
+    requireEntitlement('finance.budgets')
+  );
 
   // ============================================================================
   // CHART OF ACCOUNTS
@@ -439,7 +449,7 @@ export function createAccountingRouter(db: ServerDatabase): Router {
     }
   });
 
-  router.post('/periods', requirePermission('periods:close'), async (req: Request, res: Response) => {
+  router.post('/periods', requireEntitlement('finance.budgets'), requirePermission('periods:close'), async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
       const period = await db.withCompanyDb(auth.companyId, tx =>

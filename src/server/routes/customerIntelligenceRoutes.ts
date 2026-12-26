@@ -3,6 +3,7 @@ import type { Transaction } from '@electric-sql/pglite';
 import type { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { hasPermission } from '../permissions.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import * as intelService from '../services/customerIntelligenceService.ts';
@@ -28,8 +29,9 @@ function handleError(res: Response, err: unknown) {
 export function createCustomerIntelligenceRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
-  router.use('/customer-intelligence', requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use('/customer-intelligence', requireAuth, csrfProtection, rejectCrossCompanyParams, requireEntitlement('ai.intelligence'));
 
   // ─── Portfolio Customer Intelligence Dashboard ──────────────────────
   router.get(

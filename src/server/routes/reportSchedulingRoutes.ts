@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
   notifyTenantScheduler,
@@ -35,7 +36,9 @@ function handleError(res: Response, err: unknown): Response {
 export function createReportSchedulingRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use('/report-schedules', requireEntitlement('bi.forecasting'));
 
   router.get('/report-schedules', requirePermission('reports:read'), async (req, res) => {
     try {

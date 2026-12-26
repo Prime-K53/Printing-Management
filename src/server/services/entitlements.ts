@@ -72,15 +72,66 @@ function mergeAllowances(base: PlanAllowances, custom: PlanAllowances, extraSeat
   return out;
 }
 
+const KNOWN_SUBSCRIPTION_STATUSES = new Set<string>([
+  'trial',
+  'active',
+  'grace',
+  'read_only',
+  'pending_payment',
+  'suspended',
+  'cancelled',
+]);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
 export async function resolveCompanyEntitlements(
   tx: Queryable,
   companyId: number,
   now: Date = new Date()
 ): Promise<ResolvedEntitlements> {
+  if (!Number.isInteger(companyId) || companyId <= 0) {
+    return {
+      companyId,
+      classification: 'production',
+      isTestDemo: false,
+      status: 'missing',
+      isWritable: false,
+      isReadOnly: true,
+      planSlug: null,
+      planDisplayName: null,
+      trialEndsAt: null,
+      currentPeriodEnd: null,
+      graceEndsAt: null,
+      allowances: {},
+      features: new Set<string>(UNIVERSAL_FEATURES),
+      activeAddons: [],
+    };
+  }
+
   const compRes = await tx.query<{ account_classification: AccountClassification }>(
     `SELECT account_classification FROM companies WHERE id = $1 LIMIT 1`,
     [companyId]
   );
+  if (compRes.rows.length === 0) {
+    return {
+      companyId,
+      classification: 'production',
+      isTestDemo: false,
+      status: 'missing',
+      isWritable: false,
+      isReadOnly: true,
+      planSlug: null,
+      planDisplayName: null,
+      trialEndsAt: null,
+      currentPeriodEnd: null,
+      graceEndsAt: null,
+      allowances: {},
+      features: new Set<string>(UNIVERSAL_FEATURES),
+      activeAddons: [],
+    };
+  }
   const classification: AccountClassification =
     compRes.rows[0]?.account_classification === 'test_demo' ? 'test_demo' : 'production';
 
@@ -128,10 +179,17 @@ export async function resolveCompanyEntitlements(
             tp.display_name AS preview_display_name,
             tp.features AS preview_features,
             tp.allowances AS preview_allowances,
-            tp.max_users AS preview_max_users
+            tp.max_users AS preview_max_users,
+            dp.slug AS pending_slug,
+            dp.display_name AS pending_display_name,
+            dp.name AS pending_name,
+            dp.features AS pending_features,
+            dp.allowances AS pending_allowances,
+            dp.max_users AS pending_max_users
        FROM subscriptions s
        JOIN subscription_plans sp ON sp.id = s.plan_id
        LEFT JOIN subscription_plans tp ON tp.id = s.trial_preview_plan_id
+       LEFT JOIN subscription_plans dp ON dp.id = s.pending_plan_id
       WHERE s.company_id = $1
       LIMIT 1`,
     [companyId]
@@ -158,6 +216,27 @@ export async function resolveCompanyEntitlements(
   }
 
   const s = subRes.rows[0];
+
+  // Fail closed if subscription status is missing or malformed.
+  if (!s.status || !KNOWN_SUBSCRIPTION_STATUSES.has(String(s.status))) {
+    return {
+      companyId,
+      classification: 'production',
+      isTestDemo: false,
+      status: 'read_only',
+      isWritable: false,
+      isReadOnly: true,
+      planSlug: null,
+      planDisplayName: null,
+      trialEndsAt: null,
+      currentPeriodEnd: null,
+      graceEndsAt: null,
+      allowances: {},
+      features: new Set<string>(UNIVERSAL_FEATURES),
+      activeAddons: [],
+    };
+  }
+
   const derived = deriveEffectiveSubscriptionStatus(
     {
       status: s.status,
@@ -169,15 +248,47 @@ export async function resolveCompanyEntitlements(
     now
   );
 
-  const usePreview = s.status === 'trial' && s.preview_slug;
-  const planSlug = String(usePreview ? s.preview_slug : s.plan_slug);
-  const planDisplayName = String(
-    usePreview ? s.preview_display_name || s.preview_slug : s.plan_display_name || s.plan_name
+  // Apply scheduled downgrade immediately once pending_change_effective_at is reached,
+  // even before the background scheduler persists the transition.
+  const pendingEffectiveMs = s.pending_change_effective_at
+    ? new Date(s.pending_change_effective_at).getTime()
+    : NaN;
+  const applyPendingDowngrade =
+    Boolean(s.pending_slug) &&
+    Number.isFinite(pendingEffectiveMs) &&
+    now.getTime() >= pendingEffectiveMs;
+
+  const usePreview = !applyPendingDowngrade && s.status === 'trial' && Boolean(s.preview_slug);
+  const planSlug = String(
+    applyPendingDowngrade ? s.pending_slug : usePreview ? s.preview_slug : s.plan_slug
   );
-  const rawFeatures = (usePreview ? s.preview_features : s.plan_features) || {};
+  const planDisplayName = String(
+    applyPendingDowngrade
+      ? s.pending_display_name || s.pending_name || s.pending_slug
+      : usePreview
+        ? s.preview_display_name || s.preview_slug
+        : s.plan_display_name || s.plan_name
+  );
+  const rawFeaturesSource = applyPendingDowngrade
+    ? s.pending_features
+    : usePreview
+      ? s.preview_features
+      : s.plan_features;
+  const rawFeatures = isPlainObject(rawFeaturesSource) ? rawFeaturesSource : {};
+  const rawAllowancesSource = applyPendingDowngrade
+    ? s.pending_allowances
+    : usePreview
+      ? s.preview_allowances
+      : s.plan_allowances;
   const rawAllowances: PlanAllowances = {
-    maxUsers: toNumOrNull(usePreview ? s.preview_max_users : s.plan_max_users),
-    ...((usePreview ? s.preview_allowances : s.plan_allowances) || {}),
+    maxUsers: toNumOrNull(
+      applyPendingDowngrade
+        ? s.pending_max_users
+        : usePreview
+          ? s.preview_max_users
+          : s.plan_max_users
+    ),
+    ...(isPlainObject(rawAllowancesSource) ? rawAllowancesSource : {}),
   };
 
   const features = new Set<string>(UNIVERSAL_FEATURES);
@@ -185,9 +296,7 @@ export async function resolveCompanyEntitlements(
     if (v === true) features.add(k);
   }
 
-  const customAllowances = (s.custom_allowances && typeof s.custom_allowances === 'object'
-    ? s.custom_allowances
-    : {}) as PlanAllowances;
+  const customAllowances = (isPlainObject(s.custom_allowances) ? s.custom_allowances : {}) as PlanAllowances;
   const allowances = mergeAllowances(rawAllowances, customAllowances, Number(s.extra_seats ?? 0));
 
   const addonsRes = await tx.query<any>(
@@ -205,8 +314,10 @@ export async function resolveCompanyEntitlements(
     const qty = Number(a.quantity || 1);
     activeAddons.push({ slug: String(a.slug), quantity: qty });
     const granted = Array.isArray(a.granted_entitlements) ? a.granted_entitlements : [];
-    for (const key of granted) features.add(String(key));
-    const delta = a.allowance_delta && typeof a.allowance_delta === 'object' ? a.allowance_delta : {};
+    for (const key of granted) {
+      if (typeof key === 'string' && key.trim().length > 0) features.add(key.trim());
+    }
+    const delta = isPlainObject(a.allowance_delta) ? a.allowance_delta : {};
     for (const [k, v] of Object.entries(delta)) {
       const addVal = toNumOrNull(v);
       const curVal = toNumOrNull(allowances[k as keyof PlanAllowances]);
@@ -227,7 +338,11 @@ export async function resolveCompanyEntitlements(
     planDisplayName,
     trialEndsAt: s.trial_ends_at ? new Date(s.trial_ends_at).toISOString() : null,
     currentPeriodEnd: s.current_period_end ? new Date(s.current_period_end).toISOString() : null,
-    graceEndsAt: derived.graceEndsAt ? derived.graceEndsAt.toISOString() : s.grace_ends_at ? new Date(s.grace_ends_at).toISOString() : null,
+    graceEndsAt: derived.graceEndsAt
+      ? derived.graceEndsAt.toISOString()
+      : s.grace_ends_at
+        ? new Date(s.grace_ends_at).toISOString()
+        : null,
     allowances,
     features,
     activeAddons,
@@ -235,7 +350,9 @@ export async function resolveCompanyEntitlements(
 }
 
 export function hasEntitlement(ent: ResolvedEntitlements, key: string): boolean {
-  if (ent.isTestDemo || UNIVERSAL_FEATURES.has(key)) return true;
+  if (!key || typeof key !== 'string') return false;
+  if (UNIVERSAL_FEATURES.has(key)) return true;
+  if (ent.isTestDemo) return true;
   return ent.features.has(key);
 }
 
@@ -473,7 +590,15 @@ export function createEntitlementMiddleware(db: ServerDatabase) {
     return async (req: Request, res: Response, next: NextFunction) => {
       try {
         const auth = req.auth;
-        if (!auth) return res.status(401).json({ error: 'Authentication required' });
+        if (!auth || !Number.isInteger(auth.companyId) || auth.companyId <= 0) {
+          return res.status(401).json({ error: 'Authentication required' });
+        }
+        if (!featureKey || typeof featureKey !== 'string') {
+          return res.status(403).json({
+            error: 'Required subscription entitlement could not be verified.',
+            code: 'ENTITLEMENT_REQUIRED',
+          });
+        }
         const ent = await db.withSystemDb(tx => resolveCompanyEntitlements(tx, auth.companyId));
         if (!hasEntitlement(ent, featureKey)) {
           return res.status(403).json({
@@ -486,7 +611,43 @@ export function createEntitlementMiddleware(db: ServerDatabase) {
         return next();
       } catch (err) {
         console.error('[Entitlement Middleware Error]', err);
-        return res.status(500).json({ error: 'Internal server error' });
+        return res.status(500).json({
+          error: 'Unable to verify subscription entitlement.',
+          code: 'ENTITLEMENT_CHECK_FAILED',
+        });
+      }
+    };
+  };
+
+  const requireAnyEntitlement = (featureKeys: string[]) => {
+    return async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const auth = req.auth;
+        if (!auth || !Number.isInteger(auth.companyId) || auth.companyId <= 0) {
+          return res.status(401).json({ error: 'Authentication required' });
+        }
+        if (!Array.isArray(featureKeys) || featureKeys.length === 0) {
+          return res.status(403).json({
+            error: 'Required subscription entitlement could not be verified.',
+            code: 'ENTITLEMENT_REQUIRED',
+          });
+        }
+        const ent = await db.withSystemDb(tx => resolveCompanyEntitlements(tx, auth.companyId));
+        if (!featureKeys.some(key => hasEntitlement(ent, key))) {
+          return res.status(403).json({
+            error: `Your current subscription plan does not include the required feature.`,
+            code: 'ENTITLEMENT_REQUIRED',
+            feature: featureKeys[0],
+            planSlug: ent.planSlug,
+          });
+        }
+        return next();
+      } catch (err) {
+        console.error('[Entitlement Middleware Error]', err);
+        return res.status(500).json({
+          error: 'Unable to verify subscription entitlement.',
+          code: 'ENTITLEMENT_CHECK_FAILED',
+        });
       }
     };
   };
@@ -538,5 +699,5 @@ export function createEntitlementMiddleware(db: ServerDatabase) {
     };
   };
 
-  return { requireEntitlement, requirePlatformAdmin, requireBillingAuthority };
+  return { requireEntitlement, requireAnyEntitlement, requirePlatformAdmin, requireBillingAuthority };
 }

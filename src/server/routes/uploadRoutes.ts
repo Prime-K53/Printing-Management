@@ -6,7 +6,7 @@ import type { Transaction } from '@electric-sql/pglite';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
-import { assertStorageQuota } from '../services/entitlements.ts';
+import { assertStorageQuota, createEntitlementMiddleware } from '../services/entitlements.ts';
 import { writeAuditLog } from '../audit.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import * as aiService from '../services/aiService.ts';
@@ -46,9 +46,11 @@ function handleUploadError(res: Response, err: unknown): Response {
 export function createUploadRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   // Auth + CSRF for every upload route.
   router.use(requireAuth, csrfProtection);
+  router.use('/uploads/:uploadId/transcribe', requireEntitlement('ai.ocr_redesign'));
 
   // Raw binary body for the store endpoint (metadata travels in the query).
   // Mounted before the routes so it only affects this router.

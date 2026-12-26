@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import { Transaction } from '@electric-sql/pglite';
 import * as biService from '../services/biService.ts';
@@ -15,8 +16,27 @@ function handleError(res: Response, err: unknown): Response {
 export function createBiRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requirePermission, requireReadOrWrite, rejectCrossCompanyParams } = createAuthMiddleware(db);
-  router.use('/bi', requireAuth, csrfProtection, rejectCrossCompanyParams);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
+  router.use('/bi', requireAuth, csrfProtection, rejectCrossCompanyParams, requireEntitlement('bi.core'));
   router.use('/bi', requireReadOrWrite('bi:read', 'bi:write'));
+  // Diamond BI forecasting, profitability, scenario, and exception endpoints.
+  router.use(
+    [
+      '/bi/cash-flow-forecast',
+      '/bi/production-demand-forecast',
+      '/bi/machine-efficiency',
+      '/bi/pricing-scenario',
+      '/bi/branch-comparison',
+      '/bi/product-profitability',
+      '/bi/customer-intelligence',
+      '/bi/sales-forecast',
+      '/bi/stock-intelligence',
+      '/bi/production-wastage',
+      '/bi/exceptions',
+      '/bi/customer-retention',
+    ],
+    requireEntitlement('bi.forecasting')
+  );
 
   router.get('/bi/sales-trends', async (req: Request, res: Response) => {
     try {

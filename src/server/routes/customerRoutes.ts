@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { Transaction } from '@electric-sql/pglite';
 import * as customerService from '../services/customerService.ts';
@@ -24,9 +25,21 @@ function handleError(res: Response, err: unknown): Response {
 export function createCustomerRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requireReadOrWrite, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   router.use('/customers', requireAuth, csrfProtection);
   router.use('/customers', requireReadOrWrite('customers:read', 'customers:write'));
+  router.use(
+    [
+      '/customers/crm',
+      '/customers/:id/center',
+      '/customers/:id/timeline',
+      '/customers/:id/school-summary',
+      '/customers/:id/interactions',
+      '/customers/:id/branches',
+    ],
+    requireEntitlement('sales.crm')
+  );
 
   // ─── CRM Attention Queue & Customer Center 360 ──────────────────────
 

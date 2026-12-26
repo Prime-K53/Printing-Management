@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { writeAuditLog } from '../audit.ts';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { hasPermission } from '../permissions.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
@@ -140,8 +141,47 @@ function handleSalesError(res: Response, err: unknown): Response {
 export function createSalesRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use(
+    [
+      '/customer-segments',
+      '/invoices/:id/write-off',
+      '/invoices/:id/apply-deposit',
+      '/credit-memos',
+      '/invoices/reminders/process-due',
+      '/invoices/reminder-rules',
+    ],
+    requireEntitlement('sales.crm')
+  );
+  router.use(
+    ['/price-lists', '/pricing/resolve', '/pricing/batch'],
+    requireEntitlement('sales.catalogue')
+  );
+  router.use(
+    [
+      '/estimates/:id/convert-to-sales-order',
+      '/sales-orders',
+      '/sales-order-lines/:id/pre-delivery-override',
+      '/fulfillment/invoice-candidates',
+      '/invoices/from-fulfillment',
+      '/work-orders',
+    ],
+    requireEntitlement('sales.orders_pod')
+  );
+  router.use('/recurring-invoices', requireEntitlement('sales.recurring_invoices'));
+  router.use('/fx-revaluation', requireEntitlement('finance.fx_revalue'));
+  router.use('/customers/:id/referral-eligibility', requireEntitlement('growth.referrals'));
+  router.use(
+    [
+      '/customers/:id/departments',
+      '/customers/:id/consolidated',
+      '/customers/:id/consolidated-statement',
+    ],
+    requireEntitlement('customers.departments')
+  );
+  router.use('/reseller-permits', requireEntitlement('customers.reseller_permits'));
 
   // Runs a mutation under the company DB, enforcing an Idempotency-Key so a
   // retried request replays the original response instead of repeating the

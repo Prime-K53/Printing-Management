@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { hasPermission } from '../permissions.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { getExpenseClaimWorkspace } from '../services/documentWorkspaceService.ts';
@@ -31,7 +32,9 @@ function handleExpenseError(res: Response, err: unknown): Response {
 export function createExpenseRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use('/expenses/claims', requireEntitlement('finance.expense_claims'));
 
   router.get('/expenses/claims', requirePermission('expenses:read'), async (req: Request, res: Response) => {
     try {

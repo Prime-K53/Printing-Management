@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import { Transaction } from '@electric-sql/pglite';
 import * as ocrService from '../services/ocrService.ts';
@@ -21,7 +22,9 @@ function handleError(res: Response, err: unknown): Response {
 export function createOcrRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
   router.use(requireAuth, csrfProtection);
+  router.use('/ai/ocr', requireEntitlement('ai.ocr_redesign'));
 
   // GET /ai/ocr/capabilities — supported OCR providers, safeguards & active eligibility
   router.get('/ai/ocr/capabilities', requirePermission('invoices:read'), async (req: Request, res: Response) => {

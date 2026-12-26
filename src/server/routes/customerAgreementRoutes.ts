@@ -1,6 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware, getClientIp } from '../middleware/auth.ts';
+import {
+  createEntitlementMiddleware,
+  hasEntitlement,
+  resolveCompanyEntitlements,
+} from '../services/entitlements.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { rateLimit } from '../rateLimiter.ts';
 import { hasPermission } from '../permissions.ts';
@@ -14,6 +19,7 @@ import {
   getAgreementDetail,
   getAgreementPdfBuffer,
   getPublicSigningSession,
+  hashOpaqueToken,
   issueSigningLink,
   listAgreements,
   listOverrides,
@@ -258,6 +264,48 @@ export function createPublicCustomerAgreementRoutes(db: ServerDatabase): Router 
     }
   });
 
+  // Public signing routes must fail closed when the contract's owning company
+  // does not hold the sales.portal_esign entitlement.
+  const requirePublicSigningEntitlement = async (req: Request, res: Response, next: () => void) => {
+    try {
+      const rawToken = String(req.params.token || '').trim();
+      if (!rawToken) return res.status(404).json({ error: 'Signing link not found' });
+      const tokenHash = hashOpaqueToken(rawToken);
+      const ent = await db.withSystemDb(async tx => {
+        const r = await tx.query<{ company_id: number }>(
+          `SELECT company_id FROM customer_agreement_signing_links WHERE token_hash = $1 LIMIT 1`,
+          [tokenHash]
+        );
+        if (r.rows.length === 0) return null;
+        return resolveCompanyEntitlements(tx, Number(r.rows[0].company_id));
+      });
+      if (!ent) return next();
+      if (!hasEntitlement(ent, 'sales.portal_esign')) {
+        return res.status(403).json({
+          error: 'Online contract signing is not enabled for this organisation\'s subscription.',
+          code: 'ENTITLEMENT_REQUIRED',
+          feature: 'sales.portal_esign',
+          planSlug: ent.planSlug,
+        });
+      }
+      if (req.method !== 'GET' && !ent.isWritable) {
+        return res.status(403).json({
+          error: 'This organisation\'s subscription is currently read-only.',
+          code: 'SUBSCRIPTION_READ_ONLY',
+          status: ent.status,
+        });
+      }
+      return next();
+    } catch (err) {
+      console.error('[Public Contract Entitlement Check Error]', err);
+      return res.status(500).json({
+        error: 'Unable to verify subscription entitlement. Access denied.',
+        code: 'ENTITLEMENT_CHECK_FAILED',
+      });
+    }
+  };
+  router.use('/public/contracts/sign/:token', requirePublicSigningEntitlement);
+
   // Public signing page data (no ERP login required; token validated server-side)
   router.get('/public/contracts/sign/:token', publicSignLimiter, async (req: Request, res: Response) => {
     try {
@@ -353,6 +401,19 @@ export function createPublicCustomerAgreementRoutes(db: ServerDatabase): Router 
 export function createCustomerAgreementRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requirePermission, rejectCrossCompanyParams } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
+
+  router.use(
+    [
+      '/customer-contracts/sig',
+      '/customer-contracts/recovery',
+      '/customer-contracts/templates/:templateId/versions/:versionId/legal-approve',
+      '/school-locations',
+    ],
+    requireAuth,
+    requireEntitlement('printing.contracts.enterprise')
+  );
+  router.use('/customer-contracts', requireAuth, requireEntitlement('sales.portal_esign'));
 
   // Templates
   router.get(

@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { parseDecimal4 } from '../../shared/decimal.ts';
@@ -133,6 +134,7 @@ function handlePrintingError(res: Response, err: unknown): Response {
 export function createPrintingRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement, requireAnyEntitlement } = createEntitlementMiddleware(db);
 
   // Contract money movements are capped per user so a runaway client cannot
   // flood the ledger with journals (G-23).
@@ -143,6 +145,63 @@ export function createPrintingRouter(db: ServerDatabase): Router {
   });
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use(
+    [
+      '/printing/jobs/:id/approve-budget',
+      '/printing/jobs/:id/materials',
+      '/printing/jobs/:id/operations',
+      '/printing/jobs/:id/finishing',
+      '/printing/jobs/:id/qc',
+      '/printing/deliveries',
+      '/printing/jobs/:id/profitability',
+      '/inventory/valuation',
+    ],
+    requireEntitlement('printing.profitability')
+  );
+
+  // Diamond-only enterprise contract amendments & assessment change approvals (Matrix F-E24–E26).
+  const enterpriseContractGuard = requireEntitlement('printing.contracts.enterprise');
+  const standardContractGuard = requireEntitlement('printing.contracts');
+  router.use(
+    [
+      '/printing/contracts/:id/amendments',
+      '/printing/contracts/:id/assessment-changes',
+    ],
+    enterpriseContractGuard
+  );
+  // Gold+ standard retainer contracts (Matrix F-E24–E26).
+  // Universal (deliberately NOT gated): GET /printing/contracts/reconciliation (GL 2300 integrity).
+  router.use('/printing/contracts', (req: Request, res: Response, next: NextFunction) => {
+    const p = req.path.toLowerCase();
+    if (req.method === 'GET' && p === '/reconciliation') {
+      return next();
+    }
+    return standardContractGuard(req, res, next);
+  });
+
+  // Examination printing (Matrix F-E21–E23):
+  //   - Basic exam order entry/listing requires printing.exams.basic (Gold optional add-on,
+  //     default-deny on Gold base pending commercial sign-off) OR Diamond printing.exams.
+  //   - Spec approval, batch groups, QC, status transitions, cancellations, reprints,
+  //     deliveries, deletions, and exam reconciliation strictly require Diamond printing.exams.
+  const basicOrFullExamsGuard = requireAnyEntitlement(['printing.exams.basic', 'printing.exams']);
+  const fullExamsGuard = requireEntitlement('printing.exams');
+  router.use(
+    [
+      '/printing/exam-classes',
+      '/printing/exam-reconciliation',
+      '/printing/exam-groups',
+      '/printing/exam-batches/:id/approve-spec',
+      '/printing/exam-batches/:id/group',
+      '/printing/exam-papers/:id/status',
+      '/printing/exam-papers/:id/cancel',
+      '/printing/exam-papers/:id/reprint',
+      '/printing/exam-papers/:id/deliver',
+    ],
+    fullExamsGuard
+  );
+  router.delete('/printing/exam-papers/:id', fullExamsGuard);
+  router.use(['/printing/exam-batches', '/printing/exam-papers'], basicOrFullExamsGuard);
 
   /**
    * Runs a contract money/lifecycle mutation inside one transaction with an

@@ -1,6 +1,11 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
+import {
+  createEntitlementMiddleware,
+  hasEntitlement,
+  resolveCompanyEntitlements,
+} from '../services/entitlements.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { rateLimit } from '../rateLimiter.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
@@ -109,6 +114,16 @@ export function createPublicCatalogueRoutes(db: ServerDatabase): Router {
   router.get('/public/catalogue', publicLimiter, async (req: Request, res: Response) => {
     try {
       const companyId = await resolveDefaultStoreCompanyId(db, req.query.companyId as string | undefined);
+      const ent = await db.withSystemDb(tx => resolveCompanyEntitlements(tx, companyId));
+      if (!hasEntitlement(ent, 'sales.catalogue')) {
+        return res.status(403).json({
+          error: 'Public catalogue is not included in this organisation\'s subscription.',
+          code: 'ENTITLEMENT_REQUIRED',
+          feature: 'sales.catalogue',
+          status: ent.status,
+          planSlug: ent.planSlug,
+        });
+      }
       const data = await db.withCompanyDb(companyId, tx =>
         catalogService.listPublicCatalogue(tx, companyId, {
           category: req.query.category ? String(req.query.category) : undefined,
@@ -126,6 +141,16 @@ export function createPublicCatalogueRoutes(db: ServerDatabase): Router {
   router.get('/public/companies/:companyId/catalogue', publicLimiter, async (req: Request, res: Response) => {
     try {
       const companyId = parsePositiveIntParam(req.params.companyId, 'company id');
+      const ent = await db.withSystemDb(tx => resolveCompanyEntitlements(tx, companyId));
+      if (!hasEntitlement(ent, 'sales.catalogue')) {
+        return res.status(403).json({
+          error: 'Public catalogue is not included in this organisation\'s subscription.',
+          code: 'ENTITLEMENT_REQUIRED',
+          feature: 'sales.catalogue',
+          status: ent.status,
+          planSlug: ent.planSlug,
+        });
+      }
       const data = await db.withCompanyDb(companyId, tx =>
         catalogService.listPublicCatalogue(tx, companyId, {
           category: req.query.category ? String(req.query.category) : undefined,
@@ -143,6 +168,23 @@ export function createPublicCatalogueRoutes(db: ServerDatabase): Router {
   router.post('/public/enquiries', submitLimiter, async (req: Request, res: Response) => {
     try {
       const companyId = await resolveDefaultStoreCompanyId(db, req.body?.companyId);
+      const ent = await db.withSystemDb(tx => resolveCompanyEntitlements(tx, companyId));
+      if (!hasEntitlement(ent, 'sales.catalogue')) {
+        return res.status(403).json({
+          error: 'Online enquiries are not included in this organisation\'s subscription.',
+          code: 'ENTITLEMENT_REQUIRED',
+          feature: 'sales.catalogue',
+          status: ent.status,
+          planSlug: ent.planSlug,
+        });
+      }
+      if (!ent.isWritable) {
+        return res.status(403).json({
+          error: 'This organisation\'s subscription is currently read-only.',
+          code: 'SUBSCRIPTION_READ_ONLY',
+          status: ent.status,
+        });
+      }
       const idempotencyKey =
         (req.headers['idempotency-key'] as string | undefined) || req.body?.idempotencyKey || null;
       const result = await db.withCompanyDb(companyId, tx =>
@@ -167,6 +209,18 @@ export function createPublicCatalogueRoutes(db: ServerDatabase): Router {
   router.post('/portal/auth/login', portalAuthLimiter, async (req: Request, res: Response) => {
     try {
       const companyId = req.body?.companyId ? Number(req.body.companyId) : undefined;
+      if (companyId && Number.isInteger(companyId) && companyId > 0) {
+        const preEnt = await db.withSystemDb(tx => resolveCompanyEntitlements(tx, companyId));
+        if (!hasEntitlement(preEnt, 'sales.portal_esign')) {
+          return res.status(403).json({
+            error: 'Customer portal is not included in this organisation\'s subscription.',
+            code: 'ENTITLEMENT_REQUIRED',
+            feature: 'sales.portal_esign',
+            status: preEnt.status,
+            planSlug: preEnt.planSlug,
+          });
+        }
+      }
       const result = await db.withSystemDb(tx =>
         portalService.authenticatePortalUser(tx, {
           companyId,
@@ -176,6 +230,19 @@ export function createPublicCatalogueRoutes(db: ServerDatabase): Router {
           userAgent: req.get('user-agent') || null,
         })
       );
+      const ent = await db.withSystemDb(tx => resolveCompanyEntitlements(tx, result.context.companyId));
+      if (!hasEntitlement(ent, 'sales.portal_esign')) {
+        await db.withCompanyDb(result.context.companyId, tx =>
+          portalService.revokePortalSession(tx, result.context.sessionId)
+        );
+        return res.status(403).json({
+          error: 'Customer portal is not included in this organisation\'s subscription.',
+          code: 'ENTITLEMENT_REQUIRED',
+          feature: 'sales.portal_esign',
+          status: ent.status,
+          planSlug: ent.planSlug,
+        });
+      }
       setPortalCookie(res, result.rawToken, 12 * 3600, db.config.isProduction);
       return res.json({
         authenticated: true,
@@ -213,6 +280,23 @@ export function createPublicCatalogueRoutes(db: ServerDatabase): Router {
       const ctx = await db.withSystemDb(tx => portalService.resolvePortalSession(tx, token));
       if (!ctx) {
         return res.status(401).json({ error: 'Portal session expired or revoked', code: 'PORTAL_SESSION_INVALID' });
+      }
+      const ent = await db.withSystemDb(tx => resolveCompanyEntitlements(tx, ctx.companyId));
+      if (!hasEntitlement(ent, 'sales.portal_esign')) {
+        return res.status(403).json({
+          error: 'Customer portal is not included in this organisation\'s subscription.',
+          code: 'ENTITLEMENT_REQUIRED',
+          feature: 'sales.portal_esign',
+          status: ent.status,
+          planSlug: ent.planSlug,
+        });
+      }
+      if (req.method !== 'GET' && !ent.isWritable) {
+        return res.status(403).json({
+          error: 'This organisation\'s subscription is currently read-only.',
+          code: 'SUBSCRIPTION_READ_ONLY',
+          status: ent.status,
+        });
       }
       (req as any).portalAuth = ctx;
       return next();
@@ -326,6 +410,9 @@ export function createPublicCatalogueRoutes(db: ServerDatabase): Router {
 export function createPortalAndCatalogueAdminRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
+  router.use(['/catalogue/admin', '/enquiries'], requireAuth, requireEntitlement('sales.catalogue'));
+  router.use('/portal/admin', requireAuth, requireEntitlement('sales.portal_esign'));
 
   router.get('/catalogue/admin/items', requireAuth, requirePermission('catalogue:manage'), async (req: Request, res: Response) => {
     try {

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import { Transaction } from '@electric-sql/pglite';
 import * as aiService from '../services/aiService.ts';
@@ -27,9 +28,33 @@ function handleError(res: Response, err: unknown): Response {
 export function createAiRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requireReadOrWrite, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   router.use('/ai', requireAuth, csrfProtection);
   router.use('/ai', requireReadOrWrite('ai:read', 'ai:write'));
+
+  // Diamond: AI automations & predictive forecast summaries.
+  router.use(['/ai/automations', '/ai/forecasts/summary'], requireEntitlement('ai.automations'));
+  // Diamond: Prime Intelligence chat, specialists, tools, anomalies, actions, memory, invoice drafting, workflows.
+  // Universal (deliberately NOT gated): GET /ai/config, GET /ai/audit, GET /ai/attempts/unresolved,
+  // GET/PUT /ai/budget, POST /ai/retention/purge.
+  router.use(
+    [
+      '/ai/models',
+      '/ai/conversations',
+      '/ai/chat',
+      '/ai/anomalies',
+      '/ai/actions',
+      '/ai/memory/reindex',
+      '/ai/invoice/propose',
+      '/ai/tools',
+      '/ai/specialists',
+      '/ai/intelligence',
+      '/ai/workflows',
+    ],
+    requireEntitlement('ai.intelligence')
+  );
+  router.post('/ai/config', requireEntitlement('ai.intelligence'));
 
   // GET /ai/config — get AI configuration
   router.get('/ai/config', async (req: Request, res: Response) => {

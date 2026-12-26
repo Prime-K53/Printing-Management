@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import * as malawiPayroll from '../services/malawiPayroll.ts';
 import {
@@ -33,8 +34,9 @@ function handleError(res: Response, err: unknown): Response {
 export function createPayrollRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requireReadOrWrite } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
-  router.use('/payroll', requireAuth, csrfProtection);
+  router.use('/payroll', requireAuth, csrfProtection, requireEntitlement('payroll.malawi'));
   router.use('/payroll', requireReadOrWrite('payroll:read', 'payroll:write'));
 
   // Salary Advances CRUD
