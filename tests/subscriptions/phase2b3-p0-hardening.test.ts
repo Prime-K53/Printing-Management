@@ -122,7 +122,7 @@ async function main() {
       const uid = Number(u.rows[0].id);
       await tx.query(
         `INSERT INTO company_memberships (user_id, company_id, role, is_default, is_active)
-         VALUES ($1, $2, 'Cashier', TRUE, TRUE)`,
+         VALUES ($1, $2, 'Read-Only', TRUE, TRUE)`,
         [uid, companyAId]
       );
       return uid;
