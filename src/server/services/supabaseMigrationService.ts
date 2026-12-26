@@ -634,9 +634,11 @@ export async function copyDatabaseDataAndReconcile(params: {
             values.push(rawVal === undefined ? null : rawVal);
           });
 
+          const isMigrationSeeded =
+            table === 'subscription_entitlements' || table === 'subscription_plans';
           await target.query(
             `INSERT INTO "public".${quoteIdent(table)} (${colListSql})
-             VALUES (${placeholders.join(', ')})`,
+             VALUES (${placeholders.join(', ')})${isMigrationSeeded ? ' ON CONFLICT DO NOTHING' : ''}`,
             values
           );
           rowsCopied += 1;

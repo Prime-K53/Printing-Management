@@ -193,7 +193,25 @@ async function main() {
     await assertStateApplied('UP-2');
     console.log('  PASS  Migration 0172 re-UP restored all 10 keys & plan definitions cleanly');
 
-    console.log('ALL REAL POSTGRESQL MIGRATION 0172 ACCEPTANCE CHECKS PASSED.');
+    // 6. 0173 is additive: prove its unique index and idempotent lifecycle.
+    const up3 = await migrateUp(exec, { targetVersion: '0173' });
+    assert.deepEqual(up3.applied, ['0173'], 'First apply must apply 0173 only');
+    const columns = await client.query(
+      `SELECT column_name FROM information_schema.columns WHERE table_name = 'subscription_invoices' AND column_name IN ('idempotency_key','idempotency_request_hash')`
+    );
+    assert.equal(columns.rows.length, 2, '0173 must add both invoice idempotency columns');
+    const index = await client.query(`SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'uq_sub_invoice_upgrade_idempotency'`);
+    assert.equal(index.rows.length, 1, '0173 must create the partial upgrade idempotency index');
+    const up3Repeat = await migrateUp(exec, { targetVersion: '0173' });
+    assert.equal(up3Repeat.applied.length, 0, '0173 re-run must be idempotent');
+    assert.ok(up3Repeat.skipped.includes('0173'));
+    const down3 = await migrateDown(exec, { steps: 1 });
+    assert.deepEqual(down3.rolledBack, ['0173']);
+    const up3Again = await migrateUp(exec, { targetVersion: '0173' });
+    assert.deepEqual(up3Again.applied, ['0173'], '0173 must re-apply after rollback');
+    console.log('  PASS  Migration 0173 UP/idempotent/DOWN/re-UP preserved subscription data and index integrity');
+
+    console.log('ALL REAL POSTGRESQL MIGRATION 0172/0173 ACCEPTANCE CHECKS PASSED.');
   } finally {
     client.release();
     await pool.end();

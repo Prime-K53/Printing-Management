@@ -854,12 +854,39 @@ export function calculateUpgradeProration(params: {
   };
 }
 
+/**
+ * Calendar-correct month addition in UTC (avoids fixed 30/365-day drift).
+ * Clamps end-of-month dates cleanly (e.g., Jan 31 + 1 month -> Feb 28/29).
+ */
+export function addCalendarMonths(base: Date, months: number): Date {
+  const year = base.getUTCFullYear();
+  const month = base.getUTCMonth();
+  const day = base.getUTCDate();
+  const targetMonthIndex = month + months;
+  const targetYear = year + Math.floor(targetMonthIndex / 12);
+  const targetMonth = ((targetMonthIndex % 12) + 12) % 12;
+  const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, lastDayOfTargetMonth);
+  return new Date(
+    Date.UTC(
+      targetYear,
+      targetMonth,
+      clampedDay,
+      base.getUTCHours(),
+      base.getUTCMinutes(),
+      base.getUTCSeconds(),
+      base.getUTCMilliseconds()
+    )
+  );
+}
+
 export async function activateOrRenewSubscription(
   tx: Queryable,
   params: {
     companyId: number;
     planId: number;
     billingCycle: BillingCycle;
+    invoiceType?: 'new' | 'renewal' | 'upgrade_proration' | 'addon' | 'top_up';
     actor: { userId: number | null; username: string; scope: ActorScope };
     now?: Date;
   }
@@ -873,12 +900,17 @@ export async function activateOrRenewSubscription(
     throw new AccountingError(404, 'Subscription not found', 'SUBSCRIPTION_NOT_FOUND');
   }
   const cur = curRes.rows[0];
-  const durationDays = params.billingCycle === 'annual' ? 365 : 30;
+  // Upgrades start immediately at `now` so credited remaining days are never double-stacked.
+  const isUpgrade = params.invoiceType === 'upgrade_proration';
   const periodStart =
-    cur.status === 'active' && cur.current_period_end && new Date(cur.current_period_end).getTime() > now.getTime()
+    !isUpgrade &&
+    cur.status === 'active' &&
+    cur.current_period_end &&
+    new Date(cur.current_period_end).getTime() > now.getTime()
       ? new Date(cur.current_period_end)
       : now;
-  const periodEnd = addDays(periodStart, durationDays);
+  const monthsToAdd = params.billingCycle === 'annual' ? 12 : 1;
+  const periodEnd = addCalendarMonths(periodStart, monthsToAdd);
   const graceEnd = addDays(periodEnd, GRACE_PERIOD_DAYS);
 
   await tx.query(
@@ -1051,11 +1083,63 @@ export async function createSubscriptionInvoice(
       formatMoneyCents(creditCents),
       formatMoneyCents(totalCents),
       params.notes ?? null,
-      JSON.stringify(params.metadata ?? {}),
+      params.metadata ? JSON.stringify(params.metadata) : JSON.stringify({}),
       params.createdBy ?? null,
     ]
   );
-  return res.rows[0];
+  const invoice = res.rows[0];
+  await writeSubscriptionAuditEvent(tx, {
+    companyId: params.companyId,
+    actorUserId: params.createdBy ?? null,
+    actorUsername: params.createdBy ? `user:${params.createdBy}` : 'system',
+    actorScope: params.createdBy ? 'owner' : 'system',
+    eventType: 'INVOICE_CREATED',
+    entityType: 'subscription_invoices',
+    entityId: Number(invoice.id),
+    newState: {
+      invoiceNumber: invNumber,
+      invoiceType: params.invoiceType,
+      planId: params.planId ?? null,
+      billingCycle: params.billingCycle,
+      subtotal: formatMoneyCents(subtotalCents),
+      prorationCredit: formatMoneyCents(creditCents),
+      totalAmount: formatMoneyCents(totalCents),
+    },
+  });
+  return invoice;
+}
+
+/** Locks subscription state and derives all upgrade financials server-side. */
+export async function createUpgradeProrationInvoice(
+  tx: Queryable,
+  params: { companyId: number; targetPlanSlug: string; billingCycle: BillingCycle; createdBy: number; idempotencyKey: string }
+): Promise<{ invoice: any; idempotentReplay: boolean }> {
+  const key = normalizeIdempotencyKey(params.idempotencyKey);
+  if (!key) throw new AccountingError(400, 'idempotency-key header is required for upgrade proration.', 'IDEMPOTENCY_KEY_REQUIRED');
+  const hash = crypto.createHash('sha256').update(JSON.stringify({ v: 1, planSlug: params.targetPlanSlug.trim().toLowerCase(), billingCycle: params.billingCycle })).digest('hex');
+  const digest = crypto.createHash('sha256').update(`sub_upgrade_idem_v1:${params.companyId}:${key}`).digest();
+  await tx.query(`SELECT pg_advisory_xact_lock($1::integer, $2::integer)`, [digest.readInt32BE(0), digest.readInt32BE(4)]);
+  const replay = await tx.query<any>(`SELECT * FROM subscription_invoices WHERE company_id = $1 AND invoice_type = 'upgrade_proration' AND idempotency_key = $2`, [params.companyId, key]);
+  if (replay.rows.length) {
+    if (replay.rows[0].idempotency_request_hash !== hash) throw new AccountingError(409, 'Idempotency key was used with a different upgrade request.', 'IDEMPOTENCY_KEY_REUSED');
+    return { invoice: replay.rows[0], idempotentReplay: true };
+  }
+  const locked = await tx.query<any>(`SELECT * FROM subscriptions WHERE company_id = $1 FOR UPDATE`, [params.companyId]);
+  if (!locked.rows.length) throw new AccountingError(404, 'Subscription not found', 'SUBSCRIPTION_NOT_FOUND');
+  const sub = locked.rows[0];
+  const pending = await tx.query<{ id: number }>(`SELECT id FROM subscription_invoices WHERE company_id = $1 AND subscription_id = $2 AND invoice_type = 'upgrade_proration' AND status IN ('open','pending_verification') FOR UPDATE`, [params.companyId, Number(sub.id)]);
+  if (pending.rows.length) throw new AccountingError(409, 'An upgrade-proration invoice is already awaiting payment.', 'UPGRADE_PRORATION_ALREADY_OPEN');
+  const [current, target] = await Promise.all([getPlanById(tx, Number(sub.plan_id)), getPlanBySlug(tx, params.targetPlanSlug)]);
+  if (!current || !target || !target.isActive) throw new AccountingError(404, 'Plan not found', 'PLAN_NOT_FOUND');
+  const currentPrice = sub.billing_cycle === 'annual' ? current.annualPrice : current.monthlyPrice;
+  const targetPrice = params.billingCycle === 'annual' ? target.annualPrice : target.monthlyPrice;
+  if (parseMoneyCents(targetPrice) <= parseMoneyCents(currentPrice)) throw new AccountingError(409, 'Downgrades cannot use upgrade proration.', 'DOWNGRADE_PRORATION_FORBIDDEN');
+  const proration = sub.status === 'active' && sub.current_period_start && sub.current_period_end
+    ? calculateUpgradeProration({ currentPeriodAmount: currentPrice, targetPeriodAmount: targetPrice, currentPeriodStart: new Date(sub.current_period_start), currentPeriodEnd: new Date(sub.current_period_end) })
+    : { unusedCredit: '0.00', targetCharge: targetPrice };
+  const invoice = await createSubscriptionInvoice(tx, { companyId: params.companyId, subscriptionId: Number(sub.id), invoiceType: 'upgrade_proration', planId: target.id, billingCycle: params.billingCycle, subtotal: proration.targetCharge, prorationCredit: proration.unusedCredit, metadata: { pricingSource: 'server', targetPlanSlug: target.slug }, createdBy: params.createdBy });
+  await tx.query(`UPDATE subscription_invoices SET idempotency_key = $2, idempotency_request_hash = $3 WHERE company_id = $1 AND id = $4`, [params.companyId, key, hash, invoice.id]);
+  return { invoice: { ...invoice, idempotency_key: key, idempotency_request_hash: hash }, idempotentReplay: false };
 }
 
 function mapPgPaymentError(err: unknown): AccountingError | null {
@@ -1726,6 +1810,7 @@ export async function verifyManualPayment(
       companyId,
       planId: Number(inv.plan_id),
       billingCycle: (inv.billing_cycle || 'monthly') as BillingCycle,
+      invoiceType: inv.invoice_type as 'new' | 'renewal' | 'upgrade_proration',
       actor: { userId: params.actor.userId, username: params.actor.username, scope: 'platform_admin' },
     });
   } else {
@@ -1790,6 +1875,24 @@ export async function setBillingAdmin(
     actor: { userId: number; username: string; scope: 'owner' | 'platform_admin' };
   }
 ) {
+  if (params.active) {
+    // Prevent cross-tenant delegation: target user must hold an active membership in this company.
+    const memberRes = await tx.query<{ id: number }>(
+      `SELECT id FROM company_memberships
+        WHERE company_id = $1 AND user_id = $2
+          AND is_active = TRUE AND revoked_at IS NULL
+          AND (expires_on IS NULL OR expires_on >= CURRENT_DATE)
+        LIMIT 1`,
+      [params.companyId, params.targetUserId]
+    );
+    if (memberRes.rows.length === 0) {
+      throw new AccountingError(
+        400,
+        'Target user must be an active member of this company before granting billing authority.',
+        'TARGET_USER_NOT_MEMBER'
+      );
+    }
+  }
   const res = await tx.query<any>(
     `INSERT INTO company_billing_admins (company_id, user_id, granted_by, is_active, revoked_at, revoked_by)
      VALUES ($1, $2, $3::BIGINT, $4::BOOLEAN, CASE WHEN $4::BOOLEAN = FALSE THEN NOW() ELSE NULL END, CASE WHEN $4::BOOLEAN = FALSE THEN $3::BIGINT ELSE NULL END)

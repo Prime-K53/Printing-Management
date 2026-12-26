@@ -9,7 +9,10 @@ on:
       - 'db/migrations/0163_subscription_foundation*'
       - 'db/migrations/0170_subscription_payment_integrity*'
       - 'db/migrations/0171_subscription_payment_idempotency_fingerprint*'
+      - 'db/migrations/0172_subscription_entitlement_reconciliation*'
+      - 'db/migrations/0173_subscription_upgrade_proration_idempotency*'
       - 'tests/subscriptions/phase2b1-payment-concurrency.pg.test.ts'
+      - 'tests/subscriptions/phase2b2-migration-0172.pg.test.ts'
       - '.github/workflows/phase2b1-pg-concurrency.yml'
   workflow_dispatch:
     inputs:
@@ -63,7 +66,15 @@ jobs:
         run: |
           node -e "import('pg').then(async ({default: pg}) => { const c = new pg.Client({connectionString: process.env.TEST_POSTGRES_URL}); await c.connect(); const r = await c.query('SHOW server_version'); console.log('PostgreSQL server_version:', r.rows[0].server_version); await c.end(); })"
 
-      - name: Run 6-scenario PostgreSQL concurrency suite (ephemeral container)
+      - name: Run migration 0172/0173 acceptance (same isolated PostgreSQL 16 container)
+        env:
+          TEST_POSTGRES_URL: postgresql://pms_ci:pms_ci_ephemeral_only@localhost:5432/pms_test_disposable
+          TEST_POSTGRES_DISPOSABLE_CONFIRMED: 'true'
+          TEST_POSTGRES_EXPECTED_DB: pms_test_disposable
+          REQUIRE_TEST_POSTGRES: '1'
+        run: npx tsx tests/subscriptions/phase2b2-migration-0172.pg.test.ts
+
+      - name: Run 7-scenario PostgreSQL concurrency suite (ephemeral container)
         env:
           TEST_POSTGRES_URL: postgresql://pms_ci:pms_ci_ephemeral_only@localhost:5432/pms_test_disposable
           TEST_POSTGRES_DISPOSABLE_CONFIRMED: 'true'

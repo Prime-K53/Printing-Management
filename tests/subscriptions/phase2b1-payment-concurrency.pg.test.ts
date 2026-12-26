@@ -49,7 +49,9 @@ import pg from 'pg';
 import { migrateUp } from '../../db/migrator.ts';
 import type { PgPoolClient } from '../../src/server/dbPostgres.ts';
 import {
+  addCalendarMonths,
   createSubscriptionInvoice,
+  createUpgradeProrationInvoice,
   getCompanySubscription,
   getPlanBySlug,
   submitManualPayment,
@@ -346,7 +348,7 @@ async function main() {
       probeB.release();
     }
 
-    await runMigrationsOnSingleClient(pool, '0171');
+    await runMigrationsOnSingleClient(pool, '0173');
 
     const runTag = crypto.randomBytes(4).toString('hex');
     const setup = await withTx(async tx => {
@@ -370,6 +372,9 @@ async function main() {
 
       const silver = (await getPlanBySlug(tx as any, 'silver'))!;
       assert.ok(silver, 'Silver plan must exist after migrations');
+      // The production catalogue intentionally has no invented prices.  Seed
+      // disposable test-only values so the upgrade ordering path is meaningful.
+      await tx.query(`UPDATE subscription_plans SET monthly_price = CASE slug WHEN 'gold' THEN 100.00 WHEN 'diamond' THEN 200.00 ELSE monthly_price END, annual_price = CASE slug WHEN 'gold' THEN 1000.00 WHEN 'diamond' THEN 2000.00 ELSE annual_price END WHERE slug IN ('gold','diamond')`);
 
       const mkCompanyWithSubAndInv = async (label: string, invoiceCount = 1) => {
         const cid = await mkCompany(label);
@@ -696,11 +701,12 @@ async function main() {
       assert.equal(state.invStatus, 'paid');
       assert.equal(state.approvedCnt, 1);
       assert.equal(state.sub!.status, 'active');
-      const daysDelta =
-        (new Date(state.sub!.currentPeriodEnd!).getTime() -
-          new Date(state.sub!.currentPeriodStart!).getTime()) /
-        (1000 * 60 * 60 * 24);
-      assert.ok(Math.abs(daysDelta - 30) < 0.01, `Expected 30-day period, got ${daysDelta}`);
+      const expectedEnd = addCalendarMonths(new Date(state.sub!.currentPeriodStart!), 1);
+      assert.equal(
+        new Date(state.sub!.currentPeriodEnd!).toISOString(),
+        expectedEnd.toISOString(),
+        `Expected 1 calendar-month period ending ${expectedEnd.toISOString()}, got ${state.sub!.currentPeriodEnd}`
+      );
       assert.equal(await checkAuditCount(setup.s4.companyId, 'PAYMENT_APPROVED'), 1);
       assert.equal(await checkAuditCount(setup.s4.companyId, 'SUBSCRIPTION_ACTIVATED'), 1);
       console.log('  PASS  PG Scenario 4: Two submissions racing approval -> 1 settlement, 30-day extension, 1 audit event');
@@ -807,17 +813,45 @@ async function main() {
       assert.equal(appRace.filter(r => r.idempotentReplay).length, 2);
 
       const finalSub = await withTx(tx => getCompanySubscription(tx as any, setup.s6.companyId));
-      const daysDelta =
-        (new Date(finalSub!.currentPeriodEnd!).getTime() -
-          new Date(finalSub!.currentPeriodStart!).getTime()) /
-        (1000 * 60 * 60 * 24);
-      assert.ok(Math.abs(daysDelta - 30) < 0.01, `Expected single 30-day extension, got ${daysDelta}`);
+      const expectedFinalEnd = addCalendarMonths(new Date(finalSub!.currentPeriodStart!), 1);
+      assert.equal(
+        new Date(finalSub!.currentPeriodEnd!).toISOString(),
+        expectedFinalEnd.toISOString(),
+        `Expected single 1 calendar-month extension ending ${expectedFinalEnd.toISOString()}, got ${finalSub!.currentPeriodEnd}`
+      );
       assert.equal(await checkAuditCount(setup.s6.companyId, 'PAYMENT_APPROVED'), 1);
       assert.equal(await checkAuditCount(setup.s6.companyId, 'SUBSCRIPTION_ACTIVATED'), 1);
       console.log('  PASS  PG Scenario 6: 3-way concurrent approval retry -> 1 fresh, 2 idempotentReplay, 1 extension, 1 audit event');
     }
 
-    console.log('ALL 6 REAL POSTGRESQL MULTI-CONNECTION CONCURRENCY SCENARIOS PASSED.');
+    // ─── Scenario 7: upgrade-proration request idempotency and obligation lock ───
+    {
+      const barrier = createBarrier(2);
+      const key = `pg-upgrade-${runTag}`;
+      const pids: number[] = [];
+      const same = await Promise.all([
+        withTx((tx, pid) => { pids.push(pid); return createUpgradeProrationInvoice(tx as any, { companyId: setup.s4.companyId, targetPlanSlug: 'gold', billingCycle: 'monthly', createdBy: setup.uid, idempotencyKey: key }); }, { beforeWork: barrier }),
+        withTx((tx, pid) => { pids.push(pid); return createUpgradeProrationInvoice(tx as any, { companyId: setup.s4.companyId, targetPlanSlug: 'gold', billingCycle: 'monthly', createdBy: setup.uid, idempotencyKey: key }); }, { beforeWork: barrier }),
+      ]);
+      assert.equal(new Set(pids).size, 2, 'Scenario 7 must overlap across distinct backend PIDs');
+      assert.equal(same.filter(x => !x.idempotentReplay).length, 1);
+      assert.equal(same.filter(x => x.idempotentReplay).length, 1);
+      await assert.rejects(
+        () => withTx(tx => createUpgradeProrationInvoice(tx as any, { companyId: setup.s4.companyId, targetPlanSlug: 'diamond', billingCycle: 'monthly', createdBy: setup.uid, idempotencyKey: key })),
+        (err: any) => err?.code === 'IDEMPOTENCY_KEY_REUSED'
+      );
+      await assert.rejects(
+        () => withTx(tx => createUpgradeProrationInvoice(tx as any, { companyId: setup.s4.companyId, targetPlanSlug: 'diamond', billingCycle: 'monthly', createdBy: setup.uid, idempotencyKey: `${key}-another` })),
+        (err: any) => err?.code === 'UPGRADE_PRORATION_ALREADY_OPEN'
+      );
+      await assert.rejects(
+        () => withTx(tx => createUpgradeProrationInvoice(tx as any, { companyId: setup.s3.companyId, targetPlanSlug: 'silver', billingCycle: 'monthly', createdBy: setup.uid, idempotencyKey: `${key}-downgrade` })),
+        (err: any) => err?.code === 'DOWNGRADE_PRORATION_FORBIDDEN'
+      );
+      console.log('  PASS  PG Scenario 7: concurrent upgrade requests -> one obligation, replay, and downgrade rejection');
+    }
+
+    console.log('ALL 7 REAL POSTGRESQL MULTI-CONNECTION CONCURRENCY SCENARIOS PASSED.');
     console.log(`NOTE: Isolated test records tagged with runTag="${runTag}". Drop/recreate disposable DB for full cleanup (audit trigger intentionally blocks DELETE).`);
   } finally {
     await pool.end();

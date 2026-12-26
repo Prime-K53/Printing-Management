@@ -9,6 +9,7 @@
  *   Strictly gated by requirePlatformAdmin (platform_admins table).
  *   Ordinary company Administrators ALWAYS receive 403 Forbidden.
  */
+import crypto from 'node:crypto';
 import { Router, Request, Response } from 'express';
 import type { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
@@ -18,6 +19,7 @@ import { parsePositiveIntParam } from '../lib/params.ts';
 import {
   type BillingCycle,
   calculateUpgradeProration,
+  createUpgradeProrationInvoice,
   createSubscriptionInvoice,
   formatMoneyCents,
   getCompanySubscription,
@@ -41,11 +43,13 @@ import {
 } from '../services/subscriptionService.ts';
 import {
   countActiveSeats,
+  assertStorageQuota,
   createEntitlementMiddleware,
   getCompanyStorageBytes,
   getPrimeAiMonthlyUsage,
   resolveCompanyEntitlements,
 } from '../services/entitlements.ts';
+import { deleteCompanyFile, loadCompanyFileBuffer, storeCompanyFile } from '../services/fileVault.ts';
 
 function handleErr(res: Response, err: unknown): Response {
   if (err instanceof AccountingError) {
@@ -349,11 +353,12 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
     }
   );
 
-  // Invoices
+  // Invoices (billing authority required)
   router.get(
     '/subscriptions/invoices',
     requireAuth,
     rejectCrossCompanyParams,
+    requireBillingAuthority(),
     async (req: Request, res: Response) => {
       try {
         const auth = req.auth!;
@@ -386,20 +391,46 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
         const auth = req.auth!;
         const planSlug = String(req.body?.planSlug || '').trim();
         const billingCycle = (req.body?.billingCycle === 'annual' ? 'annual' : 'monthly') as BillingCycle;
-        const invoiceType = req.body?.invoiceType === 'renewal' ? 'renewal' : req.body?.invoiceType === 'upgrade_proration' ? 'upgrade_proration' : 'new';
+        const invoiceType: 'new' | 'renewal' | 'upgrade_proration' = req.body?.invoiceType === 'renewal' ? 'renewal' : req.body?.invoiceType === 'upgrade_proration' ? 'upgrade_proration' : 'new';
+        const idempotencyKey = String(req.header('idempotency-key') || '').trim();
+        if (invoiceType === 'upgrade_proration') {
+          if (!idempotencyKey) return res.status(400).json({ error: 'idempotency-key header is required for upgrade proration.', code: 'IDEMPOTENCY_KEY_REQUIRED' });
+          const result = await db.withSystemDb(tx => createUpgradeProrationInvoice(tx, { companyId: auth.companyId, targetPlanSlug: planSlug, billingCycle, createdBy: auth.userId, idempotencyKey }));
+          return res.status(result.idempotentReplay ? 200 : 201).json({ invoice: result.invoice, idempotentReplay: result.idempotentReplay });
+        }
         const invoice = await db.withSystemDb(async tx => {
           const sub = await getCompanySubscription(tx, auth.companyId);
           if (!sub) throw new AccountingError(404, 'Subscription not found', 'SUBSCRIPTION_NOT_FOUND');
           const plan = await getPlanBySlug(tx, planSlug || sub.planSlug);
           if (!plan) throw new AccountingError(404, 'Plan not found', 'PLAN_NOT_FOUND');
-          const price = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
+          const platform = await isPlatformAdmin(tx, auth.userId);
+          if (plan.isQuoteOnly && !platform) {
+            throw new AccountingError(
+              409,
+              'This plan requires a custom quotation and cannot be checked out directly.',
+              'QUOTE_ONLY_PLAN'
+            );
+          }
+          const targetPrice = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
+          const targetCents = parseMoneyCents(targetPrice);
+          const prorationCredit = '0.00';
+          const creditCents = parseMoneyCents(prorationCredit);
+          const totalCents = targetCents > creditCents ? targetCents - creditCents : 0n;
+          if (!platform && (targetCents <= 0n || totalCents <= 0n)) {
+            throw new AccountingError(
+              409,
+              'Self-service checkout requires a configured non-zero plan price.',
+              'PLAN_PRICE_NOT_CONFIGURED'
+            );
+          }
           return createSubscriptionInvoice(tx, {
             companyId: auth.companyId,
             subscriptionId: sub.id,
             invoiceType,
             planId: plan.id,
             billingCycle,
-            subtotal: price,
+            subtotal: targetPrice,
+            prorationCredit,
             createdBy: auth.userId,
           });
         });
@@ -410,11 +441,12 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
     }
   );
 
-  // Manual payment submissions
+  // Manual payment submissions (billing authority required)
   router.get(
     '/subscriptions/payments',
     requireAuth,
     rejectCrossCompanyParams,
+    requireBillingAuthority(),
     async (req: Request, res: Response) => {
       try {
         const auth = req.auth!;
@@ -426,6 +458,83 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
           return r.rows;
         });
         return res.json({ payments });
+      } catch (err) {
+        return handleErr(res, err);
+      }
+    }
+  );
+
+  // Read-only-safe billing payment evidence registration (does NOT open general /api/uploads).
+  const ALLOWED_EVIDENCE_TYPES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']);
+  const MAX_EVIDENCE_BYTES = 10 * 1024 * 1024;
+  router.post(
+    '/subscriptions/payments/evidence',
+    requireAuth,
+    csrfProtection,
+    rejectCrossCompanyParams,
+    requireBillingAuthority(),
+    async (req: Request, res: Response) => {
+      try {
+        const auth = req.auth!;
+        const originalName = String(req.body?.originalName || '').trim();
+        const contentType = String(req.body?.contentType || '').trim().toLowerCase();
+        const contentBase64 = String(req.body?.contentBase64 || '').trim();
+        if (!originalName || originalName.length > 200) {
+          return res.status(400).json({ error: 'Valid originalName is required.', code: 'INVALID_EVIDENCE_NAME' });
+        }
+        if (!ALLOWED_EVIDENCE_TYPES.has(contentType)) {
+          return res.status(400).json({
+            error: 'Payment evidence must be a PDF, PNG, JPEG, or WebP file.',
+            code: 'INVALID_EVIDENCE_TYPE',
+          });
+        }
+        if (!contentBase64) {
+          return res.status(400).json({ error: 'File contentBase64 is required.', code: 'EMPTY_EVIDENCE_FILE' });
+        }
+        const buf = Buffer.from(contentBase64, 'base64');
+        if (buf.length === 0) {
+          return res.status(400).json({ error: 'Payment evidence file cannot be empty.', code: 'EMPTY_EVIDENCE_FILE' });
+        }
+        if (buf.length > MAX_EVIDENCE_BYTES) {
+          return res.status(413).json({
+            error: 'Payment evidence file exceeds the 10 MB maximum size.',
+            code: 'EVIDENCE_FILE_TOO_LARGE',
+          });
+        }
+        const sha256Hex = crypto.createHash('sha256').update(buf).digest('hex');
+        const safeName = originalName.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const storageKey = `subscription-evidence/${auth.companyId}/${crypto.randomUUID()}-${safeName}`;
+        let vault: { storageKind: 'local' | 'supabase' } | null = null;
+        try {
+        vault = await storeCompanyFile({ config: db.config, companyId: auth.companyId, storageKey, buffer: buf, contentType });
+        const stored = await db.withCompanyDb(auth.companyId, async tx => {
+          await assertStorageQuota(tx, auth.companyId, buf.length);
+          const [owner, platform] = await Promise.all([isSubscriptionOwner(tx, auth.companyId, auth.userId), isPlatformAdmin(tx, auth.userId)]);
+          const actorScope = platform ? 'platform_admin' : owner ? 'owner' : 'billing_admin';
+          const r = await tx.query<any>(
+            `INSERT INTO stored_files (
+               company_id, storage_kind, original_name, content_type, size_bytes, sha256_hex, storage_key, created_by
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             RETURNING id, company_id, original_name, content_type, size_bytes, sha256_hex, created_at`,
+            [auth.companyId, vault!.storageKind, safeName, contentType, buf.length, sha256Hex, storageKey, auth.userId]
+          );
+          await writeSubscriptionAuditEvent(tx, {
+            companyId: auth.companyId,
+            actorUserId: auth.userId,
+            actorUsername: auth.username,
+            actorScope,
+            eventType: 'PAYMENT_EVIDENCE_UPLOADED',
+            entityType: 'stored_files',
+            entityId: Number(r.rows[0].id),
+            newState: { originalName: safeName, contentType, sizeBytes: buf.length, sha256Hex },
+          });
+          return r.rows[0];
+        });
+        return res.status(201).json({ evidence: stored });
+        } catch (err) {
+          if (vault) await deleteCompanyFile({ config: db.config, attachmentsDir: db.config.attachmentsDir, companyId: auth.companyId, storageKey, storageKind: vault.storageKind }).catch(() => undefined);
+          throw err;
+        }
       } catch (err) {
         return handleErr(res, err);
       }
@@ -496,11 +605,12 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
     }
   );
 
-  // Delegated Billing Administrators (Owner / Platform Admin only for write/delete)
+  // Delegated Billing Administrators (Owner / Platform Admin only for write/delete; billing authority for read)
   router.get(
     '/subscriptions/billing-admins',
     requireAuth,
     rejectCrossCompanyParams,
+    requireBillingAuthority(),
     async (req: Request, res: Response) => {
       try {
         const auth = req.auth!;
@@ -581,6 +691,7 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
     '/subscriptions/audit',
     requireAuth,
     rejectCrossCompanyParams,
+    requireBillingAuthority(),
     async (req: Request, res: Response) => {
       try {
         const auth = req.auth!;
@@ -663,6 +774,63 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
     }
   });
 
+  router.get('/platform/payments/:submissionId/evidence', async (req: Request, res: Response) => {
+    try {
+      const auth = req.auth!;
+      const submissionId = parsePositiveIntParam(req.params.submissionId, 'submissionId');
+      const evidence = await db.withSystemDb(async tx => {
+        const r = await tx.query<any>(
+          `SELECT p.id AS submission_id, p.company_id, p.evidence_stored_file_id,
+                  f.original_name, f.content_type, f.size_bytes, f.sha256_hex, f.storage_key, f.storage_kind, f.created_at
+             FROM subscription_payment_submissions p
+             LEFT JOIN stored_files f ON f.company_id = p.company_id AND f.id = p.evidence_stored_file_id
+            WHERE p.id = $1
+            LIMIT 1`,
+          [submissionId]
+        );
+        if (r.rows.length === 0) {
+          throw new AccountingError(404, 'Payment submission not found', 'SUBMISSION_NOT_FOUND');
+        }
+        const row = r.rows[0];
+        if (!row.evidence_stored_file_id || !row.storage_key) {
+          throw new AccountingError(404, 'No payment evidence file attached to this submission', 'EVIDENCE_NOT_FOUND');
+        }
+        await writeSubscriptionAuditEvent(tx, {
+          companyId: Number(row.company_id),
+          actorUserId: auth.userId,
+          actorUsername: auth.username,
+          actorScope: 'platform_admin',
+          eventType: 'PAYMENT_EVIDENCE_VIEWED',
+          entityType: 'stored_files',
+          entityId: Number(row.evidence_stored_file_id),
+          newState: { submissionId, originalName: row.original_name },
+        });
+        return {
+          submissionId: Number(row.submission_id),
+          companyId: Number(row.company_id),
+          fileId: Number(row.evidence_stored_file_id),
+          originalName: row.original_name,
+          contentType: row.content_type,
+          sizeBytes: Number(row.size_bytes),
+          sha256Hex: row.sha256_hex,
+          storageKey: row.storage_key,
+          storageKind: row.storage_kind,
+          createdAt: row.created_at,
+        };
+      });
+      const bytes = await loadCompanyFileBuffer({ config: db.config, companyId: evidence.companyId, storageKey: evidence.storageKey, storageKind: evidence.storageKind });
+      if (!bytes || crypto.createHash('sha256').update(bytes).digest('hex') !== evidence.sha256Hex) {
+        return res.status(409).json({ error: 'Payment evidence integrity check failed.', code: 'EVIDENCE_INTEGRITY_FAILURE' });
+      }
+      res.setHeader('Content-Type', evidence.contentType);
+      res.setHeader('Content-Length', String(bytes.length));
+      res.setHeader('Content-Disposition', `attachment; filename="${String(evidence.originalName).replace(/[\\\"]/g, '_')}"`);
+      return res.send(bytes);
+    } catch (err) {
+      return handleErr(res, err);
+    }
+  });
+
   router.post('/platform/payments/:submissionId/verify', async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
@@ -700,6 +868,18 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
         if (monthlyCents < 0n || annualCents < 0n) {
           throw new AccountingError(400, 'Plan prices cannot be negative', 'INVALID_PLAN_PRICE');
         }
+        // Approved annual pricing rule: annual_price = 10 x monthly_price unless explicitly overridden & audited.
+        const annualPriceOverride = req.body?.annualPriceOverride === true;
+        const overrideReason = String(req.body?.overrideReason || '').trim();
+        if (monthlyCents > 0n && annualCents !== monthlyCents * 10n) {
+          if (!annualPriceOverride || !overrideReason) {
+            throw new AccountingError(
+              400,
+              `Annual price must equal 10x monthly price (${formatMoneyCents(monthlyCents * 10n)}) unless annualPriceOverride=true with an overrideReason is supplied.`,
+              'ANNUAL_PRICING_RULE_VIOLATION'
+            );
+          }
+        }
         const monthlyPrice = formatMoneyCents(monthlyCents);
         const annualPrice = formatMoneyCents(annualCents);
         const allowances =
@@ -731,8 +911,9 @@ export function createSubscriptionRoutes(db: ServerDatabase): Router {
           eventType: 'PLAN_UPDATED',
           entityType: 'subscription_plans',
           entityId: planId,
-          previousState: { monthlyPrice: prev.monthlyPrice, annualPrice: prev.annualPrice, allowances: prev.allowances },
-          newState: { monthlyPrice, annualPrice, allowances },
+          previousState: { planId, planSlug: prev.slug, monthlyPrice: prev.monthlyPrice, annualPrice: prev.annualPrice, allowances: prev.allowances },
+          newState: { planId, planSlug: prev.slug, monthlyPrice, annualPrice, allowances, annualPriceOverride },
+          reason: annualPriceOverride ? overrideReason : null,
         });
         return r.rows[0];
       });
