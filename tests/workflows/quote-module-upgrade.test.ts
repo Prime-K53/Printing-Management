@@ -57,9 +57,11 @@ async function main() {
       companyId = r.json?.activeCompanyId || 1;
     });
 
+    let stockMinRate = 5;
+    let customMinRate = 0.5;
     await runTest('setup stock/custom items', async () => {
       const items = await db.withCompanyDb(companyId, async (tx) => {
-        const r = await tx.query<any>(`SELECT id, item_type, name FROM inventory_items WHERE company_id = $1 ORDER BY id ASC`, [companyId]);
+        const r = await tx.query<any>(`SELECT id, item_type, name, sales_price::text FROM inventory_items WHERE company_id = $1 ORDER BY id ASC`, [companyId]);
         return r.rows;
       });
       const stock = items.find((i: any) => i.item_type === 'stationery');
@@ -68,6 +70,8 @@ async function main() {
       assert.ok(custom, 'Expected custom/printed item');
       stockItemId = Number(stock.id);
       customItemId = Number(custom.id);
+      stockMinRate = Math.max(5, Number(stock.sales_price || 0));
+      customMinRate = Math.max(0.5, Number(custom.sales_price || 0));
       await db.withCompanyDb(companyId, async (tx) => {
         await tx.query(`UPDATE inventory_items SET on_hand = GREATEST(on_hand, 50), reserved_qty = 0 WHERE company_id = $1 AND id = $2`, [companyId, stockItemId]);
       });
@@ -80,12 +84,12 @@ async function main() {
         validUntil: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
         taxRate: 0,
         lines: [
-          { itemId: stockItemId, description: 'Stock paper', quantity: 10, rate: 5 },
+          { itemId: stockItemId, description: 'Stock paper', quantity: 10, rate: stockMinRate },
           {
             itemId: customItemId,
             description: 'Business cards',
             quantity: 1000,
-            rate: 0.5,
+            rate: customMinRate,
             depositPercent: 50,
             preDeliveryInvoiceAllowed: true,
             printSpec: { paper: '350gsm', dimensions: '90x55mm', sidesOrColors: '4/4', finishing: 'Matte lamination', artworkProofStatus: 'Awaiting proof' },
@@ -111,8 +115,8 @@ async function main() {
       assert.equal(sent.status, 200, sent.text);
       const rev = await admin.req('POST', `/api/quotes/${quoteId}/versions`, {
         lines: [
-          { itemId: stockItemId, description: 'Stock paper revised', quantity: 12, rate: 5 },
-          { itemId: customItemId, description: 'Business cards revised', quantity: 1200, rate: 0.45, depositPercent: 40, printSpec: { paper: '350gsm silk', dimensions: '90x55mm', sidesOrColors: '4/4', finishing: 'Spot UV', artworkProofStatus: 'Approved' } },
+          { itemId: stockItemId, description: 'Stock paper revised', quantity: 12, rate: stockMinRate },
+          { itemId: customItemId, description: 'Business cards revised', quantity: 1200, rate: customMinRate, depositPercent: 40, printSpec: { paper: '350gsm silk', dimensions: '90x55mm', sidesOrColors: '4/4', finishing: 'Spot UV', artworkProofStatus: 'Approved' } },
         ],
       });
       assert.equal(rev.status, 201, rev.text);

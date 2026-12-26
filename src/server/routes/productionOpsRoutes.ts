@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
   assignMachineToJob,
@@ -36,7 +37,28 @@ function handleErr(res: Response, err: unknown) {
 export function createProductionOpsRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  // Gold: stage routing & machine assignment.
+  router.use(
+    ['/production/jobs/:id/assign-machine', '/production/jobs/:id/move-stage'],
+    requireEntitlement('printing.profitability')
+  );
+  // Gold: machine shift calendars & downtime tracking (Matrix F-E06).
+  router.use(
+    ['/production/machines/:id/downtime', '/production/machines/:id/shifts'],
+    requireEntitlement('printing.shifts')
+  );
+  // Diamond: calendar exceptions, finite-capacity auto-scheduling & planning (Matrix F-E15–E17).
+  router.use(
+    [
+      '/production/planning',
+      '/production/machines/:id/calendar-exceptions',
+      '/production/calendar-exceptions',
+      '/production/jobs/:id/planning',
+    ],
+    requireEntitlement('printing.scheduling')
+  );
 
   router.post('/production/jobs/:id/assign-machine', requirePermission('production:ops:write'), async (req, res) => {
     try {

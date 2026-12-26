@@ -2245,18 +2245,19 @@ export async function completeSalesOrderFulfilment(
   );
   const latestExistingDn = existingDnsRes.rows[0] ?? null;
 
-  if (so.status === 'fulfilled' && linesToDeliver.length === 0 && !activePendingDn) {
+  if (so.status === 'fulfilled' && linesToDeliver.length === 0) {
+    const replayDn = activePendingDn ?? latestExistingDn;
     return {
       salesOrder: {
         id: salesOrderId,
         salesOrderNumber: so.sales_order_number,
         status: 'fulfilled',
       },
-      deliveryNote: latestExistingDn
+      deliveryNote: replayDn
         ? {
-            id: Number(latestExistingDn.id),
-            deliveryNumber: String(latestExistingDn.delivery_number),
-            status: String(latestExistingDn.status),
+            id: Number(replayDn.id),
+            deliveryNumber: String(replayDn.delivery_number),
+            status: String(replayDn.status),
           }
         : null,
       alreadyFulfilled: true,

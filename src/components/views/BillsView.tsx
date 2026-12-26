@@ -13,7 +13,16 @@ import { Pagination, pageSlice } from '../common/Pagination';
 import { FinancialDataNotice } from '../common/FinancialDataNotice';
 import { resolveFinancialFigureState } from '../common/financialDataState';
 import { formatCurrency } from '../../utils/currency';
-import { confirmActionModal } from '../../design-system';
+import {
+  confirmActionModal,
+  ResponsiveCardSortBar,
+  ResponsiveDetailSheet,
+  ResponsiveTableCard,
+  formatShortCardDate,
+  type ResponsiveSortDirection,
+  type ResponsiveTableRowDetails,
+  type ResponsiveTableSortOption,
+} from '../../design-system';
 import { useBackendDocumentPreview } from '../../hooks/useBackendDocumentPreview';
 import { parseWorkspaceLocation } from '../../routing/workspaceRoutes';
 import {
@@ -141,6 +150,7 @@ interface BillsTableProps<TRow extends { id: number }> {
       onToggleSelect: () => void;
       isHighlighted: boolean;
       voided: boolean;
+      onOpenSheet: (details: ResponsiveTableRowDetails, triggerEl: HTMLElement | null) => void;
     }
   ) => React.ReactNode;
   onRowClick: (row: TRow) => void;
@@ -151,6 +161,11 @@ interface BillsTableProps<TRow extends { id: number }> {
   isRowVoided?: (row: TRow) => boolean;
   toolbar?: React.ReactNode;
   footer?: React.ReactNode;
+  sortOptions?: ResponsiveTableSortOption[];
+  sortKey?: string;
+  sortDir?: ResponsiveSortDirection;
+  onSortChange?: (key: string, dir: ResponsiveSortDirection) => void;
+  sortLabel?: string;
   notify: (message: string, tone?: 'success' | 'error' | 'warning' | 'info') => void;
   exportName: string;
   exportRows: (rows: TRow[]) => any[][];
@@ -172,13 +187,18 @@ function BillsTableInner<TRow extends { id: number }>({
   isRowVoided,
   toolbar,
   footer,
+  sortOptions,
+  sortKey,
+  sortDir = 'desc',
+  onSortChange,
+  sortLabel = 'Sort bills',
   notify,
   exportName,
   exportRows,
   exportHeader,
 }: BillsTableProps<TRow>) {
-  const { width } = useResponsiveHeader();
-  const isCompactCardLayout = width < 1200;
+  const [sheetDetails, setSheetDetails] = useState<ResponsiveTableRowDetails | null>(null);
+  const sheetTriggerRef = React.useRef<HTMLElement | null>(null);
   const selection = useTransactionSelection();
   useEffect(() => {
     selection.setOrderedIds(rows.map((r) => r.id));
@@ -186,10 +206,22 @@ function BillsTableInner<TRow extends { id: number }>({
   const selectedRows = rows.filter((r) => selection.isSelected(r.id));
   const allSelected = rows.length > 0 && rows.every((r) => selection.isSelected(r.id));
 
+  const openSheet = (details: ResponsiveTableRowDetails, triggerEl: HTMLElement | null) => {
+    sheetTriggerRef.current = triggerEl;
+    setSheetDetails(details);
+  };
+
+  const closeSheet = () => {
+    setSheetDetails(null);
+    window.setTimeout(() => sheetTriggerRef.current?.focus(), 0);
+  };
+
   const exportSelected = () => {
     downloadSafeCsv(exportName, exportHeader, exportRows(selectedRows));
     notify(`Exported ${selectedRows.length} record(s)`);
   };
+
+  const hasCards = Boolean(renderMobileCard);
 
   return (
     <>
@@ -198,55 +230,73 @@ function BillsTableInner<TRow extends { id: number }>({
         onExportCsv={exportSelected}
         onClear={() => selection.clear()}
       />
-      <div className="surface overflow-hidden">
+      <div className={`${hasCards ? 'responsive-table-shell ' : ''}surface overflow-hidden`}>
         {toolbar}
-        {isCompactCardLayout && renderMobileCard ? (
-          rows.length === 0 ? (
-            <div className="px-4 py-10 text-center text-xs text-slate-500">
-              {emptyMessage}
-            </div>
-          ) : (
-            <div className="space-y-2 p-2.5">
-              <label className="flex items-center gap-2 px-1 py-1 text-2xs font-semibold text-slate-600 dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  aria-label="Select all rows"
-                  checked={allSelected}
-                  onChange={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
-                />
-                Select all on page ({rows.length})
-              </label>
-              <div className="compact-txn-list">
+        {hasCards && (
+          <div className="rt-card-view" data-rt-view="cards">
+            {sortOptions && sortOptions.length > 0 && sortKey && onSortChange ? (
+              <ResponsiveCardSortBar
+                sortOptions={sortOptions}
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSortChange={onSortChange}
+                sortLabel={sortLabel}
+                selectAll={{
+                  checked: allSelected,
+                  onToggle: () => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id))),
+                  label: 'Select all rows',
+                }}
+              />
+            ) : (
+              rows.length > 0 && (
+                <label className="flex min-h-[40px] items-center gap-2 border-b border-slate-200/80 bg-slate-50/70 px-3 text-xs font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all rows"
+                    checked={allSelected}
+                    onChange={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
+                  />
+                  Select all on page ({rows.length})
+                </label>
+              )
+            )}
+            {rows.length === 0 ? (
+              <div className="px-4 py-10 text-center text-xs text-slate-500">
+                {emptyMessage}
+              </div>
+            ) : (
+              <div>
                 {rows.map((row) => {
                   const isSelected = selection.isSelected(row.id);
                   const isHighlighted = highlightedId === row.id;
                   const voided = isRowVoided ? isRowVoided(row) : false;
-                  return renderMobileCard(row, {
+                  return renderMobileCard!(row, {
                     selected: isSelected,
                     onToggleSelect: () => selection.toggle(row.id),
                     isHighlighted,
                     voided,
+                    onOpenSheet: openSheet,
                   });
                 })}
               </div>
-            </div>
-          )
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th className="w-8">
-                    <input
-                      type="checkbox"
-                      aria-label="Select all rows"
-                      checked={allSelected}
-                      onChange={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
-                    />
-                  </th>
-                  {renderHeader()}
-                </tr>
-              </thead>
+            )}
+          </div>
+        )}
+        <div className={`${hasCards ? 'rt-desktop-view ' : ''}overflow-x-auto`} data-rt-view="table">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th className="w-8">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all rows"
+                    checked={allSelected}
+                    onChange={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
+                  />
+                </th>
+                {renderHeader()}
+              </tr>
+            </thead>
               <tbody className="font-mono">
                 {rows.length === 0 ? (
                   <tr>
@@ -301,8 +351,14 @@ function BillsTableInner<TRow extends { id: number }>({
               </tbody>
             </table>
           </div>
-        )}
         {footer}
+        {hasCards && (
+          <ResponsiveDetailSheet
+            open={Boolean(sheetDetails)}
+            details={sheetDetails}
+            onClose={closeSheet}
+          />
+        )}
       </div>
     </>
   );
@@ -2093,6 +2149,20 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
               highlightedId={highlightedBillId}
               recordIdPrefix="bill"
               isRowVoided={b => b.status === 'voided'}
+              sortOptions={[
+                { value: 'date', label: 'Bill date', defaultDir: 'desc' },
+                { value: 'dueDate', label: 'Due date', defaultDir: 'asc' },
+                { value: 'balanceDue', label: 'Balance due', defaultDir: 'desc' },
+                { value: 'total', label: 'Total', defaultDir: 'desc' },
+                { value: 'billNumber', label: 'Bill #', defaultDir: 'asc' },
+              ]}
+              sortKey={billSortField}
+              sortDir={billSortDir}
+              onSortChange={(key, dir) => {
+                setBillSortField(key as typeof billSortField);
+                setBillSortDir(dir);
+              }}
+              sortLabel="Sort bills"
               toolbar={
                 <div className="register-toolbar flex-col min-[900px]:flex-row min-[900px]:items-center justify-between gap-3">
                   <span className="section-title min-w-0 truncate whitespace-nowrap">Supplier Bills</span>
@@ -2200,15 +2270,8 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                   <th className="text-right">ACTIONS</th>
                 </>
               )}
-              renderMobileCard={(bill, { selected, onToggleSelect, isHighlighted, voided }) => {
-                const billStatusTone: CompactStatusTone =
-                  bill.status === 'voided'
-                    ? 'neutral'
-                    : bill.status === 'paid' || bill.balanceDue === 0
-                      ? 'paid'
-                      : bill.status === 'partial'
-                        ? 'partial'
-                        : 'info';
+              renderMobileCard={(bill, { selected, onToggleSelect, isHighlighted, voided, onOpenSheet }) => {
+                const isSettled = voided || bill.status === 'paid' || bill.balanceDue === 0;
                 const billStatusLabel =
                   bill.status === 'voided'
                     ? 'Voided'
@@ -2217,24 +2280,64 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                       : bill.status === 'partial'
                         ? 'Partial'
                         : 'Open';
-                const billAmountTone: CompactAmountTone = voided
-                  ? 'paid'
-                  : bill.status === 'paid' || bill.balanceDue === 0
-                    ? 'paid'
-                    : 'open';
+                const statusToneClass =
+                  bill.status === 'voided'
+                    ? 'font-medium text-slate-500 dark:text-slate-400'
+                    : bill.status === 'paid' || bill.balanceDue === 0
+                      ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                      : bill.status === 'partial'
+                        ? 'font-medium text-amber-700 dark:text-amber-400'
+                        : 'font-medium text-brand-700 dark:text-brand-400';
+                const dueShort = formatShortCardDate(bill.dueDate);
+                const billDateShort = formatShortCardDate(bill.billDate);
+                const dateLabel = isSettled
+                  ? (billDateShort ? `Issued ${billDateShort}` : null)
+                  : (dueShort ? `Due ${dueShort}` : billDateShort ? `Issued ${billDateShort}` : null);
+                const displayAmount = isSettled ? bill.total : bill.balanceDue;
+
                 return (
-                  <CompactTransactionCard
+                  <ResponsiveTableCard
                     key={bill.id}
+                    row={bill}
+                    rowKey={bill.id}
                     recordId={`bill-${bill.id}`}
                     selected={selected}
                     highlighted={isHighlighted}
                     muted={voided}
                     onToggleSelect={onToggleSelect}
                     selectLabel={`Select row ${bill.id}`}
-                    onClick={() => {
-                      setHighlightedBillId(null);
-                      void openProcWorkspace('bill', bill.id);
+                    title={bill.vendorName}
+                    amount={formatCurrency(displayAmount, currency)}
+                    amountClassName={
+                      voided
+                        ? 'text-slate-500 dark:text-slate-400'
+                        : isSettled
+                          ? 'text-slate-700 dark:text-slate-200'
+                          : 'text-slate-900 dark:text-slate-50'
+                    }
+                    status={<span className={statusToneClass}>{billStatusLabel}</span>}
+                    meta={dateLabel}
+                    details={{
+                      title: bill.vendorName,
+                      subtitle: bill.billNumber,
+                      amount: formatCurrency(displayAmount, currency),
+                      status: <span className={statusToneClass}>{billStatusLabel}</span>,
+                      fields: [
+                        { label: 'Bill #', value: bill.billNumber, mono: true },
+                        ...(billDateShort ? [{ label: 'Bill date', value: billDateShort }] : []),
+                        ...(dueShort ? [{ label: 'Due date', value: dueShort }] : []),
+                        { label: 'Total', value: formatCurrency(bill.total, currency), mono: true },
+                        { label: 'Paid', value: formatCurrency(bill.amountPaid, currency), mono: true },
+                        { label: 'Balance due', value: formatCurrency(bill.balanceDue, currency), mono: true },
+                      ],
+                      actions: renderBillActions(bill) || undefined,
+                      onOpenFull: () => {
+                        setHighlightedBillId(null);
+                        void openProcWorkspace('bill', bill.id);
+                      },
+                      openFullLabel: 'Open bill',
                     }}
+                    onOpenSheet={onOpenSheet}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       setBillContextMenu({
@@ -2245,23 +2348,6 @@ export const BillsView: React.FC<BillsViewProps> = ({ lockedTab, title, subtitle
                         ctx: buildBillActionContext(bill, null),
                       });
                     }}
-                    primaryId={bill.billNumber}
-                    badge={<CompactStatusPill tone={billStatusTone}>{billStatusLabel}</CompactStatusPill>}
-                    currencyTag={bill.currencyCode !== baseCurrency ? bill.currencyCode : null}
-                    amount={formatCurrency(bill.balanceDue, currency)}
-                    amountTone={billAmountTone}
-                    subtitle={bill.vendorName}
-                    meta={
-                      <CompactTxnMeta
-                        items={[
-                          formatCompactTxnDate(bill.billDate),
-                          bill.dueDate ? `Due ${formatCompactTxnDate(bill.dueDate)}` : null,
-                          `Total ${formatCurrency(bill.total, currency)}`,
-                          `Paid ${formatCurrency(bill.amountPaid, currency)}`,
-                        ]}
-                      />
-                    }
-                    actions={renderBillActions(bill) || undefined}
                   />
                 );
               }}

@@ -71,11 +71,28 @@ async function main() {
     console.log(`  [PASS] Auto-generated SKU on item creation: ${skuCreate.json.item.sku}`);
 
     // 4. Create customer & invoice, verify invoiceNumber & statement recordId/recordType
+    const { districtId: unDistrictId, zoneId: unZoneId } = await srv.db.withCompanyDb(1, async tx => {
+      const d = await tx.query<{ id: number }>(
+        `INSERT INTO school_districts (company_id, code, name, region)
+         VALUES ($1, 'LLW-UN', 'Lilongwe UN', 'Central') RETURNING id`,
+        [1]
+      );
+      const did = Number(d.rows[0].id);
+      const z = await tx.query<{ id: number }>(
+        `INSERT INTO school_zones (company_id, district_id, code, name)
+         VALUES ($1, $2, 'LLW-UN-Z1', 'Lilongwe UN Zone') RETURNING id`,
+        [1, did]
+      );
+      return { districtId: did, zoneId: Number(z.rows[0].id) };
+    });
+
     const custRes = await admin.request('POST', '/api/customers', {
       body: {
         name: 'Statement Link College',
         companyName: 'Statement Link College',
         customerType: 'school',
+        districtId: unDistrictId,
+        zoneId: unZoneId,
       },
     });
     assert.equal(custRes.status, 201, `POST customer expected 201, got ${custRes.status}`);

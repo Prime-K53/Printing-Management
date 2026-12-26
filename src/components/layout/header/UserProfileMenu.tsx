@@ -1,6 +1,5 @@
 import React, { useRef } from 'react';
 import {
-  Building2,
   CircleHelp,
   Download,
   LogOut,
@@ -20,6 +19,7 @@ import { HeaderHelpContent } from './HeaderMenuItems';
 import { settingsApi } from '../../../services/settingsApi';
 import { requestInstall, useInstaller } from '../../../pwa/installer';
 import { useSpotlight } from '../../animation';
+import { Avatar } from '../../../design-system';
 
 interface UserProfileMenuProps {
   open: boolean;
@@ -47,13 +47,6 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const userDisplayName = user?.displayName || user?.username || 'User';
-  const userInitials =
-    userDisplayName
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map(part => part[0]?.toUpperCase())
-      .join('') || 'U';
   const role = activeCompany?.role || companyProfile.currentUserRole;
 
   const closeAndRun = (action: () => void) => {
@@ -83,9 +76,13 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
           }
         }}
       >
-        <span className="hdr-avatar hdr-avatar-topbar" aria-hidden="true">
-          {userInitials.slice(0, 1)}
-        </span>
+        <Avatar
+          name={userDisplayName}
+          size={32}
+          shape="circle"
+          status="online"
+          ringColor="var(--color-surface, #ffffff)"
+        />
       </button>
 
       <DropdownPanel
@@ -102,14 +99,18 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
             <div className="hdr-user-panel-name">{userDisplayName}</div>
             <div className="hdr-user-panel-email">{user?.email || 'No email on file'}</div>
           </div>
-          <span className="hdr-avatar hdr-avatar-lg" aria-hidden="true">
-            {userInitials}
-          </span>
+          <Avatar
+            name={userDisplayName}
+            size={40}
+            shape="circle"
+            status="online"
+            ringColor="var(--color-surface, #ffffff)"
+          />
         </div>
 
         {activeCompany ? (
           <div className="hdr-user-company">
-            <Building2 aria-hidden="true" className="hdr-user-company-icon" />
+            <Avatar name={activeCompany.name} size={24} shape="square" />
             <span className="hdr-user-company-name">{activeCompany.name}</span>
             <span className="hdr-role-badge">{role}</span>
           </div>
@@ -134,7 +135,7 @@ export const UserProfileMenu: React.FC<UserProfileMenuProps> = ({
                       void switchCompany(Number(company.id));
                     }}
                   >
-                    <Building2 aria-hidden="true" className="hdr-menu-item-icon" />
+                    <Avatar name={company.name} size={24} shape="square" />
                     <span className="hdr-menu-item-label">{company.name}</span>
                     <span className="hdr-company-option-role">{company.role}</span>
                   </button>

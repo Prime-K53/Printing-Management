@@ -12,7 +12,7 @@ import {
   Panel,
   StatusBadge,
 } from '../common/ui';
-import { appDialog } from '../../design-system';
+import { Avatar, appDialog } from '../../design-system';
 
 interface Contact {
   id: number;
@@ -201,9 +201,12 @@ export const CustomerContactsTab: React.FC<CustomerContactsTabProps> = ({ custom
                 className="surface surface-hover flex flex-wrap items-start justify-between gap-3 p-3.5"
               >
                 <div className="flex min-w-0 items-start gap-3">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500 dark:bg-white/[0.05] dark:text-slate-400">
-                    <User className="h-4 w-4" />
-                  </span>
+                  <Avatar
+                    name={contact.contactName}
+                    size={40}
+                    shape="circle"
+                    status={contact.isActive === false ? 'offline' : 'online'}
+                  />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold text-slate-900 dark:text-white">

@@ -36,11 +36,18 @@ async function main() {
       assert.equal(r.status, 200, r.text); companyId = r.json?.activeCompanyId || 1;
     });
 
+    let stationeryRate = 10, printedRate = 20, serviceRate = 100;
     await runTest('setup invoiceable items and BOMs', async () => {
-      const items = await db.withCompanyDb(companyId, async (tx) => (await tx.query<any>(`SELECT id, item_type, name FROM inventory_items WHERE company_id=$1 ORDER BY id`, [companyId])).rows);
-      stationeryId = Number(items.find((i: any) => i.item_type === 'stationery')?.id);
-      printedId = Number(items.find((i: any) => i.item_type === 'printed_product')?.id);
-      serviceId = Number(items.find((i: any) => i.item_type === 'printing_service')?.id);
+      const items = await db.withCompanyDb(companyId, async (tx) => (await tx.query<any>(`SELECT id, item_type, name, sales_price::text FROM inventory_items WHERE company_id=$1 ORDER BY id`, [companyId])).rows);
+      const stItem = items.find((i: any) => i.item_type === 'stationery');
+      const prItem = items.find((i: any) => i.item_type === 'printed_product');
+      const svItem = items.find((i: any) => i.item_type === 'printing_service');
+      stationeryId = Number(stItem?.id);
+      printedId = Number(prItem?.id);
+      serviceId = Number(svItem?.id);
+      stationeryRate = Math.max(10, Number(stItem?.sales_price || 0));
+      printedRate = Math.max(20, Number(prItem?.sales_price || 0));
+      serviceRate = Math.max(100, Number(svItem?.sales_price || 0));
       rawMatId = Number(items.find((i: any) => i.item_type === 'raw_material')?.id);
       assert.ok(stationeryId && printedId, 'seed items present');
       if (!serviceId) {
@@ -63,9 +70,9 @@ async function main() {
       const r = await admin.req('POST', '/api/quotes', {
         customerId: 1, title: 'BOM readiness quote', taxRate: 0,
         lines: [
-          { itemId: stationeryId, description: 'Stationery', quantity: 2, rate: 10 },
-          { itemId: printedId, description: 'Printed', quantity: 5, rate: 20 },
-          { itemId: serviceId, description: 'Service', quantity: 1, rate: 100 },
+          { itemId: stationeryId, description: 'Stationery', quantity: 2, rate: stationeryRate },
+          { itemId: printedId, description: 'Printed', quantity: 5, rate: printedRate },
+          { itemId: serviceId, description: 'Service', quantity: 1, rate: serviceRate },
         ],
       });
       assert.equal(r.status, 201, r.text);
@@ -85,7 +92,7 @@ async function main() {
       // Create quote with 50% deposit custom line
       const q = await admin.req('POST', '/api/quotes', {
         customerId: 1, title: 'Deposit cap quote', taxRate: 0,
-        lines: [{ itemId: printedId, description: 'Deposit item', quantity: 10, rate: 100, depositPercent: 50, preDeliveryInvoiceAllowed: true, printSpec: { paper: 'A4' } }],
+        lines: [{ itemId: printedId, description: 'Deposit item', quantity: 10, rate: Math.max(100, printedRate), depositPercent: 50, preDeliveryInvoiceAllowed: true, printSpec: { paper: 'A4' } }],
       });
       assert.equal(q.status, 201, q.text);
       const qid = q.json.quote.id;

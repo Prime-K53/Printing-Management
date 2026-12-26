@@ -733,3 +733,64 @@ textarea.app-input {
     min-height: 40px;
   }
 }
+
+/* ---- Container-query ResponsiveTable (700px table breakpoint) ------------ */
+.responsive-table-shell {
+  container-type: inline-size;
+  container-name: data-table;
+  width: 100%;
+  min-width: 0;
+}
+
+.rt-desktop-view {
+  display: none;
+}
+
+.rt-card-view {
+  display: block;
+}
+
+@container data-table (min-width: 700px) {
+  .rt-desktop-view {
+    display: block;
+  }
+
+  .rt-card-view {
+    display: none;
+  }
+}
+
+@keyframes rt-sheet-in {
+  from {
+    transform: translateY(100%);
+    opacity: 0.92;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes rt-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.rt-sheet-panel {
+  animation: rt-sheet-in 190ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.rt-sheet-backdrop {
+  animation: rt-backdrop-in 150ms ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rt-sheet-panel,
+  .rt-sheet-backdrop {
+    animation: none;
+  }
+}

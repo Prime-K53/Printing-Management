@@ -33,12 +33,12 @@ describe('AppSplashScreen', () => {
     render(<AppSplashScreen onRevealStart={vi.fn()} />);
 
     expect(
-      screen.getByRole('status', { name: 'Prime PRINTING is loading' }),
+      screen.getByRole('status', { name: 'PrimeBooks is loading' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: 'Prime PRINTING' }),
+      screen.getByRole('heading', { name: 'PrimeBooks' }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Powered by AI/i)).toBeInTheDocument();
+    expect(screen.getByText('Printing Financial System')).toBeInTheDocument();
 
     const progressbar = screen.getByRole('progressbar', { name: 'Loading workspace' });
     expect(progressbar).toHaveAttribute('aria-valuemin', '0');

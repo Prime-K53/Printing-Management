@@ -162,10 +162,13 @@ async function main() {
     // Cloud PostgreSQL mode logical tenant JSON backup isolation
     const cloudLikeDb: ServerDatabase = {
       ...db,
-      pg: {
-        ...db.pg,
-        dumpDataDir: undefined,
-      } as any,
+      pg: new Proxy(db.pg, {
+        get(target, prop) {
+          if (prop === 'dumpDataDir') return undefined;
+          const value = Reflect.get(target, prop, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      }),
     };
     const backupDir = path.join(tmpDir, 'backups');
     const b1 = await createDatabaseBackup(cloudLikeDb, backupDir, 10, 1);

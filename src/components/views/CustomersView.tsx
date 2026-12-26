@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Avatar } from '../../design-system';
 import { AiAssistPanel } from '../ai/AiAssistPanel';
 import { createPortal } from 'react-dom';
 import { useAccounting } from '../../context/AccountingContext';
@@ -111,13 +112,6 @@ import { Customer360IntelligenceTab } from '../customers/Customer360Intelligence
 
 type DetailTab = 'invoices' | 'statements' | 'open' | 'intelligence_360' | 'crm_360' | 'contacts_branches' | 'communications' | 'permits_fx' | 'pricing' | 'contracts' | 'advances';
 type ListFilter = 'all' | 'active' | 'balance' | 'hold';
-
-function initialsFor(name: string): string {
-  const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'CU';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-}
 
 function customerStatusTone(status: string): Tone {
   const s = (status || '').toLowerCase();
@@ -1438,9 +1432,7 @@ export const CustomersView: React.FC = () => {
                             </td>
                             <td>
                               <div className="flex items-center gap-2.5 min-w-0">
-                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-2xs font-bold text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
-                                  {initialsFor(cust.companyName)}
-                                </span>
+                                <Avatar name={cust.companyName} size={32} shape="square" />
                                 <div className="min-w-0">
                                   <div className="font-semibold text-slate-900 dark:text-white truncate">
                                     {cust.companyName}
@@ -1539,9 +1531,7 @@ export const CustomersView: React.FC = () => {
             >
               <div className="flex items-start justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-xs font-bold text-white">
-                    {initialsFor(hoveredCustomer.companyName)}
-                  </span>
+                  <Avatar name={hoveredCustomer.companyName} size={40} shape="square" />
                   <div className="min-w-0">
                     <div className="font-bold text-sm text-slate-900 dark:text-white truncate">
                       {hoveredCustomer.companyName}
@@ -1827,9 +1817,7 @@ export const CustomersView: React.FC = () => {
               {/* Customer Identity Header */}
               <div className="flex items-start justify-between gap-2.5 pt-1">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-sm font-bold text-white">
-                    {initialsFor(selectedCustomer.companyName)}
-                  </div>
+                  <Avatar name={selectedCustomer.companyName} size={40} shape="square" />
                   <div className="min-w-0">
                     <div className="font-bold text-sm text-slate-900 dark:text-white truncate">
                       {selectedCustomer.companyName}

@@ -619,6 +619,26 @@ function utcPeriod(): string {
  * durable 'reserved' attempt. A single atomic upsert with a WHERE guard ensures
  * concurrent reservations cannot exceed the limit. Throws 429 when it cannot.
  */
+/**
+ * Derive authoritative AI funding source from server-side credential provenance.
+ * Never trusts browser-supplied declarations:
+ *   - non-empty company-stored encrypted key in ai_config -> 'byok'
+ *   - no company-stored key (platform-managed fallback) -> 'prime_managed'
+ */
+export async function resolveAiFundingSource(
+  tx: Transaction,
+  companyId: number,
+  attemptNo = 1
+): Promise<'prime_managed' | 'byok'> {
+  const cfg = await tx.query<{ api_key_encrypted: string | null; fallback_api_key_encrypted: string | null }>(
+    `SELECT api_key_encrypted, fallback_api_key_encrypted FROM ai_config WHERE company_id = $1 ORDER BY id DESC LIMIT 1`,
+    [companyId]
+  );
+  const row = cfg.rows[0];
+  const key = attemptNo === 2 ? row?.fallback_api_key_encrypted : row?.api_key_encrypted;
+  return key && String(key).trim().length > 0 ? 'byok' : 'prime_managed';
+}
+
 export async function reserveAttempt(
   tx: Transaction,
   companyId: number,
@@ -628,10 +648,13 @@ export async function reserveAttempt(
   model: string | null,
   messages: { role: string; content: string }[],
   maxOutputTokens = MAX_OUTPUT_TOKENS,
-  opts: { tokenOverride?: number; fundingSource?: 'prime_managed' | 'byok' } = {}
+  opts: { tokenOverride?: number } = {}
 ): Promise<{ attemptId: number; reservationTokens: number }> {
   const budget = await getAiBudget(tx, companyId);
-  const fundingSource = opts.fundingSource === 'prime_managed' ? 'prime_managed' : 'byok';
+  // Credential provenance is the sole funding boundary.  Keep the token
+  // override for deterministic estimation tests, but never let a caller elect
+  // BYOK or Prime-managed accounting.
+  const fundingSource = await resolveAiFundingSource(tx, companyId, attemptNo);
   // Additive, backward-compatible: callers may supply a provably conservative
   // total reservation (e.g. OCR text+image+output upper bound). When omitted,
   // the legacy estimator is used unchanged (chat path unaffected).

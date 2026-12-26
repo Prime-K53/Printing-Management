@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { parseDecimal4, toMoneyNumber } from '../lib/decimal.ts';
 import {
@@ -45,8 +46,10 @@ export function createWalletRouter(_db: ServerDatabase, _rateLimits?: unknown, _
   const router = Router();
   const db = _db;
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use('/wallets', requireEntitlement('customer_advances.core'));
 
   async function assertWalletBelongsToCustomer(
     companyId: number,

@@ -48,10 +48,22 @@ async function setup(): Promise<Ctx> {
       `SELECT id FROM customers WHERE company_id = $1 ORDER BY id ASC LIMIT 1`,
       [companyId]
     );
-    const second = await tx.query(
-      `INSERT INTO customers (company_id, customer_type, name, company_name)
-       VALUES ($1, 'school', 'Second School', 'Second School') RETURNING id`,
+    const distRes = await tx.query(
+      `INSERT INTO school_districts (company_id, code, name, region)
+       VALUES ($1, 'LLW-RES', 'Lilongwe Res', 'Central') RETURNING id`,
       [companyId]
+    );
+    const districtId = Number(distRes.rows[0].id);
+    const zoneRes = await tx.query(
+      `INSERT INTO school_zones (company_id, district_id, code, name)
+       VALUES ($1, $2, 'LLW-RES-Z1', 'Lilongwe Res Zone') RETURNING id`,
+      [companyId, districtId]
+    );
+    const zoneId = Number(zoneRes.rows[0].id);
+    const second = await tx.query(
+      `INSERT INTO customers (company_id, customer_type, name, company_name, district_id, zone_id)
+       VALUES ($1, 'school', 'Second School', 'Second School', $2, $3) RETURNING id`,
+      [companyId, districtId, zoneId]
     );
     const paper = await tx.query(
       `SELECT id FROM inventory_items WHERE company_id = $1 AND item_type = 'raw_material' ORDER BY id ASC LIMIT 1`,

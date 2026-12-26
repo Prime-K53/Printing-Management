@@ -3,10 +3,10 @@
 - **Batch Key:** `PHASE10-LIVE-01`
 - **Source System:** `SlowBooks-Pro-2026`
 - **Source SHA-256:** `1db06776658ee60d5a16c3e8e1c2b899951e974ea4da56948d150604ff974177`
-- **Source Backup Artifact:** `/tmp/pms-phase10-mig-gvng1m/backups/source/source-slowbooks_PHASE10-LIVE-01.json` (SHA-256: `ace2b7bd968c75acdc7c5954eff7d218b3c9d43188ebbd250e5586a1b301bb32`)
-- **Target Pre-Migration Backup:** `/tmp/pms-phase10-mig-gvng1m/backups/target/target-pms-pre-migration_PHASE10-LIVE-01.json` (SHA-256: `f6b604fe0d752f7806e1836eb31ce146aa033eea94781a3c015959e0b82bb1d1`)
+- **Source Backup Artifact:** `/tmp/pms-phase10-mig-ehgBrI/attachments/migration-backups/source/source-slowbooks_PHASE10-LIVE-01.json` (SHA-256: `ace2b7bd968c75acdc7c5954eff7d218b3c9d43188ebbd250e5586a1b301bb32`)
+- **Target Pre-Migration Backup:** `/tmp/pms-phase10-mig-ehgBrI/attachments/migration-backups/target/target-pms-pre-migration_PHASE10-LIVE-01.json` (SHA-256: `f76b662ac0ea3a124dd12e772814bdedaf7565c5d26e925ee6f095fa499cd998`)
 - **Cutover Approved:** **YES — SIGNED OFF**
-- **Signed Off By:** admin (2026-12-18 13:53:10.448+00)
+- **Signed Off By:** admin (2026-12-26 11:07:12.675+00)
 - **Sign-Off Statement:** Phase 10 SlowBooks-Pro-2026 financial & entity-count reconciliation signed off for cutover.
 
 ## Safety & Acceptance Gate Checklist

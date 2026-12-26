@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { startTestServer } from '../helpers/testServer.ts';
 import { buildEvidenceSet, resolvePeriod } from '../../src/server/services/aiFinancialGrounding.ts';
 import { verifyClaims, type FinancialClaim } from '../../src/server/services/aiClaimVerifier.ts';
+import { recordWalletDeposit } from '../../src/server/services/customerWalletService.ts';
 
 let passed = 0;
 let failed = 0;
@@ -146,6 +147,34 @@ async function main() {
     });
 
     await test('customer_wallet domain reads seeded wallet + verifies claim, blocks NoAccess', async () => {
+      await db.withCompanyDb(companyId, async (tx: any) => {
+        const existing = await tx.query(`SELECT id FROM customer_wallets WHERE company_id = $1 LIMIT 1`, [companyId]);
+        if (existing.rows.length === 0) {
+          await tx.query(
+            `INSERT INTO accounts (company_id, code, name, account_type, detail_type, normal_balance, is_active)
+             SELECT $1, '2310', 'Customer Wallet Funds', 'OtherCurrentLiability', 'other_current_liability', 'credit', TRUE
+              WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE company_id = $1 AND code = '2310')`,
+            [companyId]
+          );
+          const cust = await tx.query(`SELECT id FROM customers WHERE company_id = $1 ORDER BY id ASC LIMIT 1`, [companyId]);
+          const bank = await tx.query(
+            `SELECT id FROM accounts WHERE company_id = $1 AND account_type = 'Bank' AND is_active = TRUE ORDER BY id ASC LIMIT 1`,
+            [companyId]
+          );
+          const adminUser = await tx.query(`SELECT id, username FROM users ORDER BY id ASC LIMIT 1`);
+          await recordWalletDeposit(tx, companyId, {
+            userId: Number(adminUser.rows[0].id),
+            username: String(adminUser.rows[0].username),
+            role: 'Administrator',
+          }, {
+            customerId: Number(cust.rows[0].id),
+            amount: '5000.00',
+            bankAccountId: Number(bank.rows[0].id),
+            idempotencyKey: 'ai-domains-wallet-seed-1',
+          });
+        }
+      });
+
       const denied = await db.withCompanyDb(companyId, (tx: any) =>
         buildEvidenceSet(tx, companyId, 'NoAccess', 'what is the wallet balance')
       );
@@ -156,7 +185,7 @@ async function main() {
         buildEvidenceSet(tx, companyId, 'Administrator', 'what is all customer wallet balance')
       );
       assert.equal(ev.domain, 'customer_wallet');
-      assert.equal(ev.abstain, false);
+      assert.equal(ev.abstain, false, ev.abstainReason || '');
       const w = ev.items[0];
       const v = verifyClaims(
         [{ claimType: 'balance', metric: 'balance', recordType: 'customer_wallet', entity: w.label, amount: w.fields.balance, evidenceIds: [w.evidenceId] }],

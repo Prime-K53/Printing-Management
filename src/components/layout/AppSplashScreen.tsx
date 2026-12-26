@@ -8,6 +8,7 @@ import {
   useReducedMotion,
 } from 'motion/react';
 import { ArrowRight } from 'lucide-react';
+import { PrimeBooksLogo } from './PrimeBooksLogo';
 
 export interface AppSplashScreenProps {
   /** Called once the splash exit transition begins so the underlying app can settle in. */
@@ -29,10 +30,10 @@ export interface AppSplashScreenProps {
 /**
  * Total on-screen time, exit transition included. Deliberately brief: the app
  * mounts and loads behind the splash, so a long theatrical hold only delays
- * the login screen / workspace. 2.6s keeps a brand beat without taxing
- * return visits.
+ * the login screen / workspace. 3.8s gives the full PrimeBooks reveal time
+ * to unfold and settle cleanly before exiting.
  */
-export const APP_SPLASH_TOTAL_MS = 2600;
+export const APP_SPLASH_TOTAL_MS = 3800;
 /** Exit transition length before unmount. */
 export const APP_SPLASH_EXIT_MS = 600;
 /** Visible hold before the exit transition starts. */
@@ -238,46 +239,19 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({
                   transition: { duration: exitMs / 1000, ease: EASE_OUT_EXPO },
                 }
           }
-          className="fixed inset-0 z-[100] flex select-none items-center justify-center overflow-hidden bg-gradient-to-b from-white via-brand-50 to-slate-100 text-slate-900"
+          className="fixed inset-0 z-[100] flex select-none items-center justify-center overflow-hidden bg-gradient-to-b from-white via-[#FCFCFA] to-[#F4F5F3] text-[#07414C]"
         >
-          {/* Centerpiece lockup — the only entrance animation on screen */}
-          <motion.div
-            initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, ease: EASE_OUT_EXPO }}
-            className="relative z-10 w-full max-w-lg px-6"
-          >
+          {/* Centerpiece PrimeBooks animated logo reveal */}
+          <div className="relative z-10 w-full max-w-xl px-6">
             <div
               role="status"
-              aria-label="Prime PRINTING is loading"
+              aria-label="PrimeBooks is loading"
               className="flex flex-col items-center text-center"
             >
-              {/* Brand mark: gradient disc with the Prime initial and a soft
-                  glow (decorative; the wordmark below carries the name) */}
-              <span aria-hidden="true" className="relative flex h-28 w-28 items-center justify-center">
-                <span className="absolute inset-0 scale-110 rounded-full bg-brand-400/30 blur-2xl" />
-                <span
-                  className="relative flex h-full w-full items-center justify-center rounded-full shadow-pop"
-                  style={{
-                    background:
-                      'linear-gradient(145deg, var(--color-brand-500) 0%, var(--color-brand-700) 100%)',
-                  }}
-                >
-                  <span className="font-sans text-6xl font-bold text-white">P</span>
-                </span>
-              </span>
-
-              <h1 className="mt-9 font-sans text-4xl font-semibold leading-[1.08] tracking-tight text-balance sm:text-5xl">
-                <span className="text-brand-700">Prime</span>{' '}
-                <span className="text-emerald-600">PRINTING</span>
-              </h1>
-
-              <p className="mt-3.5 text-[11px] font-medium uppercase tracking-[0.35em] text-slate-400">
-                Powered by AI
-              </p>
+              <PrimeBooksLogo reducedMotion={Boolean(prefersReducedMotion)} />
 
               {/* Determinate progress, synced to the hold timer / ready signal */}
-              <div className="mt-12 w-full">
+              <div className="mt-10 w-full max-w-[360px]">
                 <div
                   role="progressbar"
                   aria-label="Loading workspace"
@@ -285,21 +259,20 @@ export const AppSplashScreen: React.FC<AppSplashScreenProps> = ({
                   aria-valuemax={100}
                   aria-valuenow={percent}
                   aria-valuetext={`${statusMessage} (${percent}%)`}
-                  className="h-1 overflow-hidden rounded-full bg-slate-200"
+                  className="h-1 overflow-hidden rounded-full bg-[#07414C]/12"
                 >
                   <motion.div
                     className="h-1 w-full origin-left rounded-full"
                     style={{
                       scaleX: progress,
-                      background:
-                        'linear-gradient(90deg, var(--color-brand-600) 0%, var(--color-brand-400) 100%)',
+                      background: 'linear-gradient(90deg, #07414C 0%, #EE9800 100%)',
                     }}
                   />
                 </div>
-                <p className="mt-3.5 text-xs font-medium text-slate-500">{statusMessage}</p>
+                <p className="mt-3 text-xs font-medium text-[#07414C]/65">{statusMessage}</p>
               </div>
             </div>
-          </motion.div>
+          </div>
 
           {/* Skip control — a real button, visible immediately, not a clickable overlay */}
           <button

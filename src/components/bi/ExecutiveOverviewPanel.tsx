@@ -203,7 +203,7 @@ export const ExecutiveOverviewPanel: React.FC<ExecutiveOverviewPanelProps> = ({
             </div>
           </div>
           <div className="rounded-lg border border-slate-200/70 bg-[#faf8f4] p-3 dark:border-white/[0.06] dark:bg-white/[0.03]">
-            <div className="text-[10px] font-semibold uppercase text-slate-500">Unallocated Advances</div>
+            <div className="text-[10px] font-semibold uppercase text-slate-500">Customer Advances</div>
             <div className="mt-0.5 font-mono text-sm font-bold tabular-nums text-slate-800 dark:text-slate-100">
               {formatCurrency(d.customerAdvancesLiabilityNumber, currency)}
             </div>

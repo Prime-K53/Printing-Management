@@ -65,6 +65,7 @@ import {
   resolveCountryContextFromProfile,
 } from '../../services/whatsappDelivery';
 import { normalizePhoneToInternational } from '../../shared/whatsapp';
+import { Avatar } from '../../design-system';
 
 type CatalogItem = ApiPosCatalog['items'][number];
 type RecentOrder = ApiPosCatalog['recentOrders'][number];
@@ -893,9 +894,13 @@ export const PosWorkspace: React.FC = () => {
             onClick={() => setProfileMenuOpen(v => !v)}
             className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition hover:bg-white/[0.08]"
           >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-gold-300/35 bg-gold-500/20 text-xs font-bold text-gold-300">
-              {cashierDisplay.slice(0, 2).toUpperCase()}
-            </div>
+            <Avatar
+              name={cashierDisplay}
+              shape="circle"
+              size={32}
+              status="online"
+              ringColor="#0b3e39"
+            />
             <div className="min-w-0 flex-1">
               <div className="truncate text-xs font-semibold text-white">
                 {cashierDisplay}

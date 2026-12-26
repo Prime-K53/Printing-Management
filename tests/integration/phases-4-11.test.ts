@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import http from 'node:http';
 import { loadServerConfig } from '../../src/server/config.ts';
 import { createServerDatabase, ServerDatabase } from '../../src/server/db.ts';
@@ -29,9 +32,19 @@ class CookieHttpClient {
 }
 
 async function main() {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pms-phases-4-11-'));
+  const dbDataDir = path.join(tmpRoot, 'pg');
+  const attachmentsDir = path.join(tmpRoot, 'attachments');
+  const backupDir = path.join(tmpRoot, 'backups');
+  fs.mkdirSync(dbDataDir, { recursive: true });
+  fs.mkdirSync(attachmentsDir, { recursive: true });
+  fs.mkdirSync(backupDir, { recursive: true });
+  const prevBackupDir = process.env.PMS_BACKUP_DIR;
+  process.env.PMS_BACKUP_DIR = backupDir;
+
   const baseCfg = loadServerConfig();
   const db: ServerDatabase = await createServerDatabase(
-    { ...baseCfg, nodeEnv: 'test', isProduction: false },
+    { ...baseCfg, nodeEnv: 'test', isProduction: false, dbDataDir, attachmentsDir },
     { inMemory: true, seedDemo: true }
   );
   const app = createApiExpressApp(db);
@@ -283,8 +296,10 @@ async function main() {
   // Phase 11: System Admin — Health, Integrations, Subscriptions
   // ============================================================
   await test('P11: Health check', async () => {
+    const backupRes = await admin.request('POST', '/api/backup', { body: { scope: 'company' } });
+    assert.ok(backupRes.status === 200 || backupRes.status === 201, `backup failed: ${backupRes.status} ${backupRes.text}`);
     const res = await admin.request('GET', '/api/admin/health');
-    assert.equal(res.status, 200);
+    assert.equal(res.status, 200, res.text);
     assert.equal(res.json.status, 'ok');
   });
 
@@ -329,6 +344,13 @@ async function main() {
 
   await db.close();
   await new Promise<void>(resolve => server.close(() => resolve()));
+  if (prevBackupDir === undefined) delete process.env.PMS_BACKUP_DIR;
+  else process.env.PMS_BACKUP_DIR = prevBackupDir;
+  try {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  } catch {
+    // best-effort temp cleanup
+  }
 
   if (failed > 0) process.exit(1);
 }

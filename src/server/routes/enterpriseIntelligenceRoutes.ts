@@ -3,6 +3,7 @@ import { Transaction } from '@electric-sql/pglite';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import { parsePositiveIntParam } from '../lib/params.ts';
 import {
@@ -35,8 +36,9 @@ function handleError(res: Response, err: unknown): Response {
 export function createEnterpriseIntelligenceRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requireReadOrWrite, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
-  router.use('/enterprise-intelligence', requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use('/enterprise-intelligence', requireAuth, csrfProtection, rejectCrossCompanyParams, requireEntitlement('ai.intelligence'));
 
   // Unified Enterprise Intelligence Dashboard
   router.get('/enterprise-intelligence/dashboard', requirePermission('bi:read'), async (req: Request, res: Response) => {

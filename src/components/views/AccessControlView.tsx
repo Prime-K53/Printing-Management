@@ -3,8 +3,8 @@ import { ServerCompanyRole, useAuth } from '../../context/AuthContext';
 import { requestJsonRaw } from '../../services/http';
 import { TwoFactorSetup } from '../auth/TwoFactorSetup';
 import { PageHeader, PageShell, Tabs } from '../common/ui';
+import { Avatar, AvatarStack } from '../../design-system';
 import {
-  Building2,
   CheckCircle2,
   Copy,
   KeyRound,
@@ -308,9 +308,26 @@ export const AccessControlView: React.FC = () => {
                       Scoped strictly to {activeCompany?.name}
                     </div>
                   </div>
-                  <span className="text-xs font-mono tabular-nums text-slate-500">
-                    {members.length} members
-                  </span>
+                  <div className="flex items-center gap-3">
+                    {members.length > 0 && (
+                      <AvatarStack
+                        size={24}
+                        max={4}
+                        items={members.map(m => ({
+                          id: m.membershipId,
+                          name: m.displayName || m.username,
+                          shape: 'circle',
+                          status:
+                            m.userActive && m.membershipActive && !m.revokedAt
+                              ? 'online'
+                              : 'offline',
+                        }))}
+                      />
+                    )}
+                    <span className="text-xs font-mono tabular-nums text-slate-500">
+                      {members.length} members
+                    </span>
+                  </div>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="data-table">
@@ -328,11 +345,25 @@ export const AccessControlView: React.FC = () => {
                         return (
                           <tr key={m.membershipId}>
                             <td>
-                              <div className="font-semibold text-slate-900 dark:text-white">
-                                {m.displayName} {isSelf && <span className="text-slate-400 font-normal">(you)</span>}
-                              </div>
-                              <div className="text-2xs text-slate-500 font-mono">
-                                {m.username} · {m.email}
+                              <div className="flex items-center gap-2.5">
+                                <Avatar
+                                  name={m.displayName || m.username}
+                                  size={32}
+                                  shape="circle"
+                                  status={
+                                    m.userActive && m.membershipActive && !m.revokedAt
+                                      ? 'online'
+                                      : 'offline'
+                                  }
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-slate-900 dark:text-white truncate">
+                                    {m.displayName} {isSelf && <span className="text-slate-400 font-normal">(you)</span>}
+                                  </div>
+                                  <div className="text-2xs text-slate-500 font-mono truncate">
+                                    {m.username} · {m.email}
+                                  </div>
+                                </div>
                               </div>
                             </td>
                             <td>
@@ -545,8 +576,13 @@ export const AccessControlView: React.FC = () => {
                 return (
                   <div key={c.id} className="px-4 py-3 flex items-center justify-between gap-4">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <Building2 className="w-4 h-4 text-slate-500 shrink-0" />
+                      <div className="flex items-center gap-2.5">
+                        <Avatar
+                          name={c.name}
+                          shape="square"
+                          size={32}
+                          status={isActive ? 'online' : undefined}
+                        />
                         <span className="font-semibold text-sm text-slate-900 dark:text-white truncate">{c.name}</span>
                       </div>
                       <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2">

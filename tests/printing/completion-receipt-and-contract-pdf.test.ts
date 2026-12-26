@@ -18,6 +18,7 @@ import {
   recordContractSignature,
 } from '../../src/server/services/printingRecordsService.ts';
 import { recordWalletDeposit } from '../../src/server/services/customerWalletService.ts';
+import { createCustomerAdvanceReceipt } from '../../src/server/services/customerAdvanceService.ts';
 import { getDocumentPreviewPayload } from '../../src/server/services/documentsService.ts';
 import { AccountingError, type ActorContext } from '../../src/server/services/accountingEngine.ts';
 import { computeCompletionReceiptCanonicalHash } from '../../src/shared/completionReceiptHash.ts';
@@ -84,6 +85,7 @@ test('Contract & Assessment Completion Receipt: end-to-end financial reconciliat
     let walletCustomerId = 0;
     let noWalletCustomerId = 0;
     let bankAccountId = 0;
+    let advanceId = 0;
 
     await db.withCompanyDb(companyId, async tx => {
       await tx.query(`UPDATE companies SET timezone = 'Africa/Blantyre' WHERE id = $1`, [companyId]);
@@ -134,6 +136,17 @@ test('Contract & Assessment Completion Receipt: end-to-end financial reconciliat
         bankAccountId,
         idempotencyKey: 'cr-test-deposit-1',
       });
+
+      const adv = await createCustomerAdvanceReceipt(tx, companyId, actor, {
+        customerId: walletCustomerId,
+        sourceType: 'unallocated',
+        paymentDate: '2026-04-05',
+        paymentMethod: 'Bank Transfer',
+        depositToAccountId: bankAccountId,
+        amount: '300000.0000',
+        memo: 'Contract completion receipt test advance',
+      });
+      advanceId = Number(adv.advance.id);
     });
 
     // ── Scenario A: Wallet-funded contract with 2 assessments, signed with typed signature, precision check ──
@@ -175,7 +188,10 @@ test('Contract & Assessment Completion Receipt: end-to-end financial reconciliat
     const contractAId = Number(contractA.contractId);
 
     await db.withCompanyDb(companyId, tx =>
-      fundContractFromWallet(tx, companyId, actor, contractAId, { idempotencyKey: 'cr-fund-a' })
+      fundContractFromWallet(tx, companyId, actor, contractAId, {
+        advanceId,
+        idempotencyKey: 'cr-fund-a',
+      })
     );
 
     // Company signs (typed/settings fallback) & customer signs (typed) -> auto-activates
@@ -276,13 +292,12 @@ test('Contract & Assessment Completion Receipt: end-to-end financial reconciliat
     assert.equal(receipt1.unallocatedFunds, 0);
     assert.equal(receipt1.balanceReconciled, true);
 
-    // Wallet & ledger linkage
+    // Advance & ledger linkage (contract funded from Customer Advance GL 2320 -> 2300, legacy wallet untouched)
     assert.equal(receipt1.actualWalletDebit, 0);
-    assert.equal(receipt1.fundingSource, 'Customer Wallet Allocation -> Prepaid Contract Retainer');
+    assert.equal(receipt1.fundingSource, 'Prepaid Contract Retainer');
     assert.ok(String(receipt1.ledgerEntryId).length > 0, 'Expected real journal entry ref');
-    assert.ok(String(receipt1.walletTransactionId).length > 0, 'Expected real wallet allocation ref');
     assert.equal(receipt1.walletBalanceAvailable, true);
-    assert.equal(receipt1.walletBalanceAfter, 110000); // 300,000 deposited - 190,000 contract lock
+    assert.equal(receipt1.walletBalanceAfter, 300000);
 
     // Plain-English production description
     assert.match(receipt1.item.description, /38 learners/);

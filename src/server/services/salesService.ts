@@ -356,6 +356,8 @@ export async function createCustomer(
     withholdingTaxClassification?: string | null;
     referredByCustomerId?: number | null;
     dateJoined?: string | null;
+    districtId?: number | null;
+    zoneId?: number | null;
   }
 ) {
   const name = String(input.name || '').trim();

@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { formatDecimal4, parseDecimal4, toMoneyNumber } from '../lib/decimal.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
@@ -88,8 +89,25 @@ function inferRuleStatus(isActive: boolean, effectiveFrom: string | null, effect
 export function createPricingRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use(['/pricing/segments', '/pricing/price-lists'], requireEntitlement('sales.catalogue'));
+  router.use(
+    [
+      '/pricing/rules',
+      '/pricing/conflicts',
+      '/pricing/simulate',
+      '/pricing/analytics',
+      '/pricing/impact-analysis',
+      '/pricing/bulk-update',
+      '/pricing/approvals',
+      '/pricing/audit',
+      '/pricing/customers',
+      '/pricing/resolve-explained',
+    ],
+    requireEntitlement('pricing.advanced')
+  );
 
   // ---- Segments (unlimited, CRUD, bulk assignment) ----
   router.get('/pricing/segments', requirePermission('pricing:read'), async (req: Request, res: Response) => {

@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { parseDecimal4 } from '../lib/decimal.ts';
@@ -97,8 +98,22 @@ function handleError(res: Response, err: unknown): Response {
 export function createSmartOpsRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use(
+    [
+      '/pos/refunds',
+      '/pos/orders/:id/refund',
+      '/smart-ops/overview',
+      '/smart-ops/initialize-accounts',
+      '/smart-ops/promotions',
+      '/smart-ops/price-cards',
+    ],
+    requireEntitlement('sales.catalogue')
+  );
+  router.use('/smart-ops/marketing', requireEntitlement('communications.messaging'));
+  router.use('/smart-ops/referrals', requireEntitlement('growth.referrals'));
 
   // =========================================================================
   // SMART OPERATIONS OVERVIEW & STARTER INITIALIZATION

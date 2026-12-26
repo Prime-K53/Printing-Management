@@ -1422,7 +1422,7 @@ const CustomerAdvancesViewInner: React.FC = () => {
             <MetricTile
               label={`Outstanding Liability (GL ${overview.liabilityAccountCode || '2320'})`}
               value={formatCurrency(overview.outstandingLiability ?? overview.totalUnallocated, 'MWK')}
-              hint={`${overview.liabilityAccountName || 'Customer Advances Liability'} · ${formatCurrency(overview.totalUnallocated, 'MWK')} unallocated (subledger)`}
+              hint={overview.liabilityAccountName || 'Customer Advances Liability'}
               tone="blue"
               icon={<Scale className="h-4 w-4" />}
             />

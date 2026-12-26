@@ -10,6 +10,7 @@ import {
   recordContractSignature,
 } from '../../src/server/services/printingRecordsService.ts';
 import { recordWalletDeposit } from '../../src/server/services/customerWalletService.ts';
+import { createCustomerAdvanceReceipt } from '../../src/server/services/customerAdvanceService.ts';
 import { getDocumentPreviewPayload } from '../../src/server/services/documentsService.ts';
 
 const cfg = {
@@ -82,6 +83,17 @@ test('Contract: customer signature auto-approves (and activates when funded) and
         idempotencyKey: 'sig-approval-deposit-1',
       })
     );
+    const adv1 = await db.withCompanyDb(companyId, tx =>
+      createCustomerAdvanceReceipt(tx, companyId, actor, {
+        customerId,
+        sourceType: 'unallocated',
+        paymentDate: new Date().toISOString().slice(0, 10),
+        paymentMethod: 'Bank Transfer',
+        depositToAccountId: bankAccountId,
+        amount: '1000.0000',
+        memo: 'Signature approval test advance 1',
+      })
+    );
 
     const created = await db.withCompanyDb(companyId, tx =>
       createPrintingContract(tx, companyId, actor, {
@@ -124,7 +136,10 @@ test('Contract: customer signature auto-approves (and activates when funded) and
 
     // Fund first, then company signs, then customer signs -> auto-approved + activated.
     await db.withCompanyDb(companyId, tx =>
-      fundContractFromWallet(tx, companyId, actor, contractId, { idempotencyKey: 'sig-approval-fund-1' })
+      fundContractFromWallet(tx, companyId, actor, contractId, {
+        advanceId: Number(adv1.advance.id),
+        idempotencyKey: 'sig-approval-fund-1',
+      })
     );
 
     const companySig = await db.withCompanyDb(companyId, tx =>
@@ -246,6 +261,17 @@ test('Contract: sign-then-fund auto-activates on funding and company signing use
         idempotencyKey: 'sig-then-fund-deposit-1',
       })
     );
+    const adv2 = await db.withCompanyDb(companyId, tx =>
+      createCustomerAdvanceReceipt(tx, companyId, actor, {
+        customerId,
+        sourceType: 'unallocated',
+        paymentDate: new Date().toISOString().slice(0, 10),
+        paymentMethod: 'Bank Transfer',
+        depositToAccountId: bankAccountId,
+        amount: '1000.0000',
+        memo: 'Signature approval test advance 2',
+      })
+    );
 
     const created = await db.withCompanyDb(companyId, tx =>
       createPrintingContract(tx, companyId, actor, {
@@ -288,7 +314,10 @@ test('Contract: sign-then-fund auto-activates on funding and company signing use
 
     // Now fund the contract -> should auto-activate immediately because customer already signed.
     const funding = await db.withCompanyDb(companyId, tx =>
-      fundContractFromWallet(tx, companyId, actor, contractId, { idempotencyKey: 'sig-then-fund-1' })
+      fundContractFromWallet(tx, companyId, actor, contractId, {
+        advanceId: Number(adv2.advance.id),
+        idempotencyKey: 'sig-then-fund-1',
+      })
     );
     assert.equal(funding.activated, true, `Funding after customer signature must auto-activate (blocker=${funding.activationBlocker})`);
 

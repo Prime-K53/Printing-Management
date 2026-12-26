@@ -1152,16 +1152,51 @@ async function migrateSingleCompany(
 
       const isArchOrDel = Boolean(c.is_archived || c.is_deleted || c.is_active === false);
       const termId = getMappedId('payment_terms', c.payment_term_id);
+      const resolvedCustType = normalizeCustomerType(c.customer_type);
+      let districtId: number | null = null;
+      let zoneId: number | null = null;
+      if (resolvedCustType === 'school') {
+        const existingDist = await tx.query<{ id: number }>(
+          `SELECT id FROM school_districts WHERE company_id = $1 AND code = 'LEGACY-MIG' LIMIT 1`,
+          [companyId]
+        );
+        if (existingDist.rows.length > 0) {
+          districtId = Number(existingDist.rows[0].id);
+        } else {
+          const dIns = await tx.query<{ id: number }>(
+            `INSERT INTO school_districts (company_id, code, name, region, notes)
+             VALUES ($1, 'LEGACY-MIG', 'Unassigned (Legacy Import)', 'Unassigned', 'Auto-created during SlowBooks migration for legacy school records')
+             RETURNING id`,
+            [companyId]
+          );
+          districtId = Number(dIns.rows[0].id);
+        }
+        const existingZone = await tx.query<{ id: number }>(
+          `SELECT id FROM school_zones WHERE company_id = $1 AND district_id = $2 AND code = 'LEGACY-MIG-Z1' LIMIT 1`,
+          [companyId, districtId]
+        );
+        if (existingZone.rows.length > 0) {
+          zoneId = Number(existingZone.rows[0].id);
+        } else {
+          const zIns = await tx.query<{ id: number }>(
+            `INSERT INTO school_zones (company_id, district_id, code, name, notes)
+             VALUES ($1, $2, 'LEGACY-MIG-Z1', 'Unassigned (Legacy Import)', 'Auto-created during SlowBooks migration for legacy school records')
+             RETURNING id`,
+            [companyId, districtId]
+          );
+          zoneId = Number(zIns.rows[0].id);
+        }
+      }
       const ins = await tx.query<{ id: number }>(
         `INSERT INTO customers (
            company_id, customer_type, name, company_name, email, phone,
            billing_address, shipping_address, payment_term_id, terms_label,
-           credit_limit, balance, is_tax_exempt, notes, is_active
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::NUMERIC(19,4), 0.0000, $12, $13, $14)
+           credit_limit, balance, is_tax_exempt, notes, is_active, district_id, zone_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::NUMERIC(19,4), 0.0000, $12, $13, $14, $15, $16)
          RETURNING id`,
         [
           companyId,
-          normalizeCustomerType(c.customer_type),
+          resolvedCustType,
           nameClean.slice(0, 200),
           String(c.company_name || nameClean).slice(0, 200),
           c.email ?? null,
@@ -1174,6 +1209,8 @@ async function migrateSingleCompany(
           Boolean(c.is_tax_exempt),
           c.notes ?? null,
           !isArchOrDel,
+          districtId,
+          zoneId,
         ]
       );
       const tid = Number(ins.rows[0].id);

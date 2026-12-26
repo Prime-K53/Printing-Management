@@ -210,8 +210,8 @@ async function main() {
     });
 
     await runTest('7. RLS/Company Isolation', 'Company B cannot read Company A sales order', async () => {
-      // Create company B
-      const companyB = await db.withCompanyDb(companyId, async (tx) => {
+      // Create company B (system context — RLS forbids tenant-scoped inserts into companies)
+      const companyB = await db.withSystemDb(async (tx) => {
         const slug = `testb-${Date.now()}`;
         const r = await tx.query<any>(
           `INSERT INTO companies (slug, name, legal_name) VALUES ($1, 'Test Co B', 'Test Co B Ltd') RETURNING id`,

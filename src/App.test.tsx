@@ -78,7 +78,7 @@ vi.mock('./design-system', async () => ({
   AppDialogHost: () => null,
 }));
 
-const SPLASH_STATUS = { name: 'Prime PRINTING is loading' } as const;
+const SPLASH_STATUS = { name: 'PrimeBooks is loading' } as const;
 /** Boot splash total: minimum hold + completion sweep + exit transition, plus slack. */
 const BOOT_SPLASH_TOTAL_MS =
   APP_SPLASH_HOLD_MS + APP_SPLASH_COMPLETE_MS + APP_SPLASH_EXIT_MS + 500;

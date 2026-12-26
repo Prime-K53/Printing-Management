@@ -116,6 +116,8 @@ async function main() {
   let printingJobId = 0;
   let billId = 0;
   let attachmentId = 0;
+  let schoolDistrictId = 0;
+  let schoolZoneId = 0;
 
   try {
     // Authenticate roles
@@ -177,6 +179,19 @@ async function main() {
       billId = Number(bill.json.bill.id);
 
       await db.withCompanyDb(companyAId, async tx => {
+        const distRes = await tx.query<{ id: number }>(
+          `INSERT INTO school_districts (company_id, code, name, region)
+           VALUES ($1, 'LLW-DOC', 'Lilongwe Doc', 'Central') RETURNING id`,
+          [companyAId]
+        );
+        schoolDistrictId = Number(distRes.rows[0].id);
+        const zoneRes = await tx.query<{ id: number }>(
+          `INSERT INTO school_zones (company_id, district_id, code, name)
+           VALUES ($1, $2, 'LLW-DOC-Z1', 'Lilongwe Doc Zone') RETURNING id`,
+          [companyAId, schoolDistrictId]
+        );
+        schoolZoneId = Number(zoneRes.rows[0].id);
+
         const ctr = await tx.query<{ id: number }>(
           `INSERT INTO printing_contracts (
              company_id, contract_number, school_customer_id, title, academic_year,
@@ -234,25 +249,22 @@ async function main() {
       return `contract=${contractId}, examBatch=${examBatchId}, printingJob=${printingJobId}, bill=${billId}`;
     });
 
-    // 1. Unified /api/documents & Preview
-    await runTest('Unified Documents', 'GET /api/documents returns all document categories & counts', async () => {
+    // 1. Vault /api/documents (uploaded files only; operational records stay in their own modules)
+    await runTest('Unified Documents', 'GET /api/documents returns vault files & consistent counts', async () => {
       const res = await adminClient.request('GET', '/api/documents');
       assert.equal(res.status, 200);
       assert.equal(res.json.companyId, companyAId);
-      const kinds = new Set((res.json.documents as any[]).map(d => d.kind));
-      assert.ok(kinds.has('invoice'), 'Expected seeded invoice in /api/documents');
-      assert.ok(kinds.has('quote') || kinds.has('estimate'), 'Expected seeded quote/estimate in /api/documents');
-      assert.ok(kinds.has('bill'), 'Expected vendor bill in /api/documents');
-      assert.ok(kinds.has('contract'), 'Expected contract in /api/documents');
-      assert.ok(kinds.has('exam_batch'), 'Expected exam_batch in /api/documents');
-      assert.ok(kinds.has('printing_job'), 'Expected printing_job in /api/documents');
-      assert.equal(res.json.countsByCategory.all, res.json.documents.length);
+      const docs = res.json.documents as any[];
+      assert.ok(Array.isArray(docs), 'Expected documents array');
+      assert.ok(docs.every(d => d.kind === 'attachment' && d.category === 'files'), 'Expected uploaded vault files only');
+      assert.equal(res.json.countsByCategory.all, docs.length);
+      assert.equal(res.json.countsByCategory.files, docs.length);
 
       const catRes = await adminClient.request('GET', '/api/documents?category=contracts_exams');
       assert.equal(catRes.status, 200);
-      assert.ok((catRes.json.documents as any[]).every(d => d.category === 'contracts_exams'));
+      assert.equal((catRes.json.documents as any[]).length, 0);
 
-      return `${res.json.documents.length} docs across ${kinds.size} kinds`;
+      return `${docs.length} vault files`;
     });
 
     await runTest('Preview Payloads', 'GET /api/documents/preview/:kind/:id renders full details for contract, exam_batch & printing_job', async () => {
@@ -405,6 +417,8 @@ async function main() {
         sourceRef: 'CTR-DOC-001',
         customerName: 'Chibombo Girls Technical Secondary',
         customerType: 'school',
+        districtId: schoolDistrictId,
+        zoneId: schoolZoneId,
         invoiceDate: '2026-11-15',
         dueDate: '2026-12-15',
         idempotencyKey: retainerKey,
@@ -511,6 +525,8 @@ async function main() {
       const custRes = await adminClient.request('POST', '/api/customers', {
         body: {
           customerType: 'school',
+          districtId: schoolDistrictId,
+          zoneId: schoolZoneId,
           name: 'MANKHAMBA SECONDARY SCHOOL',
           companyName: 'MANKHAMBA SECONDARY SCHOOL',
           billingAddress: "School's registered address",

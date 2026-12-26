@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import { Transaction } from '@electric-sql/pglite';
 import * as leaveService from '../services/leaveService.ts';
@@ -17,7 +18,8 @@ function handleError(res: Response, err: unknown): Response {
 export function createLeaveRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requireReadOrWrite, requirePermission } = createAuthMiddleware(db);
-  router.use('/leave', requireAuth, csrfProtection);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
+  router.use('/leave', requireAuth, csrfProtection, requireEntitlement('payroll.malawi'));
 
   router.get('/leave/types', requireReadOrWrite('payroll:read', 'payroll:write'), async (req: Request, res: Response) => {
     try {

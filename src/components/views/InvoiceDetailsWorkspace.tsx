@@ -62,6 +62,7 @@ import {
   type Tone,
 } from '../common/ui';
 import { useResponsiveHeader } from '../../hooks/useResponsiveHeader';
+import { Avatar } from '../../design-system';
 
 export interface InvoiceWorkspaceProps {
   workspace: any;
@@ -83,13 +84,6 @@ function toNum(v: any): number {
 
 function shortDate(v: any): string {
   return v ? String(v).slice(0, 10) : '—';
-}
-
-function initialsFor(name: string): string {
-  const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'CU';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
 function docStatusTone(status: string): Tone {
@@ -821,9 +815,7 @@ export const InvoiceDetailsWorkspace: React.FC<InvoiceWorkspaceProps> = ({
             </div>
 
             <div className="mt-4 flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-xs font-bold text-white shadow-xs">
-                {initialsFor(billToDisplayName)}
-              </div>
+              <Avatar name={billToDisplayName} shape="square" size={40} />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
                   {billToDisplayName}

@@ -77,10 +77,33 @@ async function main() {
     assert.equal(vendorRes.status, 201, vendorRes.text);
     const vendorId = Number(vendorRes.json.vendor.id);
 
+    const authCompanyId = Number(login.json?.activeCompanyId || 1);
+    const { districtId: authDistrictId, zoneId: authZoneId } = await db.withCompanyDb(authCompanyId, async tx => {
+      const d = await tx.query<{ id: number }>(
+        `INSERT INTO school_districts (company_id, code, name, region)
+         VALUES ($1, 'LLW-AC', 'Lilongwe AC', 'Central') RETURNING id`,
+        [authCompanyId]
+      );
+      const did = Number(d.rows[0].id);
+      const z = await tx.query<{ id: number }>(
+        `INSERT INTO school_zones (company_id, district_id, code, name)
+         VALUES ($1, $2, 'LLW-AC-Z1', 'Lilongwe AC Zone') RETURNING id`,
+        [authCompanyId, did]
+      );
+      return { districtId: did, zoneId: Number(z.rows[0].id) };
+    });
+
     const custRes = await req(
       'POST',
       '/api/customers',
-      { name: 'Bursar', companyName: 'Central Basic School', customerType: 'school', terms: 'Net 30' },
+      {
+        name: 'Bursar',
+        companyName: 'Central Basic School',
+        customerType: 'school',
+        terms: 'Net 30',
+        districtId: authDistrictId,
+        zoneId: authZoneId,
+      },
       cookie
     );
     assert.equal(custRes.status, 201, custRes.text);

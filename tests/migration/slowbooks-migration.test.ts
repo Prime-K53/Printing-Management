@@ -613,7 +613,9 @@ function buildTestSlowBooksBundle(): SlowBooksSourceBundle {
 
 async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pms-phase10-mig-'));
-  const bundlePath = path.join(tmpDir, 'slowbooks-source-readonly.json');
+  const attachmentsDir = path.join(tmpDir, 'attachments');
+  fs.mkdirSync(attachmentsDir, { recursive: true });
+  const bundlePath = path.join(attachmentsDir, 'slowbooks-source-readonly.json');
   const backupDir = path.join(tmpDir, 'backups');
   const bundle = buildTestSlowBooksBundle();
   const initialSourceHash = canonicalJsonHash(bundle);
@@ -752,6 +754,26 @@ async function main() {
     assert.equal(blockedSignOff.json.code, 'CUTOVER_RECONCILIATION_BLOCKED');
 
     console.log('6) Switching Company & Resolving Rejected Exceptions + Testing Multi-Company Isolation...');
+    // Enterprise migration cutover endpoints require an active Diamond subscription (admin.enterprise_ops).
+    await db.withSystemDb(async tx => {
+      const diamond = await tx.query<{ id: number }>(
+        `SELECT id FROM subscription_plans WHERE slug = 'diamond' LIMIT 1`
+      );
+      const diamondId = Number(diamond.rows[0].id);
+      for (const cid of [comp1Id, comp2Id]) {
+        await tx.query(
+          `INSERT INTO subscriptions (company_id, plan_id, status, billing_cycle, current_period_start, current_period_end)
+           VALUES ($1, $2, 'active', 'annual', NOW() - INTERVAL '1 day', NOW() + INTERVAL '364 days')
+           ON CONFLICT (company_id) DO UPDATE
+             SET plan_id = EXCLUDED.plan_id,
+                 status = 'active',
+                 current_period_start = EXCLUDED.current_period_start,
+                 current_period_end = EXCLUDED.current_period_end`,
+          [cid, diamondId]
+        );
+      }
+    });
+
     const sw1 = await client.request('POST', '/api/auth/switch-company', { companyId: comp1Id });
     assert.equal(sw1.status, 200);
 

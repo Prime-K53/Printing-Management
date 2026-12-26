@@ -228,29 +228,23 @@ async function main() {
       assert.equal(bt.payee, 'Customer B', `bank transaction ${bt.id} should reflect Customer B`);
     }
 
-    // Check Document Center list & previews
+    // Check Document Center vault endpoint and authoritative document previews
     const docsRes = await request('GET', '/api/documents');
     assert.equal(docsRes.status, 200);
-    const docsList: any[] = docsRes.json.documents || [];
-    const checkedDocs = [
-      docsList.find(d => d.kind === 'invoice' && d.id === invoiceId),
-      docsList.find(d => d.kind === 'sales_receipt' && d.id === salesReceiptId),
-      docsList.find(d => d.kind === 'payment_receipt' && d.id === paymentId),
-      docsList.find(d => d.kind === 'quote' && d.id === quoteId),
-      docsList.find(d => d.kind === 'printing_job' && d.id === printingJobId),
+    assert.ok(Array.isArray(docsRes.json.documents));
+
+    const previewTargets: Array<[string, number]> = [
+      ['invoice', invoiceId],
+      ['sales_receipt', salesReceiptId],
+      ['payment_receipt', paymentId],
+      ['quote', quoteId],
+      ['printing_job', printingJobId],
     ];
-    for (const doc of checkedDocs) {
-      assert.ok(doc, 'expected document in /api/documents');
-      assert.equal(doc.counterpartyName, 'Customer B', `doc ${doc.kind}:${doc.id} must show Customer B`);
+    for (const [kind, id] of previewTargets) {
+      const prev = await request('GET', `/api/documents/preview/${kind}/${id}`);
+      assert.equal(prev.status, 200, `preview ${kind}:${id} failed: ${prev.text}`);
+      assert.equal(prev.json.preview.counterparty.name, 'Customer B', `preview ${kind}:${id} must show Customer B`);
     }
-
-    const invPreview = await request('GET', `/api/documents/preview/invoice/${invoiceId}`);
-    assert.equal(invPreview.status, 200);
-    assert.equal(invPreview.json.preview.counterparty.name, 'Customer B');
-
-    const jobPreview = await request('GET', `/api/documents/preview/printing_job/${printingJobId}`);
-    assert.equal(jobPreview.status, 200);
-    assert.equal(jobPreview.json.preview.counterparty.name, 'Customer B');
 
     // Check customer statement
     const stmtRes = await request('GET', `/api/customers/${customerId}/statement?periodStart=2026-11-01&periodEnd=2026-11-30`);

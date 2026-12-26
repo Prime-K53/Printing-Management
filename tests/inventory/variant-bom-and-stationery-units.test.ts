@@ -79,10 +79,34 @@ async function main() {
     assert.equal(vendorRes.status, 201, vendorRes.text);
     const vendorId = Number(vendorRes.json.vendor.id);
 
+    const vbCompanyId = Number(login.json?.activeCompanyId || 1);
+    const { districtId: vbDistrictId, zoneId: vbZoneId } = await db.withCompanyDb(vbCompanyId, async tx => {
+      const d = await tx.query<{ id: number }>(
+        `INSERT INTO school_districts (company_id, code, name, region)
+         VALUES ($1, 'LLW-VB', 'Lilongwe VB', 'Central') RETURNING id`,
+        [vbCompanyId]
+      );
+      const did = Number(d.rows[0].id);
+      const z = await tx.query<{ id: number }>(
+        `INSERT INTO school_zones (company_id, district_id, code, name)
+         VALUES ($1, $2, 'LLW-VB-Z1', 'Lilongwe VB Zone') RETURNING id`,
+        [vbCompanyId, did]
+      );
+      return { districtId: did, zoneId: Number(z.rows[0].id) };
+    });
+
     const custRes = await req(
       'POST',
       '/api/customers',
-      { name: 'Bursar', companyName: 'Northmead Secondary School', customerType: 'school', terms: 'Net 30', isTaxExempt: true },
+      {
+        name: 'Bursar',
+        companyName: 'Northmead Secondary School',
+        customerType: 'school',
+        terms: 'Net 30',
+        isTaxExempt: true,
+        districtId: vbDistrictId,
+        zoneId: vbZoneId,
+      },
       cookie
     );
     assert.equal(custRes.status, 201, custRes.text);

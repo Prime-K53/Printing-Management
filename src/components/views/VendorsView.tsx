@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Avatar } from '../../design-system';
 import { createPortal } from 'react-dom';
 import { useAccounting } from '../../context/AccountingContext';
 import { downloadSafeCsv } from '../../utils/csv';
@@ -127,13 +128,6 @@ const emptyEditForm = {
   bankBranch: '',
   notes: '',
 };
-
-function initialsFor(name: string): string {
-  const parts = String(name || 'V').trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'VN';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-}
 
 function billPaymentTone(b: ApiBill, today: string): { label: string; tone: Tone } {
   if (b.status === 'voided') return { label: 'Voided', tone: 'neutral' };
@@ -1090,9 +1084,7 @@ export const VendorsView: React.FC = () => {
                             </td>
                             <td className="font-sans">
                               <div className="flex items-center gap-2.5 min-w-0">
-                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-2xs font-bold text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
-                                  {initialsFor(v.companyName)}
-                                </span>
+                                <Avatar name={v.companyName} size={32} shape="square" />
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white truncate">
                                     <span className="truncate">{v.companyName}</span>
@@ -1190,9 +1182,7 @@ export const VendorsView: React.FC = () => {
             >
               <div className="flex items-start justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-xs font-bold text-slate-950">
-                    {initialsFor(hoveredVendor.companyName)}
-                  </span>
+                  <Avatar name={hoveredVendor.companyName} size={40} shape="square" />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 font-bold text-sm text-slate-900 dark:text-white truncate">
                       <span className="truncate">{hoveredVendor.companyName}</span>
@@ -1433,9 +1423,7 @@ export const VendorsView: React.FC = () => {
               {/* Identity Header */}
               <div className="flex items-start justify-between gap-2.5 pt-1">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-sm font-bold text-slate-950">
-                    {initialsFor(selectedVendor.companyName)}
-                  </div>
+                  <Avatar name={selectedVendor.companyName} size={40} shape="square" />
                   <div className="min-w-0">
                     <div className="font-bold text-sm text-slate-900 dark:text-white truncate">
                       {selectedVendor.companyName}

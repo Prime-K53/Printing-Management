@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
   ApprovalStatus,
@@ -37,7 +38,10 @@ const VALID_STATUSES: ApprovalStatus[] = ['pending', 'approved', 'rejected', 'ca
 export function createApprovalRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use('/approvals/policies', requireEntitlement('finance.journal_approvals'));
+  router.use('/approvals', requireEntitlement('finance.budgets'));
 
   router.get('/approvals/policies', requirePermission('approvals:read'), async (req: Request, res: Response) => {
     try {

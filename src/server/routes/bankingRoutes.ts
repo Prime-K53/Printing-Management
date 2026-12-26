@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
@@ -49,8 +50,18 @@ function handleBankingError(res: Response, err: unknown): Response {
 export function createBankingRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use(
+    [
+      '/banking/rules',
+      '/banking/imports',
+      '/banking/transactions/:id/categorize',
+      '/banking/transactions/:id/dismiss-duplicate',
+    ],
+    requireEntitlement('banking.rules')
+  );
 
   // Bank, Cash & Mobile Money Accounts
   router.get('/banking/accounts', requirePermission('banking:read'), async (req: Request, res: Response) => {

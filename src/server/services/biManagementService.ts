@@ -355,11 +355,8 @@ export async function getExecutiveManagementSummary(
         ORDER BY code ASC NULLS LAST, id ASC`,
       [companyId]
     ),
-    tx.query<{ unallocated: string; received: string; allocated: string; refunded: string }>(
-      `SELECT COALESCE(SUM(GREATEST(amount - allocated_amount - refunded_amount, 0)), 0)::NUMERIC(19,4)::text AS unallocated,
-              COALESCE(SUM(amount), 0)::NUMERIC(19,4)::text AS received,
-              COALESCE(SUM(allocated_amount), 0)::NUMERIC(19,4)::text AS allocated,
-              COALESCE(SUM(refunded_amount), 0)::NUMERIC(19,4)::text AS refunded
+    tx.query<{ unallocated: string }>(
+      `SELECT COALESCE(SUM(GREATEST(amount - allocated_amount - refunded_amount, 0)), 0)::NUMERIC(19,4)::text AS unallocated
          FROM customer_advances
         WHERE company_id = $1
           AND status NOT IN ('refunded', 'reversed')${advBranch.clause}`,
@@ -555,9 +552,6 @@ export async function getExecutiveManagementSummary(
   const ar4 = p4(arOpenRes.rows[0]?.total);
   const ap4 = p4(apOpenRes.rows[0]?.total);
   const adv4 = p4(advRes.rows[0]?.unallocated);
-  const advReceived4 = p4(advRes.rows[0]?.received);
-  const advAllocated4 = p4(advRes.rows[0]?.allocated);
-  const advRefunded4 = p4(advRes.rows[0]?.refunded);
   const fifoVal4 = p4(fifo.totalSubledgerValue);
   const workingCap4 = bs
     ? p4(bs.totals.totalCurrentAssets) - p4(bs.totals.totalCurrentLiabilities)
@@ -709,14 +703,14 @@ export async function getExecutiveManagementSummary(
       : []),
     {
       key: 'customer_advances',
-      label: 'Unallocated Advances (2320)',
+      label: 'Customer Advances (Liability)',
       unit: 'currency',
       provenance: 'actual',
       sourceLabel: 'Unallocated Deposits (Account 2320)',
       drilldownRoute: '#/workspace/customer-advances',
       periodLabel: `As of ${today}`,
       ...computeChangeMetric(adv4, adv4),
-      hint: `Unearned liability (excluded from revenue) — of ${formatDecimal2(advReceived4)} received · ${formatDecimal2(advAllocated4)} allocated${advRefunded4 > 0n ? ` · ${formatDecimal2(advRefunded4)} refunded` : ''}`,
+      hint: 'Unearned liability — excluded from revenue',
     },
     {
       key: 'inventory_valuation',

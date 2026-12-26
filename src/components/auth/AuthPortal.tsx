@@ -149,14 +149,14 @@ export const AuthPortal: React.FC = () => {
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-50 p-4 text-slate-900 md:p-8 dark:bg-slate-900 dark:text-slate-100">
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-gradient-to-b from-white via-[#FCFCFA] to-[#F4F5F3] p-4 text-[#07414C] md:p-8 dark:bg-slate-900 dark:text-slate-100">
       {/* Ambient brand glow */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute -top-40 left-1/2 h-[34rem] w-[68rem] -translate-x-1/2 rounded-full bg-brand-500/15 blur-3xl"
       />
 
-      <div className="relative grid w-full max-w-5xl grid-cols-1 overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-pop lg:grid-cols-12 dark:border-white/10 dark:bg-slate-900">
+      <div className="relative grid w-full max-w-5xl grid-cols-1 overflow-hidden rounded-3xl border border-[#07414C]/12 bg-gradient-to-b from-white to-[#FCFCFA] shadow-pop lg:grid-cols-12 dark:border-white/10 dark:bg-slate-900">
         {/* Left Institutional Context Panel */}
         <div className="relative isolate overflow-hidden bg-gradient-to-br from-brand-700 via-brand-800 to-brand-950 p-8 text-slate-100 lg:col-span-5 lg:flex lg:flex-col lg:justify-between">
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-[0.18]">
@@ -211,7 +211,7 @@ export const AuthPortal: React.FC = () => {
             <div
               role="tablist"
               aria-label="Authentication mode"
-              className="mb-6 flex flex-wrap items-center gap-1 rounded-2xl bg-slate-100 p-1 dark:bg-white/[0.05]"
+              className="mb-6 flex flex-wrap items-center gap-1 rounded-2xl bg-[#F4F5F3] p-1 dark:bg-white/[0.05]"
             >
               {TABS.map(t => (
                 <button
@@ -222,7 +222,7 @@ export const AuthPortal: React.FC = () => {
                   onClick={() => switchTab(t.id)}
                   className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all ${
                     tab === t.id
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-white/10 dark:text-white'
+                      ? 'bg-[#07414C] text-white shadow-xs dark:bg-white/10 dark:text-white'
                       : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                   }`}
                 >
@@ -254,7 +254,7 @@ export const AuthPortal: React.FC = () => {
             {tab === 'signin' && (
               <form onSubmit={handleSignIn} className="space-y-5">
                 <div className="space-y-1.5">
-                  <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                  <h2 className="text-lg font-bold tracking-tight text-[#07414C] dark:text-white">
                     Sign in to your workspace
                   </h2>
                   <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
@@ -353,7 +353,7 @@ export const AuthPortal: React.FC = () => {
             {tab === 'register' && (
               <form onSubmit={handleRegister} className="space-y-4">
                 <div className="space-y-1.5">
-                  <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                  <h2 className="text-lg font-bold tracking-tight text-[#07414C] dark:text-white">
                     Create User &amp; Isolated Company
                   </h2>
                   <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
@@ -454,7 +454,7 @@ export const AuthPortal: React.FC = () => {
             {tab === 'invite' && (
               <form onSubmit={handleAcceptInvite} className="space-y-5">
                 <div className="space-y-1.5">
-                  <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                  <h2 className="text-lg font-bold tracking-tight text-[#07414C] dark:text-white">
                     Accept Company Invitation
                   </h2>
                   <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
@@ -501,7 +501,7 @@ export const AuthPortal: React.FC = () => {
               <div className="space-y-6">
                 <form onSubmit={handleRequestRecovery} className="space-y-3.5">
                   <div className="space-y-1.5">
-                    <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                    <h2 className="text-lg font-bold tracking-tight text-[#07414C] dark:text-white">
                       Password Recovery
                     </h2>
                     <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">

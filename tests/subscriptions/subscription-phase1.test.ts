@@ -32,7 +32,7 @@ import {
   hasEntitlement,
   resolveCompanyEntitlements,
 } from '../../src/server/services/entitlements.ts';
-import { reserveAttempt } from '../../src/server/services/aiService.ts';
+import { resolveAiFundingSource, reserveAttempt } from '../../src/server/services/aiService.ts';
 import { runTenantTick } from '../../src/server/scheduler.ts';
 import { hashPassword } from '../../src/server/supabaseAuth.ts';
 
@@ -520,9 +520,24 @@ async function main() {
       });
 
       await db.withCompanyDb(prodCompanyId, async tx => {
+        // Funding source is derived from persisted ai_config credential provenance, never caller input.
+        await tx.query(`DELETE FROM ai_config WHERE company_id = $1`, [prodCompanyId]);
+        assert.equal(await resolveAiFundingSource(tx, prodCompanyId, 1), 'prime_managed');
+
+        // Persist a company-owned encrypted credential row (api_key_encrypted is NOT NULL).
+        await tx.query(
+          `INSERT INTO ai_config (company_id, provider, api_key_encrypted, model_name, enabled)
+           VALUES ($1, 'openai', 'enc:test-byok-provenance', 'gpt-4o', TRUE)`,
+          [prodCompanyId]
+        );
+        assert.equal(await resolveAiFundingSource(tx, prodCompanyId, 1), 'byok');
+        assert.equal(await resolveAiFundingSource(tx, prodCompanyId, 2), 'prime_managed');
+
+        // Even if a caller attempts to pass a forged fundingSource property at runtime, BYOK provenance wins.
         const byok = await reserveAttempt(
           tx, prodCompanyId, crypto.randomUUID(), 1, 'openai', 'gpt-4o',
-          [{ role: 'user', content: 'hi' }], 100, { tokenOverride: 200, fundingSource: 'byok' }
+          [{ role: 'user', content: 'hi' }], 100,
+          { tokenOverride: 200, fundingSource: 'prime_managed' } as { tokenOverride?: number }
         );
         const rByok = await tx.query<{ funding_source: string }>(
           `SELECT funding_source FROM ai_usage_attempts WHERE id = $1`,
@@ -530,9 +545,15 @@ async function main() {
         );
         assert.equal(rByok.rows[0].funding_source, 'byok');
 
+        // Remove company-owned credential to represent Prime-managed funding (cannot NULL api_key_encrypted).
+        await tx.query(`DELETE FROM ai_config WHERE company_id = $1`, [prodCompanyId]);
+        assert.equal(await resolveAiFundingSource(tx, prodCompanyId, 1), 'prime_managed');
+
+        // Even if a caller attempts to forge fundingSource='byok', server provenance enforces prime_managed.
         const pm1 = await reserveAttempt(
           tx, prodCompanyId, crypto.randomUUID(), 1, 'openai', 'gpt-4o',
-          [{ role: 'user', content: 'hi' }], 100, { tokenOverride: 400, fundingSource: 'prime_managed' }
+          [{ role: 'user', content: 'hi' }], 100,
+          { tokenOverride: 400, fundingSource: 'byok' } as { tokenOverride?: number }
         );
         const rPm = await tx.query<{ funding_source: string }>(
           `SELECT funding_source FROM ai_usage_attempts WHERE id = $1`,
@@ -544,7 +565,7 @@ async function main() {
           () =>
             reserveAttempt(
               tx, prodCompanyId, crypto.randomUUID(), 1, 'openai', 'gpt-4o',
-              [{ role: 'user', content: 'hi' }], 100, { tokenOverride: 200, fundingSource: 'prime_managed' }
+              [{ role: 'user', content: 'hi' }], 100, { tokenOverride: 200 }
             ),
           /allowance exceeded/i
         );

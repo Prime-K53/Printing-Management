@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { Transaction } from '@electric-sql/pglite';
 import * as complianceService from '../services/complianceService.ts';
@@ -23,10 +24,12 @@ function handleError(res: Response, err: unknown): Response {
 export function createComplianceRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
   router.use(requireAuth, csrfProtection);
 
-  // Customer statement (AR statement of account): self-service-readable.
-  router.get('/reports/vendor-1099-summary', requirePermission('tax:read'), async (req: Request, res: Response) => {
+  // Vendor 1099 summary (Gold+ tax compliance suite; VAT summary remains Silver core in taxRoutes).
+  // Note: US "1099" label should be localized before external marketing per Phase 0 matrix F-G13–G14.
+  router.get('/reports/vendor-1099-summary', requireEntitlement('tax.compliance'), requirePermission('tax:read'), async (req: Request, res: Response) => {
     try {
       const year = Number(req.query.year || new Date().getFullYear());
       if (!Number.isInteger(year) || year < 2000 || year > 2100) {

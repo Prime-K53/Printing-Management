@@ -74,25 +74,38 @@ async function main() {
     let deptInvoiceId = 0;
     let deptCustomerId = 0;
     await db.withCompanyDb(companyId, async tx => {
+      const distRes = await tx.query<{ id: number }>(
+        `INSERT INTO school_districts (company_id, code, name, region)
+         VALUES ($1, 'LLW-PDF', 'Lilongwe PDF', 'Central') RETURNING id`,
+        [companyId]
+      );
+      const districtId = Number(distRes.rows[0].id);
+      const zoneRes = await tx.query<{ id: number }>(
+        `INSERT INTO school_zones (company_id, district_id, code, name)
+         VALUES ($1, $2, 'LLW-PDF-Z1', 'Lilongwe PDF Zone') RETURNING id`,
+        [companyId, districtId]
+      );
+      const zoneId = Number(zoneRes.rows[0].id);
+
       const parentRes = await tx.query<{ id: number }>(
         `INSERT INTO customers (
            company_id, customer_code, customer_type, name, company_name,
-           email, phone, billing_address, account_role
+           email, phone, billing_address, account_role, district_id, zone_id
          ) VALUES ($1, 'CUST-SCH-P1', 'school', 'Mwenda National High School', 'Mwenda National High School',
-           'bursar@mwendahigh.zm', '+260 955 100 100', 'Plot 10, School Rd', 'parent_school')
+           'bursar@mwendahigh.zm', '+260 955 100 100', 'Plot 10, School Rd', 'parent_school', $2, $3)
          RETURNING id`,
-        [companyId]
+        [companyId, districtId, zoneId]
       );
       const parentId = Number(parentRes.rows[0].id);
 
       const deptRes = await tx.query<{ id: number }>(
         `INSERT INTO customers (
            company_id, customer_code, customer_type, name, company_name,
-           email, phone, billing_address, account_role, school_parent_customer_id, department_code
+           email, phone, billing_address, account_role, school_parent_customer_id, department_code, district_id, zone_id
          ) VALUES ($1, 'CUST-SCH-D1', 'school', 'Physics Department', 'Physics Department',
-           'physics@mwendahigh.zm', '+260 955 100 202', 'Science Wing, Plot 10', 'department', $2, 'PHY-12')
+           'physics@mwendahigh.zm', '+260 955 100 202', 'Science Wing, Plot 10', 'department', $2, 'PHY-12', $3, $4)
          RETURNING id`,
-        [companyId, parentId]
+        [companyId, parentId, districtId, zoneId]
       );
       deptCustomerId = Number(deptRes.rows[0].id);
 

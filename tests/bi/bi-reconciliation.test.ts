@@ -32,6 +32,10 @@ async function main() {
     const buckets = ageing.json.buckets.map((b: any) => b.bucket);
     assert.deepEqual(buckets, ['current', '1-30', '31-60', '61-90', '90+']);
 
+    // Ensure the isolated test backup directory has a fresh backup archive.
+    const backupRes = await c.request('POST', '/api/backup', { body: { scope: 'company' } });
+    assert.ok(backupRes.status === 200 || backupRes.status === 201, `backup failed: ${backupRes.status} ${backupRes.text}`);
+
     // Admin health reports structured checks.
     const health = await c.request('GET', '/api/admin/health');
     assert.equal(health.status, 200, health.text);

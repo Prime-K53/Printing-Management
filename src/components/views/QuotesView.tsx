@@ -15,7 +15,14 @@ import {
   type GenericRecordOpenTarget,
 } from '../../services/recordNavigation';
 import { RecordNumberLink } from '../common/RecordNumberLink';
-import { appDialog } from '../../design-system';
+import {
+  appDialog,
+  ResponsiveCardSortBar,
+  ResponsiveDetailSheet,
+  ResponsiveTableCard,
+  formatShortCardDate,
+  type ResponsiveTableRowDetails,
+} from '../../design-system';
 import {
   Ban,
   Check,
@@ -164,6 +171,8 @@ export const QuotesView: React.FC = () => {
   const [mixFilter, setMixFilter] = useState<'all' | 'stock' | 'custom_print' | 'deposit'>('all');
   const [sortKey, setSortKey] = useState<'date' | 'quote_number' | 'customer' | 'total' | 'status'>('date');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [sheetDetails, setSheetDetails] = useState<ResponsiveTableRowDetails | null>(null);
+  const sheetTriggerRef = useRef<HTMLElement | null>(null);
   const [showPipeline, setShowPipeline] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Record<number, boolean>>({});
   const [highlightedQuoteId, setHighlightedQuoteId] = useState<number | null>(null);
@@ -712,7 +721,7 @@ export const QuotesView: React.FC = () => {
             ? <LoadingState label="Opening quotation..." rows={3} />
             : <LoadingState label="Loading quotes..." />
         }
-        revealKey={`${statusFilter}-${mixFilter}-${isCompactCardLayout ? 'mobile' : 'table'}`}
+        revealKey={`${statusFilter}-${mixFilter}`}
       >
       {quotes.length === 0 ? (
           <EmptyState
@@ -728,76 +737,113 @@ export const QuotesView: React.FC = () => {
             icon={<FileText className="h-5 w-5" />}
             action={<Button type="button" variant="secondary" size="sm" onClick={() => { setSearch(''); setStatusFilter('all'); setMixFilter('all'); }}>Reset filters</Button>}
           />
-      ) : isCompactCardLayout ? (
-          <>
-            <CompactSelectAllBar
-              checked={allVisibleQuotesSelected}
-              onToggle={() => {
-                const on = !allVisibleQuotesSelected;
-                setSelectedIds(prev => {
-                  const n = { ...prev };
-                  visibleQuotes.forEach(q => { n[q.id] = on; });
-                  return n;
-                });
-              }}
-              label="Select all quotes"
-            />
-            <div className="compact-txn-list p-3">
-            {visibleQuotes.map(q => {
-              const isHighlighted = highlightedQuoteId === q.id;
-              const mixLabel = [q.has_stock ? 'stock' : null, q.has_custom_print ? 'custom' : null, q.has_deposit ? 'deposit' : null]
-                .filter(Boolean)
-                .join(', ') || '—';
-              const dateRaw = q.created_at ? String(q.created_at) : (q.valid_until || '');
-              return (
-                <CompactTransactionCard
-                  key={q.id}
-                  recordId={`quote-${q.id}`}
-                  highlighted={isHighlighted}
-                  selected={!!selectedIds[q.id]}
-                  onToggleSelect={() => setSelectedIds(p => ({ ...p, [q.id]: !p[q.id] }))}
-                  selectLabel={`Select ${q.quote_number}`}
-                  muted={q.status === 'declined'}
-                  onClick={() => {
-                    setHighlightedQuoteId(null);
-                    void openQuote(q.id);
-                  }}
-                  primaryId={q.quote_number}
-                  badge={
-                    <CompactStatusPill tone={quoteCompactStatusTone(q.status)} className="capitalize">
-                      {statusLabel(q.status)}
-                    </CompactStatusPill>
-                  }
-                  amount={formatCurrency(Number(q.total), currency)}
-                  amountTone={quoteCompactAmountTone(q.status)}
-                  subtitle={q.customer_name || '—'}
-                  meta={
-                    <CompactTxnMeta
-                      items={[
-                        formatCompactTxnDate(dateRaw),
-                        mixLabel !== '—' ? `Mix ${mixLabel}` : null,
-                      ]}
-                    />
-                  }
-                  actions={
-                    <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
-                      <button type="button" onClick={() => void openQuote(q.id)} className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-2xs font-semibold">View</button>
-                      {canWrite && q.status === 'draft' && <button type="button" disabled={rowBusyId === q.id} onClick={() => setSendTarget(q)} className="px-2 py-1 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-2xs font-semibold">Send</button>}
-                      {canWrite && q.status === 'sent' && <button type="button" disabled={rowBusyId === q.id} onClick={() => setSendTarget(q)} className="px-2 py-1 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-2xs font-semibold">Resend</button>}
-                      {canWrite && ['sent', 'accepted'].includes(q.status) && canConvertInvoice && <button type="button" disabled={rowBusyId === q.id} onClick={() => void rowConvertToInvoice(q.id)} className="px-2 py-1 rounded bg-violet-50 text-violet-700 dark:bg-violet-900/20 dark:text-violet-300 text-2xs font-semibold">Convert to Invoice</button>}
-                      {canWrite && ['sent', 'accepted'].includes(q.status) && <button type="button" title="Convert to Sales Order" disabled={rowBusyId === q.id} onClick={() => void rowConvertToSalesOrder(q.id)} className="px-2 py-1 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300 text-2xs font-semibold">Convert to SO</button>}
-                      {q.status === 'converted_to_sales_order' && <button type="button" onClick={() => { if (q.sales_order_id) openSalesOrderRecord(Number(q.sales_order_id)); setCurrentView('sales-orders'); }} className="px-2 py-1 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300 text-2xs font-semibold">Open SO</button>}
-                      {canWrite && ['draft', 'sent', 'declined', 'expired'].includes(q.status) && <button type="button" onClick={() => void handleDelete(q.id).catch(() => undefined)} className="px-2 py-1 rounded text-rose-600 text-2xs font-semibold">Delete</button>}
-                      <RowActionMenu items={rowMenuItems(q)} label={`Actions for ${q.quote_number}`} />
-                    </div>
-                  }
-                />
-              );
-            })}
-            </div>
-          </>
       ) : (
-          <div className="overflow-x-auto">
+        <div className="responsive-table-shell">
+          <div className="rt-card-view" data-rt-view="cards">
+            <ResponsiveCardSortBar
+              sortOptions={[
+                { value: 'date', label: 'Date', defaultDir: 'desc' },
+                { value: 'total', label: 'Total', defaultDir: 'desc' },
+                { value: 'customer', label: 'Customer', defaultDir: 'asc' },
+                { value: 'quote_number', label: 'Quote #', defaultDir: 'asc' },
+                { value: 'status', label: 'Status', defaultDir: 'asc' },
+              ]}
+              sortKey={sortKey}
+              sortDir={sortDir}
+              onSortChange={(k, d) => {
+                setSortKey(k as any);
+                setSortDir(d);
+              }}
+              sortLabel="Sort quotes"
+              selectAll={{
+                checked: allVisibleQuotesSelected,
+                onToggle: () => {
+                  const on = !allVisibleQuotesSelected;
+                  setSelectedIds(prev => {
+                    const n = { ...prev };
+                    visibleQuotes.forEach(q => { n[q.id] = on; });
+                    return n;
+                  });
+                },
+                label: 'Select all quotes',
+              }}
+            />
+            <div>
+              {visibleQuotes.map(q => {
+                const isHighlighted = highlightedQuoteId === q.id;
+                const mixLabel = [q.has_stock ? 'stock' : null, q.has_custom_print ? 'custom' : null, q.has_deposit ? 'deposit' : null]
+                  .filter(Boolean)
+                  .join(', ');
+                const validShort = formatShortCardDate(q.valid_until);
+                const createdShort = formatShortCardDate(q.created_at);
+                const dateLabel = validShort
+                  ? `Valid until ${validShort}`
+                  : createdShort
+                    ? `Created ${createdShort}`
+                    : null;
+                const statusToneClass =
+                  q.status === 'accepted' || q.status === 'converted' || q.status === 'converted_to_sales_order'
+                    ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                    : q.status === 'declined' || q.status === 'expired'
+                      ? 'font-medium text-rose-600 dark:text-rose-400'
+                      : q.status === 'sent'
+                        ? 'font-medium text-brand-700 dark:text-brand-400'
+                        : 'font-medium text-slate-600 dark:text-slate-300';
+
+                return (
+                  <ResponsiveTableCard
+                    key={q.id}
+                    row={q}
+                    rowKey={q.id}
+                    recordId={`quote-card-${q.id}`}
+                    highlighted={isHighlighted}
+                    selected={!!selectedIds[q.id]}
+                    onToggleSelect={() => setSelectedIds(p => ({ ...p, [q.id]: !p[q.id] }))}
+                    selectLabel={`Select ${q.quote_number}`}
+                    muted={q.status === 'declined'}
+                    title={q.customer_name || '—'}
+                    amount={formatCurrency(Number(q.total), currency)}
+                    status={<span className={`capitalize ${statusToneClass}`}>{statusLabel(q.status)}</span>}
+                    meta={dateLabel}
+                    details={{
+                      title: q.customer_name || '—',
+                      subtitle: q.quote_number,
+                      amount: formatCurrency(Number(q.total), currency),
+                      status: <span className={`capitalize ${statusToneClass}`}>{statusLabel(q.status)}</span>,
+                      fields: [
+                        { label: 'Quote #', value: q.quote_number, mono: true },
+                        ...(q.title ? [{ label: 'Title', value: q.title }] : []),
+                        ...(createdShort ? [{ label: 'Created', value: createdShort }] : []),
+                        ...(validShort ? [{ label: 'Valid until', value: validShort }] : []),
+                        ...(mixLabel ? [{ label: 'Line mix', value: mixLabel }] : []),
+                      ],
+                      actions: (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {canWrite && q.status === 'draft' && <button type="button" disabled={rowBusyId === q.id} onClick={() => { setSheetDetails(null); setSendTarget(q); }} className="px-2.5 py-1.5 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-xs font-semibold">Send</button>}
+                          {canWrite && q.status === 'sent' && <button type="button" disabled={rowBusyId === q.id} onClick={() => { setSheetDetails(null); setSendTarget(q); }} className="px-2.5 py-1.5 rounded bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 text-xs font-semibold">Resend</button>}
+                          {canWrite && ['sent', 'accepted'].includes(q.status) && canConvertInvoice && <button type="button" disabled={rowBusyId === q.id} onClick={() => { setSheetDetails(null); void rowConvertToInvoice(q.id); }} className="px-2.5 py-1.5 rounded bg-violet-50 text-violet-700 dark:bg-violet-900/20 dark:text-violet-300 text-xs font-semibold">Convert to Invoice</button>}
+                          {canWrite && ['sent', 'accepted'].includes(q.status) && <button type="button" disabled={rowBusyId === q.id} onClick={() => { setSheetDetails(null); void rowConvertToSalesOrder(q.id); }} className="px-2.5 py-1.5 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300 text-xs font-semibold">Convert to SO</button>}
+                          {q.status === 'converted_to_sales_order' && <button type="button" onClick={() => { setSheetDetails(null); if (q.sales_order_id) openSalesOrderRecord(Number(q.sales_order_id)); setCurrentView('sales-orders'); }} className="px-2.5 py-1.5 rounded bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300 text-xs font-semibold">Open SO</button>}
+                          {canWrite && ['draft', 'sent', 'declined', 'expired'].includes(q.status) && <button type="button" onClick={() => { setSheetDetails(null); void handleDelete(q.id).catch(() => undefined); }} className="px-2.5 py-1.5 rounded text-rose-600 text-xs font-semibold">Delete</button>}
+                        </div>
+                      ),
+                      onOpenFull: () => {
+                        setHighlightedQuoteId(null);
+                        void openQuote(q.id);
+                      },
+                      openFullLabel: 'Open quotation',
+                    }}
+                    onOpenSheet={(details, triggerEl) => {
+                      sheetTriggerRef.current = triggerEl;
+                      setSheetDetails(details);
+                    }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="rt-desktop-view overflow-x-auto" data-rt-view="table">
             <table className="data-table">
               <thead>
               <tr>
@@ -865,6 +911,16 @@ export const QuotesView: React.FC = () => {
             </tbody>
           </table>
           </div>
+
+          <ResponsiveDetailSheet
+            open={Boolean(sheetDetails)}
+            details={sheetDetails}
+            onClose={() => {
+              setSheetDetails(null);
+              window.setTimeout(() => sheetTriggerRef.current?.focus(), 0);
+            }}
+          />
+        </div>
       )}
       </ContentReveal>
       </div>

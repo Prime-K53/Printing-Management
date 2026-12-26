@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { AccountingError } from '../services/accountingEngine.ts';
 import { Transaction } from '@electric-sql/pglite';
@@ -100,6 +101,7 @@ export function renderPublicVerifyPageHandler(db: ServerDatabase) {
 export function createDocumentQrRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
   const publicVerifyHandler = renderPublicVerifyPageHandler(db);
   const publicLimiter = rateLimit({
     windowMs: 60 * 1000,
@@ -110,6 +112,7 @@ export function createDocumentQrRoutes(db: ServerDatabase): Router {
   router.post(
     '/documents/qr/ensure',
     requireAuth,
+    requireEntitlement('documents.qr'),
     csrfProtection,
     async (req: Request, res: Response) => {
       try {
@@ -221,6 +224,7 @@ export function createDocumentQrRoutes(db: ServerDatabase): Router {
   router.post(
     '/documents/:kind/:id/qr',
     requireAuth,
+    requireEntitlement('documents.qr'),
     requirePermission('documents:qr:manage'),
     csrfProtection,
     async (req: Request, res: Response) => {
@@ -272,6 +276,7 @@ export function createDocumentQrRoutes(db: ServerDatabase): Router {
   router.post(
     '/documents/:kind/:id/qr/revoke',
     requireAuth,
+    requireEntitlement('documents.qr'),
     requirePermission('documents:qr:manage'),
     csrfProtection,
     async (req: Request, res: Response) => {

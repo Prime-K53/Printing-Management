@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { hasPermission } from '../permissions.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import { getPurchaseOrderWorkspace } from '../services/documentWorkspaceService.ts';
@@ -83,8 +84,18 @@ function handlePurchasingError(res: Response, err: unknown): Response {
 export function createPurchasingRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  // Gold: Purchase Requisitions, Goods Received Notes, Batch Bill Payment Runs, Vendor Credits.
+  router.use(
+    ['/requisitions', '/goods-receipts', '/vendor-credits'],
+    requireEntitlement('purchasing.extended')
+  );
+  router.post('/bill-payments/batch-run', requireEntitlement('purchasing.extended'));
+  // Diamond: Three-way matching & Automated Replenishment.
+  router.use('/bills/:id/match', requireEntitlement('purchasing.three_way_match'));
+  router.use('/procurement/replenishment', requireEntitlement('inventory.auto_replenish'));
 
   // Vendors
   router.get('/vendors', requirePermission('vendors:read'), async (req: Request, res: Response) => {

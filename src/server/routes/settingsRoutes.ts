@@ -6,7 +6,7 @@ import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { writeAuditLog } from '../audit.ts';
-import { assertCanAddWarehouse } from '../services/entitlements.ts';
+import { assertCanAddWarehouse, createEntitlementMiddleware } from '../services/entitlements.ts';
 import { AccountingError, ActorContext } from '../services/accountingEngine.ts';
 import {
   listDomainTables,
@@ -60,8 +60,12 @@ function readAppVersion(): string {
 export function createSettingsRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   router.use('/settings', requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use('/settings/customer-segments', requireEntitlement('sales.crm'));
+  router.use('/settings/price-lists', requireEntitlement('sales.catalogue'));
+  router.use('/settings/pricing-rules', requireEntitlement('pricing.advanced'));
 
   // GET /api/settings — authoritative company-scoped settings payload
   router.get('/settings', async (req: Request, res: Response) => {

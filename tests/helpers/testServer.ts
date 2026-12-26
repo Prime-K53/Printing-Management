@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import http from 'node:http';
 import { loadServerConfig } from '../../src/server/config.ts';
 import { createServerDatabase, ServerDatabase } from '../../src/server/db.ts';
@@ -17,9 +20,27 @@ export interface TestServer {
  *   try { ... } finally { await srv.close(); }
  */
 export async function startTestServer(opts: { seedDemo?: boolean } = {}): Promise<TestServer> {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pms-test-srv-'));
+  const dbDataDir = path.join(tmpRoot, 'pg');
+  const attachmentsDir = path.join(tmpRoot, 'attachments');
+  const backupDir = path.join(tmpRoot, 'backups');
+  fs.mkdirSync(dbDataDir, { recursive: true });
+  fs.mkdirSync(attachmentsDir, { recursive: true });
+  fs.mkdirSync(backupDir, { recursive: true });
+
+  const prevBackupDir = process.env.PMS_BACKUP_DIR;
+  process.env.PMS_BACKUP_DIR = backupDir;
+
   const baseCfg = loadServerConfig();
   const db = await createServerDatabase(
-    { ...baseCfg, nodeEnv: 'test', isProduction: false, databaseUrl: '' },
+    {
+      ...baseCfg,
+      nodeEnv: 'test',
+      isProduction: false,
+      databaseUrl: '',
+      dbDataDir,
+      attachmentsDir,
+    },
     { inMemory: true, seedDemo: opts.seedDemo ?? true }
   );
   const app = createApiExpressApp(db);
@@ -34,6 +55,13 @@ export async function startTestServer(opts: { seedDemo?: boolean } = {}): Promis
     close: async () => {
       await db.close();
       await new Promise<void>(resolve => server.close(() => resolve()));
+      if (prevBackupDir === undefined) delete process.env.PMS_BACKUP_DIR;
+      else process.env.PMS_BACKUP_DIR = prevBackupDir;
+      try {
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      } catch {
+        // best-effort temp cleanup
+      }
     },
   };
 }

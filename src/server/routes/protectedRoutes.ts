@@ -6,7 +6,7 @@ import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { hasPermission } from '../permissions.ts';
-import { assertStorageQuota } from '../services/entitlements.ts';
+import { assertStorageQuota, createEntitlementMiddleware } from '../services/entitlements.ts';
 import { writeAuditLog } from '../audit.ts';
 import { loadCompanyFileBuffer, storeCompanyFile } from '../services/fileVault.ts';
 import { AccountingError, type ActorContext } from '../services/accountingEngine.ts';
@@ -100,9 +100,35 @@ function handleProtectedError(res: Response, err: unknown): Response {
 export function createProtectedBusinessRouter(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
 
   // Every route below enforces session auth + cross-company parameter guard + role RBAC + PostgreSQL RLS!
   router.use(requireAuth, csrfProtection, rejectCrossCompanyParams);
+  // Gold: variants, variant BOMs, full workspace, supplier history, damage/scrap,
+  // inter-warehouse transfers, physical stock counts, and read-only FIFO valuation/lot listing.
+  router.use(
+    [
+      '/inventory/:id/variants',
+      '/inventory/:id/supplier-history',
+      '/inventory/:id/workspace',
+      '/inventory/:id/lots',
+      '/inventory/:id/damage',
+      '/inventory/:id/scrap',
+      '/inventory/transfer',
+      '/inventory/transfers',
+      '/inventory/fifo-valuation',
+      '/stock-counts',
+    ],
+    requireEntitlement('inventory.advanced')
+  );
+  router.get('/inventory/lots', requireEntitlement('inventory.advanced'));
+  router.use('/payroll/runs', requireEntitlement('payroll.malawi'));
+  // Diamond: FIFO landed-cost capitalization, opening-lot migration, and lot creation/override/void.
+  router.post('/inventory/lots', requireEntitlement('inventory.landed_cost'));
+  router.use(
+    ['/inventory/migrate-opening-lots', '/inventory/lots/:id/landed-cost'],
+    requireEntitlement('inventory.landed_cost')
+  );
 
   // Read-only preview of the next auto-generated document number. Does NOT
   // consume a number, so opening a create form can show the real value.
@@ -606,7 +632,7 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
     }
   });
 
-  router.put('/inventory/lots/:id', requirePermission('inventory:write'), async (req: Request, res: Response) => {
+  router.put('/inventory/lots/:id', requireEntitlement('inventory.landed_cost'), requirePermission('inventory:write'), async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
       const lotId = parsePositiveIntParam(req.params.id, 'lot id');
@@ -619,7 +645,7 @@ export function createProtectedBusinessRouter(db: ServerDatabase): Router {
     }
   });
 
-  router.delete('/inventory/lots/:id', requirePermission('inventory:write'), async (req: Request, res: Response) => {
+  router.delete('/inventory/lots/:id', requireEntitlement('inventory.landed_cost'), requirePermission('inventory:write'), async (req: Request, res: Response) => {
     try {
       const auth = req.auth!;
       const lotId = parsePositiveIntParam(req.params.id, 'lot id');

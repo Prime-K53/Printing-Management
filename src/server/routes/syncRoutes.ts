@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { ServerDatabase } from '../db.ts';
 import { createAuthMiddleware } from '../middleware/auth.ts';
+import { createEntitlementMiddleware } from '../services/entitlements.ts';
 import { csrfProtection } from '../middleware/csrf.ts';
 import { processSyncOperationsBatch, SyncOperationRequest } from '../services/syncOpsService.ts';
 import {
@@ -12,6 +13,10 @@ import {
 export function createSyncRoutes(db: ServerDatabase): Router {
   const router = Router();
   const { requireAuth, rejectCrossCompanyParams, requirePermission } = createAuthMiddleware(db);
+  const { requireEntitlement } = createEntitlementMiddleware(db);
+  router.use('/sync', requireAuth, csrfProtection, rejectCrossCompanyParams);
+  router.use('/sync/snapshot', requireEntitlement('sales.orders_pod'));
+  router.use(['/sync/batch', '/sync/ops'], requireEntitlement('delivery.gps'));
 
   // Lightweight reachability probe so clients never trust navigator.onLine alone.
   // Returns zero tenant or account information.
@@ -19,8 +24,6 @@ export function createSyncRoutes(db: ServerDatabase): Router {
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ ok: true, serverTime: new Date().toISOString() });
   });
-
-  router.use('/sync', requireAuth, csrfProtection, rejectCrossCompanyParams);
 
   // Incremental, tenant-isolated, RBAC-scoped offline hydration snapshot.
   router.get('/sync/snapshot', async (req: Request, res: Response) => {

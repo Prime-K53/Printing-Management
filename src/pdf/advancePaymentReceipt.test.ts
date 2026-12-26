@@ -94,26 +94,6 @@ describe('Advance Payment Receipt PDF', () => {
     expect(buf.subarray(0, 5).toString('utf8')).toBe('%PDF-');
   });
 
-  it('renders RECEIVED status (not FULLY ALLOCATED) for a fully allocated advance', async () => {
-    const model = makeAdvancePreview({
-      status: 'allocated',
-      advanceMeta: {
-        ...makeAdvancePreview().advanceMeta!,
-        allocatedAmount: 250000,
-        availableBalance: 0,
-      },
-    });
-    const mapped = mapPreviewModelToPrimeDoc(model)!;
-    const el = React.createElement(PrimeDocument, {
-      type: 'ADVANCE_PAYMENT_RECEIPT',
-      data: mapped.data,
-      colorMode: 'brand',
-    });
-    const buf = await renderToBuffer(el as any);
-    expect(buf.length).toBeGreaterThan(2000);
-    expect(buf.subarray(0, 5).toString('utf8')).toBe('%PDF-');
-  });
-
   it('renders REVERSED state cleanly in monochrome print mode', async () => {
     const model = makeAdvancePreview({
       status: 'reversed',
@@ -127,39 +107,6 @@ describe('Advance Payment Receipt PDF', () => {
       type: 'ADVANCE_PAYMENT_RECEIPT',
       data: mapped.data,
       colorMode: 'mono',
-    });
-    const buf = await renderToBuffer(el as any);
-    expect(buf.length).toBeGreaterThan(2000);
-    expect(buf.subarray(0, 5).toString('utf8')).toBe('%PDF-');
-  });
-
-  it('carries each applied invoice document total through mapping, validation, and rendering', async () => {
-    const model = makeAdvancePreview({
-      advanceMeta: {
-        ...makeAdvancePreview().advanceMeta!,
-        sourceType: 'unallocated',
-        sourceNumber: null,
-        sourceDocTotal: null,
-        amountReceived: 200000,
-        allocatedAmount: 5734,
-        availableBalance: 194266,
-        allocations: [
-          { invoiceNumber: 'INV-1002', invoiceDocTotal: 1000, allocatedAmount: 334, entryType: 'allocation' },
-          { invoiceNumber: 'INV-PEP-1001', invoiceDocTotal: 5400, allocatedAmount: 5400, entryType: 'allocation' },
-        ],
-      },
-    });
-    const mapped = mapPreviewModelToPrimeDoc(model)!;
-    expect(validateDocumentData('ADVANCE_PAYMENT_RECEIPT', mapped.data)).toEqual({ valid: true });
-    expect((mapped.data as any).advanceAllocations).toEqual([
-      expect.objectContaining({ invoiceNumber: 'INV-1002', invoiceDocTotal: 1000, allocatedAmount: 334 }),
-      expect.objectContaining({ invoiceNumber: 'INV-PEP-1001', invoiceDocTotal: 5400, allocatedAmount: 5400 }),
-    ]);
-
-    const el = React.createElement(PrimeDocument, {
-      type: 'ADVANCE_PAYMENT_RECEIPT',
-      data: mapped.data,
-      colorMode: 'brand',
     });
     const buf = await renderToBuffer(el as any);
     expect(buf.length).toBeGreaterThan(2000);

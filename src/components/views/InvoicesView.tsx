@@ -25,7 +25,17 @@ import { documentsApi } from '../../services/documentsApi';
 import { DocumentPreviewKind, mapApiPreviewToModel } from '../../types/documents';
 import { mapPreviewModelToPrimeDoc } from '../../pdf/previewModelMapper';
 import { formatCurrency } from '../../utils/currency';
-import { appDialog, confirmActionModal } from '../../design-system';
+import {
+  appDialog,
+  confirmActionModal,
+  ResponsiveCardSortBar,
+  ResponsiveDetailSheet,
+  ResponsiveTableCard,
+  formatShortCardDate,
+  type ResponsiveSortDirection,
+  type ResponsiveTableRowDetails,
+  type ResponsiveTableSortOption,
+} from '../../design-system';
 import { RecordNumberLink } from '../common/RecordNumberLink';
 import { TableSelectionBar } from '../common/TableSelectionBar';
 import { FinancialAccountSelector, useFinancialAccounts, type FinancialCategoryKey } from '../common/FinancialAccountSelector';
@@ -915,7 +925,11 @@ interface InvoicesTableProps {
   renderCells: (inv: ApiInvoice) => React.ReactNode;
   renderMobileCard?: (
     inv: ApiInvoice,
-    selectionState: { selected: boolean; onToggle: () => void }
+    selectionState: {
+      selected: boolean;
+      onToggle: (opts?: { shiftKey?: boolean }) => void;
+      onOpenSheet: (details: ResponsiveTableRowDetails, triggerEl: HTMLElement | null) => void;
+    }
   ) => React.ReactNode;
   onRowClick: (inv: ApiInvoice) => void;
   onRowContextMenu: (inv: ApiInvoice, point: { x: number; y: number }) => void;
@@ -924,6 +938,11 @@ interface InvoicesTableProps {
   toolbar?: React.ReactNode;
   footer?: React.ReactNode;
   resolveParty?: (inv: ApiInvoice) => InvoicePartyDisplay;
+  sortOptions?: ResponsiveTableSortOption[];
+  sortKey?: string;
+  sortDir?: ResponsiveSortDirection;
+  onSortChange?: (key: string, dir: ResponsiveSortDirection) => void;
+  sortLabel?: string;
   notify: (message: string, tone?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
@@ -941,16 +960,31 @@ function InvoicesTableInner({
   toolbar,
   footer,
   resolveParty,
+  sortOptions,
+  sortKey,
+  sortDir = 'desc',
+  onSortChange,
+  sortLabel = 'Sort invoices',
   notify,
 }: InvoicesTableProps) {
-  const { width } = useResponsiveHeader();
-  const isCompactCardLayout = width < 1200;
+  const [sheetDetails, setSheetDetails] = useState<ResponsiveTableRowDetails | null>(null);
+  const sheetTriggerRef = useRef<HTMLElement | null>(null);
   const selection = useTransactionSelection();
   useEffect(() => {
     selection.setOrderedIds(rows.map((r) => r.id));
   }, [rows, selection]);
   const selectedRows = rows.filter((r) => selection.isSelected(r.id));
   const allSelected = rows.length > 0 && rows.every((r) => selection.isSelected(r.id));
+
+  const openSheet = (details: ResponsiveTableRowDetails, triggerEl: HTMLElement | null) => {
+    sheetTriggerRef.current = triggerEl;
+    setSheetDetails(details);
+  };
+
+  const closeSheet = () => {
+    setSheetDetails(null);
+    window.setTimeout(() => sheetTriggerRef.current?.focus(), 0);
+  };
 
   const exportSelected = () => {
     downloadSafeCsv(
@@ -974,7 +1008,7 @@ function InvoicesTableInner({
     notify(`Exported ${selectedRows.length} document(s)`);
   };
 
-  const renderCardList = isCompactCardLayout && Boolean(renderMobileCard);
+  const hasCards = Boolean(renderMobileCard);
 
   return (
     <>
@@ -983,34 +1017,48 @@ function InvoicesTableInner({
         onExportCsv={exportSelected}
         onClear={() => selection.clear()}
       />
-      {renderCardList ? (
-        <>
-          {toolbar && <div className="surface overflow-hidden mb-3">{toolbar}</div>}
-          {rows.length === 0 ? (
-            <div className="surface py-10 text-center text-xs text-slate-500">{emptyMessage}</div>
-          ) : (
-            <>
-              <CompactSelectAllBar
-                checked={allSelected}
-                onToggle={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
-                label="Select all invoices"
+      <div className={`${hasCards ? 'responsive-table-shell ' : ''}surface overflow-hidden`}>
+        {toolbar}
+        {hasCards && (
+          <div className="rt-card-view" data-rt-view="cards">
+            {sortOptions && sortOptions.length > 0 && sortKey && onSortChange ? (
+              <ResponsiveCardSortBar
+                sortOptions={sortOptions}
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSortChange={onSortChange}
+                sortLabel={sortLabel}
+                selectAll={{
+                  checked: allSelected,
+                  onToggle: () => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id))),
+                  label: 'Select all invoices',
+                }}
               />
-              <div className="compact-txn-list">
+            ) : (
+              rows.length > 0 && (
+                <CompactSelectAllBar
+                  checked={allSelected}
+                  onToggle={() => (allSelected ? selection.clear() : selection.selectAll(rows.map((r) => r.id)))}
+                  label="Select all invoices"
+                />
+              )
+            )}
+            {rows.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-500">{emptyMessage}</div>
+            ) : (
+              <div>
                 {rows.map((inv) =>
                   renderMobileCard!(inv, {
                     selected: selection.isSelected(inv.id),
                     onToggle: () => selection.toggle(inv.id),
+                    onOpenSheet: openSheet,
                   })
                 )}
               </div>
-            </>
-          )}
-          {footer && <div className="surface overflow-hidden mt-3">{footer}</div>}
-        </>
-      ) : (
-      <div className="surface overflow-hidden">
-        {toolbar}
-        <div className="overflow-x-auto">
+            )}
+          </div>
+        )}
+        <div className={`${hasCards ? 'rt-desktop-view ' : ''}overflow-x-auto`} data-rt-view="table">
           <table className="data-table">
             <thead>
               <tr>
@@ -1076,8 +1124,14 @@ function InvoicesTableInner({
           </table>
         </div>
         {footer}
+        {hasCards && (
+          <ResponsiveDetailSheet
+            open={Boolean(sheetDetails)}
+            details={sheetDetails}
+            onClose={closeSheet}
+          />
+        )}
       </div>
-      )}
     </>
   );
 }
@@ -3240,6 +3294,19 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                 selectedId={selectedInvoiceId}
                 highlightedId={highlightedInvoiceId}
                 resolveParty={(inv) => resolveInvoicePartyDisplay(inv, customers)}
+                sortOptions={[
+                  { value: 'date', label: 'Date', defaultDir: 'desc' },
+                  { value: 'total', label: 'Total', defaultDir: 'desc' },
+                  { value: 'balanceDue', label: 'Balance due', defaultDir: 'desc' },
+                  { value: 'invoiceNumber', label: 'Invoice #', defaultDir: 'asc' },
+                ]}
+                sortKey={sortField}
+                sortDir={sortDir}
+                onSortChange={(key, dir) => {
+                  setSortField(key as typeof sortField);
+                  setSortDir(dir);
+                }}
+                sortLabel="Sort invoices"
                 toolbar={
                   <div className="register-toolbar register-toolbar-nowrap justify-between gap-3">
                     {toolbarRow}
@@ -3289,78 +3356,90 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({ lockedTab, title, su
                   const isDisputed = Boolean((inv as any).disputedAt);
                   const isSettled = isVoided || isWriteOff || inv.isSalesReceipt || inv.status === 'paid' || inv.balanceDue === 0;
                   const displayAmount = isSettled ? inv.total : (inv.balanceDue > 0 ? inv.balanceDue : inv.total);
-                  const amountTone: CompactAmountTone = isSettled ? 'paid' : 'open';
+                  const statusLabelText = isVoided
+                    ? 'Voided'
+                    : isWriteOff
+                      ? 'Written Off'
+                      : isDisputed
+                        ? 'Disputed'
+                        : inv.isSalesReceipt || inv.status === 'paid' || inv.balanceDue === 0
+                          ? (inv.isSalesReceipt ? 'Receipt' : 'Paid')
+                          : inv.status === 'partial'
+                            ? 'Partial'
+                            : 'Open';
+                  const statusToneClass = isVoided || isWriteOff
+                    ? 'font-medium text-slate-500 dark:text-slate-400'
+                    : isDisputed
+                      ? 'font-medium text-rose-600 dark:text-rose-400'
+                      : isSettled
+                        ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                        : inv.status === 'partial'
+                          ? 'font-medium text-amber-700 dark:text-amber-400'
+                          : 'font-medium text-brand-700 dark:text-brand-400';
+                  const dueShort = formatShortCardDate(inv.dueDate);
+                  const issuedShort = formatShortCardDate(inv.invoiceDate);
+                  const dateLabel = isSettled
+                    ? (issuedShort ? `Issued ${issuedShort}` : null)
+                    : (dueShort ? `Due ${dueShort}` : issuedShort ? `Issued ${issuedShort}` : null);
 
-                  const compactBadge = isVoided ? (
-                    <CompactStatusPill tone="neutral">Voided</CompactStatusPill>
-                  ) : isWriteOff ? (
-                    <CompactStatusPill tone="neutral">Written Off</CompactStatusPill>
-                  ) : isDisputed ? (
-                    <CompactStatusPill tone="danger">Disputed</CompactStatusPill>
-                  ) : inv.isSalesReceipt || inv.status === 'paid' || inv.balanceDue === 0 ? (
-                    <CompactStatusPill tone="paid">{inv.isSalesReceipt ? 'Receipt' : 'Paid'}</CompactStatusPill>
-                  ) : inv.status === 'partial' ? (
-                    <CompactStatusPill tone="partial">Partial</CompactStatusPill>
-                  ) : (
-                    <CompactStatusPill tone="open">Open</CompactStatusPill>
-                  );
-
-                  const profitFormatted =
-                    inv.grossProfit >= 0
-                      ? `+${formatCurrency(inv.grossProfit, currency)}`
-                      : `-${formatCurrency(Math.abs(inv.grossProfit), currency)}`;
+                  const detailFields = [
+                    { label: 'Document #', value: inv.invoiceNumber, mono: true },
+                    ...(party.departmentBranch ? [{ label: 'Department', value: party.departmentBranch }] : []),
+                    ...(issuedShort ? [{ label: 'Issued', value: issuedShort }] : []),
+                    ...(dueShort ? [{ label: 'Due date', value: dueShort }] : []),
+                    { label: 'Total', value: formatCurrency(inv.total, currency), mono: true },
+                    { label: 'Balance due', value: formatCurrency(inv.balanceDue, currency), mono: true },
+                    ...(costDetailsIncluded
+                      ? [
+                          { label: 'Cost', value: formatCurrency(inv.totalCost, currency), mono: true },
+                          { label: 'Gross profit', value: formatCurrency(inv.grossProfit, currency), mono: true },
+                        ]
+                      : []),
+                  ];
 
                   return (
-                    <CompactTransactionCard
+                    <ResponsiveTableCard
                       key={inv.id}
+                      row={inv}
+                      rowKey={inv.id}
                       recordId={`invoice-${inv.id}`}
                       selected={selectionState.selected}
                       highlighted={isHighlighted}
+                      muted={isVoided}
                       onToggleSelect={selectionState.onToggle}
                       selectLabel={`Select ${inv.invoiceNumber}`}
-                      muted={isVoided}
-                      onClick={() => {
-                        setHighlightedInvoiceId(null);
-                        setSelectedInvoiceId(inv.id);
-                        void openWorkspace(inv.id);
+                      title={party.parentCustomer}
+                      amount={formatCurrency(displayAmount, currency)}
+                      amountClassName={
+                        isVoided
+                          ? 'text-slate-500 dark:text-slate-400'
+                          : isSettled
+                            ? 'text-slate-700 dark:text-slate-200'
+                            : 'text-slate-900 dark:text-slate-50'
+                      }
+                      status={<span className={statusToneClass}>{statusLabelText}</span>}
+                      meta={dateLabel}
+                      details={{
+                        title: party.parentCustomer,
+                        subtitle: inv.invoiceNumber,
+                        amount: formatCurrency(displayAmount, currency),
+                        status: <span className={statusToneClass}>{statusLabelText}</span>,
+                        fields: detailFields,
+                        notes: inv.notes || undefined,
+                        actions: renderInvoiceActions(inv, 'ghost'),
+                        onOpenFull: () => {
+                          setHighlightedInvoiceId(null);
+                          setSelectedInvoiceId(inv.id);
+                          void openWorkspace(inv.id);
+                        },
+                        openFullLabel: 'Open invoice',
                       }}
+                      onOpenSheet={selectionState.onOpenSheet}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         setSelectedInvoiceId(inv.id);
                         setRowContextMenu({ x: e.clientX, y: e.clientY, type: 'invoice', record: inv });
                       }}
-                      primaryId={inv.invoiceNumber}
-                      badge={compactBadge}
-                      currencyTag={inv.currencyCode && inv.currencyCode !== baseCurrency ? inv.currencyCode : null}
-                      amount={formatCurrency(displayAmount, currency)}
-                      amountTone={amountTone}
-                      subtitle={
-                        party.departmentBranch
-                          ? `${party.parentCustomer} · ${party.departmentBranch}`
-                          : party.parentCustomer
-                      }
-                      meta={
-                        <>
-                          <span>{formatCompactTxnDate(inv.invoiceDate)}</span>
-                          {costDetailsIncluded && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>Cost {formatCurrency(inv.totalCost, currency)}</span>
-                              <span aria-hidden="true">·</span>
-                              <span
-                                className={
-                                  inv.grossProfit >= 0
-                                    ? 'font-medium text-[#186b43] dark:text-emerald-400'
-                                    : 'font-medium text-rose-600 dark:text-rose-400'
-                                }
-                              >
-                                {profitFormatted}
-                              </span>
-                            </>
-                          )}
-                        </>
-                      }
-                      actions={renderInvoiceActions(inv, 'ghost')}
                     />
                   );
                 }}
