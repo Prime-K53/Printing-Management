@@ -1,6 +1,6 @@
 # Prime ERP — Phase 0 Silver / Gold / Diamond Package Matrix
 
-**Status:** Proposal for Management Sign-Off (read-only audit; zero enforcement implemented).  
+**Status:** Approved commercial decisions recorded 2026-12-26 (see `docs/subscriptions/phase2b-commercial-decisions-register.md`).  
 **Key Principle:** Every classification uses exact behavior—no vague "Basic" or "Advanced" labels. Security, double-entry integrity, tenant isolation, audit trails, consent compliance, backups, and data export remain **Universal** across every tier.
 
 ### Legend
@@ -57,7 +57,7 @@
 | Sales Exchanges & defect replacements (26 endpoints) | F-B23 | FI | Not included | Not included | Premium exclusive | **High** | Gate `/sales-exchanges/*` | F-D01, F-E08, F-B17 |
 | Customer Wallet (prepaid deposit account) | F-B26 | FI | Not included | Included | Included | High | Gate `/wallets/*` | GL `2320`/Wallet |
 | Customer Advances — standalone receipts, allocations, reversals, reallocations | F-B27–B28 | FI | Limited *(simple receipt & single-invoice allocation only; no reversals/reallocations)* | Included *(full receipts, allocations, reversals, atomic reallocations, contract funding)* | Included | **Very High** | Gate `/customer-advances/*` | GL `2320`, `1100` |
-| Customer Advances — transfers, SoD refunds, audit reconstruction & 10 reports | F-B29 | FI | Not included | Limited *(reports register/available/customer balances; manual refund)* | Premium exclusive *(full SoD transfer/refund workflow + all 10 reconciled reports)* | **Very High** | Sub-route entitlement checks | F-B27–B28 |
+| Customer Advances — transfers, SoD refunds, audit reconstruction & 10 reports | F-B29 | FI | Not included | Limited *(reports register/available/customer balances; no refund capability)* | Premium exclusive *(full SoD transfer/refund workflow + all 10 reconciled reports)* | **Very High** | Sub-route entitlement checks | F-B27–B28 |
 | Recurring invoices & automated billing | F-B30 | FI | Not included | Included *(up to 25 active schedules)* | Included *(unlimited)* | **High** | Gate `/recurring-invoices` + scheduler | F-B19, Scheduler |
 | Payment reminders, rules & collections log | F-B31 | FI | Limited *(manual email send)* | Included *(automated rules & log)* | Included | High | Gate `/reminder-rules`, `/process-due` | F-H10 |
 | Reseller permits | F-B32 | BO | Not included | Not included | Premium exclusive *(once UI added)* | Low | Backend gate `/reseller-permits` | F-B01 |
@@ -105,7 +105,7 @@
 | Machine shift calendars & downtime tracking | F-E06 | FI | Not included | Included | Included | High | Gate `/shifts`, `/downtime` | F-E05 |
 | Finite-capacity scheduling, auto-scheduler & bottleneck detection | F-E15–E17 | FI | Not included | Not included | Premium exclusive | **Very High** | Gate `/production/planning/*` | F-E06, F-E10 |
 | Job profitability, estimate-vs-actual, WIP aging & spoilage reports | F-E18–E20 | FI | Limited *(basic revenue vs material summary)* | Included *(full cost breakdown & variance reports)* | Included | **Very High** | Gate `/reports/printing-*`, `/estimate-vs-actual`, `/wip-aging` | F-E09, F-D04 |
-| Examination printing module & group workflow + reconciliation | F-E21–E23 | FI | Not included | Limited *(basic exam orders — optional add-on)* | Premium exclusive *(full confidential batching, QC, group workflow & recon)* | **Very High** | Gate `/printing/exam-*`, `exams:view_confidential` | F-E08, F-B19 |
+| Examination printing module & group workflow + reconciliation | F-E21–E23 | FI | Not included | Not included in base *(optional paid add-on once SKU/billing/activation exist)* | Included *(full confidential batching, QC, group workflow & recon)* | **Very High** | Gate `/printing/exam-*`, `exams:view_confidential` | F-E08, F-B19 |
 | Printing retainer contracts (GL `2300`), amendments, signatures & SIG recovery | F-E24–E26 | FI | Not included | Limited *(standard retainer contracts)* | Premium exclusive *(amendments, multi-zone SIG, 14-day clock, 10% interest, legal approval)* | **Very High** | Gate `/printing/contracts/*`, `contracts:legal:approve` | F-B27–B28, GL `2300` |
 | Delivery fleet (vehicles, drivers, license checks, schedules) | F-E27 | FI | Not included | Included *(up to 5 vehicles)* | Included *(unlimited)* | High | Gate `/delivery/vehicles`, `/drivers`, `/schedules` | F-B17 |
 | Field delivery GPS capture & offline driver confirmation | F-E28 | FI | Not included | Not included | Premium exclusive | **High** | Gate `/gps`, `delivery:override_gps` | F-E27, F-M07 |
@@ -119,7 +119,7 @@
 | COA, manual journals, reversals, opening balances, financial years, payment terms | F-F01, F-F03, F-F05–F06, F-F24 | FI | Included | Included | Included | Core | Default allowed | F-F02 |
 | Bank accounts, check register, deposits, transfers, bank reconciliation | F-F09–F10, F-F13 | FI | Included | Included | Included | Core | Default allowed | F-F02 |
 | Bank statement import, duplicate detection & auto-categorization rules | F-F11–F12 | FI | Not included | Included | Included | **High** | Gate `/banking/imports`, `/rules`, `/recon-rules` | F-F09 |
-| Accounting periods, soft/hard close & reopen | F-F07 | FI | Limited *(year-end lock only)* | Included *(monthly soft/hard close + reopen)* | Included | High | Gate `/periods/*` | F-F02 |
+| Accounting periods, soft/hard close & reopen | F-F07 | FI | Limited *(year-end period lock)* | Included *(monthly soft close, hard close & controlled reopen)* | Included *(+ advanced period-close approvals & checklists)* | High | Dedicated `finance.period_close` entitlement *(follow-up implementation)* | F-F02 |
 | Journal approvals, control events & period-close checklist policies | F-F04, F-F08 | FI | Not included | Not included | Premium exclusive | **High** | Gate `/accounting/control-events`, `/checklist-policy` | F-F07, F-F22 |
 | Fixed assets register, depreciation run, disposal & roll-forward | F-F14–F15 | FI | Not included | Included | Included | **High** | Gate `/fixed-assets/*` | F-F02 |
 | Multi-currency & FX rates table | F-F16 | FI | Not included | Included | Included | High | Gate `/fx/rates` | F-F02 |
@@ -140,7 +140,7 @@
 | Malawi payroll runs, payslips, GL recon, bank file, PAYE/pension config | F-G02–G06, F-G19 | FI | Not included | Included *(up to 30 employees)* | Included *(unlimited)* | **Very High** | Gate `/payroll/*` + employee count cap | F-G01, F-F02 |
 | Salary structures, allowances, deduction rules, salary advances, loans | F-G07–G11 | FI | Not included | Included | Included | **High** | Gate `/payroll/*` | F-G02 |
 | Leave types, balances & request workflow | F-G12 | FI | Not included | Included | Included | High | Gate `/leave/*` | F-G01 |
-| Tax forms (PAYE/P45/VAT/contractor summaries) & legacy 1099 endpoint | F-G13–G14 | IL | Limited *(VAT return only)* | Included *(all draft summaries; relabel US tags before marketing)* | Included | High | Gate `/tax-forms` tabs | F-G02, F-F18 |
+| Tax forms (PAYE/P45/VAT/contractor summaries) & legacy 1099 endpoint | F-G13–G14 | IL | Limited *(VAT return only)* | Included *(localize US/1099 labels & verify Malawi requirements before launch)* | Included | High | Gate `/tax-forms` tabs | F-G02, F-F18 |
 | Time/attendance & performance appraisals | F-G17–G18 | PP | Exclude (Unbuilt) | Exclude (Unbuilt) | Exclude (Unbuilt) | — | Not built | — |
 
 ### H. Communications, WhatsApp & Notifications
